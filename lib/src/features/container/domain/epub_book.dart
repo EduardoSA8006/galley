@@ -219,7 +219,7 @@ final class EpubBook {
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.coverDrm,
-            message: 'Livro com DRM: a capa não é procurada.',
+            message: 'DRM-protected book: the cover is not searched.',
             location: package.opfPath,
           ),
         );
@@ -604,9 +604,9 @@ final class EpubBook {
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.fontDeobfuscationFailed,
         message: ids.isEmpty
-            ? 'Fonte ofuscada, mas o livro não tem identificador único.'
-            : 'Nenhum identificador é um UUID válido para a ofuscação '
-                  'Adobe.',
+            ? 'Obfuscated font, but the book has no unique identifier.'
+            : 'No identifier is a valid UUID for Adobe '
+                  'obfuscation.',
         location: path,
       ),
     );
@@ -685,7 +685,7 @@ ZipEntry? _findEntry(ZipArchive archive, String path, DiagnosticSink sink) {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.resourceCaseMismatch,
-        message: 'Recurso encontrado com caixa diferente: "${loose.name}".',
+        message: 'Resource found with different letter case: "${loose.name}".',
         location: path,
       ),
     );
@@ -700,7 +700,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       const Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeMissing,
-        message: 'Arquivo mimetype ausente.',
+        message: 'Missing mimetype file.',
         location: 'mimetype',
       ),
     );
@@ -711,7 +711,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       const Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.mimetypeNotFirst,
-        message: 'mimetype não é a primeira entrada do zip.',
+        message: 'mimetype is not the first entry of the zip.',
         location: 'mimetype',
       ),
     );
@@ -726,7 +726,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeInvalid,
-        message: 'Não foi possível ler o mimetype: $e',
+        message: 'Failed to read the mimetype: $e',
         location: 'mimetype',
       ),
     );
@@ -737,7 +737,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeInvalid,
-        message: 'mimetype contém "$content", esperado "$_mimetype".',
+        message: 'mimetype contains "$content", expected "$_mimetype".',
         location: 'mimetype',
       ),
     );
@@ -815,7 +815,7 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
     Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.containerMissing,
-      message: '$reason; usando "${fallback.name}".',
+      message: '$reason; using "${fallback.name}".',
       location: _containerPath,
     ),
   );
@@ -865,8 +865,8 @@ Future<EpubNavigation> _loadNavigation(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.navFallbackToNcx,
           message:
-              'Documento de navegação sem entrada utilizável no sumário; '
-              'usando o sumário do NCX.',
+              'Navigation document has no usable table of contents entry; '
+              'using the NCX table of contents.',
           location: ncxItem!.path,
         ),
       );
@@ -887,8 +887,8 @@ Future<EpubNavigation> _loadNavigation(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.navFallbackToNcx,
           message: navItem == null
-              ? 'EPUB 3 sem documento de navegação; usando o NCX.'
-              : 'Documento de navegação ausente ou inválido; usando o NCX.',
+              ? 'EPUB 3 without a navigation document; using the NCX.'
+              : 'Missing or invalid navigation document; using the NCX.',
           location: ncxItem!.path,
         ),
       );
@@ -900,7 +900,7 @@ Future<EpubNavigation> _loadNavigation(
     const Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.navMissing,
-      message: 'Nenhuma navegação utilizável (nav.xhtml ou NCX).',
+      message: 'No usable navigation (nav.xhtml or NCX).',
     ),
   );
   return EpubNavigation.empty;

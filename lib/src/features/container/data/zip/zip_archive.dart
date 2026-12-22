@@ -111,7 +111,8 @@ final class ZipArchive {
         Diagnostic(
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.zipCrcMismatch,
-          message: 'CRC-32 da entrada diverge do diretório central.',
+          message:
+              'The CRC-32 of the entry does not match the central directory.',
           location: entry.name,
         ),
       );
@@ -499,7 +500,7 @@ _Directory _parseEntries(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.zipUnsafePath,
-          message: 'Entrada com caminho inseguro ignorada.',
+          message: 'Entry with an unsafe path ignored.',
           location: name,
         ),
       );
@@ -520,7 +521,7 @@ _Directory _parseEntries(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.zipDuplicateEntry,
-          message: 'Entrada duplicada ignorada; vale a primeira.',
+          message: 'Duplicate entry ignored; the first one is used.',
           location: name,
         ),
       );
@@ -643,7 +644,7 @@ String _decodeName(
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.zipNameNotUtf8,
-          message: 'Nome sem flag UTF-8 e inválido em UTF-8; lido como CP437.',
+          message: 'Name without the UTF-8 flag and invalid as UTF-8; read as CP437.',
           location: decoded,
         ),
       );

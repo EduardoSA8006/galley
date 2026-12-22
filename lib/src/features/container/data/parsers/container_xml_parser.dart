@@ -30,7 +30,7 @@ List<String> parseContainerXml(String xml, DiagnosticSink sink) {
         Diagnostic(
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.containerXmlInvalid,
-          message: 'container.xml malformado: ${e.message}',
+          message: 'Malformed container.xml: ${e.message}',
           location: _containerPath,
         ),
       );
@@ -59,7 +59,7 @@ List<String> _reportRenditions(List<String> paths, DiagnosticSink sink) {
       Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.containerMultipleRenditions,
-        message: 'O container declara ${paths.length} rootfiles.',
+        message: 'The container declares ${paths.length} rootfiles.',
         location: _containerPath,
       ),
     );

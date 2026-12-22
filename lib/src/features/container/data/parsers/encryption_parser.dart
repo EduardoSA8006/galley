@@ -48,7 +48,7 @@ List<EncryptedResource> parseEncryptionXml(String xml, DiagnosticSink sink) {
     // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
     doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
-    _report(sink, 'encryption.xml malformado: ${e.message}');
+    _report(sink, 'Malformed encryption.xml: ${e.message}');
     return const [];
   }
   final result = <EncryptedResource>[];
@@ -61,12 +61,12 @@ List<EncryptedResource> parseEncryptionXml(String xml, DiagnosticSink sink) {
     )?.getAttribute('Algorithm');
     final uri = _first(data, 'CipherReference')?.getAttribute('URI');
     if (algorithm == null || algorithm.isEmpty || uri == null || uri.isEmpty) {
-      _report(sink, 'EncryptedData sem Algorithm ou URI; ignorado.');
+      _report(sink, 'EncryptedData without Algorithm or URI; ignored.');
       continue;
     }
     final resolved = resolveHref(_location, '/$uri');
     if (resolved == null || resolved.path.isEmpty) {
-      _report(sink, 'URI de CipherReference inválida: $uri');
+      _report(sink, 'Invalid CipherReference URI: $uri');
       continue;
     }
     result.add(EncryptedResource(path: resolved.path, algorithm: algorithm));

@@ -116,8 +116,8 @@ final class CoverResolver {
     _validate,
     onLimit: () => _report(
       DiagnosticCodes.coverPageLimit,
-      'Teto de $kCoverPageBudget páginas de capa XHTML atingido sem achar '
-      'a capa.',
+      'Limit of $kCoverPageBudget XHTML cover pages reached without finding '
+      'the cover.',
       _opfPath,
     ),
   );
@@ -155,17 +155,17 @@ final class CoverResolver {
       final result = await visit(image);
       if (result != null) return result;
     }
-    _report(DiagnosticCodes.coverNone, 'Nenhuma capa encontrada.', _opfPath);
+    _report(DiagnosticCodes.coverNone, 'No cover found.', _opfPath);
     return null;
   }
 
   String? _pageSkipReason(String path) {
-    if (_unreadable(path)) return 'Página de capa cifrada; não é lida.';
+    if (_unreadable(path)) return 'Encrypted cover page; not read.';
     final size = _entrySize(path);
-    if (size == null) return 'Página de capa inexistente no zip.';
+    if (size == null) return 'Cover page not found in the zip.';
     if (size > kCoverPageMaxBytes) {
-      return 'Página de capa com $size bytes (acima de '
-          '$kCoverPageMaxBytes); não é lida.';
+      return 'Cover page has $size bytes (over '
+          '$kCoverPageMaxBytes); not read.';
     }
     return null;
   }
@@ -178,7 +178,7 @@ final class CoverResolver {
     } on BookClosedException {
       rethrow;
     } on GalleyException catch (e) {
-      _pageFailed(page, 'Falha ao ler a página de capa: ${e.message}');
+      _pageFailed(page, 'Failed to read the cover page: ${e.message}');
       return null;
     }
     // Sem tag de imagem, o scanCoverPage daria null: poupa a decodificação
@@ -201,7 +201,7 @@ final class CoverResolver {
       );
     }
     if (found == null) {
-      _pageFailed(page, 'Página de capa sem imagem de capa reconhecível.');
+      _pageFailed(page, 'Cover page has no recognizable cover image.');
       return null;
     }
     for (final path in found.paths) {
@@ -225,8 +225,8 @@ final class CoverResolver {
     }
     _pageFailed(
       page,
-      'A imagem "${found.paths.first}" da página de capa não existe no '
-      'manifest nem no zip, ou não é imagem.',
+      'Image "${found.paths.first}" of the cover page is in neither the '
+      'manifest nor the zip, or is not an image.',
     );
     return null;
   }
@@ -244,11 +244,11 @@ final class CoverResolver {
         _report(DiagnosticCodes.coverUnreadable, reason, cover.path);
 
     if (_unreadable(cover.path)) {
-      fail('Imagem de capa cifrada.');
+      fail('Encrypted cover image.');
       return null;
     }
     if (_entrySize(cover.path) == null) {
-      fail('Imagem de capa inexistente no zip.');
+      fail('Cover image not found in the zip.');
       return null;
     }
     final Uint8List bytes;
@@ -257,18 +257,18 @@ final class CoverResolver {
     } on BookClosedException {
       rethrow;
     } on GalleyException catch (e) {
-      fail('Falha ao ler a imagem de capa: ${e.message}');
+      fail('Failed to read the cover image: ${e.message}');
       return null;
     }
     final sniffed = sniffImage(bytes);
     if (sniffed == null) {
-      fail('Os bytes da capa não são de uma imagem reconhecida.');
+      fail('The cover bytes are not a recognized image.');
       return null;
     }
     if (cover.confidence == EpubCoverConfidence.heuristic) {
       final rejection = _heuristicRejection(sniffed, bytes.length, image);
       if (rejection != null) {
-        fail('Capa heurística recusada: $rejection.');
+        fail('Heuristic cover rejected: $rejection.');
         return null;
       }
     }
@@ -276,8 +276,8 @@ final class CoverResolver {
     if (declared != _octetStream && declared != sniffed.mediaType) {
       _report(
         DiagnosticCodes.coverMediaTypeMismatch,
-        'Capa declarada "${cover.mediaType}", mas os bytes são '
-        '"${sniffed.mediaType}"; vale o farejado.',
+        'Cover declared as "${cover.mediaType}", but the bytes are '
+        '"${sniffed.mediaType}"; the sniffed type is used.',
         cover.path,
       );
     }
@@ -306,17 +306,17 @@ final class CoverResolver {
     final w = sniffed.width;
     final h = sniffed.height;
     if (w == null || h == null || w <= 0 || h <= 0) {
-      return 'dimensões desconhecidas';
+      return 'unknown dimensions';
     }
     final shortest = math.min(w, h);
-    if (shortest < 200) return 'menor lado de $shortest px (mínimo 200)';
+    if (shortest < 200) return 'shortest side is $shortest px (minimum 200)';
     final ratio = h / w;
     if (ratio < 1.0 || ratio > 2.2) {
-      return '${w}x$h, proporção ${ratio.toStringAsFixed(2)} fora de '
-          '1,0–2,2';
+      return '${w}x$h, aspect ratio ${ratio.toStringAsFixed(2)} outside '
+          '1.0–2.2';
     }
     if (size < 5 * 1024 && sniffed.hasAlpha && !image.marked) {
-      return 'PNG com alfa de $size bytes, sem marca de capa';
+      return 'PNG with alpha of $size bytes, without a cover mark';
     }
     return null;
   }
@@ -389,7 +389,7 @@ final class CoverResolver {
       if (coverImages.length > 1) {
         _report(
           DiagnosticCodes.coverMultiple,
-          '${coverImages.length} itens com cover-image; vale o primeiro '
+          '${coverImages.length} items with cover-image; the first one is used '
           '("${coverImages.first.path}").',
           _opfPath,
         );
@@ -411,8 +411,8 @@ final class CoverResolver {
             !(_isImage(target.mediaType) || _isDocument(target.mediaType))) {
           _report(
             DiagnosticCodes.coverMetaUnresolved,
-            'meta cover "$content" não aponta para uma imagem nem página do '
-            'pacote.',
+            'meta cover "$content" points to neither an image nor a page of the '
+            'package.',
             _opfPath,
           );
           continue;
@@ -420,8 +420,8 @@ final class CoverResolver {
         if (_isDocument(target.mediaType)) {
           _report(
             DiagnosticCodes.coverMetaPointsToDocument,
-            'meta cover "$content" aponta para o documento "${target.path}"; '
-            'tratado como página de capa.',
+            'meta cover "$content" points to the document "${target.path}"; '
+            'treated as a cover page.',
             _opfPath,
           );
         }
@@ -524,7 +524,7 @@ final class CoverResolver {
 
   void _reportHeuristic(EpubCover cover) => _report(
     DiagnosticCodes.coverHeuristic,
-    'Capa achada só por heurística (${cover.source.name}).',
+    'Cover found by heuristics only (${cover.source.name}).',
     cover.path,
   );
 

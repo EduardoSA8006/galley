@@ -101,8 +101,8 @@ Diagnostic recoveredDiagnostic(XmlException failure, String path) {
     severity: DiagnosticSeverity.warning,
     code: DiagnosticCodes.recovered,
     message:
-        'documento malformado (${failure.message}); '
-        'lido pelo modo tolerante',
+        'malformed document (${failure.message}); '
+        'read in lenient mode',
     location: line == null ? path : '$path:$line',
   );
 }

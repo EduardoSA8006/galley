@@ -85,7 +85,7 @@ OpfDocument parseOpf(
         mediaType.isEmpty) {
       warn(
         DiagnosticCodes.opfManifestItemInvalid,
-        'Item do manifest sem id, href ou media-type; ignorado.',
+        'Manifest item without id, href or media-type; ignored.',
       );
       continue;
     }
@@ -93,14 +93,14 @@ OpfDocument parseOpf(
     if (resolved == null) {
       warn(
         DiagnosticCodes.opfManifestItemInvalid,
-        'href "$href" do item "$id" não pode ser resolvido; ignorado.',
+        'href "$href" of item "$id" cannot be resolved; ignored.',
       );
       continue;
     }
     if (manifest.containsKey(id)) {
       warn(
         DiagnosticCodes.opfDuplicateId,
-        'Id "$id" duplicado no manifest; vale o primeiro.',
+        'Duplicate id "$id" in the manifest; the first one is used.',
       );
       continue;
     }
@@ -125,7 +125,7 @@ OpfDocument parseOpf(
     if (item == null) {
       warn(
         DiagnosticCodes.opfSpineRefMissing,
-        'itemref com idref "$idref" inexistente no manifest; ignorado.',
+        'itemref with idref "$idref" not found in the manifest; ignored.',
       );
       continue;
     }
@@ -142,7 +142,7 @@ OpfDocument parseOpf(
       Diagnostic(
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.opfSpineEmpty,
-        message: 'O spine não contém nenhum item legível.',
+        message: 'The spine has no readable item.',
         location: opfPath,
       ),
     );
@@ -238,7 +238,7 @@ EpubRendition _parseRendition(
     if (v == null) {
       warn(
         DiagnosticCodes.opfRenditionValueInvalid,
-        'Valor "$raw" inválido para $key; usando o padrão.',
+        'Invalid value "$raw" for $key; using the default.',
       );
       return fallback;
     }

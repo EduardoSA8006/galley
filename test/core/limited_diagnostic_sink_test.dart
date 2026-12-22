@@ -22,7 +22,7 @@ void main() {
     expect(target.diagnostics, hasLength(21));
     final summary = target.diagnostics.last;
     expect(summary.message, contains('total 25'));
-    expect(summary.message, contains('mais 5 ocorrência(s) de a.b'));
+    expect(summary.message, contains('5 more occurrence(s) of a.b'));
     expect(summary.severity, DiagnosticSeverity.error);
     expect(summary.location, 'loc:0');
   });
