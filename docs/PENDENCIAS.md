@@ -1427,7 +1427,9 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   - `» Hallo. «`, à alemã com espaço interno: o `«` com espaço antes não
     fecha e vai para a frase seguinte;
   - `« Oui ! »— Il partit.`, com o travessão colado: o `»` só fecha antes de
-    branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte.
+    branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte;
+  - `« Viens ! » ; Paul vint.`, com o espaço francês antes de `;` ou `:`: a
+    segunda frase começa no `;`.
 - **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
   CJK quebra sem branco (o brief não pede para o árabe).
 - **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as
