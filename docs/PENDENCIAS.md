@@ -1419,8 +1419,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   meio; raro). `from = at + 1` no ramo de descarte é mais seguro.
 - **Busca dentro de uma expansão:** a consulta `se` casa `ße` em `straße`,
   a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
-- **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
-  consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
 - **Frases: chamada depois de número:** as isenções de `º`/`ª` e
   dígito.dígito rodam antes de `isCloser` (`sentences.dart`), então em
   `Foi em 1990.¹ Depois.` a chamada depois do número que fecha a frase não

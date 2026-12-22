@@ -35,6 +35,23 @@ bool isFoldSpace(int c) {
 /// consulta descarta.
 bool isFoldControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 
+/// `ʼ` (letra apóstrofo), também o começo da dobra de caixa de `ŉ`.
+const int kModifierApostrophe = 0x02BC;
+
+/// `true` se [c] é invisível de largura zero sem valor de grafia, que a
+/// busca ignora: U+200B, U+2060 e U+FEFF. U+200C e U+200D ficam de fora:
+/// mudam a palavra (persa, línguas da Índia) ou o emoji.
+bool isSearchIgnorable(int c) => c == 0x200B || c == 0x2060 || c == 0xFEFF;
+
+/// A aspa ou o apóstrofo reto que [c] vale na busca (`’` → `'`, `“` →
+/// `"`), ou o próprio [c]. Só para a busca: as citações salvas distinguem
+/// o tipo de aspa.
+int foldSearchQuote(int c) {
+  if (c >= 0x2018 && c <= 0x201F) return c <= 0x201B ? 0x27 : 0x22;
+  if (c == 0x2039 || c == 0x203A || c == kModifierApostrophe) return 0x27;
+  return c == 0xAB || c == 0xBB ? 0x22 : c;
+}
+
 /// Tabela de dobra decodificada de três `String`s compactas.
 ///
 /// **Formato.** Cada `String` é uma sequência de registros
@@ -108,13 +125,17 @@ final class FoldTable {
   /// de uma unidade, ou 0xFFFF para as que o laço trata à parte: removida,
   /// expandida, branco ([isFoldSpace]), controle ([isFoldControl]) e, com
   /// [foldDiacritics], `и`/`И` (que podem juntar com a breve seguinte).
+  ///
+  /// Com [searchQuotes], uma segunda tabela, em que as aspas e o apóstrofo
+  /// abaixo de U+2000 já saem retos ([foldSearchQuote]).
   Uint16List singleUnitFolds({
     required bool foldCase,
     required bool foldDiacritics,
+    required bool searchQuotes,
   }) {
     final index = (foldCase ? 1 : 0) | (foldDiacritics ? 2 : 0);
     final resolved = _resolved[index] ??= _resolve(foldCase, foldDiacritics);
-    return resolved.single;
+    return searchQuotes ? resolved.searchSingle : resolved.single;
   }
 
   _Resolved _resolve(bool foldCase, bool foldDiacritics) {
@@ -175,6 +196,15 @@ final class _Resolved {
   final List<String?> direct;
   final Map<int, String> presentation;
   final Uint16List single;
+
+  /// [single] com as aspas e o apóstrofo retos, para a busca.
+  late final Uint16List searchSingle = () {
+    final out = Uint16List.fromList(single);
+    for (final u in const [0xAB, 0xBB, kModifierApostrophe]) {
+      out[u] = foldSearchQuote(u);
+    }
+    return out;
+  }();
 }
 
 /// Os registros decodificados das três `String`s.

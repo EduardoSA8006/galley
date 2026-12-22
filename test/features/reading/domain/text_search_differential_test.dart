@@ -26,7 +26,7 @@ ReadingText _rt(String body) {
 /// `ß`/`ẞ` e as ligaduras (expansões), `й` em NFC e NFD, marcas soltas,
 /// grego e cirílico, maiúsculas turcas, CJK com terminadores, pares
 /// substitutos (inteiros e órfãos), brancos Unicode, controles, U+00AD,
-/// U+FFFC, a borda da tabela direta (U+1FFF/U+2000) e a faixa das
+/// U+FFFC, aspas, apóstrofos e invisíveis de largura zero, a borda da tabela direta (U+1FFF/U+2000) e a faixa das
 /// ligaduras (U+FB00–U+FB4F).
 const List<String> _pieces = [
   'a', 'a', 'e', 'o', 's', 'ss', 'th', 'an', 'ana', 'Th', //
@@ -38,6 +38,9 @@ const List<String> _pieces = [
   '漢', '字', '。', '！', '？', 'か', 'が', 'が', //
   '😀', '\u{1D400}', '\uD83D', '\uDE00', //
   ' ', ' ', ' ', ' ', '\t', ' ', '　', ' ', ' ', //
+  "'", '"', '\u2018', '\u2019', '\u201C', '\u201D', '\u00AB', '\u00BB', //
+  '\u2039', '\u203A', '\u02BC', '\u0149', //
+  '\u200B', '\u200B', '\u2060', '\uFEFF', '\u200C', '\u200D', //
   '\u0007', '\u0085', '­', '\u007F', '￼', //
   '῿', '῾', ' ', 'Ω', 'K', 'ẞ', //
 ];
@@ -108,9 +111,10 @@ String _randomQuery(Random r, String text) {
 
 void main() {
   group('diferencial contra a implementação anterior', () {
-    test('cada unidade de U+0000 a U+2000 e das ligaduras, nos 4 modos', () {
+    test('cada unidade de U+0000 a U+206F, das ligaduras e U+FEFF, nos 4 '
+        'modos', () {
       for (final (foldCase, foldDiacritics) in _modes) {
-        for (final range in [(0, 0x2001), (0xFB00, 0xFB50)]) {
+        for (final range in [(0, 0x2070), (0xFB00, 0xFB50), (0xFEFF, 0xFF00)]) {
           for (var u = range.$1; u < range.$2; u++) {
             final s = 'a${String.fromCharCode(u)}b';
             final why = 'U+${u.toRadixString(16)} $foldCase/$foldDiacritics';
