@@ -927,20 +927,25 @@ final class ReaderSession {
     return null;
   }
 
-  /// O ponto logo depois de cada quebra de linha no meio de uma palavra de
-  /// [page] (com hífen inserido ou não): a posição do caractere do documento que continua a palavra na
-  /// linha seguinte (o fim da primeira metade).
+  /// As pontas dos parágrafos medidos de [page] que caem no meio de uma
+  /// palavra (com hífen inserido ou não): o fim da primeira metade e o
+  /// começo da outra, em posições do documento.
   static List<DocumentPosition> _wordBreaks(PageContent? page) {
     if (page == null) return const [];
     final out = <DocumentPosition>[];
     final spine = page.start.spineIndex;
     for (var i = 0; i < page.paragraphs.length; i++) {
       final source = page.sourceOf(i);
-      if (source == null || !(source.hyphen || source.continues)) continue;
+      if (source == null) continue;
       final map = source.map;
-      // Com hífen, o `-` é o último caractere medido (fora a marca de direção que pode
-      // vir depois dele); o último antes dele que vem do documento fecha a
-      // primeira metade.
+      if (source.startsInWord) {
+        final o = -source.delta;
+        out.add(DocumentPosition(spine, map.nodeAt(o), map.nodeOffsetAt(o)));
+      }
+      if (!source.hyphen && !source.endsInWord) continue;
+      // Com hífen, o `-` é o último caractere medido (fora a marca de
+      // direção que pode vir depois dele); o último antes dele que vem do
+      // documento fecha a primeira metade.
       final last = insertedHyphenIndex(page.paragraphs[i].spec.text);
       for (var k = source.hyphen ? last - 1 : last; k >= 0; k--) {
         final o = k - source.delta;
@@ -984,7 +989,14 @@ final class ReaderSession {
     }
     final chars = text.text;
     bool word(int i) => _wordChar.hasMatch(chars[i]);
-    final from = text.offsetOf(b);
+    // Pelo último caractere dela: o fim de um parágrafo, como posição, pode
+    // valer o começo do seguinte.
+    var from = text.offsetOf(b);
+    if (b.offset > 0) {
+      final last = DocumentPosition(b.spineIndex, b.node, b.offset - 1);
+      final i = text.offsetOf(last);
+      if (i < chars.length && text.positionAt(i) == last) from = i + 1;
+    }
     var o = from;
     while (o < chars.length && word(o)) {
       o++;

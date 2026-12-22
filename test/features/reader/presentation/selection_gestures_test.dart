@@ -442,6 +442,76 @@ void main() {
       ];
     }
 
+    // Conforme a largura, a primeira linha fica no pedaço medido e a segunda
+    // é remontada (ou começa outro pedaço).
+    testWidgets('eo: uma linha é do pedaço, a outra é remontada', (
+      tester,
+    ) async {
+      const word = 'extraordinariamente';
+      const widths = [56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144];
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: 'body{margin:0} p{margin:0;font-size:16px;hyphens:none}',
+          body: (_) => [
+            for (final w in widths)
+              '<p lang="eo" style="width:${w}px">$word</p>',
+          ].join(),
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      for (final s in page.positions) {
+        await r.longPress(
+          r.centerOf(
+            DocumentPosition(0, s.node, s.start),
+            DocumentPosition(0, s.node, s.start + 1),
+          ),
+        );
+        expect(r.c.selection.value?.text, word, reason: '$s');
+        r.c.clearSelection();
+        await r.settle();
+      }
+      await r.close();
+    });
+
+    testWidgets('eo: as linhas em pedaços medidos diferentes, sem nenhuma '
+        'remontada', (tester) async {
+      const word = 'extraordinariamenteslong';
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css:
+              'body{margin:0} '
+              'p{margin:0;width:64px;font-size:16px;hyphens:none}',
+          body: (_) => '<p lang="eo">${List.filled(40, word).join(' ')}</p>',
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      expect(page.paragraphs.length, greaterThan(1), reason: 'um pedaço só');
+      expect(_breaks(page), isEmpty);
+      for (final s in page.positions) {
+        // Só as palavras inteiras na página.
+        final at = s.start - s.start % (word.length + 1);
+        if (at + word.length > page.positions.last.end) continue;
+        await r.longPress(
+          r.centerOf(
+            DocumentPosition(0, s.node, s.start),
+            DocumentPosition(0, s.node, s.start + 1),
+          ),
+        );
+        expect(r.c.selection.value?.text, word, reason: '$s');
+        r.c.clearSelection();
+        await r.settle();
+      }
+      await r.close();
+    });
+
     for (final lang in ['pt', 'eo']) {
       final word = wordOf(lang);
       testWidgets('$lang: segurar em qualquer parte seleciona a palavra '

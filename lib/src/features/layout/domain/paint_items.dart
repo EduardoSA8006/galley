@@ -272,11 +272,13 @@ final class ParagraphSource {
     this.map,
     this.delta, {
     this.hyphen = false,
-    this.continues = false,
+    this.startsInWord = false,
+    this.endsInWord = false,
     this.textEnd,
   });
 
-  /// O mapa do parágrafo de layout.
+  /// O mapa do parágrafo de layout: o mesmo objeto em todos os pedaços e
+  /// linhas remontadas dele.
   final SourceMap map;
 
   /// Deslocamento do texto medido em relação ao do [map].
@@ -285,9 +287,13 @@ final class ParagraphSource {
   /// O texto medido termina no `-` de uma linha hifenizada.
   final bool hyphen;
 
-  /// O texto medido termina no meio de uma palavra que não coube na linha,
-  /// sem hífen: a palavra continua na linha seguinte.
-  final bool continues;
+  /// O texto medido começa no meio de uma palavra: o começo dela está no
+  /// parágrafo medido anterior.
+  final bool startsInWord;
+
+  /// O texto medido termina no meio de uma palavra, sem hífen: ela continua
+  /// no parágrafo medido seguinte.
+  final bool endsInWord;
 
   /// Fim (exclusivo), no texto medido, do trecho que a ligação vale; o
   /// resto é a marca de direção de uma linha remontada. `null`: o texto

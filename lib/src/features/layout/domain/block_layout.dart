@@ -4305,6 +4305,8 @@ final class FlowLayouter {
     var gdy = 0.0;
     var gDelta = 0;
 
+    bool inWord(int offset) => cutsWord(p.spec.text, offset);
+
     // A ligação [map] com o deslocamento [delta] só é criada na primeira
     // vez que o parágrafo entra na saída.
     int indexOf(
@@ -4312,7 +4314,6 @@ final class FlowLayouter {
       SourceMap? map, [
       int delta = 0,
       bool hyphen = false,
-      bool continues = false,
       int? textEnd,
     ]) {
       final out = ctx.out;
@@ -4329,7 +4330,11 @@ final class FlowLayouter {
                 map,
                 delta,
                 hyphen: hyphen,
-                continues: continues,
+                startsInWord: identical(map, p.source) && inWord(-delta),
+                endsInWord:
+                    !hyphen &&
+                    identical(map, p.source) &&
+                    inWord((textEnd ?? m.spec.text.length) - delta),
                 textEnd: textEnd,
               ),
       );
@@ -4540,7 +4545,6 @@ final class FlowLayouter {
               p.source,
               textOffset,
               line.hyphenated,
-              !line.hyphenated && cutsWord(p.spec.text, line.sourceEnd),
               // A marca de direção do fim não vale caractere do livro, nem o
               // `-` que não está no lugar de um U+00AD.
               insertedHyphenIndex(m.spec.text) +

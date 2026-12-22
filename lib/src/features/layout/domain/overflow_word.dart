@@ -65,6 +65,10 @@ bool _isSpace(int cp) =>
     cp == 0x2028 ||
     cp == 0x2029;
 
+/// Espaço que não quebra (U+00A0, U+202F): separa palavras, mas o motor junta
+/// as duas numa só ao decidir se cabem.
+bool _isGlue(int cp) => cp == 0xA0 || cp == 0x202F;
+
 bool _isHyphen(int cp) => cp == 0x2D || cp == 0x2010;
 
 bool _isDash(int cp) => cp == 0x2013 || cp == 0x2014;
@@ -155,8 +159,11 @@ const String _joinsBefore =
 
 /// Pontuação que não se separa da letra ou do número depois dela.
 const String _joinsAfter =
-    '._,:;@&=#%+\$\'"*~^`<>(\\\u2019\u201C\u201D'
+    '._,:;@&=#%+\$\'"*~^`<>([{\\\u2019\u201C\u201D'
     '\u00AB\u00BB';
+
+/// Pontuação que nunca começa uma linha (UAX #14, sem espaço antes dela).
+const String _neverStarts = ')]}!?.,:;/\u2019\u201D';
 
 /// Uma linha que termina em [end] parte uma palavra (ou endereço, número,
 /// código) de [text]: ali não há quebra possível, só o corte do motor quando
@@ -175,16 +182,21 @@ bool cutsWord(String text, int end) {
         ? next > _space
         : _isAlnum(next) || _joinsBefore.contains(String.fromCharCode(next));
   }
-  return _isAlnum(next) && _joinsAfter.contains(String.fromCharCode(last));
+  return _neverStarts.contains(String.fromCharCode(next)) ||
+      ((_isAlnum(next) || next == last) &&
+          _joinsAfter.contains(String.fromCharCode(last)));
 }
 
 /// Há quebra possível entre `i − 1` e `i` pelos caracteres (espaço, hífen,
-/// U+00AD, objeto, escrita sem espaço).
+/// U+00AD, objeto, escrita sem espaço), ou um limite de palavra num espaço que
+/// não quebra.
 bool _opportunity(String text, int i) {
   final before = _codePointBefore(text, i);
   final after = _codePointAt(text, i);
   return _isSpace(before) ||
       _isSpace(after) ||
+      _isGlue(before) ||
+      _isGlue(after) ||
       before == kSoftHyphen ||
       _isHyphen(before) ||
       _isDash(before) ||
@@ -206,6 +218,21 @@ int _alnumUpTo2(String text, int from, int to) {
   return count;
 }
 
+/// O corte em [cut] deixa uma letra (ou número) só, ou nenhuma, do lado de
+/// lá até [to]: no resto da palavra partida ou, num corte ao lado de
+/// pontuação, no trecho todo.
+bool _strandsAfter(String text, int cut, int to) {
+  if (_alnumUpTo2(text, cut, to) < 2) return true;
+  if (!_isAlnum(_codePointAt(text, cut)) || cut == 0) return false;
+  final before = _codePointBefore(text, cut);
+  if (!_isAlnum(before) && !_isMark(before)) return false;
+  var i = cut + _width(_codePointAt(text, cut));
+  while (i < to && _isMark(_codePointAt(text, i))) {
+    i += _width(_codePointAt(text, i));
+  }
+  return i < to && !_isAlnum(_codePointAt(text, i));
+}
+
 /// Há em `[from, to)` algo que se vê além de caixas embutidas (o recuo da
 /// primeira linha é uma): a linha pode terminar em [to].
 bool hasTextBefore(String text, int from, int to) {
@@ -216,6 +243,38 @@ bool hasTextBefore(String text, int from, int to) {
     }
   }
   return false;
+}
+
+/// [i], o começo de uma palavra, recuado para antes da pontuação que a abre
+/// (`…`, `“`): ela não fica sozinha no fim da linha. Se o que vem antes da
+/// pontuação é outra palavra (`fim…começo`) ou um travessão, depois do qual a
+/// linha pode terminar, é [i] mesmo.
+int beforeOpening(String text, int i) {
+  var s = i;
+  while (s > 0) {
+    final cp = _codePointBefore(text, s);
+    if (_isSpace(cp) || _isGlue(cp) || cp == _objectReplacement) break;
+    if (i - s >= _maxReach ||
+        _isLetter(cp) ||
+        _isDigit(cp) ||
+        _isMark(cp) ||
+        _isDash(cp) ||
+        _breaksAnywhere(cp)) {
+      return i;
+    }
+    s -= _width(cp);
+  }
+  return s;
+}
+
+/// A linha `[start, end)` só tem a pontuação que abre a palavra seguinte
+/// (`…`, `«…`, `...`): o motor pode quebrar ali.
+bool holdsOnlyOpening(String text, int start, int end) {
+  final last = text.codeUnitAt(end - 1);
+  if (last != 0x2026 && last != _dot) return false;
+  return end < text.length &&
+      _isLetter(_codePointAt(text, end)) &&
+      beforeOpening(text, end) <= start;
 }
 
 /// Corte por caractere da linha `[start, end)`, que parte uma palavra em
@@ -237,14 +296,16 @@ int characterCut(String text, int start, int end) {
     to++;
   }
   // Só um começo de palavra no fim da linha: vai inteiro com o resto.
-  final wholeWord = from > start && hasTextBefore(text, start, from)
-      ? from
-      : end;
-  if (_alnumUpTo2(text, from, end) < 2) return wholeWord;
+  int wholeWord() {
+    final word = beforeOpening(text, from);
+    return hasTextBefore(text, start, word) ? word : end;
+  }
+
+  if (_alnumUpTo2(text, from, end) < 2) return wholeWord();
   var cut = end;
-  while (_alnumUpTo2(text, cut, to) < 2) {
+  while (_strandsAfter(text, cut, to)) {
     cut = graphemeStart(text, cut);
-    if (cut <= from || _alnumUpTo2(text, from, cut) < 2) return wholeWord;
+    if (cut <= from || _alnumUpTo2(text, from, cut) < 2) return wholeWord();
   }
   return cut;
 }
@@ -256,13 +317,25 @@ int characterCut(String text, int start, int end) {
 /// nenhum couber).
 typedef Syllables = ({int start, List<int> points});
 
+const int _dot = 0x2E;
+
+/// Três pontos seguidos que começam em [i]: reticências em ASCII.
+bool _dotsAt(String text, int i) =>
+    i >= 0 &&
+    i + 2 < text.length &&
+    text.codeUnitAt(i) == _dot &&
+    text.codeUnitAt(i + 1) == _dot &&
+    text.codeUnitAt(i + 2) == _dot;
+
 /// As sílabas, por [h], da palavra que o corte em [end] parte; `null` se não
 /// é palavra de texto corrido — endereço, e-mail, código, número, onde um
-/// hífen mudaria o sentido — ou se ela não tem ponto de quebra.
+/// hífen mudaria o sentido — ou se ela não tem ponto de quebra. Um corte na
+/// pontuação colada à palavra (`palavra[1]`) usa as sílabas dela.
 Syllables? syllablesAt(String text, int end, Hyphenator h) {
-  // O trecho sem espaço nem travessão em volta do corte.
+  // O trecho sem espaço, travessão nem reticências em volta do corte.
   bool edge(int cp) =>
       _isSpace(cp) ||
+      _isGlue(cp) ||
       _isDash(cp) ||
       cp == 0x2026 ||
       cp == _objectReplacement ||
@@ -270,14 +343,14 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
   var from = end;
   while (from > 0) {
     final cp = _codePointBefore(text, from);
-    if (edge(cp)) break;
+    if (edge(cp) || (cp == _dot && _dotsAt(text, from - 3))) break;
     from -= _width(cp);
     if (end - from > _maxReach) return null;
   }
   var to = end;
   while (to < text.length) {
     final cp = _codePointAt(text, to);
-    if (edge(cp)) break;
+    if (edge(cp) || (cp == _dot && _dotsAt(text, to))) break;
     to += _width(cp);
     if (to - end > _maxReach) return null;
   }
@@ -285,18 +358,34 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
 
   bool inWord(int cp) =>
       _isLetter(cp) || _isMark(cp) || cp == kSoftHyphen || _isApostrophe(cp);
-  var a = end;
-  while (a > from) {
-    final cp = _codePointBefore(text, a);
-    if (!inWord(cp)) break;
-    a -= _width(cp);
+  // Da palavra do corte para trás, até uma com sílaba que a linha possa usar.
+  for (var at = end; at > from;) {
+    var a = at;
+    while (a > from) {
+      final cp = _codePointBefore(text, a);
+      if (!inWord(cp)) break;
+      a -= _width(cp);
+    }
+    var b = at;
+    while (b < to) {
+      final cp = _codePointAt(text, b);
+      if (!inWord(cp)) break;
+      b += _width(cp);
+    }
+    final points = _pointsOf(text, a, b, h);
+    final afterHyphen = a > from && _isHyphen(_codePointBefore(text, a));
+    if (points.isNotEmpty && (at == end || points.first <= end)) {
+      return (start: afterHyphen ? a : from, points: points);
+    }
+    // Num hífen do livro a linha já pode terminar.
+    if (a == from || afterHyphen) return null;
+    at = a - _width(_codePointBefore(text, a));
   }
-  var b = end;
-  while (b < to) {
-    final cp = _codePointAt(text, b);
-    if (!inWord(cp)) break;
-    b += _width(cp);
-  }
+  return null;
+}
+
+/// Os pontos de quebra da palavra `[a, b)` de [text], em ordem crescente.
+List<int> _pointsOf(String text, int a, int b, Hyphenator h) {
   // Apóstrofos (e U+00AD) só valem entre letras.
   while (a < b && !_isLetter(_codePointAt(text, a))) {
     a++;
@@ -306,7 +395,7 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
     if (_isLetter(cp) || _isMark(cp)) break;
     b--;
   }
-  if (a >= b) return null;
+  if (a >= b) return const [];
 
   // A palavra sem os U+00AD, com a posição de cada unidade em [text].
   final word = StringBuffer();
@@ -317,22 +406,59 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
     word.writeCharCode(c);
     at.add(i);
   }
-  final points = [
+  return [
     for (final p in h.breakpoints(word.toString()))
       // Num U+00AD o motor já quebra; dentro de um grafema, nunca.
       if (at[p] == at[p - 1] + 1 && !splitsGrapheme(text, at[p])) at[p],
   ];
-  if (points.isEmpty) return null;
-  final afterHyphen = a > from && _isHyphen(_codePointBefore(text, a));
-  return (start: afterHyphen ? a : from, points: points);
 }
 
 /// Marcas que só aparecem em endereço, código ou expressão.
 const String _codeLike = r'/\@_#$%&+=<>{}|~^`';
 
+/// Chamadas de nota no fim do trecho: `[1]`, `[12][13]`, `¹`. `[0]` é índice.
+final RegExp _noteMarks = RegExp(
+  r'(?:(?:\[[1-9][0-9]{0,2}\])+|[\u00B9\u00B2\u00B3\u2070\u2074-\u2079]+)'
+  r'(?=[^\p{L}\p{N}\[(]*$)',
+  unicode: true,
+);
+
+/// Flexão entre parênteses colada à palavra: `programador(es)`. Só estas
+/// terminações: `nome(x)` é chamada.
+final RegExp _inflection = RegExp(
+  r'(?<=\p{Ll})\((?:a|o|e|s|n|as|os|es|is|en|in|ões|ães|eis)\)(?=[^\p{N}\[(]*$)',
+  unicode: true,
+);
+
+/// Ênfase de texto puro em volta da palavra: `_palavra_`. Só de um lado, ou
+/// dobrado, é identificador.
+final RegExp _emphasis = RegExp(
+  r'^([^\p{L}\p{N}_]*)_([^_]+)_([^\p{L}\p{N}_]*)$',
+  unicode: true,
+);
+
+/// Prefixos de sobrenome seguidos de maiúscula (`MacGregor`): não é
+/// identificador.
+final RegExp _namePrefix = RegExp(r'^(?:Ma?c|Fitz)$');
+
+/// Aspas de abertura que podem vir coladas a um apóstrofo ou hífen
+/// (`dell’«Indipendenza»`).
+bool _isOpeningQuote(int cp) => cp == 0xAB || cp == 0x201C || cp == 0x201E;
+
 /// `[from, to)` é texto corrido: palavras com apóstrofos e hífens, e
 /// pontuação só nas pontas.
 bool _isPlain(String text, int from, int to) {
+  if (_isPlainText(text, from, to)) return true;
+  // Raro: o que parece código mas é notação de texto, sem ela.
+  final whole = text.substring(from, to);
+  final bare = whole
+      .replaceFirstMapped(_emphasis, (m) => '${m[1]}${m[2]}${m[3]}')
+      .replaceFirst(_noteMarks, '')
+      .replaceFirst(_inflection, '');
+  return bare.length != whole.length && _isPlainText(bare, 0, bare.length);
+}
+
+bool _isPlainText(String text, int from, int to) {
   var first = -1;
   var last = -1;
   for (var i = from; i < to;) {
@@ -345,6 +471,9 @@ bool _isPlain(String text, int from, int to) {
   }
   if (first < 0) return false;
   var lower = false;
+  // Início da palavra (entre apóstrofos e hífens) e o caractere anterior.
+  var word = first;
+  var previous = 0;
   for (var i = from; i < to;) {
     final cp = _codePointAt(text, i);
     if (_isDigit(cp) || (cp < 0x80 && _codeLike.contains(text[i]))) {
@@ -352,28 +481,33 @@ bool _isPlain(String text, int from, int to) {
     }
     if (i < first) {
       // `.nome`, `:nome`: um seletor, uma extensão.
-      if (cp == 0x2E || cp == 0x3A) return false;
+      if (cp == _dot || cp == 0x3A) return false;
     } else if (i < last) {
       if (_isLetter(cp)) {
         final c = String.fromCharCode(cp);
         final isLower = c != c.toUpperCase();
         // `nomeComposto`: identificador.
-        if (lower && !isLower && c != c.toLowerCase()) return false;
-        lower = isLower;
-      } else {
-        if (!_isMark(cp) &&
-            cp != kSoftHyphen &&
-            cp != 0x2011 &&
-            !_isApostrophe(cp) &&
-            !_isHyphen(cp)) {
+        if (lower &&
+            !isLower &&
+            c != c.toLowerCase() &&
+            !_namePrefix.hasMatch(text.substring(word, i))) {
           return false;
         }
-        if (!_isMark(cp) && cp != kSoftHyphen) lower = false;
+        lower = isLower;
+      } else if (!_isMark(cp) && cp != kSoftHyphen) {
+        final joins = _isApostrophe(cp) || _isHyphen(cp) || cp == 0x2011;
+        final opens =
+            _isOpeningQuote(cp) &&
+            (_isApostrophe(previous) || _isHyphen(previous));
+        if (!joins && !opens) return false;
+        lower = false;
+        word = i + 1;
       }
     } else if (cp == 0x28 || cp == 0x5B) {
       // `nome(`, `nome[`: chamada, índice.
       return false;
     }
+    previous = cp;
     i += _width(cp);
   }
   return true;

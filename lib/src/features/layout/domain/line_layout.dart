@@ -170,8 +170,9 @@ final class ParagraphLayout {
 ///    para chegar à borda);
 /// 4. com mais de [chunkChars] unidades pela frente, mede-se só até o
 ///    primeiro espaço depois de [chunkChars] (ou o próprio limite, se não
-///    houver espaço perto), aceitam-se as linhas menos a última e o
-///    restante segue pelo passo 2; um pedaço de uma linha só dobra o limite;
+///    houver espaço perto), aceitam-se as linhas menos a última (as duas
+///    últimas, se o pedaço não termina num espaço) e o restante segue pelo
+///    passo 2; um pedaço sem linha que se aceite dobra o limite;
 /// 5. toda iteração avança ao menos uma linha não vazia (slot menor que um
 ///    caractere, conteúdo sem ponto de quebra);
 /// 6. `::first-line` ([InlineParagraph.firstLineStyle]) e o `text-indent`
@@ -588,9 +589,9 @@ final class _LineLayouter {
   /// estimadas; depois de cada corte interno volta a [_cutWindowLines]; e
   /// dobra a cada medição truncada consumida sem corte, até [chunk]. O
   /// resultado é o mesmo de medir até [chunk]: de uma medição truncada só
-  /// se aceitam as linhas menos a última, e as quebras gulosas antes dela
-  /// não mudam. Assim o texto medido fica perto de 1× mesmo com cortes
-  /// seguidos (linha refeita, float).
+  /// se aceitam as linhas que o texto que falta não muda ([_settled]).
+  /// Assim o texto medido fica perto de 1× mesmo com cortes seguidos (linha
+  /// refeita, float).
   int? _window;
 
   /// Parágrafo medido ainda fora de [pieces] (descartado se algo lançar).
@@ -677,6 +678,16 @@ final class _LineLayouter {
     return end;
   }
 
+  /// Quantas linhas de [m], o texto até [end], não mudam com o texto que
+  /// falta. A última pode crescer. E a penúltima, se [end] parte uma palavra:
+  /// o motor começa na linha corrente só a palavra que não cabe numa linha
+  /// inteira, e o pedaço dela na última linha pode caber.
+  int _settled(MeasuredParagraph m, int end, {required bool unbounded}) {
+    if (end >= n) return m.lineCount;
+    final whole = unbounded || text.codeUnitAt(end - 1) == _space;
+    return m.lineCount - (whole ? 1 : 2);
+  }
+
   double _hyphenWidth(TextStyleSpec style) => _hyphenWidths[style] ??= () {
     final m = measurer.layout(
       ParagraphSpec(
@@ -743,7 +754,7 @@ final class _LineLayouter {
         spec,
         unbounded ? double.infinity : slot.width + indent,
       );
-      usable = end < n ? m.lineCount - 1 : m.lineCount;
+      usable = _settled(m, end, unbounded: unbounded);
       if (usable <= 0) {
         _pending = null;
         m.dispose();
@@ -806,8 +817,18 @@ final class _LineLayouter {
         _cut();
         return next;
       }
-      if (!unbounded && _breaksInside(lineEnd)) {
-        final end = _rebreak(piece, i, lineStart, lineEnd, left, width, map);
+      final opening = !unbounded && _holdsOnlyOpening(lineStart, lineEnd);
+      if (!unbounded && (opening || _breaksInside(lineEnd))) {
+        final end = _rebreak(
+          piece,
+          i,
+          lineStart,
+          lineEnd,
+          left,
+          width,
+          map,
+          opening: opening,
+        );
         // No mesmo lugar, com hífen: o resto do pedaço vale.
         if (end == lineEnd) continue;
         if (end != null) {
@@ -834,8 +855,39 @@ final class _LineLayouter {
       text.codeUnitAt(end - 1) != _space &&
       (cutsWord(text, end) || splitsGrapheme(text, end));
 
+  bool _holdsOnlyOpening(int start, int end) =>
+      end < n &&
+      text.codeUnitAt(end - 1) != _space &&
+      holdsOnlyOpening(text, start, end);
+
+  /// O maior fim em `[from, from + 64]` com que a linha a partir de [start]
+  /// cabe em [width], entre grafemas; [from] se nenhum.
+  int _lastFit(
+    int start,
+    int from,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final ends = [from];
+    while (ends.last < n && ends.last - from < 64) {
+      ends.add(graphemeEnd(text, ends.last));
+    }
+    var lo = 0;
+    var hi = ends.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_measureLine(start, ends[mid], map).width <= width + _epsilon) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ends[lo];
+  }
+
   /// Refaz a linha `[start, end)`, cortada no meio de uma palavra (ver
-  /// [layoutParagraph]); devolve o fim dela, ou `null` se fica a do medidor.
+  /// [layoutParagraph]) ou, com [opening], só com a pontuação que abre a
+  /// palavra seguinte; devolve o fim dela, ou `null` se fica a do medidor.
   int? _rebreak(
     int piece,
     int index,
@@ -843,8 +895,9 @@ final class _LineLayouter {
     int end,
     double left,
     double width,
-    TextStyleSpec Function(TextStyleSpec)? map,
-  ) {
+    TextStyleSpec Function(TextStyleSpec)? map, {
+    bool opening = false,
+  }) {
     void push(int to, LineInfo info, {double? hyphen}) => _remount(
       piece,
       index,
@@ -858,13 +911,15 @@ final class _LineLayouter {
       hyphenated: hyphen != null,
     );
 
-    var cut = end;
+    var cut = opening ? _lastFit(start, end, width, map) : end;
+    if (opening && !cutsWord(text, cut)) return null;
     while (splitsGrapheme(text, cut)) {
       cut = graphemeStart(text, cut);
     }
     // O primeiro grafema da linha fica inteiro, mesmo passando dela.
     if (cut <= start) cut = graphemeEnd(text, start);
     final rule = cutsWord(text, cut) ? overflow?.call(cut) : null;
+    if (opening && rule == null) return null;
     if (rule != null) {
       final h = rule.hyphenator;
       final word = h == null ? null : syllablesAt(text, cut, h);
@@ -878,13 +933,17 @@ final class _LineLayouter {
           push(point, info, hyphen: hyphen);
           return point;
         }
-        // Nenhuma cabe no que sobra da linha: a palavra começa na seguinte.
-        if (hasTextBefore(text, start, word.start)) {
-          push(word.start, _measureLine(start, word.start, map));
-          return word.start;
+        if (opening) return null;
+        // Nenhuma cabe no que sobra da linha: a palavra começa na seguinte,
+        // com a pontuação que a abre, se há mais do que ela na linha.
+        for (final at in [beforeOpening(text, word.start), word.start]) {
+          if (!hasTextBefore(text, start, at)) continue;
+          push(at, _measureLine(start, at, map));
+          return at;
         }
       }
       cut = characterCut(text, start, cut);
+      if (opening && cut < end + 2) return null;
     }
     if (cut == end) return null;
     push(cut, _measureLine(start, cut, map));

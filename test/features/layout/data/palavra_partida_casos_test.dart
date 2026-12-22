@@ -43,6 +43,7 @@ TestChapter _chapter(
 List<PageContent> _flow(
   TestChapter c, {
   int chunk = 6000,
+  double height = kTestContentHeight,
   DiagnosticSink sink = const NullDiagnosticSink(),
   TextMeasurer measurer = const FlutterTextMeasurer(),
 }) {
@@ -62,7 +63,7 @@ List<PageContent> _flow(
     ),
     spineIndex: 0,
     contentWidth: kTestContentWidth,
-    fragmentainerHeight: kTestContentHeight,
+    fragmentainerHeight: height,
   );
   final pages = <PageContent>[];
   for (var guard = 0; ; guard++) {
@@ -149,6 +150,18 @@ void main() {
 
   group('sem hífen inserido, por caractere, sem letra sozinha', () {
     const texts = {
+      'camelCase curto': 'minhaFuncaoDemorada',
+      'PascalCase': 'MinhaClasseDemorada',
+      'chamada': 'desenvolvimento(programadores)',
+      'chamada sem argumento': 'desenvolvimento()',
+      'chamada com uma letra': 'desenvolvimento(x)',
+      'índice': 'desenvolvimento[programadores]',
+      'índice zero': 'desenvolvimento[0]',
+      'extensão': '.desenvolvimento',
+      'seletor': ':desenvolvimento',
+      '_ de um lado só': '_desenvolvimento',
+      '_ dobrado': '__desenvolvimento__',
+      'nota em identificador': 'minhaFuncaoDemorada[1]',
       'endereço': 'https://exemplo.com/desenvolvimento/programadores',
       'endereço sem esquema': 'www.desenvolvimento.com.br',
       'domínio': 'desenvolvimento.exemplo',
@@ -246,6 +259,56 @@ void main() {
     });
   });
 
+  group('texto comum com notação em volta ganha hífen', () {
+    // As linhas sem o `-` do fim devolvem o texto; todas as que partem uma
+    // palavra terminam nele.
+    void expectSyllables(String html, List<String> lines, {double? width}) =>
+        test(html, () {
+          expect(_of('<p>$html</p>', width: width ?? 125), lines);
+        });
+
+    expectSyllables('Capítulo&#160;Quebradas', ['Capítulo', 'Quebra-', 'das']);
+    expectSyllables('Sr.&#160;Correntes', ['Sr.\u00A0Cor-', 'rentes']);
+    expectSyllables('Sr.&#8239;Correntes', ['Sr.\u202FCor-', 'rentes']);
+    expectSyllables('...Correntes', ['...Cor-', 'rentes']);
+    expectSyllables('disse...Correntes', ['disse...', 'Corren-', 'tes']);
+    expectSyllables('desenvolvimento[1]', ['desen-', 'volvi-', 'men', 'to[1]']);
+    expectSyllables('desenvolvimento.[12][13]', [
+      'desen-',
+      'volvi-',
+      'mento.',
+      '[12][13]',
+    ]);
+    expectSyllables('desenvolvimento¹', ['desen-', 'volvi-', 'mento¹']);
+    expectSyllables('programador(es)', ['progra-', 'ma-', 'dor(es)']);
+    expectSyllables('_Correntes_', ['_Corren-', 'tes_']);
+    expectSyllables('“_Correntes_”,', ['“_Cor-', 'rentes_”,']);
+    expectSyllables('MacGregorson', ['MacGre-', 'gorson']);
+    expectSyllables('dell’«Indipendenza»', ['dell’«In-', 'dipen-', 'denza»']);
+  });
+
+  group('a pontuação que abre a palavra não fica sozinha na linha', () {
+    for (final open in ['…', '...', '“', '«…']) {
+      for (final lang in ['pt', 'eo']) {
+        test('$open ($lang)', () {
+          // Mais estreito, em pt, nem a primeira sílaba cabe com ela.
+          for (var width = lang == 'pt' ? 110.0 : 75.0; width < 170; width++) {
+            for (final before in ['', 'de ', 'de&#160;']) {
+              final lines = _of(
+                '<p>$before${open}Correntes</p>',
+                lang: lang,
+                width: width,
+              );
+              for (final l in lines) {
+                expect(_letters(l), greaterThan(0), reason: '$width: $lines');
+              }
+            }
+          }
+        });
+      }
+    }
+  });
+
   group('palavra que já traz hífen', () {
     test('hífen do livro: quebra nele, sem duplicar', () {
       expect(_of('<p>guarda-roupas</p>'), ['guarda-', 'roupas']);
@@ -257,6 +320,12 @@ void main() {
         'senvolvi-',
         'mento',
       ]);
+    });
+
+    test('U+00AD do livro que só não cabe pelo -: a linha refeita usa a '
+        'sílaba', () {
+      // `Corrente` cabe em 125 px, mas não com o `-`.
+      expect(_of('<p>Corrente&#173;zinhas</p>').first, 'Corren-');
     });
 
     test('U+00AD do livro: a parte que não cabe usa a sílaba', () {
@@ -516,6 +585,101 @@ void main() {
     });
   });
 
+  group('leitor de tela: um parágrafo é uma leitura só', () {
+    String read(List<PageContent> pages) =>
+        [for (final p in pages) semanticsText(pageSemanticsParts(p))].join('|');
+
+    const texts = {
+      'pt': [
+        'super-desenvolvimento',
+        '…Correntes',
+        '—Correntes—disse',
+        'guarda-roupas de desenvolvimento',
+        'o desenvolvimento extraordinariamente-longo dos programadores',
+        'https://exemplo.com/desenvolvimento/programadores',
+      ],
+      'eo': [
+        'desenvolvimentos',
+        'super-desenvolvimentos',
+        '…Correntes',
+        'desenvolvimentos extraordinariamente longos',
+        'https://exemplo.com/desenvolvimento/programadores',
+      ],
+      'ko': ['한국어문장입니다한국어 desenvolvimentos'],
+    };
+    for (final MapEntry(key: lang, value: list) in texts.entries) {
+      for (final text in list) {
+        test('$text ($lang)', () {
+          for (final css in [
+            '',
+            'p{hyphens:auto}',
+            'p{hyphens:none}',
+            'p{text-align:justify}',
+          ]) {
+            for (var width = 45.0; width < 300; width += 8) {
+              final pages = _flow(
+                _chapter(
+                  '<p>$text</p><p>$text</p>',
+                  lang: lang,
+                  width: width,
+                  css: css,
+                ),
+                height: 1e5,
+              );
+              expect(read(pages), '$text\n$text', reason: '$width px "$css"');
+            }
+          }
+        });
+      }
+    }
+
+    test('as linhas de um parágrafo não se misturam com o que está nas '
+        'caixas delas', () {
+      for (final css in ['', 'p{hyphens:auto}']) {
+        for (var width = 90.0; width < 300; width += 11) {
+          final text = read(
+            _flow(
+              _chapter(
+                '<p>Correntes<sup>1</sup> desenvolvimento '
+                '<img src="a.png" alt="Mapa"/> quebradas</p><p>fim</p>',
+                width: width,
+                css: css,
+              ),
+              height: 1e5,
+            ),
+          );
+          expect(
+            text.split('\n').first,
+            startsWith('Correntes desenvolvimento  quebradas'),
+            reason: '$width px "$css"',
+          );
+          expect(text, contains('1'));
+          expect(text, endsWith('\nfim'));
+        }
+      }
+    });
+
+    test('ao lado de float, e em pedaços', () {
+      final text = List.filled(40, 'super-desenvolvimento é').join(' ');
+      for (final chunk in [40, 200, 6000]) {
+        final pages = _flow(
+          _chapter(
+            '<img src="a.png" style="float:left"/><p>$text</p>',
+            width: 200,
+          ),
+          chunk: chunk,
+        );
+        for (final p in pages) {
+          expect(
+            semanticsText(pageSemanticsParts(p)),
+            isNot(contains('\n')),
+            reason: '$chunk',
+          );
+        }
+      }
+    });
+  });
+
   group('o hífen inserido não é texto do livro', () {
     PageContent page() => _flow(_chapter('<p>Correntes Quebradas</p>')).single;
 
@@ -604,6 +768,45 @@ void main() {
       final whole = sig(1 << 20);
       for (final chunk in [40, 200, 700, 1500]) {
         expect(sig(chunk), whole, reason: '$style, pedaço $chunk');
+      }
+    }
+  });
+
+  test('as linhas não dependem do pedaço: palavras de mais de 16 letras e '
+      'endereço longo', () {
+    const words = [
+      'desenvolvimentistas',
+      'o',
+      'extraordinariamente',
+      'de',
+      'inconstitucionalissimamente',
+      'é',
+      'https://exemplo.com/desenvolvimento/programadores/extraordinarios?a=1',
+      'anticonstitucionalmente,',
+    ];
+    final text = [
+      for (var i = 0; i < 400; i++) words[(i * 5 + i ~/ 7) % words.length],
+    ].join(' ');
+    for (final lang in ['pt', 'eo']) {
+      for (final width in [125.0, 210.0]) {
+        final c = _chapter('<p>$text</p>', lang: lang, width: width);
+        List<String> sig(int chunk) => [
+          for (final p in _flow(c, chunk: chunk))
+            for (final s in p.positions)
+              '${s.start}-${s.end}@${s.rect.top.toStringAsFixed(1)}',
+        ];
+        final whole = sig(1 << 20);
+        for (final chunk in [200, 347, 500, 811, 1300, 2500, 4000, 6000]) {
+          final part = sig(chunk);
+          for (var i = 0; i < whole.length; i++) {
+            expect(
+              i < part.length ? part[i] : null,
+              whole[i],
+              reason: '$lang, $width px, pedaço $chunk, linha $i',
+            );
+          }
+          expect(part.length, whole.length);
+        }
       }
     }
   });

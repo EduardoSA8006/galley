@@ -18,12 +18,13 @@
 /// à leitura em que aparecem ([TextPart.continued]): o rótulo
 /// ([semanticsText]) não muda.
 ///
-/// Partes: as linhas seguidas do mesmo parágrafo medido vão juntas pela
-/// faixa do texto (`LineInfo.start`/`end`, que já inclui os espaços
-/// finais); um parágrafo medido novo continua a parte se a anterior parou
-/// num espaço ou num hífen inserido (o layout parte um bloco em vários
-/// parágrafos medidos: hífen, pedaço longo, faixa de float) e abre outra
-/// caso contrário (fim de bloco). Só contam as linhas dentro do recorte
+/// Partes: as linhas do mesmo parágrafo de layout vão juntas pela faixa do
+/// texto (`LineInfo.start`/`end`, que já inclui os espaços finais). O
+/// layout parte um bloco em vários parágrafos medidos (hífen, palavra que
+/// não cabe, pedaço longo, faixa de float), todos com o mesmo mapa
+/// ([ParagraphSource.map]). Um de outro mapa, ou sem mapa, continua a parte
+/// se a anterior parou num espaço ou num hífen inserido e abre outra caso
+/// contrário (fim de bloco). Só contam as linhas dentro do recorte
 /// ([spanShownOnPage]): um float cortado repete linhas de páginas
 /// anteriores acima dele.
 ///
@@ -40,6 +41,7 @@ library;
 
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
@@ -159,7 +161,7 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     if (runs != null) runs.addAll(p.docRuns);
   }
 
-  for (final item in page.items) {
+  for (final item in _inReadingOrder(page)) {
     switch (item) {
       case TextLinesItem():
         final paragraph = item.paragraph;
@@ -180,9 +182,9 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
           final continues =
               marker == null &&
               p != null &&
-              (p.paragraph == paragraph
-                  ? p.nextLine == l
-                  : p.open && p.rtl == rtl);
+              (p.paragraph == paragraph && p.nextLine == l ||
+                  source != null && identical(p.map, source.map) ||
+                  p.paragraph != paragraph && p.open && p.rtl == rtl);
           if (!continues) {
             flush();
             pending = _Pending(rtl: rtl, collect: runs != null);
@@ -210,6 +212,39 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     }
   }
   flush();
+  return out;
+}
+
+/// Os itens de [page] com os de cada parágrafo de layout juntos, no lugar do
+/// primeiro: um parágrafo é uma leitura só, e o que está nas caixas das
+/// linhas dele (ruby, `sup`, imagem, `inline-block`) vem depois, como quando
+/// nenhuma linha é remontada. Sem parágrafo interrompido, os próprios itens.
+List<PaintItem> _inReadingOrder(PageContent page) {
+  final items = page.items;
+  SourceMap? mapOf(PaintItem item) =>
+      item is TextLinesItem ? page.sourceOf(item.paragraph)?.map : null;
+  final last = Map<SourceMap, int>.identity();
+  var interrupted = false;
+  for (var i = 0; i < items.length; i++) {
+    final map = mapOf(items[i]);
+    if (map == null) continue;
+    final before = last[map];
+    if (before != null && before != i - 1) interrupted = true;
+    last[map] = i;
+  }
+  if (!interrupted) return items;
+  final out = <PaintItem>[];
+  final done = Set<SourceMap>.identity();
+  for (var i = 0; i < items.length; i++) {
+    final map = mapOf(items[i]);
+    if (map == null) {
+      out.add(items[i]);
+    } else if (done.add(map)) {
+      for (var j = i; j <= last[map]!; j++) {
+        if (identical(mapOf(items[j]), map)) out.add(items[j]);
+      }
+    }
+  }
   return out;
 }
 
@@ -314,8 +349,14 @@ final class _Pending {
   int paragraph = -1;
   int nextLine = 0;
 
-  /// A última linha parou num espaço, num hífen inserido ou no meio de uma
-  /// palavra ([ParagraphSource.continues]): um parágrafo
+  /// O mapa do parágrafo de layout da última linha: as linhas dele são uma
+  /// leitura só, seja qual for o parágrafo medido em que estão.
+  SourceMap? map;
+
+  /// Onde a última linha parou, no texto do parágrafo de layout (−1 sem mapa).
+  int _end = -1;
+
+  /// A última linha parou num espaço ou num hífen inserido: um parágrafo
   /// medido novo continua esta leitura.
   bool open = false;
 
@@ -360,9 +401,27 @@ final class _Pending {
   /// sem o `-` de uma linha hifenizada ([ParagraphSource.hyphen]), cada
   /// caractere com a origem dada por [source] (sem mapa: fora do
   /// documento).
+  ///
+  /// Uma linha remontada perde os espaços do fim: se [source] continua o
+  /// parágrafo depois deles, volta um.
   void append(String text, int start, int end, ParagraphSource? source) {
     final a = start.clamp(0, text.length);
     final b = end.clamp(a, text.length);
+    if (source != null && identical(source.map, map) && !open) {
+      final at = a - source.delta;
+      if (at > _end && _end >= 0 && _end < source.map.length) {
+        final fromDocument = source.map.fromDocument(_end);
+        _unit(0x20, fromDocument);
+        if (collect && fromDocument) {
+          _docUnit(
+            0x20,
+            source.map.nodeAt(_end),
+            source.map.nodeOffsetAt(_end),
+          );
+        }
+      }
+    }
+    map = source?.map;
     var hyphen = false;
     var space = false;
     // As marcas de direção no fim do texto medido (a da linha remontada)
@@ -401,7 +460,13 @@ final class _Pending {
       hyphen = false;
       space = _isSpace(u);
     }
-    open = hyphen || space || (source != null && source.continues);
+    open = hyphen || space;
+    _end = source == null
+        ? -1
+        : (source.textEnd != null && b > source.textEnd!
+                  ? source.textEnd!
+                  : b) -
+              source.delta;
   }
 
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura
