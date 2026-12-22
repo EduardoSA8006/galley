@@ -91,7 +91,10 @@ ChapterSearchResult searchChapterReference(
         more = true;
         break;
       }
-      final end = normalized.originalEnd(from);
+      var end = normalized.originalEnd(from);
+      while (_ignorable.contains(text.text[end - 1])) {
+        end--;
+      }
       previousEnd = end;
       final excerpt = buildExcerpt(text.text, start, end);
       matches.add(
@@ -134,6 +137,18 @@ bool _isSpace(int c) {
       c == 0x3000;
 }
 
+/// A dobra de aspas, apóstrofos e invisíveis, só do modo busca.
+const String _ignorable = '\u200B\u2060\uFEFF';
+const String _singleQuotes = '\u2018\u2019\u201A\u201B\u02BC\u2039\u203A';
+const String _doubleQuotes = '\u201C\u201D\u201E\u201F\u00AB\u00BB';
+
+int _straight(int c) {
+  final s = String.fromCharCode(c);
+  if (_singleQuotes.contains(s)) return 0x27;
+  if (_doubleQuotes.contains(s)) return 0x22;
+  return c;
+}
+
 bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 
 NormalizedText _normalize(
@@ -148,8 +163,9 @@ NormalizedText _normalize(
   final n = text.length;
   final units = <int>[];
   final origin = <int>[];
+  bool ignored(int c) => !quote && _ignorable.contains(String.fromCharCode(c));
   void add(int unit, int at) {
-    units.add(unit);
+    units.add(quote ? unit : _straight(unit));
     origin.add(at);
   }
 
@@ -159,7 +175,8 @@ NormalizedText _normalize(
     if (_isSpace(c)) {
       final start = i;
       var block = false;
-      while (i < n && _isSpace(text.codeUnitAt(i))) {
+      while (i < n &&
+          (_isSpace(text.codeUnitAt(i)) || ignored(text.codeUnitAt(i)))) {
         if (!block && isBlockBreak != null && isBlockBreak(i)) block = true;
         i++;
       }
@@ -168,6 +185,10 @@ NormalizedText _normalize(
       } else if (units.isEmpty || units.last != 0x20) {
         add(0x20, start);
       }
+      continue;
+    }
+    if (ignored(c)) {
+      i++;
       continue;
     }
     if (quote && c == 0xFFFC) {

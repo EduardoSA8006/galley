@@ -135,6 +135,53 @@ void main() {
       expect(r.end, t.end);
     });
 
+    group('ocorrências que só diferem no tipo de aspa', () {
+      // A dobra de aspas é só da busca: a citação salva por versões
+      // anteriores continua achando a ocorrência dela, sem empate.
+      const straight = '"don\'t"';
+      const curly = '\u201Cdon\u2019t\u201D';
+      const angle = '\u00ABdon\u2019t\u00BB';
+      const zero = '\u201Cdon\u2019\u200Bt\u201D';
+      const book =
+          '<p>x $straight y</p><p>x $angle y</p>'
+          '<p>x $curly y</p><p>x $zero y</p>';
+
+      for (final saved in [straight, angle, curly, zero]) {
+        test('"${saved.runes.map((r) => r.toRadixString(16)).join(' ')}" '
+            'volta ao mesmo lugar', () {
+          final t = _rt(book);
+          final p = _at(t, saved);
+          // Só pela citação, com o contexto igual em todas.
+          final byQuote = _match(t, [
+            QuoteQuery(TextQuote(saved, prefix: 'x ', suffix: ' y')),
+          ]).single!;
+          expect((byQuote.start, byQuote.end), (p.start, p.end));
+          expect(byQuote.ties, 1);
+          expect(byQuote.folded, isFalse);
+          // Com as posições salvas certas.
+          final exact = _match(t, [
+            QuoteQuery(TextQuote(saved), start: p.start, end: p.end),
+          ]).single!;
+          expect(exact.exact, isTrue);
+          expect((exact.start, exact.end), (p.start, p.end));
+          // Com as posições de outra ocorrência: não conferem, e a citação
+          // decide.
+          final wrong = _at(t, saved == curly ? straight : curly);
+          final moved = _match(t, [
+            QuoteQuery(TextQuote(saved), start: wrong.start, end: wrong.end),
+          ]).single!;
+          expect(moved.exact, isFalse);
+          expect((moved.start, moved.end), (p.start, p.end));
+        });
+      }
+
+      test('a citação com aspas retas não casa as curvas', () {
+        final t = _rt('<p>x $curly y</p>');
+        expect(_match(t, [QuoteQuery(TextQuote(straight))]).single, isNull);
+        expect(_match(t, [QuoteQuery(TextQuote(curly))]).single, isNotNull);
+      });
+    });
+
     test('não confere → busca', () {
       // Posições da edição antiga; o parágrafo ganhou texto no começo.
       final old = _rt('<p>o gato dorme</p>');
