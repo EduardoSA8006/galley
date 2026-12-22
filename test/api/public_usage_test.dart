@@ -131,6 +131,21 @@ void main() {
     unawaited(controller.goTo(restored));
     await until(() => controller.value.position == saved);
 
+    // Capítulo e progresso de uma posição qualquer, sem ir até ela (#39).
+    await until(() => controller.progressOf(saved) != null);
+    final next = DocumentPosition(1, 0, 0, href: book.spine.items[1].item.path);
+    expect(controller.progressOf(saved), controller.value.progress);
+    expect(controller.chapterOf(saved), controller.value.chapter);
+    expect(
+      controller.progressOf(next),
+      allOf(greaterThan(controller.value.progress), lessThan(1)),
+    );
+    final ReaderChapter? chapter = controller.chapterOf(next);
+    expect(chapter!.spineIndex, 1);
+    expect(controller.chapterOf(next.withHref('outro.xhtml')), isNull);
+    expect(controller.progressOf(next.withHref('outro.xhtml')), isNull);
+    expect(controller.value.position, saved);
+
     // Preferências e layout: reconfiguram sem fechar o livro. O pedido só
     // vai ao worker depois desta volta: `isRepaginating` ainda é `false`
     // aqui, e a espera é pelo layout que volta a incompleto e se completa.

@@ -274,6 +274,22 @@ void main() {
       expect(last, 11 / 12);
     });
 
+    test('abrindo no meio de um capítulo longo: o estado nunca diz 1 '
+        'enquanto a paginação não chega lá', () async {
+      final stats = Completer<void>();
+      final book = await _book(chapters: 1, lines: 900);
+      final h = _harness(stats: stats);
+      await h.openReady(
+        book,
+        at: DocumentPosition(0, 1 << 20, 0, href: readerChapterPath(0)),
+      );
+      expect(h.states, isNotEmpty);
+      for (final s in h.states) {
+        expect(s.progress, lessThan(1), reason: '$s');
+      }
+      stats.complete();
+    });
+
     test('capítulo indisponível: o progresso do aviso', () async {
       final book = await _book(chapters: 4);
       final h = ControllerHarness(
