@@ -721,7 +721,7 @@ final class FlowLayouter {
         outerMax: root ? outerMax : ctx.absMax + cl,
         atom: atom,
         autoWidth:
-            !root &&
+            (!root || (shrink && !atom)) &&
             _keyword(s, PropertyId.width, CssKeywords.auto) == CssKeywords.auto,
       );
     }
