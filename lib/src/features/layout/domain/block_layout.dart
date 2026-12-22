@@ -1060,8 +1060,11 @@ final class FlowLayouter {
   /// A área mínima de um bloco: 1em, sem medir nada. Só numa coluna mais
   /// estreita que [_minColumn], em que o texto sairia letra a letra, ela vai
   /// até a palavra mais larga caber ou a coluna chegar a isso.
+  ///
+  /// O em é no mínimo o de um texto comum: os blocos de dentro podem ter
+  /// fonte maior que a deste, e uma coluna de largura quase zero os perderia.
   double _textArea(BlockBox box, double available) {
-    final em = _emOf(_own(box));
+    final em = math.max(_emOf(_own(box)), _emOf(null));
     final column = math.min(_minColumn * em, contentWidth);
     if (available >= column - _epsilon) return math.min(em, contentWidth);
     return math.max(math.min(em, contentWidth), _columnFor(box, column));
