@@ -104,6 +104,7 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
+import 'package:galley/src/features/layout/domain/overflow_word.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/table_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -4103,8 +4104,9 @@ final class FlowLayouter {
         slots: slots,
         fromSourceOffset: f.resume,
         maxMeasurements: measurements,
-        firstWindowChars: big ? size : null,
+        firstWindowChars: big ? math.min(size, f.window ?? size) : null,
         chunkChars: size,
+        overflow: (offset) => _overflowRule(p, offset),
       );
       final l = layout.lines;
       if (hold == 0 ||
@@ -4124,6 +4126,11 @@ final class FlowLayouter {
       return true;
     }
     final held = lines.last.sourceEnd >= n ? 0 : hold;
+    if (big) {
+      final used = lines.last.sourceEnd - f.resume;
+      final window = f.window ?? chunk;
+      f.window = 4 * used < window ? 2 * used : math.min(chunk, 2 * window);
+    }
     if (_shrinkImages(f, layout, y0)) {
       layout.dispose();
       _buildParagraph(f);
@@ -4193,6 +4200,70 @@ final class FlowLayouter {
     ctx.y = y0 + layout.height;
     f.resume = lines.last.sourceEnd;
     return f.resume >= n;
+  }
+
+  /// Como partir a palavra de [p] em [offset], que não cabe na linha: na
+  /// sílaba, com hífen, se há padrões para o idioma dela — com qualquer
+  /// `hyphens`, porque ela seria cortada de todo modo. Código (`code`,
+  /// `pre`..., fonte monoespaçada) não ganha hífen; em `white-space: pre` e
+  /// `nowrap` fica o corte do medidor (`null`).
+  OverflowRule? _overflowRule(InlineParagraph p, int offset) {
+    final style = _runStyleAt(p.spec, offset);
+    final ref = style.styleRef;
+    if (ref >= 0) {
+      final ws = styled.styles[ref][PropertyId.whiteSpace];
+      if (ws is CssKeyword &&
+          (ws.id == CssKeywords.nowrap || ws.id == CssKeywords.pre)) {
+        return null;
+      }
+    }
+    final lang = style.locale;
+    if (lang == null ||
+        style.fontFamilies.contains('monospace') ||
+        _inCode(p.source.nodeAt(offset))) {
+      return (hyphenator: null);
+    }
+    return (hyphenator: context.hyphenation?.peek(lang));
+  }
+
+  /// [node] está dentro de um elemento de código.
+  bool _inCode(int node) {
+    for (var n = node; n >= 0; n = _tree.parentOf(n)) {
+      if (_tree.kindOf(n) == NodeKind.element &&
+          _codeElements.contains(_tree.localNameOf(n))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static const Set<String> _codeElements = {
+    'code',
+    'kbd',
+    'listing',
+    'plaintext',
+    'pre',
+    'samp',
+    'tt',
+    'xmp',
+  };
+
+  /// Estilo do caractere de [spec] em [offset].
+  static TextStyleSpec _runStyleAt(ParagraphSpec spec, int offset) {
+    final runs = spec.runs;
+    var lo = 0;
+    var hi = runs.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (runs[mid].end <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < runs.length && runs[lo].start <= offset
+        ? runs[lo].style
+        : spec.baseStyle;
   }
 
   /// Carry T8: uma linha com imagem em linha que passaria da página (mais
@@ -4324,6 +4395,8 @@ final class FlowLayouter {
     var gdy = 0.0;
     var gDelta = 0;
 
+    bool inWord(int offset) => cutsWord(p.spec.text, offset);
+
     // A ligação [map] com o deslocamento [delta] só é criada na primeira
     // vez que o parágrafo entra na saída.
     int indexOf(
@@ -4343,7 +4416,17 @@ final class FlowLayouter {
         m,
         map == null
             ? null
-            : ParagraphSource(map, delta, hyphen: hyphen, textEnd: textEnd),
+            : ParagraphSource(
+                map,
+                delta,
+                hyphen: hyphen,
+                startsInWord: identical(map, p.source) && inWord(-delta),
+                endsInWord:
+                    !hyphen &&
+                    identical(map, p.source) &&
+                    inWord((textEnd ?? m.spec.text.length) - delta),
+                textEnd: textEnd,
+              ),
       );
     }
 
@@ -4552,8 +4635,13 @@ final class FlowLayouter {
               p.source,
               textOffset,
               line.hyphenated,
-              // A marca de direção do fim não vale caractere do livro.
-              insertedHyphenIndex(m.spec.text) + 1,
+              // A marca de direção do fim não vale caractere do livro, nem o
+              // `-` que não está no lugar de um U+00AD.
+              insertedHyphenIndex(m.spec.text) +
+                  (line.hyphenated &&
+                          p.spec.text.codeUnitAt(line.sourceEnd - 1) != 0xAD
+                      ? 0
+                      : 1),
             ),
             0,
             1,
@@ -7809,6 +7897,12 @@ final class _ParagraphFrame extends _Frame {
   InlineParagraph? p;
   Int32List objects = Int32List(0);
   int resume = 0;
+
+  /// Janela da próxima medição de um parágrafo maior que o pedaço, em
+  /// caracteres (`null`: o pedaço inteiro). Um corte interno (linha refeita)
+  /// encerra a unidade e joga fora o resto da janela: com um corte por linha,
+  /// medir sempre o pedaço custaria o pedaço por linha.
+  int? window;
   _Out? indexOut;
   final Map<MeasuredParagraph, int> index = Map.identity();
 
