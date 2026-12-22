@@ -224,7 +224,7 @@ final class PagePaintParagraphsBuilder {
   final bool _continuous;
 
   /// Linhas à vista de cada parágrafo, calculadas na primeira montagem.
-  late final Map<int, List<_LineRun>> _shown = _shownLines(_page);
+  late final _ShownLines _shown = _ShownLines(_page);
 
   /// Unidades: índice de parágrafo (≥ 0) ou `-1 − índice do marcador`.
   final List<int> _units = [];
@@ -329,11 +329,20 @@ final class PagePaintParagraphsBuilder {
     }
   }
 
+  /// O `spec` do parágrafo só com as linhas à vista; se a medida dele falha,
+  /// inteiro (o pintor reporta a falha do item).
+  ParagraphSpec _pageSpec(int index) {
+    final m = _page.paragraphs[index];
+    try {
+      return _onlyShownLines(m, _shown.of(index));
+    } on Object {
+      return m.spec;
+    }
+  }
+
   ui.Paragraph _paragraphOf(int index) {
     final m = _page.paragraphs[index];
-    final spec = _continuous
-        ? m.spec
-        : _onlyShownLines(m, _shown[index] ?? const []);
+    final spec = _continuous ? m.spec : _pageSpec(index);
     final width = m.width;
     final justify = spec.align == TextAlignSpec.justify && width.isFinite;
     final built = _factory.build(
@@ -406,7 +415,17 @@ _LineRun? _shownRun(PageContent page, TextLinesItem item) {
   final (top, bottom) = _verticalClip(page);
   var first = math.max(0, item.firstLine);
   var last = math.min(m.lineCount, item.firstLine + item.lineCount) - 1;
-  bool shown(int line) => _lineShown(m.lineAt(line), item.dy, top, bottom);
+  bool shown(int line) {
+    final l = m.lineAt(line);
+    if (_lineShown(l, item.dy, top, bottom)) return true;
+    // Uma linha sem altura não ocupa lugar: na borda, conta como à vista (o
+    // texto do item não pode sumir).
+    final t = item.dy + l.top;
+    return l.height <= kLayoutEpsilon &&
+        t >= top - kLayoutEpsilon &&
+        t <= bottom + kLayoutEpsilon;
+  }
+
   while (first <= last && !shown(first)) {
     first++;
   }
@@ -423,19 +442,24 @@ _LineRun? _shownRun(PageContent page, TextLinesItem item) {
   return (top, height.isFinite ? top + math.max(0.0, height) : double.infinity);
 }
 
-/// As linhas à vista em [page], por parágrafo.
-Map<int, List<_LineRun>> _shownLines(PageContent page) {
-  final out = <int, List<_LineRun>>{};
-  for (final item in page.items) {
-    if (item is! TextLinesItem ||
-        item.paragraph < 0 ||
-        item.paragraph >= page.paragraphs.length) {
-      continue;
+/// As linhas à vista numa página, calculadas por parágrafo: a falha na
+/// medida de um não atinge os outros.
+final class _ShownLines {
+  _ShownLines(this._page) {
+    for (final item in _page.items) {
+      if (item is TextLinesItem) (_items[item.paragraph] ??= []).add(item);
     }
-    final run = _shownRun(page, item);
-    if (run != null) (out[item.paragraph] ??= []).add(run);
   }
-  return out;
+
+  final PageContent _page;
+  final Map<int, List<TextLinesItem>> _items = {};
+  final Map<int, List<_LineRun>> _runs = {};
+
+  /// As linhas à vista do parágrafo [paragraph]; lança se a medida falha.
+  List<_LineRun> of(int paragraph) => _runs[paragraph] ??= [
+    for (final item in _items[paragraph] ?? const <TextLinesItem>[])
+      ?_shownRun(_page, item),
+  ];
 }
 
 /// O `spec` de [m] com o texto fora das linhas [shown] transparente e sem
@@ -695,7 +719,7 @@ final class _ItemPainter {
   final ui.Rect bleed;
 
   /// As linhas à vista por parágrafo (só no modo de páginas).
-  late final Map<int, List<_LineRun>> _shown = _shownLines(page);
+  late final _ShownLines _shown = _ShownLines(page);
 
   /// As caixas cujos fundos já foram gravados nesta página.
   final List<ui.Rect> _backgrounds = [];
@@ -745,7 +769,7 @@ final class _ItemPainter {
     final run = _shownRun(page, item);
     if (run == null) return null;
     final m = page.paragraphs[item.paragraph];
-    final all = _shown[item.paragraph]!;
+    final all = _shown.of(item.paragraph);
     bool painted(int line) =>
         all.length > 1 && all.any((r) => r.first <= line && line <= r.last);
     double topOf(int line) => item.dy + m.lineAt(line).top;
@@ -765,12 +789,14 @@ final class _ItemPainter {
     } else if (last + 1 < m.lineCount) {
       bottom = painted(last + 1) ? bottomOf(last) : bottomOf(last + 1);
     }
-    return ui.Rect.fromLTRB(
+    final band = ui.Rect.fromLTRB(
       bleed.left,
       math.max(top, bleed.top),
       bleed.right,
       math.min(bottom, bleed.bottom),
     );
+    // Linhas e vizinhas sem altura: sem recorte, para o texto não sumir.
+    return band.isEmpty ? bleed : band;
   }
 
   /// O recorte das linhas de [item] numa faixa da rolagem: em cima, a borda
