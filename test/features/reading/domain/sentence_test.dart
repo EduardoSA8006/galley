@@ -146,6 +146,40 @@ void main() {
       ]);
     });
 
+    test('rótulo de nota com ponto não corta a frase', () {
+      final c = _build(
+        '<p>Silva<sup><a epub:type="noteref" href="#n1">1.2</a></sup> '
+        'Paulo concorda.</p>',
+      );
+      expect(_texts(c.text, options: const SpeechOptions(skipNotes: false)), [
+        'Silva1.2 Paulo concorda.',
+      ]);
+    });
+
+    test('aspas de outros idiomas, com o NBSP colapsado em espaço', () {
+      for (final (body, lang, expected) in [
+        (
+          '«&#160;Viens&#160;!&#160;» Il partit.',
+          'fr',
+          ['« Viens ! »', 'Il partit.'],
+        ),
+        (
+          '«&#160;Viens&#160;!&#160;», dit Paul. Fin.',
+          'fr',
+          ['« Viens ! », dit Paul.', 'Fin.'],
+        ),
+        ('„Hallo.“ Er ging.', 'de', ['„Hallo.“', 'Er ging.']),
+        ('»Hallo.« Er ging.', 'de', ['»Hallo.«', 'Er ging.']),
+        ("'Hello.' She left.", 'en', ["'Hello.'", 'She left.']),
+      ]) {
+        final c = _build('<p lang="$lang">$body</p>');
+        expect(_texts(c.text), expected);
+        expect([
+          for (final s in _scan(c.text).sentences) s.split('|').first,
+        ], expected);
+      }
+    });
+
     test(
       'links de volta nunca; corpo de nota EPUB 2 só sem skipNotes',
       () async {
