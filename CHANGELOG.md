@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+* Fixed screen readers reading superscript and subscript text after the paragraph instead of in place (`H<sub>2</sub>O` is now read as "H2O", and a note reference stays next to its word).
+* Fixed screen readers splitting into separate readings a long paragraph, or one next to a float, in text without spaces (such as Chinese or Japanese).
+
 ## 0.2.4
 
 ### Added

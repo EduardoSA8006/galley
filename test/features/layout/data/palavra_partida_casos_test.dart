@@ -676,7 +676,7 @@ void main() {
           );
           expect(
             text.split('\n').first,
-            startsWith('Correntes desenvolvimento  quebradas'),
+            startsWith('Correntes1 desenvolvimento  quebradas'),
             reason: '$width px "$css"',
           );
           expect(text, contains('1'));
