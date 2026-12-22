@@ -844,21 +844,34 @@ void main() {
     }
 
     /// O leitor de [chapters] capítulos com a imagem no 0 e a fonte em
-    /// todos, sobre o worker com as falhas de [plan].
+    /// todos, sobre o worker com as falhas de [plan]; com [distinct], cada
+    /// capítulo tem a sua imagem e a sua fonte.
     Future<BookPaginator> faulty(
       FaultPlan plan,
       ManualSupervisorClock clock,
       CollectingDiagnosticSink sink, {
       required int chapters,
       required List<WorkerFailedException> fatal,
+      bool distinct = false,
     }) async {
+      final names = distinct ? [for (var i = 0; i < chapters; i++) '$i'] : [''];
       book = await readerBook(
         chapters: chapters,
-        css: '@font-face{font-family:F;src:url(f.ttf)} p{font-family:F}',
-        body: (i) => '<p>${wordsForLines(10)}</p><img src="a.png" alt="Mapa"/>',
+        css: [
+          for (final n in names)
+            '@font-face{font-family:F$n;src:url(f$n.ttf)} '
+                '.c$n{font-family:F$n}',
+        ].join(' '),
+        body: (i) {
+          final n = names[i % names.length];
+          return '<p class="c$n">${wordsForLines(10)}</p>'
+              '<img src="a$n.png" alt="Mapa"/>';
+        },
         extra: {
-          'OEBPS/a.png': pngHeader(100, 80),
-          'OEBPS/f.ttf': [0, 1, 0, 0, ...List.filled(60, 0)],
+          for (final n in names) ...{
+            'OEBPS/a$n.png': pngHeader(100, 80),
+            'OEBPS/f$n.ttf': [0, 1, 0, 0, ...List.filled(60, 0)],
+          },
         },
       );
       source = ProbeChapterSource(
@@ -972,7 +985,51 @@ void main() {
       }
     }
 
-    test('todo pedido de recurso trava: cada fonte e imagem é perdida uma vez, '
+    for (final kind in ['imagem', 'fonte']) {
+      for (final (culprits, deaths) in [(1, 2), (2, 3), (3, 4), (5, 4)]) {
+        test('$culprits capítulos, cada um com a sua $kind que derruba o '
+            'worker: $deaths quedas, também depois do reconfigure, e todo '
+            'capítulo com texto', () async {
+          final plan = FaultPlan()
+            ..killerPaths.addAll([
+              for (var i = 0; i < culprits; i++)
+                kind == 'imagem' ? 'OEBPS/a$i.png' : 'OEBPS/f$i.ttf',
+            ]);
+          final clock = ManualSupervisorClock();
+          final fatal = <WorkerFailedException>[];
+          final paginator = await faulty(
+            plan,
+            clock,
+            CollectingDiagnosticSink(),
+            chapters: 6,
+            fatal: fatal,
+            distinct: true,
+          );
+          Future<void> check() async {
+            expect(fatal, isEmpty);
+            expect(plan.spawns, deaths + 1);
+            for (var c = 0; c < 6; c++) {
+              expect(paginator.index.pageCountOf(c), greaterThan(0));
+              final page = await paginator.page(
+                paginator.index.firstPageOfChapter(c),
+              );
+              expect(page.items.whereType<TextLinesItem>(), isNotEmpty);
+            }
+          }
+
+          await finish(paginator, clock);
+          await check();
+          await paginator.reconfigure(
+            config: const LayoutConfig(viewportWidth: 500, viewportHeight: 624),
+            keep: const DocumentPosition(0, 0, 0),
+          );
+          await finish(paginator, clock);
+          await check();
+        });
+      }
+    }
+
+    test('todo pedido de recurso trava: 3 quedas no livro inteiro, '
         'e o livro segue inteiro', () async {
       final plan = FaultPlan();
       final clock = ManualSupervisorClock();
@@ -986,7 +1043,7 @@ void main() {
       );
       plan.hangWithoutChapter();
       await finish(paginator, clock);
-      expect(plan.spawns, kSessionDeathBudget + 1);
+      expect(plan.spawns, 4, reason: '3 quedas');
       expect(fatal, isEmpty);
       for (var c = 0; c < 6; c++) {
         expect(paginator.index.pageCountOf(c), greaterThan(0));

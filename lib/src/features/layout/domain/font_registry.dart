@@ -266,6 +266,10 @@ final class FontRegistry {
     return !transient;
   }
 
+  /// A face [key] ([faceKey]) já foi resolvida (carregada ou descartada de
+  /// vez): o [ensure] dela não lê nada. Vale entre chamadas de [ensure].
+  bool isSettled(String key) => _faces.containsKey(key);
+
   /// Reporta (uma vez por família) que [face] não pôde ser usada.
   void reportUnusable(FontFaceRule face) {
     if (_reportedFamilies.add(face.internalFamily)) {

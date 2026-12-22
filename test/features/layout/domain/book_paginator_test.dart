@@ -110,6 +110,9 @@ final class _Images {
   /// O erro de todo pedido que inclui o caminho.
   final Map<String, Object> bad = {};
 
+  /// Os caminhos que respondem sem tamanho.
+  final Set<String> unreadable = {};
+
   /// Segura o próximo pedido até completar.
   Completer<void>? hold;
 
@@ -125,7 +128,10 @@ final class _Images {
       if (bad[p] case final e?) throw e;
     }
     if (errors.isNotEmpty) throw errors.removeAt(0);
-    return {for (final p in paths) p: const ImageSize(100, 80)};
+    return {
+      for (final p in paths)
+        p: unreadable.contains(p) ? null : const ImageSize(100, 80),
+    };
   }
 }
 
@@ -370,6 +376,158 @@ void main() {
       expect(_shape(await p.page(0)), first);
       expect(images.calls, 1);
       expect(sink.diagnostics, isEmpty);
+    });
+
+    test('capítulo com uma imagem já conhecida e outra nova: só a nova é '
+        'pedida, e as duas aparecem', () async {
+      final images = _Images();
+      final p = _paginator(
+        _Book([
+          chapter('<img src="a.png"/>'),
+          chapter('<img src="a.png"/><img src="b.png"/>'),
+        ]),
+        images: images,
+      );
+      await _finish(p);
+      expect(images.asked, [
+        ['OEBPS/text/a.png'],
+        ['OEBPS/text/b.png'],
+      ]);
+      final page = await p.page(p.index.firstPageOfChapter(1));
+      expect(
+        [
+          for (final i in page.items.whereType<ImageItem>())
+            (i.path, i.rect.width, i.rect.height),
+        ],
+        [('OEBPS/text/a.png', 100, 80), ('OEBPS/text/b.png', 100, 80)],
+      );
+    });
+
+    test('imagem sem tamanho: não é pedida de novo ao refazer a página nem '
+        'noutro capítulo; depois do reconfigure, sim', () async {
+      final images = _Images()..unreadable.add('OEBPS/text/a.png');
+      final p = _paginator(
+        _Book([illustrated(), illustrated(), _lines(100), _lines(100)]),
+        images: images,
+      );
+      await _finish(p);
+      final first = _shape(await p.page(0));
+      images.unreadable.clear();
+      await _finish(p, target: far);
+      await p.step(target: far);
+      expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+      expect(_shape(await p.page(0)), first);
+      expect(images.calls, 1);
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      expect(images.calls, 2);
+      expect(hasImage(await p.page(0)), isTrue);
+    });
+
+    for (final alone in [false, true]) {
+      test('erro comum no pedido ${alone ? 'um a um' : 'em lote'}: a imagem '
+          'fica sem tamanho, sem outro pedido até o reconfigure', () async {
+        final sink = CollectingDiagnosticSink();
+        final images = _Images([if (alone) _broken, StateError('interno')]);
+        final p = _paginator(book(), images: images, sink: sink);
+        await _finish(p);
+        final calls = alone ? 2 : 1;
+        expect(images.calls, calls);
+        final first = _shape(await p.page(0));
+        expect(first, contains('Mapa'));
+        await _finish(p, target: far);
+        await p.step(target: far);
+        expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+        expect(_shape(await p.page(0)), first);
+        expect(images.calls, calls);
+        expect(sink.diagnostics.map((d) => d.code), [
+          DiagnosticCodes.layoutImageUnreadable,
+        ]);
+        await p.reconfigure(config: small, keep: here);
+        await _finish(p);
+        expect(hasImage(await p.page(0)), isTrue);
+      });
+    }
+
+    /// Capítulo que usa as famílias [names], cada uma no seu arquivo.
+    TestChapter inFonts(List<String> names) => chapter(
+      [for (final n in names) '<p class="$n">texto</p>'].join(),
+      css: [
+        for (final n in names)
+          '@font-face{font-family:$n; src:url($n.ttf)} .$n{font-family:$n}',
+      ].join(' '),
+    );
+
+    /// Registro cujas fontes de [killers] derrubam o worker; os caminhos
+    /// lidos vão a [reads].
+    FontRegistry killing(
+      Set<String> killers,
+      List<String> reads,
+      CollectingDiagnosticSink sink,
+    ) => FontRegistry(_Loader([]), (path) async {
+      final name = path.split('/').last.split('.').first;
+      reads.add(name);
+      if (killers.contains(name)) {
+        throw WorkerFailedException('x', fatal: false);
+      }
+      return Uint8List.fromList([...'true'.codeUnits, 0, 1, 2, 3]);
+    }, sink: sink);
+
+    test('fonte já carregada: não é relatada nem lida de novo depois do teto '
+        'de quedas', () async {
+      final sink = CollectingDiagnosticSink();
+      final reads = <String>[];
+      final p = _paginator(
+        _Book([
+          inFonts(['Boa']),
+          inFonts(['Ma', 'Mb', 'Mc', 'Boa']),
+          inFonts(['Nova', 'Md', 'Boa']),
+          inFonts(['Tarde', 'Boa']),
+        ]),
+        fonts: killing({'Ma', 'Mb', 'Mc', 'Md'}, reads, sink),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(reads, [
+        'Boa',
+        ...['Ma', 'Ma', 'Mb'],
+        ...['Nova', 'Md'],
+      ], reason: '4 quedas');
+      for (final (name, lost) in [
+        ('Boa', false),
+        ('Ma', true),
+        ('Mb', true),
+        ('Mc', true),
+        ('Md', true),
+        ('Nova', false),
+        ('Tarde', true),
+      ]) {
+        expect(
+          sink.diagnostics.where((d) => d.message.contains('"$name"')),
+          hasLength(lost ? 1 : 0),
+          reason: name,
+        );
+      }
+    });
+
+    test('@font-face repetido (mesma família e arquivo) que derruba o worker: '
+        '2 quedas', () async {
+      final sink = CollectingDiagnosticSink();
+      final reads = <String>[];
+      const face = '@font-face{font-family:Ma; src:url(Ma.ttf)} ';
+      final p = _paginator(
+        _Book([
+          chapter(
+            '<p class="a">texto</p>',
+            css: '$face$face.a{font-family:Ma}',
+          ),
+        ]),
+        fonts: killing({'Ma'}, reads, sink),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(reads, ['Ma', 'Ma']);
+      expect(p.index.pageCountOf(0), 1);
     });
 
     test('falha numa configuração e volta à outra pelo cache: a página '

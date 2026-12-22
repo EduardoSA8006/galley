@@ -200,6 +200,15 @@ const int kScrollHoldMaxParagraphs = 2000;
 /// guardados para o layout não os pedir de novo.
 const int _kPrefetchedChapters = 4;
 
+/// Quedas do worker por fontes ou imagens, no livro, a partir das quais o
+/// pedido perdido não é repetido.
+const int _kMaxRetryDeaths = 3;
+
+/// Quedas do worker por fontes ou imagens, no livro, a partir das quais
+/// nenhuma fonte ou imagem nova é pedida: o orçamento da sessão
+/// (`kSessionDeathBudget`); a queda seguinte encerraria o leitor.
+const int _kMaxResourceDeaths = 4;
+
 /// Folga da previsão de uma unidade que não mede texto: granularidade do
 /// relógio, para ruído de 1–2 µs não contar como estouro.
 const double _clockSlackMicros = 2;
@@ -365,13 +374,19 @@ final class BookPaginator {
   /// novo.
   final Map<String, ImageSize?> _sizes = {};
 
-  /// Fontes (`FontRegistry.faceKey`) e imagens (caminho) cujo pedido
-  /// falhou também na repetição; `true` se foi por queda do worker. Nenhum
-  /// capítulo as pede de novo até o próximo [reconfigure], que refaz o
-  /// índice: uma fonte que chegasse depois mudaria a medida das páginas já
-  /// numeradas. As que derrubam o worker, nunca mais: cada queda gasta o
-  /// orçamento da sessão.
+  /// Fontes (`FontRegistry.faceKey`) e imagens (caminho) que não chegaram.
+  /// Nenhum capítulo as pede de novo: com `false`, até o próximo
+  /// [reconfigure], que refaz o índice (uma fonte que chegasse antes
+  /// mudaria a medida das páginas já numeradas); com `true` (perdida numa
+  /// queda do worker, ou depois do teto de [_deaths]), neste livro.
   final Map<String, bool> _lost = {};
+
+  /// Quedas do worker em pedidos de fontes e imagens deste livro. Cada uma
+  /// gasta o orçamento da sessão (`kSessionDeathBudget`, 4): com
+  /// [_kMaxRetryDeaths] o pedido perdido não é mais repetido, e com
+  /// [_kMaxResourceDeaths] nada novo é pedido. Assim as fontes e imagens
+  /// sozinhas nunca encerram o leitor. Não zera no [reconfigure].
+  int _deaths = 0;
   final List<PageInsets?> _margins;
   final List<ChapterSummary?> _known;
   final List<ChapterCache> _caches;
@@ -1469,32 +1484,33 @@ final class BookPaginator {
     final styled = ch.input.styled;
     if (fonts == null || styled.fontFaces.isEmpty) return true;
     final used = _usedFamilies(styled);
-    final wanted = <FontFaceRule>[];
+    // Por chave: a mesma face declarada duas vezes é um pedido só.
+    final wanted = <String, FontFaceRule>{};
     for (final face in styled.fontFaces) {
       if (!used.contains(face.internalFamily)) continue;
-      if (_isLost(ch, FontRegistry.faceKey, face)) continue;
-      wanted.add(face);
+      final key = FontRegistry.faceKey(face);
+      if (fonts.isSettled(key)) continue;
+      if (_isLost(ch, key)) {
+        fonts.reportUnusable(face);
+      } else {
+        wanted[key] = face;
+      }
     }
     if (wanted.isEmpty) return true;
     GalleyException? error;
     try {
-      if (await fonts.ensure(wanted, used)) return true;
+      if (await fonts.ensure([...wanted.values], used)) return true;
     } on GalleyException catch (e) {
       error = e;
     }
-    if (!await _retryEach(
-      ch,
-      'fonts',
-      error,
-      wanted,
-      FontRegistry.faceKey,
-      (face) => fonts.ensure([face], used),
-    )) {
+    if (!await _retryEach(ch, 'fonts', error, [
+      ...wanted.keys,
+    ], (key) => fonts.ensure([wanted[key]!], used))) {
       return false;
     }
-    if (_lost.isEmpty) return true;
-    for (final face in wanted) {
-      if (_isLost(ch, FontRegistry.faceKey, face)) fonts.reportUnusable(face);
+    // As que o pedido perdido chegou a carregar valem.
+    for (final MapEntry(:key, value: face) in wanted.entries) {
+      if (!fonts.isSettled(key) && _isLost(ch, key)) fonts.reportUnusable(face);
     }
     return true;
   }
@@ -1505,7 +1521,7 @@ final class BookPaginator {
     if (paths.isEmpty) return true;
     final wanted = [
       for (final path in paths)
-        if (!_sizes.containsKey(path) && !_isLost(ch, _pathKey, path)) path,
+        if (!_sizes.containsKey(path) && !_isLost(ch, path)) path,
     ];
     if (wanted.isNotEmpty) {
       try {
@@ -1518,11 +1534,11 @@ final class BookPaginator {
           return true;
         }
       } on GalleyException catch (e) {
-        if (!await _retryEach(ch, 'images', e, wanted, _pathKey, _readSize)) {
+        if (!await _retryEach(ch, 'images', e, wanted, _readSize)) {
           return false;
         }
         for (final path in wanted) {
-          _isLost(ch, _pathKey, path);
+          if (!_sizes.containsKey(path)) _isLost(ch, path);
         }
       } on Object {
         // Ilegíveis: o layout as reporta.
@@ -1536,8 +1552,6 @@ final class BookPaginator {
     return true;
   }
 
-  static String _pathKey(String path) => path;
-
   /// O tamanho da imagem [path], pedida sozinha.
   Future<bool> _readSize(String path) async {
     try {
@@ -1550,46 +1564,45 @@ final class BookPaginator {
     return true;
   }
 
-  /// [item] está em [_lost]; se pode voltar no próximo [reconfigure], o
-  /// layout de [ch] não vai ao cache.
-  bool _isLost<T>(_Chapter ch, String Function(T) keyOf, T item) {
+  /// A fonte ou imagem [key], que não se tem, está em [_lost] (ou entra
+  /// nele, passado o teto de [_deaths]): não pedir. Se pode voltar no
+  /// próximo [reconfigure], o layout de [ch] não vai ao cache.
+  bool _isLost(_Chapter ch, String key) {
+    if (_deaths >= _kMaxResourceDeaths) _lost.putIfAbsent(key, () => true);
     if (_lost.isEmpty) return false;
-    final killsWorker = _lost[keyOf(item)];
-    if (killsWorker == false) ch.provisional = true;
-    return killsWorker != null;
+    final forGood = _lost[key];
+    if (forGood == false) ch.provisional = true;
+    return forGood != null;
   }
 
   /// Repete um pedido que falhou com [error] (`null`: sem exceção), das
-  /// fontes ou das imagens [items] de [ch] ([what]), uma vez e um a um, para
+  /// fontes ou das imagens [keys] de [ch] ([what]), uma vez e um a um, para
   /// achar o culpado: o que falha de novo ([ask] lança `GalleyException` ou
-  /// devolve `false`) vai a [_lost] e os outros ficam. Depois de duas quedas
-  /// na repetição (três ao todo), os que faltam vão a [_lost] sem outro
-  /// pedido, só até o próximo [reconfigure]: outra queda por item esgotaria
-  /// o orçamento da sessão num capítulo só. `false` se o layout deve parar
+  /// devolve `false`) vai a [_lost] e os outros ficam. Com
+  /// [_kMaxRetryDeaths] quedas no livro não há repetição: os que faltam
+  /// vão a [_lost], os sãos junto. `false` se o layout deve parar
   /// ([_stops]).
-  Future<bool> _retryEach<T>(
+  Future<bool> _retryEach(
     _Chapter ch,
     String what,
     GalleyException? error,
-    List<T> items,
-    String Function(T) keyOf,
-    Future<bool> Function(T) ask,
+    List<String> keys,
+    Future<bool> Function(String key) ask,
   ) async {
     if (_stops(ch, what, error)) return false;
-    var deaths = 0;
-    for (final item in items) {
-      var died = false;
-      if (deaths < 2) {
+    for (final key in keys) {
+      var died = error is WorkerFailedException;
+      if (_deaths < _kMaxRetryDeaths) {
         try {
-          if (await ask(item)) continue;
+          if (await ask(key)) continue;
           if (_stops(ch, what, null)) return false;
+          died = false;
         } on GalleyException catch (e) {
           if (_stops(ch, what, e)) return false;
           died = e is WorkerFailedException;
-          if (died) deaths++;
         }
       }
-      _lost[keyOf(item)] = died;
+      _lost[key] = died;
     }
     return true;
   }
@@ -1597,8 +1610,10 @@ final class BookPaginator {
   /// Depois da falha [e] (`null`: sem exceção) no pedido de [what] de
   /// [ch], o layout deve parar: livro fechado ou falha fatal (reportada);
   /// ou, sem reportar, paginador descartado ou um [reconfigure] à espera —
-  /// o que sairia daqui não vai à tela, e o layout novo pede de novo.
+  /// o que sairia daqui não vai à tela, e o layout novo pede de novo. Conta
+  /// a queda em [_deaths]: chamar uma vez por falha.
   bool _stops(_Chapter ch, String what, GalleyException? e) {
+    if (e is WorkerFailedException) _deaths++;
     if (_disposed || _applied != _generation) return true;
     if (e is! BookClosedException && !(e is WorkerFailedException && e.fatal)) {
       return false;

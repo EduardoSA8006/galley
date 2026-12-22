@@ -2513,15 +2513,22 @@ fronteira vale para capítulos até ~15.000 palavras.
   spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
   próprio que conte como queda sem culpado. Retomar se aparecer um livro
   cuja reabertura trava.
-- **Recursos que derrubam o worker, muitos e diferentes:** a fonte ou a
-  imagem que derruba o worker duas vezes não é mais pedida pelo paginador
-  neste livro, mas cada uma gasta 2 quedas do orçamento da sessão (4, com
-  espera), ou até 3 num capítulo com várias. Três capítulos, cada um com um
-  recurso culpado diferente, encerram o leitor. O paginador das notas tem a
-  sua própria lista, e o pedido dos bytes para pintar a imagem não passa por
-  ela. Para resolver, envenenar pelo caminho do recurso na supervisão, sem
-  gastar o orçamento, como se faz com o capítulo. Retomar se aparecer um
-  livro assim.
+- **Recursos que derrubam o worker, o que se perde:** o paginador conta por
+  livro as quedas em pedidos de fontes e imagens, para que elas sozinhas
+  nunca encerrem o leitor (orçamento da sessão: 4). Com menos de 3, o pedido
+  perdido é repetido um a um e só o culpado fica de fora. Na 3ª e na 4ª não
+  há repetição: as fontes ou imagens sãs do mesmo pedido se perdem com o
+  culpado. Depois da 4ª, nenhuma fonte ou imagem ainda não lida é pedida:
+  os capítulos seguem com o texto, na fonte reserva e com o `alt`. As duas
+  perdas valem até reabrir o livro, mesmo com repaginação. O limite não
+  soma as quedas por outra causa, que gastam o mesmo orçamento: com 1 a 3
+  recursos culpados e quedas alheias que completem 4, a repetição leva à 5ª
+  queda e fecha o leitor, onde antes a primeira paginação sobrevivia (e a
+  repaginação seguinte o fechava). O limite também não conta as quedas do
+  painel de notas (cada nota tem o seu paginador e a sua conta), nem o
+  pedido dos bytes para pintar a imagem. Para resolver, envenenar pelo
+  caminho do recurso na supervisão, sem gastar o orçamento, como se faz com
+  o capítulo. Retomar se aparecer um livro assim.
 - **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
   `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
   (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
