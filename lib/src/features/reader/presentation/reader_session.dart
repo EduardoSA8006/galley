@@ -216,6 +216,8 @@ final class ReaderSession {
   /// dos itens dele; [onStateChanged] é chamado quando o
   /// [state] muda e [onViewChanged] quando a geração de layout da página na
   /// tela muda (a vista troca de configuração: modo, tamanho, margens).
+  /// [onProgressKnown] é chamado quando [progressOf] passa a responder sem
+  /// que o [state] mude (senão, basta [onStateChanged]).
   /// [chapters] responde aos toques em link interno (nota ou link comum) e
   /// [releaseEpoch] libera a época de um fragmento de nota que sai do
   /// cache.
@@ -227,6 +229,7 @@ final class ReaderSession {
     required Map<String, ManifestItem> manifest,
     List<NavPoint> toc = const [],
     this._onStateChanged,
+    this._onProgressKnown,
     this._onViewChanged,
     DiagnosticSink? sink,
     ReadingCache? readings,
@@ -338,6 +341,7 @@ final class ReaderSession {
   final Map<String, int> _spineOfPath;
   late final Map<int, NavPoint> _toc;
   final void Function()? _onStateChanged;
+  final void Function()? _onProgressKnown;
   final void Function()? _onViewChanged;
 
   /// A geração da página na tela no último [_publish].
@@ -408,6 +412,12 @@ final class ReaderSession {
   DocumentPosition? _scrollTop;
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
+
+  /// O leitor já ficou pronto alguma vez (uma falha depois não o desfaz).
+  bool _opened = false;
+
+  /// [progressOf] respondia na última publicação.
+  bool _progressKnown = false;
   bool _empty = false;
   bool _repaginating = false;
   Timer? _repaginatingTimer;
@@ -1061,12 +1071,10 @@ final class ReaderSession {
   );
 
   /// O capítulo de [p] no spine, ou `null`: a posição não é do livro, ou o
-  /// livro ainda não abriu (nenhuma página na tela). Depois de
-  /// [ReaderFailed], segue respondendo: o paginador continua vivo.
+  /// livro nunca ficou pronto (abrindo, ou falhou ao abrir). Numa falha
+  /// depois de pronto, segue respondendo: o paginador continua vivo.
   int? _spineOf(DocumentPosition p) =>
-      _disposed || !_started || _status is ReaderOpening
-      ? null
-      : spineIndexOf(p, _hrefs);
+      _disposed || !_opened ? null : spineIndexOf(p, _hrefs);
 
   /// O capítulo de uma posição qualquer (`GalleyController.chapterOf`).
   ReaderChapter? chapterAt(DocumentPosition p) {
@@ -1948,6 +1956,7 @@ final class ReaderSession {
         _scrollBehind = null;
         _anchor = _withHref(request.base ?? _anchor);
         _status = const ReaderReady();
+        _opened = true;
         _stopRepaginating();
       case _Target(:final key):
         _toward(request, key);
@@ -2053,6 +2062,7 @@ final class ReaderSession {
     _anchor = _withHref(target);
     _scrollTop = null;
     _status = const ReaderReady();
+    _opened = true;
     _empty = false;
     _stopRepaginating();
     _refreshNeighbors();
@@ -2556,8 +2566,14 @@ final class ReaderSession {
       _shownGeneration = shown;
       _onViewChanged?.call();
     }
+    final known = _opened && _paginator.progressKnown;
+    final becameKnown = known && !_progressKnown;
+    _progressKnown = known;
     final next = _computeState();
-    if (next == _state) return;
+    if (next == _state) {
+      if (becameKnown) _onProgressKnown?.call();
+      return;
+    }
     _state = next;
     _onStateChanged?.call();
   }

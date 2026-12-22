@@ -613,6 +613,9 @@ class GalleyController extends ChangeNotifier
       manifest: book.manifest,
       toc: book.navigation.toc,
       onStateChanged: () => _onSessionState(token),
+      onProgressKnown: () {
+        if (!_stale(token)) notifyListeners();
+      },
       onViewChanged: _engine.viewChanged,
       sink: _sink,
       readings: readings,
@@ -885,11 +888,15 @@ class GalleyController extends ChangeNotifier
   ///
   /// Returns `null` when there is no answer yet, never a guess: until the page
   /// estimate of the whole book arrives, soon after opening (or the whole book
-  /// is laid out, if that comes first). This controller notifies its listeners
-  /// as the estimate and the layout advance: ask again then. Also returns
-  /// `null` without an open book (none, still opening, closed, disposed) and
-  /// for a position that is not in the book. The chapter is found as in
-  /// [chapterOf].
+  /// is laid out, if that comes first). Also returns `null` without an open
+  /// book (none, still opening, failed to open, closed, disposed) and for a
+  /// position that is not in the book. The chapter is found as in [chapterOf].
+  ///
+  /// This controller notifies its listeners when the answer stops being `null`
+  /// and when the layout of the book completes
+  /// ([ReaderState.layoutComplete]): ask again then. In between, the answer can
+  /// get more precise without a notification, as chapters away from the screen
+  /// are laid out.
   ///
   /// Limits:
   ///
@@ -920,8 +927,8 @@ class GalleyController extends ChangeNotifier
   /// book gives `null` instead of the nearest chapter, which would be the
   /// wrong name to show.
   ///
-  /// Also returns `null` without an open book (none, still opening, closed,
-  /// disposed) and for an index outside the spine. It does not navigate, emit
+  /// Also returns `null` without an open book (none, still opening, failed to
+  /// open, closed, disposed) and for an index outside the spine. It does not navigate, emit
   /// events or diagnostics, or ask the worker for anything.
   ReaderChapter? chapterOf(DocumentPosition position) =>
       _book?.session.chapterAt(position);

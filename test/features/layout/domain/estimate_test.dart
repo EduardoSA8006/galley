@@ -252,6 +252,7 @@ void main() {
       expect(p.index.pageCountOf(0), 2);
       expect(p.complete, isFalse);
       expect(p.knownProgressOf(last), isNull);
+      expect(p.progressKnown, isFalse);
       await _finish(p);
       expect(p.knownProgressOf(last), 3 / 4);
     });
