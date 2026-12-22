@@ -411,6 +411,192 @@ void main() {
     });
   });
 
+  // Uma palavra mais larga que a linha é partida mesmo com `hyphens: none`: na
+  // sílaba com hífen (pt) ou, sem padrões, por caractere (eo).
+  group('palavra maior que a linha', () {
+    // Cabem 15 letras na linha: a de 16 deixaria a última sozinha.
+    String wordOf(String lang) =>
+        lang == 'pt' ? 'extraordinariamente' : 'extraordinariame';
+    Future<EpubBook> book(
+      WidgetTester tester,
+      String lang,
+    ) async => (await tester.runAsync(
+      () => readerBook(
+        chapters: 1,
+        css:
+            'body{margin:0} '
+            'p{margin:0;width:120px;font-size:16px;hyphens:none}',
+        // A linha de cima desalinha as palavras do fim das páginas.
+        body: (_) =>
+            '<p>de</p>'
+            '<p lang="$lang">${List.filled(150, wordOf(lang)).join(' ')}</p>',
+      ),
+    ))!;
+
+    /// Os trechos da palavra [i] nas linhas da página visível.
+    List<PositionSpan> halves(PageContent page, String word, int i) {
+      final at = i * (word.length + 1);
+      return [
+        for (final s in page.positions)
+          if (s.end > at && s.start < at + word.length) s,
+      ];
+    }
+
+    // Conforme a largura, a primeira linha fica no pedaço medido e a segunda
+    // é remontada (ou começa outro pedaço).
+    testWidgets('eo: uma linha é do pedaço, a outra é remontada', (
+      tester,
+    ) async {
+      const word = 'extraordinariamente';
+      const widths = [56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144];
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: 'body{margin:0} p{margin:0;font-size:16px;hyphens:none}',
+          body: (_) => [
+            for (final w in widths)
+              '<p lang="eo" style="width:${w}px">$word</p>',
+          ].join(),
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      for (final s in page.positions) {
+        await r.longPress(
+          r.centerOf(
+            DocumentPosition(0, s.node, s.start),
+            DocumentPosition(0, s.node, s.start + 1),
+          ),
+        );
+        expect(r.c.selection.value?.text, word, reason: '$s');
+        r.c.clearSelection();
+        await r.settle();
+      }
+      await r.close();
+    });
+
+    testWidgets('eo: as linhas em pedaços medidos diferentes, sem nenhuma '
+        'remontada', (tester) async {
+      const word = 'extraordinariamenteslong';
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css:
+              'body{margin:0} '
+              'p{margin:0;width:64px;font-size:16px;hyphens:none}',
+          body: (_) => '<p lang="eo">${List.filled(40, word).join(' ')}</p>',
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      expect(page.paragraphs.length, greaterThan(1), reason: 'um pedaço só');
+      expect(_breaks(page), isEmpty);
+      for (final s in page.positions) {
+        // Só as palavras inteiras na página.
+        final at = s.start - s.start % (word.length + 1);
+        if (at + word.length > page.positions.last.end) continue;
+        await r.longPress(
+          r.centerOf(
+            DocumentPosition(0, s.node, s.start),
+            DocumentPosition(0, s.node, s.start + 1),
+          ),
+        );
+        expect(r.c.selection.value?.text, word, reason: '$s');
+        r.c.clearSelection();
+        await r.settle();
+      }
+      await r.close();
+    });
+
+    for (final lang in ['pt', 'eo']) {
+      final word = wordOf(lang);
+      testWidgets('$lang: segurar em qualquer parte seleciona a palavra '
+          'inteira, sem hífen', (tester) async {
+        final r = await _Rig.open(tester, book: await book(tester, lang));
+        final page = r.h.engine.pages!
+            .snapshotOf(r.session.currentPage!)!
+            .content;
+        final parts = halves(page, word, 1);
+        expect(parts.length, greaterThan(1), reason: 'a palavra coube');
+        for (final p in parts) {
+          final from = p.start < word.length + 1 ? word.length + 1 : p.start;
+          await r.longPress(
+            r.centerOf(
+              DocumentPosition(0, p.node, from),
+              DocumentPosition(0, p.node, from + 1),
+            ),
+          );
+          expect(r.c.selection.value?.text, word, reason: '$p');
+          r.c.clearSelection();
+          await r.settle();
+        }
+        await r.close();
+      });
+
+      testWidgets('$lang: a outra parte na página seguinte', (tester) async {
+        final r = await _Rig.open(tester, book: await book(tester, lang));
+        DocumentPosition? cut;
+        for (var i = 0; i < 8 && cut == null; i++) {
+          final end = r.session.visiblePages.single.end;
+          if (end.offset % (word.length + 1) != 0) {
+            cut = end;
+          } else {
+            await r.h.run(r.c.next);
+            await r.settle();
+          }
+        }
+        expect(cut, isNotNull, reason: 'nenhuma página parte palavra no fim');
+        final b = cut!;
+        await r.longPress(
+          r.centerOf(DocumentPosition(0, b.node, b.offset - 1), b),
+        );
+        expect(r.c.selection.value!.text, word);
+        r.c.clearSelection();
+        await r.h.run(r.c.next);
+        await r.settle();
+        await r.longPress(
+          r.centerOf(b, DocumentPosition(0, b.node, b.offset + 1)),
+        );
+        expect(r.c.selection.value!.text, word);
+        await r.close();
+      });
+    }
+
+    testWidgets('segurar no - pega a palavra da letra anterior', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, book: await book(tester, 'pt'));
+      final word = wordOf('pt');
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      final b = _breaks(page).first;
+      final last = r.c
+          .rectsFor(DocumentPosition(0, b.node, b.offset - 1), b)
+          .first;
+      await r.longPress(last.centerRight + const Offset(3, 0));
+      expect(r.c.selection.value!.text, word);
+      expect(r.c.selection.value!.start.offset, 0);
+      await r.close();
+    });
+
+    testWidgets('a busca e o texto de leitura não têm o hífen', (tester) async {
+      final r = await _Rig.open(tester, book: await book(tester, 'pt'));
+      final word = wordOf('pt');
+      final page = r.h.engine.pages!
+          .snapshotOf(r.session.currentPage!)!
+          .content;
+      expect(_breaks(page), isNotEmpty);
+      expect(r.text(0).text, isNot(contains('-')));
+      expect(r.text(0).text, contains('$word $word'));
+      await r.close();
+    });
+  });
+
   group('palavra hifenizada', () {
     testWidgets('as duas metades na mesma página: segurar em qualquer uma '
         'seleciona a palavra inteira', (tester) async {

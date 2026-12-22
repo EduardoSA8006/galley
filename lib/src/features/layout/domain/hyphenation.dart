@@ -69,6 +69,13 @@ final class HyphenationContext {
     }
     return h;
   }
+
+  /// Hifenizador de [languageTag], ou `null` sem padrões, sem diagnóstico:
+  /// para a palavra que não cabe na linha, onde ninguém pediu `hyphens: auto`.
+  Hyphenator? peek(String languageTag) {
+    final tag = languageTag.toLowerCase();
+    return _byTag.containsKey(tag) ? _byTag[tag] : _lookup(languageTag);
+  }
 }
 
 /// Hífen condicional (U+00AD, `&shy;`).
