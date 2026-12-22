@@ -469,7 +469,7 @@ Texto e medidor:
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
 - Parágrafo em linha (Task 5): o espaço na borda de um trecho deslocado
-  some (`a<sup> 2</sup>`); `vertical-align` de comprimento sem teto de
+  some (`a<sup> 2</sup>`; em `b<sup> </sup>c` sai `bc`, na tela e na fala); `vertical-align` de comprimento sem teto de
   largura; `<span dir=rtl>` sem os isolantes U+2067/U+2069;
   `layout.hyphenationUnavailable` sem `location`.
 - Testes faltando (Task 6): `::first-line` com hífen, corte de pedaço com
@@ -1112,16 +1112,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
-  média; análise do `wide` de 2026-12-17): chamada de nota
-  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
-  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
-  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
-  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
-  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
-  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
-  reordenação do `textConserved`, que deveria absorver o caso e não
-  absorve. É o que mais pesa nos `textFailures` acima.
 - **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
   nota lateral em float, capitular e tabela paralela partida dão página fora
   da ordem do documento na semântica (51 capítulos; o 43869
@@ -1302,13 +1292,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 (não versionados; cada item aqui se explica sozinho). `textFailures` e o
 `runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
 
-**Segmentação em frases (0.2.4)**
-- **Numeração composta:** `１．２．はじめに` ainda quebra depois de `１．２．`;
-  a regra do `．` entre dígitos só vale para dígitos puros.
-- **`no.` em inglês:** `"No." He left.` sai numa frase só, porque `no.` está
-  entre as abreviações (já era assim). O conserto seria exigir um dígito
-  depois.
-
 **Decisões e escopo**
 - **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
   frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no
@@ -1427,10 +1410,18 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
 - **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
   consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
-- **Frases: chamada depois de número:** as isenções de `º`/`ª` e
-  dígito.dígito rodam antes de `isCloser` (`sentences.dart`), então em
-  `Foi em 1990.¹ Depois.` a chamada depois do número que fecha a frase não
-  a quebra (1 frase só). Testar `isCloser` antes da regra de dígitos.
+- **Frases: aspas sem os brancos de costume** (limitação aceita):
+  - `Il partit.« Viens. »` com NBSP depois do `«` e sem branco antes dele: no
+    leitor sai `Il partit.«` / `Viens. »`, porque o `SpeechView` troca o NBSP
+    por espaço e o `«` parece fechar; só o `nextSentence` direto, que vê o
+    NBSP, junta as duas frases;
+  - `Er ging. » Hallo. «`, à alemã com espaço interno: o `»` de abertura vai
+    para a frase anterior (`Er ging. »`), e o `«` de fechamento, com espaço
+    antes, para a seguinte;
+  - `« Oui ! »— Il partit.`, com o travessão colado: o `»` só fecha antes de
+    branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte;
+  - `« Viens ! » ; Paul vint.`, com o espaço francês antes de `;` ou `:`: a
+    segunda frase começa no `;`.
 - **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
   CJK quebra sem branco (o brief não pede para o árabe).
 - **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as

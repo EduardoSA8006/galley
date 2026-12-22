@@ -2,6 +2,8 @@
 // na ordem dos itens, sem o que não se vê (U+00AD da hifenização e do livro,
 // U+FFFC do recuo e das caixas em linha), a palavra partida remontada e as
 // imagens com `alt`; a origem de cada parte pelo `SourceMap` (SP7 §8.2a).
+import 'dart:math' show min;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
@@ -14,6 +16,8 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
 import '../../../support/layout_fixture.dart';
+import '../../../support/paint_fixture.dart' show realPages;
+import '../../../support/real_fonts.dart';
 
 const double _margin = 24;
 
@@ -235,6 +239,307 @@ void main() {
       parts.where((p) => p.fromDocument).map((p) => p.text).join(),
       allOf(contains('漢'), contains('字'), isNot(contains('か'))),
     );
+  });
+
+  group('sup e sub são lidos no lugar', () {
+    for (final (name, body, expected) in [
+      (
+        'índice de fórmula',
+        'a fórmula H<sub>2</sub>O agora',
+        'a fórmula H2O agora',
+      ),
+      (
+        'chamada de nota',
+        'uma nota<sup>[39]</sup> e mais',
+        'uma nota[39] e mais',
+      ),
+      (
+        'os dois no mesmo parágrafo',
+        'Veja a nota<sup>[39]</sup> e a fórmula H<sub>2</sub>O agora.',
+        'Veja a nota[39] e a fórmula H2O agora.',
+      ),
+    ]) {
+      test(name, () {
+        final parts = pageSemanticsParts(_layout('<p>$body</p>').single);
+        expect(semanticsText(parts), expected);
+      });
+    }
+
+    test('na linha dele, num parágrafo de várias linhas', () {
+      final filler = List.filled(30, 'um').join(' ');
+      final parts = pageSemanticsParts(
+        _layout('<p>$filler H<sub>2</sub>O $filler</p>').single,
+      );
+      expect(semanticsText(parts), '$filler H2O $filler');
+    });
+
+    for (final (name, body, expected) in [
+      ('no começo do parágrafo', '<p><sup>1</sup> Nota</p>', '1 Nota'),
+      (
+        'no fim do parágrafo: o seguinte é outra leitura',
+        '<p>fim<sup>1</sup></p><p>outro</p>',
+        'fim1\noutro',
+      ),
+      (
+        'com branco dentro, no fim do parágrafo',
+        '<p>fim<sup>1&#160;</sup></p><p>outro</p>',
+        'fim1\noutro',
+      ),
+      ('parágrafo só com sup', '<p><sup>1</sup></p><p>b</p>', '1\nb'),
+      (
+        'link em volta e link dentro',
+        '<p>a<a href="#n"><sup>1</sup></a> b<sup><a href="#n">2</a></sup> c'
+            '</p>',
+        'a1 b2 c',
+      ),
+      (
+        'sup dentro de sup',
+        '<p>x<sup>a<sup>b</sup>c</sup> y<sup>d</sup></p>',
+        'xabc yd',
+      ),
+      (
+        'fração: sup e sub colados',
+        '<p>3<sup>1</sup>⁄<sub>2</sub> kg</p>',
+        '31⁄2 kg',
+      ),
+      (
+        'células lado a lado, na mesma altura',
+        '<table><tr><td>H<sub>2</sub>O</td><td>CO<sub>3</sub></td></tr>'
+            '<tr><td>x<sup>4</sup></td><td>y<sup>5</sup></td></tr></table>',
+        'H2O\nCO3\nx4\ny5',
+      ),
+      (
+        'item de lista',
+        '<ol><li>H<sub>2</sub>O</li><li><sup>3</sup>He</li></ol>',
+        '1. H2O\n2. 3He',
+      ),
+      (
+        'parágrafo rtl: a ordem é a do texto, não a da tela',
+        '<p dir="rtl">אבג<sup>1</sup> דהו<sup>2</sup> זחט</p>',
+        'אבג1 דהו2 זחט',
+      ),
+      (
+        'capitular',
+        '<p><span class="cap">E</span>ra H<sub>2</sub>O ali</p>',
+        'E\nra H2O ali',
+      ),
+    ]) {
+      test(name, () {
+        final pages = _layout(
+          body,
+          css:
+              'body{margin:0} p{margin:0} ol{margin:0; padding-left:40px} '
+              '.cap{float:left; font-size:3em}',
+        );
+        expect(semanticsText(pageSemanticsParts(pages.single)), expected);
+      });
+    }
+
+    test('float na mesma altura: cada sup fica com o texto dele', () {
+      for (final side in ['left', 'right']) {
+        final pages = _layout(
+          '<p>um<span class="f">nota<sup>9</sup> fim</span> H<sub>2</sub>O'
+          '</p>',
+          css: 'body{margin:0} p{margin:0} .f{float:$side; width:120px}',
+        );
+        final text = semanticsText(pageSemanticsParts(pages.single));
+        expect(text.split('\n'), hasLength(2), reason: '$side: $text');
+        expect(text, contains('nota9 fim'), reason: side);
+        expect(text, contains('um H2O'), reason: side);
+      }
+    });
+
+    test('ruby e inline-block no mesmo parágrafo: todos ficam', () {
+      final pages = _layout(
+        '<p>a<sup>1</sup> <ruby>漢<rt>かん</rt></ruby> '
+        '<span class="b">caixa<sub>7</sub></span> z<sup>2</sup></p>',
+        css: 'body{margin:0} p{margin:0} .b{display:inline-block}',
+      );
+      final text = semanticsText(pageSemanticsParts(pages.single));
+      expect(text, startsWith('a1 '));
+      expect(text, contains('z2'));
+      expect(text, contains('caixa7'));
+      for (final once in ['1', '2', '7', '漢', 'かん', 'caixa']) {
+        expect(once.allMatches(text), hasLength(1), reason: '$once em $text');
+      }
+    });
+
+    test('sub de um inline-block na mesma altura, posto antes: cada um com o '
+        'seu dono', () {
+      final pages = _layout(
+        '<p>H<sub>2</sub>O <span class="b">n<sub>9</sub> fim</span> '
+        'e<sub>5</sub> k</p>',
+        css: 'body{margin:0} p{margin:0} .b{display:inline-block}',
+      );
+      final text = semanticsText(pageSemanticsParts(pages.single));
+      expect(text.split('\n'), [matches(RegExp(r'^H2O +e5 k$')), 'n9 fim']);
+    });
+
+    test(
+      'medidor real, justificado e rtl: no lugar em todas as linhas',
+      () async {
+        await loadRealFonts();
+        // Poucas páginas: o paginador descarta as que saem da janela dele.
+        for (final (dir, word) in [('ltr', 'palavra'), ('rtl', 'كلمة')]) {
+          final html = [
+            for (var i = 0; i < 120; i++) '$word<sup>[$i]</sup> H<sub>2</sub>O',
+          ].join(' ');
+          final pages = await realPages(
+            chapter(
+              '<p dir="$dir">$html</p>',
+              css: 'body{margin:0} p{margin:0; text-align:justify}',
+            ),
+          );
+          expect(pages.length, greaterThan(1), reason: dir);
+          expect(
+            [for (final p in pages) semanticsText(pageSemanticsParts(p))]
+                .join(' '),
+            [for (var i = 0; i < 120; i++) '$word[$i] H2O'].join(' '),
+            reason: dir,
+          );
+        }
+      },
+    );
+
+    test('sup só com imagem e sup vazio: nada some nem muda de lugar', () {
+      final image = pageSemanticsParts(
+        _layout(
+          '<p>a<sup><img src="a.png" alt="Mapa"/></sup> b<sup>1</sup></p>'
+          '<p>c</p>',
+        ).single,
+      );
+      expect(semanticsText(image), 'a b1\nc');
+      expect(image.whereType<ImagePart>().map((p) => p.alt), ['Mapa']);
+      final empty = pageSemanticsParts(
+        _layout('<p>a<sup></sup> b<sup></sup>c<sup>1</sup></p><p>d</p>').single,
+      );
+      expect(semanticsText(empty), 'a bc1\nd');
+    });
+
+    test('ruby dentro de sup e sup dentro de ruby: tudo lido uma vez', () {
+      for (final (body, start) in [
+        ('a<sup>x<ruby>漢<rt>かん</rt></ruby>y</sup> b<sup>1</sup>', 'axy b1'),
+        ('a<ruby>漢<sup>x</sup>字<rt>かん</rt></ruby> b<sup>1</sup>', 'a b1'),
+      ]) {
+        final text = semanticsText(
+          pageSemanticsParts(_layout('<p>$body</p>').single),
+        );
+        expect(text.split('\n').first, start);
+        for (final once in ['漢', 'かん', 'x', '1']) {
+          expect(once.allMatches(text), hasLength(1), reason: '$once em $text');
+        }
+        if (body.contains('字')) expect(text, contains('漢x字'));
+      }
+    });
+
+    for (final (name, open, close) in [
+      ('célula', '<table><tr><td>', '</td><td>lado</td></tr></table>'),
+      ('float', '<div class="f">', '</div><p>lado</p>'),
+    ]) {
+      test('$name partido entre páginas: cada sup uma vez, no lugar', () {
+        final words = [for (var i = 0; i < 400; i++) 'p$i<sup>[$i]</sup>q'];
+        final pages = _layout(
+          '$open<p>${words.join(' ')}</p>$close',
+          css: 'body{margin:0} p{margin:0} .f{float:left; width:200px}',
+        );
+        expect(pages.length, greaterThan(1));
+        // A linha cortada na borda de um float aparece nas duas páginas: a
+        // repetição (o fim de uma igual ao começo da outra) conta uma vez.
+        var all = '';
+        for (final page in pages) {
+          final text = semanticsText(pageSemanticsParts(page))
+              .replaceAll('\nlado', '')
+              .replaceAll(' ', '');
+          var overlap = min(all.length, text.length);
+          while (overlap >= 4 && !all.endsWith(text.substring(0, overlap))) {
+            overlap--;
+          }
+          all += overlap >= 4 ? text.substring(overlap) : text;
+        }
+        expect(all, [for (var i = 0; i < 400; i++) 'p$i[$i]q'].join());
+      });
+    }
+
+    test('origem: o sup é do documento; o gerado, não', () {
+      final pages = _layout(
+        '<p>a<sup class="g">1</sup> b</p>',
+        css:
+            'body{margin:0} p{margin:0} .g::before{content:"["} '
+            '.g::after{content:"]"}',
+      );
+      final parts = pageSemanticsParts(pages.single);
+      expect(semanticsText(parts), 'a[1] b');
+      expect(parts.cast<TextPart>().map((p) => (p.text, p.fromDocument)), [
+        ('a', true),
+        ('[', false),
+        ('1', true),
+        (']', false),
+        (' b', true),
+      ]);
+    });
+
+    test('em qualquer linha ou página (também justificado e hifenizado): '
+        'nem some nem se repete', () {
+      final html = StringBuffer();
+      final plain = StringBuffer();
+      for (var i = 0; i < 500; i++) {
+        html.write('extraordinariamente$i<sup>[$i]</sup> H<sub>2</sub>O ');
+        plain.write('extraordinariamente$i[$i] H2O ');
+      }
+      final expected = plain.toString().trim();
+      for (final align in ['left', 'justify']) {
+        for (final width in [233, 317, 400]) {
+          for (final hyphenate in [false, true]) {
+            final pages = _layout(
+              '<p lang="pt">$html</p>',
+              css:
+                  'body{margin:0} p{margin:0; width:${width}px; '
+                  'text-align:$align; hyphens:${hyphenate ? 'auto' : 'none'}}',
+              hyphenate: hyphenate,
+            );
+            final reason = '$align $width $hyphenate';
+            expect(pages.length, greaterThan(1), reason: reason);
+            final text = [
+              for (final p in pages) semanticsText(pageSemanticsParts(p)),
+            ];
+            for (final t in text) {
+              expect(t, isNot(contains('\n')), reason: reason);
+            }
+            // Só a palavra partida entre duas páginas não leva espaço.
+            expect(
+              text.join().replaceAll(' ', ''),
+              expected.replaceAll(' ', ''),
+              reason: reason,
+            );
+          }
+        }
+      }
+    });
+  });
+
+  group('parágrafo partido em vários medidos, sem espaço na emenda: uma '
+      'leitura só', () {
+    test('ao lado de um float', () {
+      final text = '漢字仮名' * 75;
+      final page = _layout(
+        '<div class="f">F</div><p>$text</p>',
+        css:
+            'body{margin:0} p{margin:0} '
+            '.f{float:left; width:100px; height:60px}',
+      ).single;
+      expect(page.paragraphs.length, greaterThan(2), reason: 'sem emenda');
+      expect(semanticsText(pageSemanticsParts(page)), 'F\n$text');
+    });
+
+    test('parágrafo longo', () {
+      final text = '漢字仮名' * 2250;
+      final page = _layout(
+        '<p>$text</p>',
+        css: 'body{margin:0} p{margin:0; font-size:4px}',
+      ).single;
+      expect(page.paragraphs.length, greaterThan(1), reason: 'sem emenda');
+      expect(semanticsText(pageSemanticsParts(page)), text);
+    });
   });
 
   test('parágrafo rtl: TextPart.rtl', () {
