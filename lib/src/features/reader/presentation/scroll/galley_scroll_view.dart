@@ -280,6 +280,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   double _scrollOffset = 0;
   double _viewportExtent = 0;
 
+  /// O fim da rolagem do último layout completo destas faixas; infinito
+  /// antes dele (nada conta como esticado além do fim).
+  double _end = double.infinity;
+
   String? _language;
 
   /// A semântica de cada faixa (guardada pelo conteúdo de que veio) e os
@@ -301,6 +305,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   set strips(ScrollStrips? value) {
     if (identical(value, _strips)) return;
     _strips = value;
+    _end = double.infinity;
     markNeedsLayout();
   }
 
@@ -574,8 +579,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
         constraints.scrollOffset + _visibleTop(constraints) + _kEdgeSlack,
       );
       if (c.isFinite && c != 0) {
-        // Nunca antes do início.
-        final fixed = math.max(c, -constraints.scrollOffset);
+        // Nunca além do fim (com o deslocamento corrigido, a física não
+        // prende mais a ele: ficaria um vazio embaixo) nem antes do início.
+        // O que o usuário já esticava além do fim anterior (iOS) continua.
+        final offset = constraints.scrollOffset;
+        final end = math.max(
+          0.0,
+          model.totalExtent - constraints.viewportMainAxisExtent,
+        );
+        final stretched = math.max(0.0, offset - _end);
+        final fixed = math.max(math.min(c, end + stretched - offset), -offset);
         if (fixed.abs() > 1e-9) {
           geometry = SliverGeometry(scrollOffsetCorrection: fixed);
           return;
@@ -593,6 +606,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       hasVisualOverflow: true,
     );
     final from = constraints.scrollOffset;
+    _end = math.max(0.0, total - constraints.viewportMainAxisExtent);
     _scrollOffset = from;
     _viewportExtent = constraints.remainingPaintExtent;
     model.anchor = model
