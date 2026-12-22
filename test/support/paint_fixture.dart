@@ -69,13 +69,15 @@ Future<List<PageContent>> realPages(
 ChapterColors colorsOf(TestChapter c) =>
     ChapterColors.of(c.styled, tree: c.document.tree);
 
-/// Parágrafos de pintura de [page], montados sem limite de orçamento.
+/// Parágrafos de pintura de [page], montados sem limite de orçamento;
+/// [continuous] para uma faixa da rolagem.
 PagePaintParagraphs buildAll(
   PageContent page,
   ChapterColors colors, {
   PaintParagraphFactory factory = const FlutterPaintParagraphFactory(),
   void Function(int spine)? onJustifyFallback,
   int fallbackText = kPaintText,
+  bool continuous = false,
 }) {
   final b = PagePaintParagraphsBuilder(
     page,
@@ -83,6 +85,7 @@ PagePaintParagraphs buildAll(
     fallbackText: fallbackText,
     factory: factory,
     onJustifyFallback: onJustifyFallback,
+    continuous: continuous,
   );
   while (!b.step(1 << 30)) {}
   return b.result;
@@ -121,8 +124,9 @@ Future<ui.Image> renderPage(
   PageContent page,
   ChapterColors colors, {
   ui.Image? Function(ImageItem item)? imageOf,
+  bool continuous = false,
 }) async {
-  final paragraphs = buildAll(page, colors);
+  final paragraphs = buildAll(page, colors, continuous: continuous);
   try {
     return await paintToImage(page, paragraphs, colors, imageOf: imageOf);
   } finally {

@@ -12,6 +12,7 @@
 * Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
 * Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
 * Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
+* Fixed the tips of the letters of a page's last line (as in `g` or `p`) appearing at the top of the next page, and being cut off at the bottom of their own, in books with tight line spacing. Page breaks do not change.
 
 ## 0.2.4
 

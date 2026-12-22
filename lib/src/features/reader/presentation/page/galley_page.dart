@@ -424,7 +424,8 @@ void requestPageImages(
 /// Experimental: this API may change in any release.
 @experimental
 abstract interface class PageGeometry {
-  /// The content area (the painting clip).
+  /// The content area. In paged modes, glyphs of its first and last lines may
+  /// extend slightly past its top and bottom edges.
   Rect get contentRect;
 
   /// Where the page starts in the document.
