@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -118,6 +120,9 @@ List<String> _geometry(_Run r) {
 /// Borda esquerda do [i]-ésimo item de texto da página.
 double _textLeft(PageContent page, int i) =>
     page.items.whereType<TextLinesItem>().elementAt(i).dx;
+
+/// Parágrafo com uma imagem mais larga que a coluna.
+const String _wide = '<p><img src="a.png"/></p>';
 
 /// Conta os parágrafos medidos.
 final class _CountingMeasurer implements TextMeasurer {
@@ -493,6 +498,89 @@ void main() {
       });
     }
 
+    // Cada parte da medida encolhida, e a imagem que sangra.
+    for (final (name, css, body, geometry) in [
+      (
+        'margens do bloco entre a imagem e o body',
+        'body{margin:0 10%} div{margin:0 30px}',
+        '<div><p>a</p><p><img src="o.png"/></p></div>',
+        ['T 70 0 1', 'T 70 19.2 1', 'I 70 19.2 260 130', 'limitados 0'],
+      ),
+      (
+        'padding do bloco entre a imagem e o body',
+        'body{margin:0 10%} div{padding:0 30px}',
+        '<div><p>a</p><p><img src="o.png"/></p></div>',
+        ['T 70 0 1', 'T 70 19.2 1', 'I 70 19.2 260 130', 'limitados 0'],
+      ),
+      (
+        'padding da imagem mais largo que a coluna',
+        'body{margin:0 10%} img{padding:0 170px}',
+        '<p>a</p><p><img src="a.png"/></p>',
+        ['T 20 0 1'],
+      ),
+      (
+        'margens do bloco mais largas que a coluna',
+        'body{margin:0 10%} div{margin:0 170px}',
+        '<p>a</p><div><img src="a.png"/></div>',
+        ['T 20 0 1'],
+      ),
+      (
+        'bloco com width, padding e imagem ao lado de imagem larga',
+        'body{margin:0 10%} div{width:340px;padding:0 5px}',
+        '<p>a</p><div><img src="a.png"/></div><p><img src="a.png"/></p>',
+        ['T 10 0 1'],
+      ),
+      (
+        'a área nunca fica menor que 1em',
+        'body{margin:0 50%}',
+        '<p><img src="a.png"/></p>',
+        ['T 184 0 1', 'I 184 6.4 16 8', 'limitados 1'],
+      ),
+      (
+        'padding de bloco com width:100%',
+        'div{width:100%;padding:0 20px}',
+        '<div><p>a</p><img src="a.png"/></div>',
+        ['T 20 0 1', 'T 20 19.2 1', 'I 20 19.2 360 180'],
+      ),
+      (
+        'sangria só à esquerda',
+        'body{margin:0 10%} img{display:block;margin-left:-12.5%;width:125%}',
+        '<p>a</p><img src="a.png"/>',
+        ['T 40 0 1', 'I 0 19.2 400 200', 'limitados 0'],
+      ),
+      (
+        'sangria dos dois lados em linha',
+        'body{margin:0 10%} img{margin:0 -40px}',
+        '<p>a</p><p><img src="a.png"/></p>',
+        ['T 40 0 1', 'T 40 19.2 1', 'I 0 19.2 400 200', 'limitados 0'],
+      ),
+      (
+        'sangria só à esquerda em linha',
+        'body{margin:0 10%} img{margin-left:-12.5%;width:125%}',
+        '<p>a</p><p><img src="a.png"/></p>',
+        ['T 40 0 1', 'T 40 19.2 1', 'I 0 19.2 400 200', 'limitados 0'],
+      ),
+      (
+        'sangria só à direita',
+        'body{margin:0 10%} img{display:block;margin-right:-12.5%;width:125%}',
+        '<p>a</p><img src="a.png"/>',
+        ['T 40 0 1', 'I 40 19.2 360 180', 'limitados 0'],
+      ),
+      (
+        'margem negativa que não chega à borda da página',
+        'body{margin:0 10%} img{display:block;margin-left:-10px}',
+        '<p>a</p><img src="a.png"/>',
+        ['T 40 0 1', 'I 30 19.2 330 165', 'limitados 0'],
+      ),
+    ]) {
+      test('imagem larga: $name', () {
+        expect(
+          _geometry(run(body, css)).take(geometry.length).toList(),
+          geometry,
+        );
+      });
+    }
+
     // Quantos parágrafos foram medidos (o caminho quente: a medida com a
     // imagem encolhida só quando uma imagem é que tiraria a margem).
     int layouts(String body, String css) {
@@ -506,12 +594,61 @@ void main() {
       return m.layouts;
     }
 
+    // O maior número de parágrafos medidos num só passo do fluxo.
+    int worstStep(String body, String css) {
+      final m = _CountingMeasurer();
+      var worst = 0;
+      var last = 0;
+      final r = _layout(
+        body,
+        css: 'body{margin:0} p{margin:0} $css',
+        sizes: all,
+        measurer: m,
+        clock: FakeClock(),
+        budget: 0,
+        onStep: (_) {
+          worst = math.max(worst, m.layouts - last);
+          last = m.layouts;
+        },
+      );
+      expect(r.page.items.whereType<ImageItem>(), isNotEmpty);
+      return worst;
+    }
+
+    test('parágrafo que não alarga o bloco não é medido de novo', () {
+      final body =
+          '$_wide${'<p>a <img src="i.png"/> b</p>' * 10}<p>palavra</p>';
+      // 3 por parágrafo com imagem e 2 pelo de texto; a imagem larga, 1 a mais.
+      expect(layouts(body, 'body{margin:0 10%}'), 3 * 11 + 2 + 1);
+    });
+
+    for (final (name, body) in [
+      ('ícones', (int n) => _wide + '<p>a <img src="i.png"/> b</p>' * n),
+      ('todas largas', (int n) => _wide * n),
+      (
+        'com espaçamento limitado',
+        (int n) => '<p style="letter-spacing:-5em">aa bb</p>${_wide * n}',
+      ),
+      (
+        'blockquote com margem dentro do body',
+        (int n) => '<blockquote>${_wide * n}</blockquote>',
+      ),
+    ]) {
+      test('o pior passo não cresce com os parágrafos: $name', () {
+        const css = 'body{margin:0 10%} blockquote{margin:0 20px}';
+        expect(worstStep(body(100), css), lessThanOrEqualTo(4));
+        expect(worstStep(body(400), css), lessThanOrEqualTo(4));
+      });
+    }
+
     test('sem imagem mais larga que a coluna, nada é medido a mais', () {
       const css = 'body{margin:0 10%}';
       const small = '<p>a <img src="i.png"/> b</p>';
       // Anotados em f86999fb.
       expect(layouts(small * 5, css), 15);
       expect(layouts('${small * 5}<p>${'a' * 60}</p>', css), 17);
+      // A palavra é que não cabe, e não a imagem ao lado dela.
+      expect(layouts('<p><img src="i.png"/> ${'a' * 45}</p>', css), 3);
     });
 
     test('com imagem larga, só os parágrafos com imagem são medidos de novo, '

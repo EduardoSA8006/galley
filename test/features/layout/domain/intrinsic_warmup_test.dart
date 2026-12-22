@@ -133,6 +133,14 @@ void main() {
       {},
     ),
     (
+      // A palavra fica para a medida no lugar, e ainda assim tira a margem.
+      'imagem larga e palavra larga num parágrafo de espaçamento limitado',
+      'body{margin:0 10%} p{margin:0}',
+      '<p><span style="letter-spacing:-5em">xx</span> ${'a' * 45}</p>'
+          '<p><img src="larga.png"/></p>',
+      {DiagnosticCodes.layoutContentLimited},
+    ),
+    (
       'imagem larga com espaçamento negativo e imagem ilegível',
       'body{margin:0 10%} p{margin:0}',
       '<p style="letter-spacing:-5em">${_words(40)} '
