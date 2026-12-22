@@ -315,6 +315,26 @@ void main() {
       expect(p.progressOf(p.positionOf(1)), 1 / done);
     });
 
+    test('capítulo em andamento além da estimativa: posição que ele ainda '
+        'não alcançou nunca dá 1', () async {
+      final clock = FakeClock();
+      final p = _paginator([_lines(360)], clock: clock, microsPerChar: 1)
+        ..setEstimates(const [5]);
+      for (var i = 0; i < 100000 && p.index.pageCountOf(0) <= 6; i++) {
+        await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 2000,
+        );
+      }
+      expect(p.index.isComplete(0), isFalse);
+      final done = p.index.pageCountOf(0);
+      // Falta ao menos a página dela: `done` antes, `done + 1` ao todo.
+      const end = DocumentPosition(0, 1 << 30, 0);
+      expect(p.progressOf(end), done / (done + 1));
+      await _finish(p);
+      expect(p.progressOf(end), (p.index.length - 1) / p.index.length);
+    });
+
     test('reconfigure com metade da altura: a estimativa antiga é '
         'reescalada (total dobra e fica estável)', () async {
       final p = _paginator([_lines(300), _lines(300), _lines(300), _lines(300)])
