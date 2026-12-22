@@ -1220,7 +1220,8 @@ class GalleyController extends ChangeNotifier
   /// - [AnchorStatus.ambiguous]: more than one place matches and the
   ///   context does not decide; the result is the place closest to the
   ///   hints.
-  /// - [AnchorStatus.notFound]: the text was not found.
+  /// - [AnchorStatus.notFound]: the text was not found in the chapters that
+  ///   could be read.
   ///
   /// The quote matches across paragraphs and over inline images, ignoring
   /// extra spaces, soft hyphens and the difference between composed and
@@ -1237,9 +1238,13 @@ class GalleyController extends ChangeNotifier
   /// hint chapter is [AnchorStatus.relocated] there even if the same text
   /// also appears in another chapter.
   ///
-  /// A chapter that cannot be read, or a request lost in a non-fatal worker
-  /// crash, counts as not found for that chapter (the anchor can still be
-  /// found elsewhere; otherwise it is [AnchorStatus.notFound]).
+  /// A chapter that cannot be read does not stop the search: the anchor can
+  /// still be found elsewhere, and [AnchorResolution.skippedChapters] lists
+  /// the chapters searched for it that could not be read. A result with a
+  /// non-empty list is incomplete (the text may be in one of those
+  /// chapters): keep the anchor you have instead of saving the result. A
+  /// request lost in a single non-fatal worker crash is repeated, and does
+  /// not count.
   ///
   /// Results arrive as each step ends, **not** in the order of [anchors]:
   /// use [AnchorResolution.anchor] to tell which anchor each one belongs

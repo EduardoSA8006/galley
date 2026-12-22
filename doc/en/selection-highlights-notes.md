@@ -119,7 +119,8 @@ Future<void> restoreHighlights(
   await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
     final start = result.start;
     final end = result.end;
-    // notFound: keep the saved anchor and ask the user what to do.
+    // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
+    // the text is not in the book: ask the user what to do.
     if (start == null || end == null) continue;
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
@@ -136,7 +137,9 @@ Future<void> restoreHighlights(
 - `exact`: the saved positions still match the text. Use `start` and `end` as they are.
 - `relocated`: the text was found at a different place, with a single best match (even in the same chapter, at another offset). Use `start` and `end`, and save the new anchor (`anchorBetween(start, end)`) so the next resolution is `exact`.
 - `ambiguous`: the text appears in more than one place and the context does not decide. `start` and `end` are the place closest to the saved one; show the highlight, or ask the user to confirm.
-- `notFound`: the text is not in this book (`start` and `end` are `null`). Keep the anchor, and offer to remove it or to show its quoted text.
+- `notFound`: the text was not found (`start` and `end` are `null`). Keep the anchor and, if `skippedChapters` is empty, offer to remove it or to show its quoted text.
+
+Check `skippedChapters` before saving anything. It lists the chapters (spine indices) searched for that anchor that could not be read, such as a damaged file; it is empty in a healthy book, and always for `exact`. When it is not empty the answer is incomplete, because the text may be in one of those chapters: `notFound` does not mean the text is gone, and `relocated` or `ambiguous` may point to another copy of it. You can show the place found, but keep the saved anchor as it is and resolve it again another time. A single worker crash does not put a chapter in the list: Galley repeats the request.
 
 The quote ignores extra spaces and soft hyphens, crosses paragraphs and inline images, and, when it is not found as written, ignores case and accents too. A very short and common quote (a single word, say) that occurs more than 64 times in a chapter is reported as `ambiguous`. If a quote is edited in the middle (a long passage with a corrected word), it is not found: Galley matches the whole quote.
 
@@ -162,6 +165,9 @@ Future<TextAnchor?> migrateOffsetHighlight(
     ),
   );
   final start = found.start;
+  // Some chapters could not be read: keep the old highlight and try again
+  // another time.
+  if (found.skippedChapters.isNotEmpty) return null;
   if (start == null) return null; // notFound
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.

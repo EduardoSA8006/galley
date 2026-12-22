@@ -88,7 +88,8 @@ Future<void> restoreHighlights(
   await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
     final start = result.start;
     final end = result.end;
-    // notFound: keep the saved anchor and ask the user what to do.
+    // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
+    // the text is not in the book: ask the user what to do.
     if (start == null || end == null) continue;
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
@@ -115,6 +116,9 @@ Future<TextAnchor?> migrateOffsetHighlight(
     ),
   );
   final start = found.start;
+  // Some chapters could not be read: keep the old highlight and try again
+  // another time.
+  if (found.skippedChapters.isNotEmpty) return null;
   if (start == null) return null; // notFound
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.

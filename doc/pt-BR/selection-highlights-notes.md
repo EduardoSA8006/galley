@@ -119,7 +119,8 @@ Future<void> restoreHighlights(
   await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
     final start = result.start;
     final end = result.end;
-    // notFound: keep the saved anchor and ask the user what to do.
+    // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
+    // the text is not in the book: ask the user what to do.
     if (start == null || end == null) continue;
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
@@ -136,7 +137,9 @@ O `resolveAnchors` busca em segundo plano e entrega um `AnchorResolution` por â
 - `exact`: as posições salvas ainda conferem com o texto. Use `start` e `end` como estão.
 - `relocated`: o texto foi achado em outro lugar, com um único melhor casamento (mesmo no mesmo capítulo, em outro ponto). Use `start` e `end` e salve a âncora nova (`anchorBetween(start, end)`), para a próxima resolução sair `exact`.
 - `ambiguous`: o texto aparece em mais de um lugar e o contexto não decide. `start` e `end` são o lugar mais próximo do salvo; mostre o destaque ou peça ao usuário que confirme.
-- `notFound`: o texto não está neste livro (`start` e `end` são `null`). Guarde a âncora e ofereça remover o destaque ou mostrar o texto citado.
+- `notFound`: o texto não foi achado (`start` e `end` são `null`). Guarde a âncora e, se `skippedChapters` estiver vazia, ofereça remover o destaque ou mostrar o texto citado.
+
+Confira `skippedChapters` antes de gravar qualquer coisa. Ela traz os capítulos (índices do spine) procurados para aquela âncora que não puderam ser lidos, como um arquivo danificado; é vazia num livro sadio, e sempre em `exact`. Quando não está vazia, a resposta é incompleta, porque o texto pode estar num desses capítulos: `notFound` não quer dizer que o texto sumiu, e `relocated` ou `ambiguous` podem apontar para outra cópia dele. Você pode mostrar o lugar achado, mas mantenha a âncora salva como está e resolva de novo em outra ocasião. Uma queda isolada do worker não põe o capítulo na lista: o Galley repete o pedido.
 
 A citação ignora espaços extras e hifens opcionais, atravessa parágrafos e imagens em linha e, quando não é achada como foi escrita, ignora também maiúsculas e acentos. Uma citação muito curta e comum (uma palavra só, por exemplo) que aparece mais de 64 vezes num capítulo sai `ambiguous`. Se o meio da citação foi editado (um trecho longo com uma palavra corrigida), ela não é achada: o Galley casa a citação inteira.
 
@@ -162,6 +165,9 @@ Future<TextAnchor?> migrateOffsetHighlight(
     ),
   );
   final start = found.start;
+  // Some chapters could not be read: keep the old highlight and try again
+  // another time.
+  if (found.skippedChapters.isNotEmpty) return null;
   if (start == null) return null; // notFound
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+* `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book; empty in a healthy book. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
+
 ### Fixed
 
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
