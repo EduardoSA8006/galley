@@ -3,10 +3,12 @@
 // (contagem sem U+FFFC, fronteira de capítulo valendo 0) e a re-ancoragem
 // por etapas (`resolveAnchor`/`resolveAnchors`).
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/core/text/windows_1252.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -822,6 +824,51 @@ void _resolverTests() {
           }
         });
       }
+    });
+
+    test('capítulo us-ascii com bytes UTF-8: a âncora da 0.2.3 resolve; a '
+        'da 0.2.4, com o texto trocado, só se a citação for ASCII', () async {
+      const phrase = '“Olá” — disse';
+      final chapter = readerChapter('<p>É aqui: $phrase o Simon calmo.</p>')
+          .replaceFirst('encoding="UTF-8"', 'encoding="us-ascii"');
+      _book = await readerBook(
+        chapters: 1,
+        extra: {readerChapterPath(0): utf8.encode(chapter)},
+      );
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(_book);
+      final t = await _text(h, 0);
+      expect(t.text.trim(), 'É aqui: $phrase o Simon calmo.');
+
+      // Até a 0.2.3 o texto era o de agora.
+      final old = await _anchorOf(h, 0, phrase);
+      expect((await _resolve(h, old)).status, AnchorStatus.exact);
+      final bare = await _resolve(h, TextAnchor.fromQuote(old.quote));
+      expect(bare.status, AnchorStatus.relocated);
+      expect((bare.start, bare.end), (old.start, old.end));
+
+      // Como a 0.2.4 o lia: um caractere por byte.
+      String mojibake(String s) =>
+          decodeWindows1252(Uint8List.fromList(utf8.encode(s)));
+      final swapped = mojibake(t.text);
+      TextAnchor from024(String quote) {
+        final at = swapped.indexOf(quote);
+        expect(at, isNot(-1));
+        final node = t.positionAt(t.text.indexOf('aqui'));
+        final shift = at - t.text.indexOf('aqui') + node.offset;
+        return TextAnchor(
+          start: DocumentPosition(0, node.node, shift),
+          end: DocumentPosition(0, node.node, shift + quote.length),
+          quote: TextQuote(quote),
+        );
+      }
+
+      final plain = await _resolve(h, from024('Simon'));
+      expect(plain.status, AnchorStatus.relocated);
+      expect(plain.start, _at(t, 'Simon'));
+      final lost = await _resolve(h, from024(mojibake(phrase)));
+      expect(lost.status, AnchorStatus.notFound);
     });
 
     test('Review Focus 1: href renomeado e spineIndex 99 → livro todo, '
