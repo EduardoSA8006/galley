@@ -1421,6 +1421,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
 - **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
   consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
+- **Frases: aspas sem os brancos de costume** (limitação aceita):
+  - `partit.« Viens. »` com NBSP depois do `«` e sem branco antes dele: o `«`
+    abre, e as duas frases saem juntas;
+  - `» Hallo. «`, à alemã com espaço interno: o `«` com espaço antes não
+    fecha e vai para a frase seguinte;
+  - `« Oui ! »— Il partit.`, com o travessão colado: o `»` só fecha antes de
+    branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte.
 - **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
   CJK quebra sem branco (o brief não pede para o árabe).
 - **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as

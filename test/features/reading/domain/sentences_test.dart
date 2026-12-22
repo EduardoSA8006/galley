@@ -579,6 +579,74 @@ void main() {
     expect(segment('第１．２．次', 'ja'), ['第１．２．', '次']);
   });
 
+  group('» depois de espaço e pontuação', () {
+    for (final (s, lang, expected) in [
+      for (final sp in [' ', '\u00A0', '\u202F']) ...[
+        ('« Viens !$sp», dit-il.', 'fr', ['« Viens !$sp», dit-il.']),
+        ('« Viens !$sp», dit Paul.', 'fr', ['« Viens !$sp», dit Paul.']),
+        (
+          'Il dit « Viens !$sp». Il partit.',
+          'fr',
+          ['Il dit « Viens !$sp».', 'Il partit.'],
+        ),
+        ('« Viens !$sp»; Paul vint.', 'fr', ['« Viens !$sp»; Paul vint.']),
+        // Sem branco depois da pontuação, o `»` abre.
+        ('Er ging.$sp»... Ja.«', 'de', ['Er ging.', '»...', 'Ja.«']),
+        ('Er ging.$sp»,Ja.«', 'de', ['Er ging.', '»,Ja.«']),
+      ],
+      ('Il dit « Viens ! ».', 'fr', ['Il dit « Viens ! ».']),
+      ('« 好！ », dit Paul.', 'fr', ['« 好！ », dit Paul.']),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), expected));
+    }
+  });
+
+  test('No. antes de # e de numeral romano', () {
+    for (final s in [
+      'Symphony No. IV was played.',
+      'See No. XLII, please.',
+      'Room No. #5 is free.',
+      'It was No. IX.',
+    ]) {
+      expect(segment(s, 'en'), [s]);
+    }
+    for (final s in [
+      'No. I left.',
+      "No. I'll go.",
+      'No. Vi left.',
+      'No. IVa left.',
+      'No. Mild rain fell.',
+    ]) {
+      expect(segment(s, 'en'), hasLength(2), reason: s);
+    }
+    // A olhada para no limite da frase.
+    expect(segment('No.${' ' * 100000}5 men.', 'en'), ['No.', '5 men.']);
+  });
+
+  test('rótulo de nota com ponto não corta a frase', () {
+    for (final (s, label) in [
+      ('Silva1.2 Paulo concorda.', '1.2'),
+      ('Silva１．２ Paulo concorda.', '１．２'),
+      ('Silva1.ª Paulo concorda.', '1.ª'),
+    ]) {
+      final at = s.indexOf(label);
+      bool call(int o) => o >= at && o < at + label.length;
+      expect(segment(s, 'pt', isCloser: call), [s]);
+    }
+    // Depois do ponto da frase, o rótulo inteiro fica com ela.
+    const s = 'Em 1990.1.2 Paulo concorda.';
+    expect(segment(s, 'pt', isCloser: (o) => o >= 8 && o < 11), [
+      'Em 1990.1.2',
+      'Paulo concorda.',
+    ]);
+  });
+
+  test('vizinhos em CJK: aspa que abre e dois pontos largos', () {
+    expect(segment('他走了。“好。”', 'zh'), ['他走了。', '“好。”']);
+    expect(segment('１．．２．', 'ja'), ['１．．２．']);
+    expect(segment('１．．２．次', 'ja'), ['１．．２．', '次']);
+  });
+
   test('CJK quebra sem branco', () {
     expect(segment('今日は晴れ。明日は雨！本当？', 'ja'), ['今日は晴れ。', '明日は雨！', '本当？']);
   });

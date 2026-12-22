@@ -17,10 +17,11 @@ const int kMaxSentenceChars = 300;
 ///
 /// `etc` e `ex` ficam de fora: antes de minúscula o ponto já não encerra
 /// ([nextSentence]), e antes de maiúscula quase sempre encerra ("arroz,
-/// feijão etc. Depois", "meu ex. Ele"). `No` só vale antes de um dígito
-/// ("Room No. 5"; `"No." He left.` são duas frases). `av` e os títulos
-/// (`Capt`, `Col`, `Gen`…) não valem para um idioma declarado sem lista: lá
-/// podem ser palavra comum e terminar frase (em sueco, "Han stängde av.").
+/// feijão etc. Depois", "meu ex. Ele"). `No` só vale antes de número
+/// ("No. 5", "No. #5", "No. IV"; `"No." He left.` são duas frases). `av` e os
+/// títulos (`Capt`, `Col`, `Gen`…) não valem para um idioma declarado sem
+/// lista: lá podem ser palavra comum e terminar frase (em sueco, "Han stängde
+/// av.").
 const Map<String, Set<String>> kSentenceAbbreviations = {
   'pt': {
     'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Prof', 'Profa', 'Exmo', 'Exma', //
@@ -73,6 +74,8 @@ Set<String> _abbreviationsFor(String? language) {
 /// que [isCloser] é verdadeiro, como a chamada de nota) e de branco ou fim;
 /// `'` `“` `‘` `«` colados ao terminador e `»` depois de um espaço também
 /// fecham, se depois deles vem branco ou fim (`„Hallo.“`, `« Viens. »`);
+/// com `,` `;` `:` ou `.` depois desse `»`, a frase segue
+/// (`« Viens ! », dit-il.`);
 /// os terminadores de CJK (`。` `！` `？` `．` `｡`) quebram também sem branco
 /// depois.
 ///
@@ -81,7 +84,7 @@ Set<String> _abbreviationsFor(String? language) {
 /// - num `.` depois de uma abreviação de [language] ou de uma inicial
 ///   maiúscula, ou antes de `º`/`ª` que não seja [isCloser];
 /// - num `.` ou `．` entre dígitos (inclusive os de largura inteira), se o
-///   segundo não é [isCloser], num `．` depois de uma inicial (`Ｊ．Ｋ．`) ou
+///   segundo não começa um trecho [isCloser], num `．` depois de uma inicial (`Ｊ．Ｋ．`) ou
 ///   de uma frase que até ali só tem números (`１．はじめに`,
 ///   `１．２．はじめに`), nem em `．．．` sem branco depois;
 /// - em `.` `!` `?` ou reticências seguidos, na mesma linha, de branco e
@@ -173,7 +176,7 @@ Set<String> _abbreviationsFor(String? language) {
       final prev = text.codeUnitAt(runStart - 1);
       if (_isDigit(prev) &&
           _isDigit(text.codeUnitAt(i)) &&
-          !(isCloser?.call(i) ?? false)) {
+          !_closerStarts(isCloser, runStart, i)) {
         continue;
       }
       final alone =
@@ -185,11 +188,12 @@ Set<String> _abbreviationsFor(String? language) {
     if (singleDot) {
       final next = i < n ? text.codeUnitAt(i) : -1;
       final prev = runStart > 0 ? text.codeUnitAt(runStart - 1) : -1;
-      // A chamada de nota (`1990.¹`) fecha a frase em vez de seguir o número.
+      // A chamada de nota (`1990.¹`) fecha a frase em vez de seguir o número;
+      // o ponto de dentro do rótulo dela (`1.2`), não.
       if ((next == 0xBA ||
               next == 0xAA ||
               (_isDigit(prev) && _isDigit(next))) &&
-          !(isCloser?.call(i) ?? false)) {
+          !_closerStarts(isCloser, runStart, i)) {
         continue;
       }
       final word = _wordBefore(text, start, runStart);
@@ -197,7 +201,7 @@ Set<String> _abbreviationsFor(String? language) {
         if (_isIsolatedUpper(word)) continue;
         abbreviations ??= _abbreviationsFor(language);
         if (abbreviations.contains(word) &&
-            (word != 'No' || _digitFollows(text, i))) {
+            (word != 'No' || _numberFollows(text, i, limit))) {
           continue;
         }
       }
@@ -206,21 +210,21 @@ Set<String> _abbreviationsFor(String? language) {
     // Fechamentos depois do terminador. Caminho rápido: seguido do espaço
     // comum (quase toda frase), só um `»` ainda pode fechar.
     final spaced =
-        i < n && text.codeUnitAt(i) == 0x20 && !(isCloser?.call(i) ?? false);
-    var after = i; // de onde procurar a minúscula
-    if (spaced) {
-      after++; // o espaço já foi visto
-      if (after < n && text.codeUnitAt(after) == 0xBB) {
-        after = i = _skipLateClosing(text, i, limit, isCloser);
-      }
-    } else {
+        i < n &&
+        text.codeUnitAt(i) == 0x20 &&
+        (i + 1 >= n || text.codeUnitAt(i + 1) != 0xBB) &&
+        !(isCloser?.call(i) ?? false);
+    if (!spaced) {
       while (i < n &&
           (_isClosing(text.codeUnitAt(i)) || (isCloser?.call(i) ?? false))) {
         i++;
         if (i > limit) return _partition(text, start, maxChars, soft);
       }
+      final late = i;
       if (i < n) i = _skipLateClosing(text, i, limit, isCloser);
-      after = i;
+      // Parou na pontuação depois do `»` (`« Viens ! », dit-il.`): a frase
+      // segue nela.
+      if (i > late && i < n && !_isSpace(text.codeUnitAt(i))) continue;
     }
     final end = i;
 
@@ -230,7 +234,7 @@ Set<String> _abbreviationsFor(String? language) {
       continue;
     }
 
-    if (!hard && _lowercaseFollows(text, after, limit)) {
+    if (!hard && _lowercaseFollows(text, spaced ? i + 1 : i, limit)) {
       soft = end;
       continue;
     }
@@ -326,20 +330,50 @@ bool _onlyNumbering(String text, int start, int end) {
   return true;
 }
 
-/// Depois dos brancos a partir de [i], na mesma linha, vem um dígito?
-bool _digitFollows(String text, int i) {
-  final n = text.length;
+/// Em [i], logo depois do ponto em [dot], começa uma unidade de fechamento
+/// ([isCloser])? Não, se o próprio ponto já é parte dela.
+bool _closerStarts(bool Function(int offset)? isCloser, int dot, int i) =>
+    isCloser != null && isCloser(i) && !isCloser(dot);
+
+/// Depois dos brancos a partir de [i], na mesma linha e antes de [limit], vem
+/// um número: dígito, `#` ou numeral romano maiúsculo de duas letras ou mais
+/// (`I` sozinho é o pronome inglês)?
+bool _numberFollows(String text, int i, int limit) {
+  final n = limit < text.length ? limit : text.length;
   var j = i;
   while (j < n && _isSpace(text.codeUnitAt(j)) && !_isLineBreak(text, j)) {
     j++;
   }
-  return j < n && _isDigit(text.codeUnitAt(j));
+  if (j >= n) return false;
+  final c = text.codeUnitAt(j);
+  if (_isDigit(c) || c == 0x23) return true;
+  final first = j;
+  while (j < n && _isRomanNumeral(text.codeUnitAt(j))) {
+    j++;
+  }
+  if (j - first < 2) return false;
+  if (j >= text.length) return true;
+  final next = text.codeUnitAt(j);
+  return !_isCased(next) && !_isDigit(next);
 }
+
+bool _isRomanNumeral(int c) =>
+    c == 0x49 || // I
+    c == 0x56 || // V
+    c == 0x58 || // X
+    c == 0x4C || // L
+    c == 0x43 || // C
+    c == 0x44 || // D
+    c == 0x4D; // M
 
 /// O fim dos fechamentos que começam em [i], logo depois do terminador e dos
 /// fechamentos comuns, com uma aspa que noutro idioma abre: `'`, `“`, `‘` ou
 /// `«` colada, ou `»` depois de um espaço. Só fecham se a sequência termina
 /// em branco ou no fim do texto, até [limit]; senão devolve [i].
+///
+/// Depois do `»` com espaço vale também `,` `;` `:` ou `.` seguido de branco
+/// ou fim: devolve a posição da pontuação, que não é fechamento. Sem o branco
+/// depois dela, o `»` abre (`»... Ja.«`).
 int _skipLateClosing(
   String text,
   int i,
@@ -349,10 +383,11 @@ int _skipLateClosing(
   final n = text.length;
   final c = text.codeUnitAt(i);
   var j = i;
+  final spaced = !_isLateClosing(c);
   if (c == 0x20 || c == 0xA0 || c == 0x202F) {
     if (i + 1 >= n || text.codeUnitAt(i + 1) != 0xBB) return i;
     j += 2;
-  } else if (!_isLateClosing(c)) {
+  } else if (spaced) {
     return i;
   }
   while (j < n &&
@@ -369,7 +404,15 @@ int _skipLateClosing(
   if ((next == 0xA0 || next == 0x202F) && text.codeUnitAt(j - 1) == 0xAB) {
     return i;
   }
-  return _isSpace(next) ? j : i;
+  if (_isSpace(next)) return j;
+  final punctuation =
+      next == 0x2C || next == 0x3B || next == 0x3A || next == 0x2E;
+  if (spaced &&
+      punctuation &&
+      (j + 1 >= n || _isSpace(text.codeUnitAt(j + 1)))) {
+    return j;
+  }
+  return i;
 }
 
 /// `true` se a unidade [c] é uma letra maiúscula de uma escrita com caixa.
