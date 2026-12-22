@@ -600,6 +600,57 @@ void main() {
     });
   });
 
+  test('us-ascii com bytes UTF-8 no OPF, NCX, nav e capítulo: lido como '
+      'UTF-8', () async {
+    const phrase = '“Olá” — disse… 3 €';
+    String asAscii(String xml, String from) => xml
+        .replaceFirst('encoding="UTF-8"', 'encoding="us-ascii"')
+        .replaceFirst(from, phrase);
+    final chapter = asAscii(_chapter2, 'Dois');
+    expect(chapter, contains('us-ascii'));
+    final epub3 = await EpubBook.fromBytes(
+      buildEpub({
+        'OEBPS/content.opf': asAscii(
+          opf3(
+            title: 'TÍTULO',
+            identifier: _identifier,
+            manifest:
+                '$_chapterItems'
+                '<item id="nav" href="nav.xhtml" '
+                'media-type="application/xhtml+xml" properties="nav"/>',
+            spine: _spine,
+          ),
+          'TÍTULO',
+        ),
+        _chapter1Name: _chapter1,
+        'OEBPS/Text/cap2.xhtml': chapter,
+        'OEBPS/nav.xhtml': asAscii(_nav, 'Capítulo 2'),
+      }),
+    );
+    expect(epub3.metadata.title, phrase);
+    expect(epub3.navigation.toc.map((p) => p.label), ['Capítulo 1', phrase]);
+    expect(await epub3.resourceText('OEBPS/Text/cap2.xhtml'), chapter);
+    await epub3.close();
+
+    final epub2 = await EpubBook.fromBytes(
+      buildEpub({
+        'OEBPS/content.opf': opf2(
+          manifest:
+              '$_chapterItems'
+              '<item id="ncx" href="toc.ncx" '
+              'media-type="application/x-dtbncx+xml"/>',
+          spine: _spine,
+          spineAttrs: 'toc="ncx"',
+        ),
+        _chapter1Name: _chapter1,
+        'OEBPS/Text/cap2.xhtml': _chapter2,
+        'OEBPS/toc.ncx': asAscii(_ncx, 'Do NCX'),
+      }),
+    );
+    expect(epub2.navigation.toc.single.label, phrase);
+    await epub2.close();
+  });
+
   group('DRM', () {
     test('encryption.xml com aes128-cbc → DrmProtectedException', () async {
       await expectLater(

@@ -10,9 +10,10 @@ import '../../../../core/text/windows_1252.dart';
 /// do windows-1252 na WHATWG Encoding (`windows-1252`, `iso-8859-1`,
 /// `latin1`, `ascii`, `us-ascii`...), decodifica como windows-1252: a
 /// Encoding não tem tabela própria para XML e proíbe outros rótulos, e os
-/// navegadores leem assim o XHTML. Caso contrário, UTF-8 tolerante a bytes
-/// malformados. `<meta charset>` não conta: em XML não tem efeito (HTML,
-/// §4.2.5.4).
+/// navegadores leem assim o XHTML. Exceção: um rótulo de ASCII puro com
+/// bytes UTF-8 válidos é lido como UTF-8 ([decodeWindows1252Label]). Caso
+/// contrário, UTF-8 tolerante a bytes malformados. `<meta charset>` não
+/// conta: em XML não tem efeito (HTML, §4.2.5.4).
 String decodeText(Uint8List bytes) {
   if (bytes.length >= 3 &&
       bytes[0] == 0xEF &&
@@ -29,8 +30,9 @@ String decodeText(Uint8List bytes) {
     }
   }
   final label = _declaredEncoding(bytes);
-  if (label != null && isWindows1252Label(label)) {
-    return decodeWindows1252(bytes);
+  if (label != null) {
+    final text = decodeWindows1252Label(bytes, label);
+    if (text != null) return text;
   }
   return utf8.decode(bytes, allowMalformed: true);
 }

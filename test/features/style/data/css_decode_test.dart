@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,18 @@ void main() {
         final bytes = [...'@charset "$l";'.codeUnits, 0x93, 0x81, 0xE9];
         expect(decodeCss(b(bytes)), '@charset "$l";“\u0081é', reason: l);
       }
+    });
+
+    test('@charset ASCII com byte alto: UTF-8 se for válido, senão '
+        'windows-1252', () {
+      for (final l in ['ascii', 'US-ASCII', 'ansi_x3.4-1968']) {
+        final head = '@charset "$l";';
+        const rule = 'q::before{content:"“é"}';
+        expect(decodeCss(b(utf8.encode('$head$rule'))), '$head$rule');
+        expect(decodeCss(b([...head.codeUnits, 0x93, 0xC3, 0xA9])), '$head“Ã©');
+      }
+      const latin = '@charset "latin1";';
+      expect(decodeCss(b(utf8.encode('$latiné'))), '$latinÃ©');
     });
 
     test('@charset windows-1252: 0x80-0x9F pela tabela', () {
