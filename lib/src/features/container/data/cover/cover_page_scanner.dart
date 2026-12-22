@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:xml/xml.dart';
-
 import '../../../../core/path/epub_path.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 
 /// Imagem escolhida numa página de capa XHTML.
 final class CoverPageImage {
@@ -30,7 +31,7 @@ final class CoverPageImage {
 /// `titlepage`/`halftitlepage` (`epub:type` no `html`, `body` ou `section`
 /// que contém a imagem), ou se [guideTitlePage], só aceita imagem marcada.
 ///
-/// Analisa com `XmlDocument` e entidades HTML5; se o XHTML não parsear, cai
+/// Analisa com o [parseXml] e entidades HTML5; se o XHTML não parsear, cai
 /// numa varredura por regex só dentro do `<body>`.
 CoverPageImage? scanCoverPage(
   String xhtml, {
@@ -41,7 +42,7 @@ CoverPageImage? scanCoverPage(
   final scan = _Scan(pagePath);
   XmlDocument? doc;
   try {
-    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
+    doc = parseXml(xhtml);
   } on XmlException {
     doc = null;
   }
@@ -316,7 +317,7 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
 
 // --- Regex (XHTML malformado) ----------------------------------------------
 
-const XmlEntityMapping _entities = linearHtml5Entities;
+const _entities = linearHtml5Entities;
 
 // Todas lineares no tamanho da página, mesmo com marcação quebrada (antes,
 // um `<!--`, `<script>`, `<section`, `<body` ou aspas sem fechamento faziam
