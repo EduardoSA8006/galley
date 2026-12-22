@@ -633,9 +633,9 @@ final class BookPaginator {
     final start = index.startOf(n);
     var ch = _chapters[spine];
     if (ch == null) {
-      final bool unavailable;
-      (ch, :unavailable) = await _prepare(spine);
-      if (ch == null) return _lostPage(n, unavailable: unavailable);
+      final prepared = await _prepare(spine);
+      ch = prepared.chapter;
+      if (ch == null) return _lostPage(n, unavailable: prepared.unavailable);
       _chapters[spine] = ch;
       // O layout do capítulo mudou (ver [recolorMismatches]): a página [n]
       // não vale mais; os passos o repaginam.
@@ -688,13 +688,13 @@ final class BookPaginator {
       final start = index.startOf(n);
       var ch = _chapters[spine];
       if (ch == null) {
-        final bool unavailable;
-        (ch, :unavailable) = await _prepare(spine);
+        final prepared = await _prepare(spine);
+        ch = prepared.chapter;
         // Um reconfigure pedido durante a espera: esta página já é velha.
         if (generation != _generation) return _stale();
         if (ch == null) {
           _preparing = null;
-          return _lostPage(n, unavailable: unavailable);
+          return _lostPage(n, unavailable: prepared.unavailable);
         }
         _chapters[spine] = ch;
         // O layout do capítulo mudou (ver [recolorMismatches]): a página
@@ -1087,9 +1087,10 @@ final class BookPaginator {
           _tryRestore(c, _keyFor(c, _known[c]!));
           continue;
         }
-        final (ch, :unavailable) = await _prepare(c);
+        final prepared = await _prepare(c);
+        final ch = prepared.chapter;
         if (ch == null) {
-          _withoutInput(c, unavailable: unavailable);
+          _withoutInput(c, unavailable: prepared.unavailable);
           continue;
         }
         if (_tryRestore(c, ch.key)) continue;
@@ -1231,10 +1232,10 @@ final class BookPaginator {
   Future<void> _load(int spine) async {
     var ch = _chapters[spine] ?? _prefetched.remove(spine);
     if (ch == null) {
-      final bool unavailable;
-      (ch, :unavailable) = await _prepare(spine);
+      final prepared = await _prepare(spine);
+      ch = prepared.chapter;
       if (ch == null) {
-        _withoutInput(spine, unavailable: unavailable);
+        _withoutInput(spine, unavailable: prepared.unavailable);
         return;
       }
     }
@@ -1331,10 +1332,9 @@ final class BookPaginator {
   }
 
   /// Pede o capítulo ao provedor e calcula o que a chave de cache precisa
-  /// (hash do estilo, margens efetivas); `null` se o provedor não entrega o
-  /// capítulo, com `unavailable` se foi por uma `GalleyException` (e não
-  /// por um erro interno).
-  Future<(_Chapter?, {bool unavailable})> _prepare(int spine) async {
+  /// (hash do estilo, margens efetivas); sem capítulo se o provedor não o
+  /// entrega.
+  Future<_Prepared> _prepare(int spine) async {
     final ChapterInput input;
     try {
       input = await _provider(spine);
@@ -1348,10 +1348,10 @@ final class BookPaginator {
           location: 'spine[$spine]',
         ),
       );
-      return (null, unavailable: true);
+      return const _Prepared.unavailable();
     } on Object catch (e) {
       _internalError(spine, e, 'spine[$spine]', simple: false);
-      return (null, unavailable: false);
+      return const _Prepared.failed();
     }
     final ChapterSummary known;
     try {
@@ -1362,7 +1362,7 @@ final class BookPaginator {
       rethrow;
     } on Object catch (e) {
       _internalError(spine, e, input.document.path, simple: false);
-      return (null, unavailable: false);
+      return const _Prepared.failed();
     }
     final old = _known[spine];
     if (_unverified.remove(spine) &&
@@ -1391,7 +1391,7 @@ final class BookPaginator {
       _config.contentAreaFor(margins),
       _keyFor(spine, known),
     );
-    return (ch, unavailable: false);
+    return _Prepared(ch);
   }
 
   /// Fontes, árvore de caixas e tamanhos das imagens de [ch] (uma vez);
@@ -2361,6 +2361,22 @@ final class BookPaginator {
 }
 
 final RegExp _controlSpace = RegExp('[\t\n\r\f]');
+
+/// O que [BookPaginator._prepare] devolve. É classe, e não record: no AOT, o
+/// `Future` de um record custa trabalho extra no runtime da VM a cada
+/// capítulo (medido: até +1,6% de instruções em livros de capítulos curtos).
+final class _Prepared {
+  const _Prepared(_Chapter this.chapter) : unavailable = false;
+
+  /// O provedor lançou uma `GalleyException`.
+  const _Prepared.unavailable() : chapter = null, unavailable = true;
+
+  /// Erro interno.
+  const _Prepared.failed() : chapter = null, unavailable = false;
+
+  final _Chapter? chapter;
+  final bool unavailable;
+}
 
 /// Estado de um capítulo em memória.
 final class _Chapter {
