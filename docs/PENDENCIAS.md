@@ -482,7 +482,7 @@ Texto e medidor:
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
 - Parágrafo em linha (Task 5): o espaço na borda de um trecho deslocado
-  some (`a<sup> 2</sup>`); `vertical-align` de comprimento sem teto de
+  some (`a<sup> 2</sup>`; em `b<sup> </sup>c` sai `bc`, na tela e na fala); `vertical-align` de comprimento sem teto de
   largura; `<span dir=rtl>` sem os isolantes U+2067/U+2069;
   `layout.hyphenationUnavailable` sem `location`.
 - Testes faltando (Task 6): `::first-line` com hífen, corte de pedaço com
@@ -811,9 +811,8 @@ aqui se explica sozinho).
   ou uma paleta nunca completar, o tema da vista inteira fica congelado
   enquanto a página estiver montada. Próximo passo: soltar a barreira depois
   de N fatias ou na falha reportada pelo agendador.
-- Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
-  a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
-  antes do primeiro `focus` fica parado até haver alvo.
+- Trabalho urgente registrado antes do primeiro `focus` fica parado até
+  haver alvo.
 - A continuação depois do worker não confere `hasScheduledFrame`;
   `on Object` engole erros do medidor na calibração; `_wanted()` tem efeito
   colateral.
@@ -1132,16 +1131,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
-  média; análise do `wide` de 2026-12-17): chamada de nota
-  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
-  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
-  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
-  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
-  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
-  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
-  reordenação do `textConserved`, que deveria absorver o caso e não
-  absorve. É o que mais pesa nos `textFailures` acima.
 - **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
   nota lateral em float, capitular e tabela paralela partida dão página fora
   da ordem do documento na semântica (51 capítulos; o 43869
@@ -1322,13 +1311,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 (não versionados; cada item aqui se explica sozinho). `textFailures` e o
 `runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
 
-**Segmentação em frases (0.2.4)**
-- **Numeração composta:** `１．２．はじめに` ainda quebra depois de `１．２．`;
-  a regra do `．` entre dígitos só vale para dígitos puros.
-- **`no.` em inglês:** `"No." He left.` sai numa frase só, porque `no.` está
-  entre as abreviações (já era assim). O conserto seria exigir um dígito
-  depois.
-
 **Decisões e escopo**
 - **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
   frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no
@@ -1445,12 +1427,18 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   meio; raro). `from = at + 1` no ramo de descarte é mais seguro.
 - **Busca dentro de uma expansão:** a consulta `se` casa `ße` em `straße`,
   a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
-- **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
-  consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
-- **Frases: chamada depois de número:** as isenções de `º`/`ª` e
-  dígito.dígito rodam antes de `isCloser` (`sentences.dart`), então em
-  `Foi em 1990.¹ Depois.` a chamada depois do número que fecha a frase não
-  a quebra (1 frase só). Testar `isCloser` antes da regra de dígitos.
+- **Frases: aspas sem os brancos de costume** (limitação aceita):
+  - `Il partit.« Viens. »` com NBSP depois do `«` e sem branco antes dele: no
+    leitor sai `Il partit.«` / `Viens. »`, porque o `SpeechView` troca o NBSP
+    por espaço e o `«` parece fechar; só o `nextSentence` direto, que vê o
+    NBSP, junta as duas frases;
+  - `Er ging. » Hallo. «`, à alemã com espaço interno: o `»` de abertura vai
+    para a frase anterior (`Er ging. »`), e o `«` de fechamento, com espaço
+    antes, para a seguinte;
+  - `« Oui ! »— Il partit.`, com o travessão colado: o `»` só fecha antes de
+    branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte;
+  - `« Viens ! » ; Paul vint.`, com o espaço francês antes de `;` ou `:`: a
+    segunda frase começa no `;`.
 - **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
   CJK quebra sem branco (o brief não pede para o árabe).
 - **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as
@@ -2339,9 +2327,20 @@ Ficaram de fora:
 - **Varredura sem teto em `_contextMark`:** anda até o primeiro forte. Num
   parágrafo longo só de neutros, com muitas linhas remontadas, o custo fica
   quadrático. Desprezível hoje; um teto (o fim da próxima linha) custa pouco.
-- **Semântica numa largura menor que a palavra** (pré-existente, igual em
-  16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
-  extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
+
+## Palavra que não cabe na linha (0.2.5, #112)
+
+- **Linhas em japonês que ainda dependem do pedaço medido (#112, 2026-12-22):**
+  num parágrafo medido em pedaços, algumas quebras de linha com muita
+  pontuação japonesa mudam com o tamanho do pedaço, contra o que promete o
+  `layoutParagraph`. Num fuzz de 500 textos (pedaços de 200 a 600 caracteres
+  contra o parágrafo inteiro) eram 94 divergências na 0.2.4, 25 delas com
+  japonês; a 0.2.5 deixou 19, todas com japonês e nenhuma em texto só latino.
+  O texto não se perde: muda só onde a linha termina. A causa exata não foi
+  achada; vem do fim do pedaço, porque descartar seis linhas em vez de três
+  (`_settled`, em `line_layout.dart`) baixa para 7. Retomar se um livro
+  japonês mostrar páginas diferentes ao reabrir, começando por comparar as
+  quebras possíveis do motor no pedaço e no parágrafo inteiro.
 
 ## Fluidez da rolagem (0.2.4)
 
@@ -2357,18 +2356,6 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `performance`) e no harness; não há aparelho, e o emulador não representa
   o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
   quando houver um.
-- **Capítulo seguinte urgente parado no arremesso** (defeito do
-  `LayoutScheduler`, achado ao estabilizar o job `timing`; decidido para a
-  0.2.5, em tarefa própria e com teste): na fase 3 de `_urgent`, um foco novo durante o `await
-  retarget` (na rolagem, o relatório de todo quadro refoca) impede
-  `_stepReady = true`, e a fase 4 é pulada enquanto o livro está incompleto.
-  O capítulo seguinte urgente chega 5 a 10 quadros depois. Conserto pequeno:
-  aceitar o resultado se o alvo novo está na mesma página (num experimento, a
-  1ª faixa saiu em q8 em vez de q18 a 5.000 px/s, e em q8 em vez de q13 a
-  8.000 px/s). Antes, separar foco de repaginação: `invalidatePages` usa o
-  mesmo contador (`_generation`), e um "pronto" velho poderia valer depois
-  de trocar a fonte. Até lá, o caso "borda 8000" do harness tem só 2 quadros
-  de folga (q13, com a borda em q15).
 - **Preempção do worker** (limite conhecido): o worker é serial, sem
   preempção; um job longo de busca ou de estatística em andamento continua
   atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
@@ -2452,14 +2439,22 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
   próprio que conte como queda sem culpado. Retomar se aparecer um livro
   cuja reabertura trava.
-- **Recurso que sempre derruba o worker não é isolado:** um `Resource` ou
-  `ImageSizes` (pedidos sem capítulo) que sempre derruba o worker, ou que
-  estoura o prazo de 15 s, é queda sem culpado. Cada tentativa gasta o
-  orçamento da sessão (4, com espera), e a 5ª encerra o leitor, em vez de
-  isolar o recurso como se faz com o capítulo. A spec aceita esse limite.
-  Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
-  vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
-  aparecer uma imagem ou fonte que derrube o worker.
+- **Recursos que derrubam o worker, o que se perde:** o paginador conta por
+  livro as quedas em pedidos de fontes e imagens, para que elas sozinhas
+  nunca encerrem o leitor (orçamento da sessão: 4). Com menos de 3, o pedido
+  perdido é repetido um a um e só o culpado fica de fora. Na 3ª e na 4ª não
+  há repetição: as fontes ou imagens sãs do mesmo pedido se perdem com o
+  culpado. Depois da 4ª, nenhuma fonte ou imagem ainda não lida é pedida:
+  os capítulos seguem com o texto, na fonte reserva e com o `alt`. As duas
+  perdas valem até reabrir o livro, mesmo com repaginação. O limite não
+  soma as quedas por outra causa, que gastam o mesmo orçamento: com 1 a 3
+  recursos culpados e quedas alheias que completem 4, a repetição leva à 5ª
+  queda e fecha o leitor, onde antes a primeira paginação sobrevivia (e a
+  repaginação seguinte o fechava). O limite também não conta as quedas do
+  painel de notas (cada nota tem o seu paginador e a sua conta), nem o
+  pedido dos bytes para pintar a imagem. Para resolver, envenenar pelo
+  caminho do recurso na supervisão, sem gastar o orçamento, como se faz com
+  o capítulo. Retomar se aparecer um livro assim.
 - **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
   `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
   (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
@@ -2492,29 +2487,24 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   tetos do `ZipLimits` (64 MiB / 4.000.000 de nós) reduzem o risco, mas não
   o eliminam.
 
-- **Topo dentro da estimativa de um capítulo que acaba menor:** na rolagem,
-  se o topo da tela está dentro da área estimada de um capítulo e a altura
-  real é menor que o deslocamento ali dentro, a tela cai no capítulo
-  seguinte. A correção de extensão só conta os capítulos antes da âncora, e
-  aqui quem encolhe é a própria âncora. Visto com um capítulo que vira aviso
-  (8 capítulos: topo 1400 px dentro do 5º, estimado em 2496 px, que passou a
-  624 px; a tela ficou no 6º, 776 px depois do começo, sem mostrar o aviso;
-  posição informada (6,8,1950)). Pela leitura do código, vale também para
-  capítulo normal com estimativa maior que a altura real (não sondado). O
-  conserto é pequeno (na troca da âncora, se o topo passar do novo fim,
-  corrigir para dentro dela), mas exige decidir onde pousar: começo, fim ou
-  proporção. Tarefa própria.
 - **Texto do aviso com tamanho fixo:** título em 20 px e mensagem em 16 px;
   não seguem a escala de texto do sistema nem o tamanho de fonte das
   preferências. O leitor não aplica a escala do sistema em lugar nenhum:
   decidir as duas coisas juntas, para o leitor inteiro.
-- **Aviso depois de falha passageira:** um capítulo que falha ao abrir por
-  causa passageira fica com o aviso de 1 página até a próxima repaginação,
-  que pede o capítulo de novo.
-- **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
-  documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
-  `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do
-  documento vira aviso.
+- **Curar o aviso já mostrado:** um capítulo que falha ao abrir por causa
+  passageira (no pedido direto, ou na pré-busca e na repetição dela) fica
+  com o aviso de 1 página até a próxima repaginação, que pede o capítulo de
+  novo.
+- **Fonte perdida que chega por fora do paginador:** a fonte que o livro
+  não conseguiu carregar não é pedida por outro capítulo até a próxima
+  repaginação, mas o painel de notas (que tem o seu registro) ou o mesmo
+  livro aberto noutro leitor do processo podem carregá-la no motor. Uma
+  página refeita depois mede com ela e não bate com o índice até a próxima
+  repaginação.
+- **Imagem ilegível por erro passageiro de leitura:** o worker responde
+  "sem tamanho", sem erro, e o layout com o `alt` vai ao cache. Se a imagem
+  volta a ser lida, uma página refeita desse layout, restaurado do cache,
+  sai com ela e não bate com o índice.
 - **Destino do arremesso primeiro (PR 7 da fluidez), segurado:** o arremesso
   monta antes as faixas do lugar em que vai parar e pula as que passam
   voando, que ficam só com o esqueleto. Pronto e revisado na branch

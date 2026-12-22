@@ -75,6 +75,14 @@ List<(int, int)> _offsets(List<ChapterMatch> ms) => [
   for (final m in ms) (m.start.offset, m.end.offset),
 ];
 
+/// [s] com as unidades fora do ASCII como `U+XXXX`, para o nome do teste.
+String _escaped(String s) => [
+  for (final c in s.codeUnits)
+    c < 0x7F
+        ? String.fromCharCode(c)
+        : '<U+${c.toRadixString(16).toUpperCase().padLeft(4, '0')}>',
+].join();
+
 void main() {
   group('modo citação', () {
     NormalizedText quoteNorm(
@@ -479,6 +487,233 @@ void main() {
     });
   });
 
+  group('aspas, apóstrofo e invisíveis de largura zero', () {
+    for (final (book, query) in [
+      ('don\u2019t', "don't"),
+      ("don't", 'don\u2019t'),
+      ('don\u02BCt', "don't"),
+      ('\u201Csim\u201D', '"sim"'),
+      ('"sim"', '\u201Csim\u201D'),
+      ('\u201Esim\u201C', '"sim"'),
+      ('\u00ABsim\u00BB', '"sim"'),
+      ('\u2018sim\u2019', "'sim'"),
+      ('pala\u2060vra', 'palavra'),
+      ('pala\u200Bvra', 'palavra'),
+      ('palavra', 'pala\u200Bvra'),
+    ]) {
+      final name = '${_escaped(query)} acha ${_escaped(book)}';
+      test(name, () {
+        for (final (foldCase, foldDiacritics) in [
+          (true, true),
+          (false, false),
+        ]) {
+          final body = '<p>antes $book depois</p>';
+          // Controle positivo: a mesma grafia já casa.
+          expect(
+            _search(
+              body,
+              'depois',
+              foldCase: foldCase,
+              foldDiacritics: foldDiacritics,
+            ),
+            hasLength(1),
+          );
+          final r = _search(
+            body,
+            query,
+            foldCase: foldCase,
+            foldDiacritics: foldDiacritics,
+          );
+          expect(r, hasLength(1), reason: 'caixa/acentos: $foldCase');
+          expect(
+            r.single.excerpt.substring(r.single.matchStart, r.single.matchEnd),
+            book,
+          );
+        }
+      });
+    }
+
+    /// O trecho do texto original coberto por cada resultado, pelos
+    /// deslocamentos do documento (um nó de texto só).
+    List<String> covered(
+      String book,
+      String query, {
+      bool foldCase = true,
+      bool foldDiacritics = true,
+    }) => [
+      for (final (a, b) in _offsets(
+        _search(
+          '<p>$book</p>',
+          query,
+          foldCase: foldCase,
+          foldDiacritics: foldDiacritics,
+        ),
+      ))
+        book.substring(a, b),
+    ];
+
+    test('todas as formas de aspa e de apóstrofo se equivalem', () {
+      const single = "'\u2018\u2019\u201A\u201B\u02BC\u2039\u203A";
+      const double = '"\u201C\u201D\u201E\u201F\u00AB\u00BB';
+      for (final fold in [true, false]) {
+        for (final (same, other) in [(single, double), (double, single)]) {
+          for (final b in same.split('')) {
+            for (final q in same.split('')) {
+              expect(
+                covered(
+                  'x a${b}b y',
+                  'a${q}b',
+                  foldCase: fold,
+                  foldDiacritics: fold,
+                ),
+                ['a${b}b'],
+                reason: '${_escaped(q)} em ${_escaped(b)}',
+              );
+            }
+            // Simples e dupla continuam distintas.
+            for (final q in other.split('')) {
+              expect(covered('x a${b}b y', 'a${q}b'), isEmpty);
+            }
+          }
+        }
+      }
+    });
+
+    test('ŉ (dobra em U+02BC + n) casa com qualquer apóstrofo', () {
+      for (final q in ['\u0149', '\u02BCn', "'n", '\u2019n']) {
+        expect(covered('x \u0149 y', q), ['\u0149'], reason: _escaped(q));
+      }
+    });
+
+    test('invisível no meio, no início e no fim: o intervalo é o do '
+        'original e não cobre os das pontas', () {
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        for (final fold in [true, false]) {
+          List<String> of(String book, String query) =>
+              covered(book, query, foldCase: fold, foldDiacritics: fold);
+          expect(of('um pala${z}vra dois', 'palavra'), ['pala${z}vra']);
+          expect(of('um $z${z}palavra$z$z dois', 'palavra'), ['palavra']);
+          // Nas pontas do capítulo.
+          expect(of('${z}palavra$z', 'palavra'), ['palavra']);
+          expect(of('$z\u201Csim\u201D$z', '"sim"'), ['\u201Csim\u201D']);
+          // E nas pontas da consulta.
+          expect(of('um palavra dois', '${z}palavra$z'), ['palavra']);
+        }
+        final r = _search('<p>${z}a pala${z}vra$z b</p>', 'palavra').single;
+        expect((r.start.offset, r.end.offset), (3, 11));
+        expect(r.excerpt.substring(r.matchStart, r.matchEnd), 'pala${z}vra');
+      }
+    });
+
+    test('marca combinante removida no fim continua no intervalo', () {
+      expect(covered('um cafe\u0301\u200B dois', 'cafe'), ['cafe\u0301']);
+    });
+
+    test('invisível entre brancos não duplica o espaço', () {
+      for (final book in [
+        'um \u200B dois',
+        'um\u200B dois',
+        'um \u200Bdois',
+        'um \u200B \uFEFF\u2060 dois',
+      ]) {
+        expect(covered(book, 'um dois'), [book], reason: _escaped(book));
+      }
+      expect(covered('um dois', 'um \u200B dois'), ['um dois']);
+    });
+
+    test('invisível junto à quebra de bloco: não casa através dela', () {
+      for (final body in [
+        '<p>um \u200B</p><p>dois</p>',
+        '<p>um</p><p>\u200B dois</p>',
+        '<p>um</p><p>\u200B</p><p>dois</p>',
+      ]) {
+        final t = _rt(body).text;
+        expect(_norm(t).text, 'um\u0000dois', reason: _escaped(body));
+        expect(_search(body, 'um dois'), isEmpty);
+        expect(_search(body, 'dois'), hasLength(1));
+      }
+    });
+
+    test('consulta só de invisíveis é vazia e não acha nada', () {
+      for (final q in [
+        '\u200B',
+        '\u2060',
+        '\uFEFF',
+        '\u200B\u2060\uFEFF',
+        ' \u200B ',
+      ]) {
+        for (final fold in [true, false]) {
+          expect(
+            normalizeQuery(q, kFoldTable, foldCase: fold, foldDiacritics: fold),
+            '',
+          );
+          expect(
+            covered('um \u200B dois', q, foldCase: fold, foldDiacritics: fold),
+            isEmpty,
+          );
+        }
+      }
+    });
+
+    test('U+200C e U+200D continuam distinguindo', () {
+      // Persa: "می‌خواهم" (com ZWNJ) não é "میخواهم".
+      const withZwnj = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+      const without = '\u0645\u06CC\u062E\u0648\u0627\u0647\u0645';
+      expect(covered(withZwnj, without), isEmpty);
+      expect(covered(without, withZwnj), isEmpty);
+      expect(covered(withZwnj, withZwnj), [withZwnj]);
+      expect(covered('a\u200Db', 'ab'), isEmpty);
+    });
+
+    test('「」 e 『』 não casam com aspas comuns', () {
+      for (final fold in [true, false]) {
+        List<String> of(String book, String query) =>
+            covered(book, query, foldCase: fold, foldDiacritics: fold);
+        for (final (open, close) in [('「', '」'), ('『', '』')]) {
+          final cjk = '$openはい$close';
+          for (final q in ['"はい"', "'はい'", '\u201Cはい\u201D']) {
+            expect(of(cjk, q), isEmpty, reason: '$q em $cjk');
+            expect(of(q, cjk), isEmpty, reason: '$cjk em $q');
+          }
+          expect(of(cjk, cjk), [cjk]);
+        }
+      }
+    });
+
+    test('invisível entre a letra e a marca combinante', () {
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        final book = 'x voce$z\u0302 y';
+        final whole = 'voce$z\u0302';
+        // Acentos considerados: a marca ainda é da última letra.
+        expect(covered(book, 'voce', foldDiacritics: false), isEmpty);
+        expect(covered(book, 'voc\u00EA', foldDiacritics: false), [whole]);
+        // Acentos ignorados: as duas grafias acham, com a marca.
+        expect(covered(book, 'voce'), [whole]);
+        expect(covered(book, 'voc\u00EA'), [whole]);
+      }
+    });
+
+    test('o modo citação não dobra aspas nem descarta invisíveis', () {
+      const raw =
+          '\u201Cdon\u2019t\u201D \u00ABa\u00BB \u2039b\u203A c\u02BCd '
+          'e\u200Bf g\u2060h i\uFEFFj';
+      for (final fold in [true, false]) {
+        final n = normalizeForQuote(
+          raw,
+          kFoldTable,
+          foldCase: fold,
+          foldDiacritics: fold,
+        );
+        expect(n.text, raw);
+        expect(n.toOriginal, [for (var i = 0; i <= raw.length; i++) i]);
+        expect(
+          normalizeQuote(raw, kFoldTable, foldCase: fold, foldDiacritics: fold),
+          raw,
+        );
+      }
+    });
+  });
+
   test('CJK por substring', () {
     expect(_offsets(_search('<p>今日は晴れ</p>', '晴れ')), [(3, 5)]);
   });
@@ -716,6 +951,60 @@ void main() {
       expect(a, -1);
       final b = n.text.indexOf('antes');
       expect(n.originalStart(b), 0);
+    });
+
+    test('invisível e aspa curva junto da chamada pulada', () {
+      const aside = '<aside epub:type="footnote" id="n1"><p>N.</p></aside>';
+      const note = '<a epub:type="noteref" href="#n1">1</a>';
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        // `frase<z>¹.`
+        var r = filtered('<p>frase$z$note.</p>$aside', 'frase');
+        final word = _textNode(r.tree, 'frase');
+        expect(r.ms.single.start, DocumentPosition(0, word, 0));
+        expect(r.ms.single.end, DocumentPosition(0, word, 5));
+        r = filtered('<p>frase$z$note.</p>$aside', 'frase.');
+        expect(r.ms.single.start, DocumentPosition(0, word, 0));
+        expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '.'), 1));
+
+        // `antes ¹<z> depois`: um espaço só dos dois lados da chamada.
+        final body = '<p>antes $note$z depois</p>$aside';
+        r = filtered(body, 'antes depois');
+        final before = _textNode(r.tree, 'antes');
+        final after = _textNode(r.tree, 'depois');
+        expect(r.ms.single.start, DocumentPosition(0, before, 0));
+        expect(r.ms.single.end, DocumentPosition(0, after, 8));
+        r = filtered(body, 'antes');
+        expect(r.ms.single.end, DocumentPosition(0, before, 5));
+        r = filtered(body, 'depois');
+        expect(r.ms.single.start, DocumentPosition(0, after, 2));
+        expect(r.ms.single.end, DocumentPosition(0, after, 8));
+      }
+
+      // `“frase”¹.`
+      const quoted = '<p>\u201Cfrase\u201D$note.</p>$aside';
+      var r = filtered(quoted, '"frase"');
+      final node = _textNode(r.tree, 'frase');
+      expect(r.ms.single.start, DocumentPosition(0, node, 0));
+      expect(r.ms.single.end, DocumentPosition(0, node, 7));
+      r = filtered(quoted, '"frase".');
+      expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '.'), 1));
+    });
+
+    test('invisível junto da anotação de ruby pulada', () {
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        final body = '<p><ruby>漢$z<rt>かん</rt></ruby>が好き</p>';
+        var r = filtered(body, '漢');
+        final base = _textNode(r.tree, '漢');
+        expect(r.ms.single.start, DocumentPosition(0, base, 0));
+        expect(r.ms.single.end, DocumentPosition(0, base, 1));
+        r = filtered(body, '漢が');
+        expect(r.ms.single.start, DocumentPosition(0, base, 0));
+        expect(
+          r.ms.single.end,
+          DocumentPosition(0, _textNode(r.tree, 'が好'), 1),
+        );
+        expect(filtered(body, 'かん').ms, isEmpty);
+      }
     });
 
     test('chamada no começo do parágrafo e no fim do capítulo', () {

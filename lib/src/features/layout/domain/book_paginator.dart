@@ -48,7 +48,7 @@ import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart'
-    show PageMargins;
+    show FontFaceRule, PageMargins;
 import 'package:meta/meta.dart';
 
 /// O que o provedor entrega de um item do spine: o documento (SP3) e o
@@ -200,6 +200,15 @@ const int kScrollHoldMaxParagraphs = 2000;
 /// guardados para o layout não os pedir de novo.
 const int _kPrefetchedChapters = 4;
 
+/// Quedas do worker por fontes ou imagens, no livro, a partir das quais o
+/// pedido perdido não é repetido.
+const int _kMaxRetryDeaths = 3;
+
+/// Quedas do worker por fontes ou imagens, no livro, a partir das quais
+/// nenhuma fonte ou imagem nova é pedida: o orçamento da sessão
+/// (`kSessionDeathBudget`); a queda seguinte encerraria o leitor.
+const int _kMaxResourceDeaths = 4;
+
 /// Folga da previsão de uma unidade que não mede texto: granularidade do
 /// relógio, para ruído de 1–2 µs não contar como estouro.
 const double _clockSlackMicros = 2;
@@ -243,9 +252,11 @@ const double _clockSlackMicros = 2;
 /// `GalleyException` → `layout.chapterUnavailable` e 1 página sintética
 /// ([PageContent.unavailableSpine], sem itens nem posições; na rolagem, 1
 /// faixa da altura da tela), onde cai toda posição do capítulo; fontes ou
-/// imagens ilegíveis → `layout.chapterUnavailable` e 0 páginas; outra
-/// exceção do provedor → `layout.internalError` e 0 páginas; exceção
-/// inesperada no layout → `layout.internalError` e o capítulo é refeito
+/// imagens que não chegam, nem na repetição → o capítulo segue com o texto
+/// (fonte reserva e `layout.fontUnusable`; `alt` e `layout.imageUnreadable`),
+/// e com o livro fechado ou na falha fatal, `layout.chapterUnavailable` e 0
+/// páginas; outra exceção do provedor → `layout.internalError` e 0
+/// páginas; exceção inesperada no layout → `layout.internalError` e o capítulo é refeito
 /// pelo layout simples (cada nó de texto não vazio vira um parágrafo de
 /// 16 px `serif` sem estilo; se ele também falhar, 0 páginas); sem
 /// conteúdo visível → 0 páginas. A posição num capítulo sem páginas vai
@@ -356,6 +367,26 @@ final class BookPaginator {
 
   /// As páginas do índice do capítulo vieram do layout simples.
   final List<bool> _simple;
+
+  /// Tamanho de cada imagem já resolvida, por caminho (`null`: ilegível).
+  /// Refazer uma página usa os do índice, sem pedir de novo. O livro não
+  /// muda: um [reconfigure] só esquece as ilegíveis, que são pedidas de
+  /// novo.
+  final Map<String, ImageSize?> _sizes = {};
+
+  /// Fontes (`FontRegistry.faceKey`) e imagens (caminho) que não chegaram.
+  /// Nenhum capítulo as pede de novo: com `false`, até o próximo
+  /// [reconfigure], que refaz o índice (uma fonte que chegasse antes
+  /// mudaria a medida das páginas já numeradas); com `true` (perdida numa
+  /// queda do worker, ou depois do teto de [_deaths]), neste livro.
+  final Map<String, bool> _lost = {};
+
+  /// Quedas do worker em pedidos de fontes e imagens deste livro. Cada uma
+  /// gasta o orçamento da sessão (`kSessionDeathBudget`, 4): com
+  /// [_kMaxRetryDeaths] o pedido perdido não é mais repetido, e com
+  /// [_kMaxResourceDeaths] nada novo é pedido. Assim as fontes e imagens
+  /// sozinhas nunca encerram o leitor. Não zera no [reconfigure].
+  int _deaths = 0;
   final List<PageInsets?> _margins;
   final List<ChapterSummary?> _known;
   final List<ChapterCache> _caches;
@@ -392,6 +423,11 @@ final class BookPaginator {
   /// Conta os [reconfigure]: um [preparePage] pedido antes de um deles
   /// devolve `null` (vale o último pedido).
   int _generation = 0;
+
+  /// Os [reconfigure] que já começaram a rodar: diferente de
+  /// [_generation], há um à espera, e o que a operação atual põe será
+  /// descartado.
+  int _applied = 0;
 
   /// Capítulo da página do último [preparePage] ainda não pronta: o
   /// refazer dele não é largado por [step] (senão, passos entre as fatias
@@ -1029,6 +1065,7 @@ final class BookPaginator {
     ChapterSummaryProvider? summaries,
     DocumentPosition keep,
   ) async {
+    _applied++;
     for (final ch in _chapters.values) {
       _dropFlows(ch);
     }
@@ -1055,6 +1092,8 @@ final class BookPaginator {
       _unverified.clear();
       _reported.clear();
     }
+    _lost.removeWhere((_, killsWorker) => !killsWorker);
+    _sizes.removeWhere((_, size) => size == null);
     for (var c = 0; c < chapterCount; c++) {
       index.resetChapter(c);
       _internalErrors[c] = false;
@@ -1395,26 +1434,22 @@ final class BookPaginator {
   }
 
   /// Fontes, árvore de caixas e tamanhos das imagens de [ch] (uma vez);
-  /// `false` se o capítulo não pode ser lido (fontes ou imagens
-  /// indisponíveis). Erro interno na árvore → [_Chapter.simple]. [quiet]:
-  /// refazendo o layout (diagnósticos do capítulo já reportados).
+  /// `false` se o layout não deve seguir ([_stops]). Uma fonte ou imagem
+  /// que não chega ([_retryEach]) não apaga o capítulo: ele segue com o texto,
+  /// na fonte reserva ou com o `alt`. Erro interno na árvore →
+  /// [_Chapter.simple]. [quiet]: refazendo o layout (diagnósticos do
+  /// capítulo já reportados).
   Future<bool> _ensureResources(_Chapter ch, {required bool quiet}) async {
     if (ch.ready) return true;
     final spine = ch.spine;
     final input = ch.input;
     final location = input.document.path;
-    try {
-      await _fonts?.ensure(input.styled.fontFaces, _usedFamilies(input.styled));
-    } on GalleyException catch (e) {
-      _report(
-        spine,
-        Diagnostic(
-          severity: DiagnosticSeverity.warning,
-          code: DiagnosticCodes.layoutChapterUnavailable,
-          message: 'fontes do capítulo $spine indisponíveis (${e.runtimeType})',
-          location: location,
-        ),
-      );
+    // Só espera quando há o que pedir, e o pedido das imagens que dá certo é
+    // esperado aqui mesmo: cada função `async` a mais pesa em todo capítulo.
+    final fonts = _fonts;
+    if (fonts != null &&
+        input.styled.fontFaces.isNotEmpty &&
+        !await _ensureFonts(ch, fonts)) {
       return false;
     }
     final BoxTree boxes;
@@ -1443,29 +1478,172 @@ final class BookPaginator {
         ..ready = true;
       return true;
     }
-    Map<String, ImageSize?> sizes;
-    try {
-      sizes = await _imageSizes(boxes.imagePaths, _resources);
-    } on GalleyException catch (e) {
-      _report(
-        spine,
-        Diagnostic(
-          severity: DiagnosticSeverity.warning,
-          code: DiagnosticCodes.layoutChapterUnavailable,
-          message:
-              'imagens do capítulo $spine indisponíveis '
-              '(${e.runtimeType})',
-          location: location,
-        ),
-      );
-      return false;
-    } on Object {
-      sizes = const {};
+    final paths = boxes.imagePaths;
+    if (paths.isNotEmpty) {
+      final wanted = [
+        for (final path in paths)
+          if (!_sizes.containsKey(path) && !_isLost(ch, path)) path,
+      ];
+      Map<String, ImageSize?>? got;
+      if (wanted.isNotEmpty) {
+        try {
+          got = await _imageSizes(wanted, _resources);
+          _keepSizes(wanted, got);
+        } on GalleyException catch (e) {
+          if (!await _retrySizes(ch, wanted, e)) return false;
+        } on Object {
+          // Ilegíveis: o layout as reporta.
+          _keepSizes(wanted, const {});
+        }
+      }
+      // A perdida fica sem tamanho: `alt` e `layout.imageUnreadable`.
+      ch.sizes = got != null && wanted.length == paths.length
+          ? got
+          : {for (final path in paths) path: _sizes[path]};
     }
     ch
       ..boxes = boxes
-      ..sizes = sizes
       ..ready = true;
+    return true;
+  }
+
+  /// Registra em [fonts] as fontes do livro que [ch] usa; `false` como em
+  /// [_retryEach].
+  Future<bool> _ensureFonts(_Chapter ch, FontRegistry fonts) async {
+    final styled = ch.input.styled;
+    final used = _usedFamilies(styled);
+    // Por chave: a mesma face declarada duas vezes é um pedido só.
+    final wanted = <String, FontFaceRule>{};
+    for (final face in styled.fontFaces) {
+      if (!used.contains(face.internalFamily)) continue;
+      final key = FontRegistry.faceKey(face);
+      if (fonts.isSettled(key)) continue;
+      if (_isLost(ch, key)) {
+        fonts.reportUnusable(face);
+      } else {
+        wanted[key] = face;
+      }
+    }
+    if (wanted.isEmpty) return true;
+    GalleyException? error;
+    try {
+      if (await fonts.ensure([...wanted.values], used)) return true;
+    } on GalleyException catch (e) {
+      error = e;
+    }
+    if (!await _retryEach(ch, 'fontes', error, [
+      ...wanted.keys,
+    ], (key) => fonts.ensure([wanted[key]!], used))) {
+      return false;
+    }
+    // As que o pedido perdido chegou a carregar valem.
+    for (final MapEntry(:key, value: face) in wanted.entries) {
+      if (!fonts.isSettled(key) && _isLost(ch, key)) fonts.reportUnusable(face);
+    }
+    return true;
+  }
+
+  /// Guarda em [_sizes] a resposta [got] ao pedido das imagens [paths] (a
+  /// que falta nela é ilegível).
+  void _keepSizes(List<String> paths, Map<String, ImageSize?> got) {
+    for (final path in paths) {
+      _sizes[path] = got[path];
+    }
+  }
+
+  /// Repete o pedido das imagens [wanted] de [ch], que falhou com [error];
+  /// `false` como em [_retryEach].
+  Future<bool> _retrySizes(
+    _Chapter ch,
+    List<String> wanted,
+    GalleyException error,
+  ) async {
+    if (!await _retryEach(ch, 'imagens', error, wanted, _readSize)) {
+      return false;
+    }
+    for (final path in wanted) {
+      if (!_sizes.containsKey(path)) _isLost(ch, path);
+    }
+    return true;
+  }
+
+  /// O tamanho da imagem [path], pedida sozinha.
+  Future<bool> _readSize(String path) async {
+    try {
+      _sizes[path] = (await _imageSizes([path], _resources))[path];
+    } on GalleyException {
+      rethrow;
+    } on Object {
+      _sizes[path] = null;
+    }
+    return true;
+  }
+
+  /// A fonte ou imagem [key], que não se tem, está em [_lost] (ou entra
+  /// nele, passado o teto de [_deaths]): não pedir. Se pode voltar no
+  /// próximo [reconfigure], o layout de [ch] não vai ao cache.
+  bool _isLost(_Chapter ch, String key) {
+    if (_deaths >= _kMaxResourceDeaths) _lost.putIfAbsent(key, () => true);
+    if (_lost.isEmpty) return false;
+    final forGood = _lost[key];
+    if (forGood == false) ch.provisional = true;
+    return forGood != null;
+  }
+
+  /// Repete um pedido que falhou com [error] (`null`: sem exceção), das
+  /// fontes ou das imagens [keys] de [ch] ([what]), uma vez e um a um, para
+  /// achar o culpado: o que falha de novo ([ask] lança `GalleyException` ou
+  /// devolve `false`) vai a [_lost] e os outros ficam. Com
+  /// [_kMaxRetryDeaths] quedas no livro não há repetição: os que faltam
+  /// vão a [_lost], os sãos junto. `false` se o layout deve parar
+  /// ([_stops]).
+  Future<bool> _retryEach(
+    _Chapter ch,
+    String what,
+    GalleyException? error,
+    List<String> keys,
+    Future<bool> Function(String key) ask,
+  ) async {
+    if (_stops(ch, what, error)) return false;
+    for (final key in keys) {
+      var died = error is WorkerFailedException;
+      if (_deaths < _kMaxRetryDeaths) {
+        try {
+          if (await ask(key)) continue;
+          if (_stops(ch, what, null)) return false;
+          died = false;
+        } on GalleyException catch (e) {
+          if (_stops(ch, what, e)) return false;
+          died = e is WorkerFailedException;
+        }
+      }
+      _lost[key] = died;
+    }
+    return true;
+  }
+
+  /// Depois da falha [e] (`null`: sem exceção) no pedido de [what] de
+  /// [ch], o layout deve parar: livro fechado ou falha fatal (reportada);
+  /// ou, sem reportar, paginador descartado ou um [reconfigure] à espera —
+  /// o que sairia daqui não vai à tela, e o layout novo pede de novo. Conta
+  /// a queda em [_deaths]: chamar uma vez por falha.
+  bool _stops(_Chapter ch, String what, GalleyException? e) {
+    if (e is WorkerFailedException) _deaths++;
+    if (_disposed || _applied != _generation) return true;
+    if (e is! BookClosedException && !(e is WorkerFailedException && e.fatal)) {
+      return false;
+    }
+    _report(
+      ch.spine,
+      Diagnostic(
+        severity: DiagnosticSeverity.warning,
+        code: DiagnosticCodes.layoutChapterUnavailable,
+        message:
+            '$what do capítulo ${ch.spine} indisponíveis '
+            '(${e.runtimeType})',
+        location: ch.input.document.path,
+      ),
+    );
     return true;
   }
 
@@ -1829,16 +2007,18 @@ final class BookPaginator {
     return flags;
   }
 
-  /// O capítulo terminou: guarda as páginas dele no cache e, fora da
-  /// janela, descarta o estado dele.
+  /// O capítulo terminou: guarda as páginas dele no cache (menos as
+  /// [_Chapter.provisional]) e, fora da janela, descarta o estado dele.
   void _finishChapter(_Chapter ch) {
     _abandon(ch.flow);
     ch.flow = null;
     index.completeChapter(ch.spine);
-    _caches[ch.spine].store(
-      ch.key,
-      index.snapshotChapter(ch.spine, simple: _simple[ch.spine])!,
-    );
+    if (!ch.provisional) {
+      _caches[ch.spine].store(
+        ch.key,
+        index.snapshotChapter(ch.spine, simple: _simple[ch.spine])!,
+      );
+    }
     if (!_window().chapters.contains(ch.spine) && ch.spine != _preparing) {
       _dropFlows(ch);
       _chapters.remove(ch.spine);
@@ -2395,6 +2575,9 @@ final class _Chapter {
   bool ready = false;
   BoxTree? boxes;
   Map<String, ImageSize?> sizes = const {};
+
+  /// Falta uma fonte ou imagem que outra paginação pode ter.
+  bool provisional = false;
 
   /// Layout que alimenta o índice (primeira paginação).
   FlowLayouter? flow;
