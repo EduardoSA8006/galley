@@ -48,6 +48,7 @@ import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../../../support/spin_guard.dart';
+import '../../../support/work_clock.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -405,9 +406,13 @@ final class _LongRig {
       () => readerBook(chapters: 3, body: body),
     ))!;
     addTearDown(() => tester.runAsync(book.close));
-    final controller = GalleyController()
+    // O orçamento em trabalho: em que quadro uma troca de fonte ou um
+    // capítulo fica pronto não depende da carga da máquina.
+    final controller = workClockController()
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final r = _LongRig._(tester, controller, spin, placeholders);
+    // Também se o teste falhar antes do [close].
+    addTearDown(r.close);
     await tester.pumpWidget(r.widget);
     unawaited(controller.open(book));
     for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
@@ -519,7 +524,12 @@ final class _LongRig {
     }
   }
 
+  bool _closed = false;
+
+  /// Desmonta o leitor e descarta o controller (uma vez só).
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
@@ -3245,9 +3255,10 @@ void main() {
         () => readerBook(chapters: 4, body: body),
       ))!;
       addTearDown(() => tester.runAsync(book.close));
-      final controller = GalleyController()
+      final controller = workClockController()
         ..layout = const GalleyLayout(mode: ReadingMode.scroll);
       final r = _LongRig._(tester, controller, true, true);
+      addTearDown(r.close);
       await tester.pumpWidget(r.widget);
       unawaited(controller.open(book));
       for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {

@@ -14,6 +14,7 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 
 import '../../../support/real_fonts.dart';
+import '../../../support/time_guard.dart' show bestMicros;
 
 /// Parágrafo medido em que só [lineCount] e [lineAt] respondem: qualquer
 /// outro membro (o `spec`, de que um `ui.Paragraph` seria montado) lança.
@@ -326,7 +327,7 @@ void main() {
     );
     final recorder = PictureRecorder();
     final canvas = Canvas(recorder);
-    const runs = 2000;
+    const runs = 200;
     void run() => paintStripSkeleton(
       canvas,
       strip,
@@ -335,16 +336,17 @@ void main() {
       margins: m,
       lineHeight: 20,
     );
-    for (var i = 0; i < 200; i++) {
-      run();
+    void batch() {
+      for (var i = 0; i < runs; i++) {
+        run();
+      }
     }
-    final sw = Stopwatch()..start();
-    for (var i = 0; i < runs; i++) {
-      run();
-    }
-    sw.stop();
+
+    batch(); // aquece
+    // O melhor de 10 lotes: a carga da máquina só soma tempo, e um pico
+    // não pega todos; um custo maior de fato aparece em cada um.
+    final perStrip = bestMicros(batch, runs: 10) / runs;
     recorder.endRecording().dispose();
-    final perStrip = sw.elapsedMicroseconds / runs;
     // ignore: avoid_print
     print('esqueleto: ${perStrip.toStringAsFixed(2)} µs por faixa');
     expect(perStrip, lessThanOrEqualTo(100));
