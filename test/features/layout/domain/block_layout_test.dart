@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,8 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -16,6 +19,7 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
+import '../../../support/counting_measurer.dart';
 import '../../../support/layout_fixture.dart';
 import '../../../support/time_guard.dart';
 
@@ -138,6 +142,60 @@ final class _CountingMeasurer implements TextMeasurer {
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
       _inner.relayout(previous, width);
+}
+
+/// Leituras de filhos das caixas ([_counted]).
+final class _Reads {
+  int count = 0;
+}
+
+/// Lista de filhos que conta cada leitura em [reads].
+final class _CountedList extends ListBase<LayoutBox> {
+  _CountedList(this._inner, this.reads);
+
+  final List<LayoutBox> _inner;
+  final _Reads reads;
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('fixa');
+
+  @override
+  LayoutBox operator [](int index) {
+    reads.count++;
+    return _inner[index];
+  }
+
+  @override
+  void operator []=(int index, LayoutBox value) =>
+      throw UnsupportedError('fixa');
+}
+
+/// A árvore de blocos [root] com as listas de filhos contadas (iterativo).
+LayoutBox _counted(LayoutBox root, _Reads reads) {
+  final order = <BlockBox>[];
+  final stack = <LayoutBox>[root];
+  while (stack.isNotEmpty) {
+    final b = stack.removeLast();
+    if (b is! BlockBox) continue;
+    order.add(b);
+    stack.addAll(b.children);
+  }
+  final copies = Map<LayoutBox, LayoutBox>.identity();
+  for (final b in order.reversed) {
+    copies[b] = BlockBox(
+      node: b.node,
+      style: b.style,
+      kind: b.kind,
+      children: _CountedList([
+        for (final c in b.children) copies[c] ?? c,
+      ], reads),
+      markerText: b.markerText,
+    );
+  }
+  return copies[root] ?? root;
 }
 
 void main() {
@@ -917,6 +975,103 @@ void main() {
         expect(r.count(DiagnosticCodes.layoutContentLimited), 0);
       },
     );
+
+    // Decidir se a coluna estreita cede olha um começo limitado do bloco: o
+    // capítulo inteiro numa unidade só não deixaria o paginador pausar.
+    for (final (name, body) in [
+      ('muitos parágrafos', '<p>aa bb</p>' * 1000),
+      ('um parágrafo longo', '<p>${'aa bb ' * 2000}</p>'),
+      ('tabela', '<table>${'<tr><td>aa</td></tr>' * 500}</table>'),
+      (
+        'inline-block',
+        '<p><b style="display:inline-block">${'<i>aa</i><br/>' * 500}</b></p>',
+      ),
+    ]) {
+      test('coluna estreita, custo de abrir o bloco: $name', () {
+        final m = CountingMeasurer();
+        final c = chapter(
+          '<div>$body</div>',
+          css: 'body{margin:0} p{margin:0} div{margin:0 180px}',
+        );
+        final flow = FlowLayouter(
+          c.boxes(),
+          c.document,
+          c.styled,
+          LayoutContext(
+            measurer: m,
+            fonts: const FontContext(),
+            imageSizes: const {},
+            viewportWidth: 448,
+            viewportHeight: 624,
+            sink: CollectingDiagnosticSink(),
+          ),
+          spineIndex: 0,
+          contentWidth: kTestContentWidth,
+          fragmentainerHeight: kTestContentHeight,
+        );
+        // A raiz já está aberta; as unidades seguintes abrem o div.
+        flow.unit();
+        expect(m.chars, lessThanOrEqualTo(kMinChunkChars));
+      });
+    }
+
+    test(
+      'coluna estreita e tabela larga: a mesma página em qualquer fatia',
+      () {
+        final body =
+            '<div>${'<p>aa bb</p>' * 10}<p>${'aa bb ' * 100}</p>'
+            '<p>${'a' * 30}</p></div>${table(24, 24)}<p>c</p>';
+        _Run at({FakeClock? clock, int? budget, int chunk = 6000}) => _layout(
+          body,
+          css:
+              'body{margin:0 40px} p{margin:0} td{padding:0} '
+              'table{border-spacing:0} div{margin:0 140px}',
+          clock: clock,
+          budget: budget,
+          chunkChars: chunk,
+        );
+        final whole = _geometry(at());
+        final sliced = _geometry(at(clock: FakeClock(), budget: 0, chunk: 200));
+        expect(sliced, whole);
+      },
+    );
+
+    test('coluna estreita: o trabalho não multiplica pelo aninhamento', () {
+      // Nenhuma palavra larga: cada div, ao abrir, pergunta ao conteúdo.
+      int reads(int depth) {
+        final c = chapter(
+          '<div>${'<div>' * depth}<p>aa</p>${'</div>' * depth}</div>',
+          css: 'body{margin:0 175px} p{margin:0} div{padding-left:.02px}',
+        );
+        final boxes = c.boxes();
+        final counter = _Reads();
+        final flow = FlowLayouter(
+          BoxTree(
+            root: _counted(boxes.root, counter),
+            boxCount: boxes.boxCount,
+            imagePaths: boxes.imagePaths,
+          ),
+          c.document,
+          c.styled,
+          LayoutContext(
+            measurer: FakeTextMeasurer(),
+            fonts: const FontContext(),
+            imageSizes: const {},
+            viewportWidth: 448,
+            viewportHeight: 624,
+            sink: CollectingDiagnosticSink(),
+          ),
+          spineIndex: 0,
+          contentWidth: kTestContentWidth,
+          fragmentainerHeight: double.infinity,
+        );
+        while (flow.step() is! FlowEnd) {}
+        return counter.count;
+      }
+
+      final small = reads(300);
+      expect(reads(1200), lessThanOrEqualTo(5 * small), reason: '300: $small');
+    });
 
     // A largura mínima com as imagens encolhidas é pedida pelo inline-block:
     // o aninhamento vem do livro e não pode estourar a pilha.
