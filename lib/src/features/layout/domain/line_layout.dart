@@ -170,7 +170,7 @@ final class ParagraphLayout {
 ///    para chegar à borda);
 /// 4. com mais de [chunkChars] unidades pela frente, mede-se só até o
 ///    primeiro espaço depois de [chunkChars] (ou o próprio limite, se não
-///    houver espaço perto), aceitam-se as linhas menos a última (as duas
+///    houver espaço perto), aceitam-se as linhas menos a última (as três
 ///    últimas, se o pedaço não termina num espaço) e o restante segue pelo
 ///    passo 2; um pedaço sem linha que se aceite dobra o limite;
 /// 5. toda iteração avança ao menos uma linha não vazia (slot menor que um
@@ -679,13 +679,18 @@ final class _LineLayouter {
   }
 
   /// Quantas linhas de [m], o texto até [end], não mudam com o texto que
-  /// falta. A última pode crescer. E a penúltima, se [end] parte uma palavra:
-  /// o motor começa na linha corrente só a palavra que não cabe numa linha
-  /// inteira, e o pedaço dela na última linha pode caber.
+  /// falta. A última pode crescer. Se [end] parte uma palavra, as três
+  /// últimas podem mudar: o motor começa na linha corrente só a palavra que
+  /// não cabe numa linha inteira, e desce as outras para a seguinte. Ele
+  /// mede a palavra sem o último caractere, então desce também a que passa
+  /// da linha só por ele. O pedaço de uma palavra longa pode ser um desses
+  /// dois casos sem que ela seja: desce, e ocupa uma linha ou, passando por
+  /// um caractere, duas. A linha de antes é a terceira, e mudaria. Um pedaço
+  /// maior já começa onde a palavra inteira começaria.
   int _settled(MeasuredParagraph m, int end, {required bool unbounded}) {
     if (end >= n) return m.lineCount;
     final whole = unbounded || text.codeUnitAt(end - 1) == _space;
-    return m.lineCount - (whole ? 1 : 2);
+    return m.lineCount - (whole ? 1 : 3);
   }
 
   double _hyphenWidth(TextStyleSpec style) => _hyphenWidths[style] ??= () {
@@ -934,6 +939,12 @@ final class _LineLayouter {
           return point;
         }
         if (opening) return null;
+        // Só a notação colada ao fim (`[1]`) não cabe: a palavra fica inteira.
+        final notation = word.notation;
+        if (notation > start && notation <= cut) {
+          push(notation, _measureLine(start, notation, map));
+          return notation;
+        }
         // Nenhuma cabe no que sobra da linha: a palavra começa na seguinte,
         // com a pontuação que a abre, se há mais do que ela na linha.
         for (final at in [beforeOpening(text, word.start), word.start]) {

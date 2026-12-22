@@ -314,8 +314,10 @@ int characterCut(String text, int start, int end) {
 
 /// Pontos em que a palavra de [text] partida em [end] aceita um hífen, em
 /// ordem crescente, e o início dela ([start], onde a linha pode terminar se
-/// nenhum couber).
-typedef Syllables = ({int start, List<int> points});
+/// nenhum couber). [notation]: onde começa a notação colada ao fim da palavra
+/// (`[1]`, `(es)`, `¹`), ou −1: a linha pode terminar ali, com a palavra
+/// inteira.
+typedef Syllables = ({int start, List<int> points, int notation});
 
 const int _dot = 0x2E;
 
@@ -354,7 +356,7 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
     to += _width(cp);
     if (to - end > _maxReach) return null;
   }
-  if (!_isPlain(text, from, to)) return null;
+  if (!_isPlain(text, from, to) || _besideCode(text, from, to)) return null;
 
   bool inWord(int cp) =>
       _isLetter(cp) || _isMark(cp) || cp == kSoftHyphen || _isApostrophe(cp);
@@ -375,7 +377,11 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
     final points = _pointsOf(text, a, b, h);
     final afterHyphen = a > from && _isHyphen(_codePointBefore(text, a));
     if (points.isNotEmpty && (at == end || points.first <= end)) {
-      return (start: afterHyphen ? a : from, points: points);
+      return (
+        start: afterHyphen ? a : from,
+        points: points,
+        notation: b < to && _startsNotation(_codePointAt(text, b)) ? b : -1,
+      );
     }
     // Num hífen do livro a linha já pode terminar.
     if (a == from || afterHyphen) return null;
@@ -383,6 +389,54 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
   }
   return null;
 }
+
+/// Começo de chamada de nota ou de flexão: `[`, `(`, algarismo sobrescrito.
+bool _startsNotation(int cp) => cp == 0x5B || cp == 0x28 || _isDigit(cp);
+
+/// Endereço, caminho ou identificador num trecho vizinho. Abreviatura
+/// (`S.A.`, `a.C.`) e número não são.
+final RegExp _address = RegExp(
+  r'[/\\@_=]|[\p{L}\p{N}]{2}[.:][\p{Ll}]',
+  unicode: true,
+);
+
+/// Reticências em ASCII entre duas palavras, a segunda em minúscula:
+/// `main...ramo`, um intervalo.
+final RegExp _range = RegExp(r'[\p{L}\p{N}]\.{3}(?=\p{Ll})', unicode: true);
+
+/// O trecho `[from, to)` de [text] está colado, por travessão ou reticências,
+/// a um endereço ou a código: o hífen pareceria parte dele.
+bool _besideCode(String text, int from, int to) {
+  bool stop(int cp) =>
+      _isSpace(cp) ||
+      _isGlue(cp) ||
+      cp == _objectReplacement ||
+      _breaksAnywhere(cp);
+  var a = from;
+  while (a > 0 && from - a < _maxReach) {
+    final cp = _codePointBefore(text, a);
+    if (stop(cp)) break;
+    a -= _width(cp);
+  }
+  var b = to;
+  while (b < text.length && b - to < _maxReach) {
+    final cp = _codePointAt(text, b);
+    if (stop(cp)) break;
+    b += _width(cp);
+  }
+  if (a == from && b == to) return false;
+  if (_range.hasMatch(text.substring(a, b))) return true;
+  for (final side in [text.substring(a, from), text.substring(to, b)]) {
+    for (final part in side.split(_joints)) {
+      if (_address.hasMatch(part) && !_isPlain(part, 0, part.length)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+final RegExp _joints = RegExp(r'[\u2013\u2014\u2026]|\.{3}');
 
 /// Os pontos de quebra da palavra `[a, b)` de [text], em ordem crescente.
 List<int> _pointsOf(String text, int a, int b, Hyphenator h) {
@@ -470,6 +524,13 @@ bool _isPlainText(String text, int from, int to) {
     i += _width(cp);
   }
   if (first < 0) return false;
+  // `--nome`: opção de linha de comando. Com maiúscula é fala (`--Sim`).
+  if (first >= from + 2 &&
+      text.codeUnitAt(first - 1) == 0x2D &&
+      text.codeUnitAt(first - 2) == 0x2D) {
+    final c = String.fromCharCode(_codePointAt(text, first));
+    if (c != c.toUpperCase()) return false;
+  }
   var lower = false;
   // Início da palavra (entre apóstrofos e hífens) e o caractere anterior.
   var word = first;

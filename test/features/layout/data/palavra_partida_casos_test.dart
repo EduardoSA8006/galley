@@ -150,6 +150,11 @@ void main() {
 
   group('sem hífen inserido, por caractere, sem letra sozinha', () {
     const texts = {
+      'endereço e travessão': 'www.exemplo.com–desenvolvimento',
+      'endereço e reticências': 'https://a.com/abc…desenvolvimento',
+      'reticências e endereço': 'desenvolvimento…www.exemplo.com',
+      'opção de linha de comando': '--desenvolvimento',
+      'intervalo de git': 'main...desenvolvimento',
       'camelCase curto': 'minhaFuncaoDemorada',
       'PascalCase': 'MinhaClasseDemorada',
       'chamada': 'desenvolvimento(programadores)',
@@ -272,7 +277,7 @@ void main() {
     expectSyllables('Sr.&#8239;Correntes', ['Sr.\u202FCor-', 'rentes']);
     expectSyllables('...Correntes', ['...Cor-', 'rentes']);
     expectSyllables('disse...Correntes', ['disse...', 'Corren-', 'tes']);
-    expectSyllables('desenvolvimento[1]', ['desen-', 'volvi-', 'men', 'to[1]']);
+    expectSyllables('desenvolvimento[1]', ['desen-', 'volvi-', 'mento', '[1]']);
     expectSyllables('desenvolvimento.[12][13]', [
       'desen-',
       'volvi-',
@@ -283,6 +288,9 @@ void main() {
     expectSyllables('programador(es)', ['progra-', 'ma-', 'dor(es)']);
     expectSyllables('_Correntes_', ['_Corren-', 'tes_']);
     expectSyllables('“_Correntes_”,', ['“_Cor-', 'rentes_”,']);
+    expectSyllables('--Correntes', ['--', 'Corren-', 'tes']);
+    expectSyllables('1990–Correntes', ['1990–', 'Corren-', 'tes']);
+    expectSyllables('S.A.—Correntes', ['S.A.—', 'Corren-', 'tes']);
     expectSyllables('MacGregorson', ['MacGre-', 'gorson']);
     expectSyllables('dell’«Indipendenza»', ['dell’«In-', 'dipen-', 'denza»']);
   });
@@ -806,6 +814,40 @@ void main() {
             );
           }
           expect(part.length, whole.length);
+        }
+      }
+    }
+  });
+
+  test('as linhas não dependem do pedaço: base64 e palavras que passam da '
+      'linha por pouco', () {
+    const alphabet =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var seed = 7;
+    int next(int n) => (seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF) % n;
+    final base64 = [
+      for (var i = 0; i < 9000; i++) alphabet[(next(1 << 20) >> 6) & 63],
+    ].join();
+    final words = [
+      for (var i = 0; i < 500; i++)
+        const [
+          'é',
+          'anticonstitucionalmente',
+          'o',
+          'Correntes,',
+          'de',
+        ][next(1 << 20) % 5],
+    ].join(' ');
+    for (final text in [base64, 'dados $base64', words]) {
+      for (final width in [125.0, 160.0, 210.0]) {
+        final c = _chapter('<p>$text</p>', lang: 'eo', width: width);
+        List<int> ends(int chunk) => [
+          for (final p in _flow(c, chunk: chunk))
+            for (final s in p.positions) s.end,
+        ];
+        final whole = ends(1 << 20);
+        for (final chunk in [200, 211, 223, 260, 347, 500, 900, 2500, 6000]) {
+          expect(ends(chunk), whole, reason: '$width px, pedaço $chunk');
         }
       }
     }
