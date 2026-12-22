@@ -543,6 +543,7 @@ void main() {
     expect(r.spine, 2);
     expect(r.token, 7);
     expect(r.matches, hasLength(2));
+    expect(r.failed, isFalse);
   });
 
   group('anchorQuote', () {

@@ -10,7 +10,7 @@ import 'package:galley/src/features/reading/domain/text_anchor.dart';
 /// Fonte de citações em memória: cada capítulo é um texto, e uma consulta
 /// casa (sem contexto, um candidato) se o `exact` está nele. [lost] diz,
 /// por lote (0 = o primeiro), os capítulos cujo pedido "se perdeu" (todos
-/// `null`, como numa queda não fatal).
+/// `null` e `failed`, como numa queda não fatal).
 final class _FakeSource implements ChapterSource {
   _FakeSource(
     this.chapters, {
@@ -42,6 +42,7 @@ final class _FakeSource implements ChapterSource {
               for (final q in queries)
                 dropped ? null : _match(spine, q.quote.exact),
             ],
+            failed: dropped,
           ),
         );
       }
@@ -78,7 +79,22 @@ Future<List<AnchorResolution>> _resolve(
   closed: Completer<void>().future,
 ).toList();
 
+/// Os mesmos capítulos perdidos nas três etapas.
+Map<int, Set<int>> _always(Set<int> spines) => {
+  for (var batch = 0; batch < 3; batch++) batch: spines,
+};
+
+/// [count] capítulos sem nada, salvo os de [texts].
+List<String> _texts(int count, [Map<int, String> texts = const {}]) => [
+  for (var i = 0; i < count; i++) texts[i] ?? 'capítulo $i',
+];
+
+TextAnchor _alvo([int? spine, String exact = 'alvo']) =>
+    TextAnchor.fromQuote(TextQuote(exact), spineIndex: spine);
+
 void main() {
+  _skippedTests();
+
   test('etapa C: uma lista de consultas só, a mesma em todos os capítulos, '
       'na ordem das pendentes', () async {
     final source = _FakeSource([for (var i = 0; i < 40; i++) 'capítulo $i']);
@@ -165,5 +181,218 @@ void main() {
       );
       expect(source.calls, hasLength(batch + 1));
     }
+  });
+}
+
+void _skippedTests() {
+  group('skippedChapters (#40)', () {
+    test('capítulo da dica falha e o trecho só existe nele → notFound com '
+        'ele na lista', () async {
+      final source = _FakeSource(_texts(9, {2: 'o alvo'}), lost: _always({2}));
+      final r = (await _resolve(source, [_alvo(2)])).single;
+      expect(r.status, AnchorStatus.notFound);
+      expect(r.skippedChapters, [2]);
+    });
+
+    test('capítulo da dica falha e o trecho existe em outro → relocated com '
+        'ele na lista, com as posições e o href (etapas B e C)', () async {
+      for (final other in [3, 7]) {
+        final source = _FakeSource(
+          _texts(9, {2: 'o alvo', other: 'outro alvo'}),
+          lost: _always({2}),
+        );
+        final r = (await _resolve(source, [_alvo(2)])).single;
+        expect(r.status, AnchorStatus.relocated, reason: '$other');
+        expect(r.start!.spineIndex, other);
+        expect(r.start!.href, 'c$other.xhtml');
+        expect(r.skippedChapters, [2], reason: '$other');
+      }
+    });
+
+    test('ambiguous também leva a lista', () async {
+      final source = _FakeSource(
+        _texts(9, {2: 'um alvo', 4: 'outro alvo'}),
+        lost: _always({3}),
+      );
+      final r = (await _resolve(source, [_alvo(3)])).single;
+      expect(r.status, AnchorStatus.ambiguous);
+      expect(r.skippedChapters, [3]);
+    });
+
+    test('vizinho que falha na etapa B: só na lista das âncoras que o '
+        'pediram', () async {
+      final source = _FakeSource(
+        _texts(13, {2: 'achado aqui', 3: 'o alvo', 9: 'outro alvo'}),
+        lost: {
+          1: {4},
+        },
+      );
+      final onA = _alvo(2, 'achado');
+      final onB = _alvo(2);
+      final far = _alvo(10);
+      final results = await _resolve(source, [onA, onB, far]);
+      final by = {for (final r in results) r.anchor: r};
+      // Achada na etapa A: nada além da dica foi pedido para ela.
+      expect(by[onA]!.start!.spineIndex, 2);
+      expect(by[onA]!.skippedChapters, isEmpty);
+      expect(by[onB]!.start!.spineIndex, 3);
+      expect(by[onB]!.skippedChapters, [4]);
+      // Dica no 10: os vizinhos são 8, 9, 11 e 12.
+      expect(by[far]!.start!.spineIndex, 9);
+      expect(by[far]!.skippedChapters, isEmpty);
+    });
+
+    test('falha no capítulo só vale para a âncora daquele pedido: perdido '
+        'na A de uma, lido na B da outra', () async {
+      final source = _FakeSource(
+        _texts(9),
+        lost: {
+          0: {2},
+        },
+      );
+      final results = await _resolve(source, [_alvo(2, 'x'), _alvo(3, 'y')]);
+      final by = {for (final r in results) r.anchor.quote.exact: r};
+      expect(by['x']!.skippedChapters, [2]);
+      expect(by['y']!.skippedChapters, isEmpty);
+    });
+
+    test('etapa C: capítulo perto da dica lido na B e perdido na C (pedido '
+        'de outra âncora) não conta para a com dica', () async {
+      final source = _FakeSource(
+        _texts(9),
+        lost: {
+          2: {2, 3, 8},
+        },
+      );
+      final hinted = _alvo(2);
+      final free = _alvo();
+      final results = await _resolve(source, [hinted, free]);
+      final by = {for (final r in results) r.anchor: r};
+      expect(by[hinted]!.skippedChapters, [8]);
+      expect(by[free]!.skippedChapters, [2, 3, 8]);
+    });
+
+    test('etapa C: capítulo perdido na B e lido na C conta para a com dica, '
+        'uma vez, em ordem; para a sem dica, não', () async {
+      final source = _FakeSource(
+        _texts(9, {3: 'o alvo'}),
+        lost: {
+          0: {4},
+          1: {3, 6},
+          2: {0, 8},
+        },
+      );
+      final hinted = _alvo(4);
+      final free = _alvo();
+      final results = await _resolve(source, [hinted, free]);
+      final by = {for (final r in results) r.anchor: r};
+      expect(by[hinted]!.status, AnchorStatus.notFound);
+      expect(by[hinted]!.skippedChapters, [0, 3, 4, 6, 8]);
+      expect(by[free]!.start!.spineIndex, 3);
+      expect(by[free]!.skippedChapters, [0, 8]);
+    });
+
+    test('livro curto, sem etapa C: a lista da A e da B sai no '
+        'notFound', () async {
+      final source = _FakeSource(_texts(3), lost: _always({0, 1}));
+      final r = (await _resolve(source, [_alvo(1)])).single;
+      expect(source.calls, hasLength(2));
+      expect(r.status, AnchorStatus.notFound);
+      expect(r.skippedChapters, [0, 1]);
+    });
+
+    test('livro sadio: lista vazia em todos os status', () async {
+      final source = _FakeSource(_texts(9, {2: 'alvo', 4: 'dois', 5: 'dois'}));
+      final results = await _resolve(source, [
+        _alvo(2),
+        _alvo(3, 'dois'),
+        _alvo(1, 'nada'),
+        _alvo(),
+      ]);
+      expect(results.map((r) => r.status).toSet(), {
+        AnchorStatus.relocated,
+        AnchorStatus.ambiguous,
+        AnchorStatus.notFound,
+      });
+      expect(results.every((r) => r.skippedChapters.isEmpty), isTrue);
+    });
+
+    test('a lista é imutável, vazia ou não', () async {
+      final source = _FakeSource(_texts(9, {8: 'alvo'}), lost: _always({2}));
+      final results = await _resolve(source, [_alvo(2), _alvo(8)]);
+      for (final r in results) {
+        expect(() => r.skippedChapters.add(1), throwsUnsupportedError);
+      }
+      expect(results.map((r) => r.skippedChapters.length).toSet(), {0, 1});
+    });
+
+    /// As listas distintas (por identidade) dos resultados, e o total de
+    /// itens nelas: o que a resolução alocou.
+    (int, int) allocated(List<AnchorResolution> results) {
+      final lists = Set<List<int>>.identity()
+        ..addAll([for (final r in results) r.skippedChapters]);
+      return (lists.length, lists.fold(0, (n, l) => n + l.length));
+    }
+
+    test('custo: 3000 âncoras × 300 capítulos falhos dividem uma lista '
+        'só', () async {
+      const chapters = 300;
+      final all = {for (var i = 0; i < chapters; i++) i};
+      final source = _FakeSource(_texts(chapters), lost: _always(all));
+      final results = await _resolve(source, [
+        for (var i = 0; i < 3000; i++)
+          _alvo(i % 7 == 0 ? null : i % chapters, 'x$i'),
+      ]);
+      expect(results, hasLength(3000));
+      for (final r in results) {
+        expect(r.skippedChapters, hasLength(chapters));
+      }
+      // Uma por âncora seriam 3000 listas e 900 mil itens.
+      expect(allocated(results), (1, chapters));
+    });
+
+    test('custo: com falhas que mudam de etapa, uma lista por dica afetada, '
+        'não por âncora', () async {
+      const chapters = 300;
+      final source = _FakeSource(
+        _texts(chapters),
+        lost: {
+          1: {150},
+          2: {for (var i = 0; i < 100; i++) i},
+        },
+      );
+      final results = await _resolve(source, [
+        for (var i = 0; i < 3000; i++) _alvo(148 + i % 5, 'x$i'),
+        for (var i = 0; i < 3000; i++) _alvo(200 + i % 50, 'y$i'),
+      ]);
+      expect(results, hasLength(6000));
+      final shared = [for (var i = 0; i < 100; i++) i];
+      for (final r in results) {
+        final hint = r.anchor.spineIndex!;
+        expect(r.skippedChapters, [
+          ...shared,
+          // O 150 foi pedido na B pelos vizinhos dele; a dica 150 o leu
+          // na A.
+          if (hint < 153 && hint != 150) 150,
+        ]);
+      }
+      // A comum e as das dicas 148, 149, 151 e 152.
+      expect(allocated(results), (5, 100 + 4 * 101));
+    });
+
+    test('custo: na etapa B, as âncoras de uma dica dividem a '
+        'lista', () async {
+      final source = _FakeSource(
+        _texts(9, {3: 'alvo'}),
+        lost: {
+          0: {2},
+        },
+      );
+      final results = await _resolve(source, [
+        for (var i = 0; i < 1000; i++) _alvo(2),
+      ]);
+      expect(results.every((r) => r.start!.spineIndex == 3), isTrue);
+      expect(allocated(results), (1, 1));
+    });
   });
 }
