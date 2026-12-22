@@ -3031,10 +3031,12 @@ final class FlowLayouter {
         : cw - math.max(0.0, e.ml) - math.max(0.0, e.mr) - e.h;
     // No fluxo principal ([pageLeft]: onde o contêiner começa na página), a
     // margem negativa que leva a imagem até a borda esquerda da página a
-    // deixa ir até a direita, também em linha.
+    // deixa ir até a direita, também em linha. Num bloco estreitado por
+    // `width` ou `max-width`, só a imagem com `width` próprio.
     if (pageLeft != null &&
         pageLeft > _epsilon &&
-        e.ml <= -pageLeft + _epsilon) {
+        e.ml <= -pageLeft + _epsilon &&
+        (_length(s![PropertyId.width], cw).isFinite || !_inNarrowedBlock())) {
       availW = math.max(availW, contentWidth - math.max(0.0, e.mr) - e.h);
     }
     final availH = (maxHeight ?? fragmentainerHeight) - e.v;
@@ -3046,6 +3048,28 @@ final class FlowLayouter {
       h *= scale;
     }
     return (_atLeastOne(w), _atLeastOne(h));
+  }
+
+  /// Um dos blocos abertos no fluxo principal é mais estreito que o
+  /// contêiner dele por ter `width` ou `max-width`.
+  bool _inNarrowedBlock() {
+    var available = contentWidth;
+    for (final f in _stack) {
+      if (f is! _BlockFrame) continue;
+      final s = f.style;
+      if (s != null &&
+          f.width <
+              available -
+                  (f.e.mlAuto ? 0 : f.e.ml) -
+                  (f.e.mrAuto ? 0 : f.e.mr) -
+                  _epsilon &&
+          (_length(s[PropertyId.width], available).isFinite ||
+              _length(s[PropertyId.maxWidth], available).isFinite)) {
+        return true;
+      }
+      available = f.contentWidth;
+    }
+    return false;
   }
 
   /// Põe um fragmento atômico (imagem, tabela) em nível de bloco, ao lado

@@ -581,6 +581,63 @@ void main() {
       });
     }
 
+    // Até onde vai a imagem que sangra à esquerda (a largura dela).
+    for (final (name, css, body, width) in [
+      (
+        'bloco com width, sangria sem width na imagem',
+        'div{margin-left:20px;width:150px} img{display:block;margin-left:-20px}',
+        '<div><img src="a.png"/></div>',
+        170.0,
+      ),
+      (
+        'bloco com width, sangria em linha',
+        'div{margin-left:20px;width:150px} img{margin-left:-20px}',
+        '<div><p><img src="a.png"/></p></div>',
+        150.0,
+      ),
+      (
+        'bloco com max-width, sangria sem width na imagem',
+        'div{margin-left:20px;max-width:150px} img{display:block;margin-left:-20px}',
+        '<div><p>a</p><img src="a.png"/></div>',
+        170.0,
+      ),
+      (
+        'bloco com width, imagem com width',
+        'div{margin-left:20px;width:150px} img{display:block;margin-left:-20px;width:300px}',
+        '<div><img src="a.png"/></div>',
+        300.0,
+      ),
+      (
+        'bloco com width:100%, sangria',
+        'body{margin:0 10%} div{width:100%} img{display:block;margin-left:-40px}',
+        '<div><img src="a.png"/></div>',
+        400.0,
+      ),
+      (
+        'float com width e sangria em linha',
+        '.f{float:left;width:200px;padding-left:40px} img{margin-left:-40px;width:150%}',
+        '<div class="f"><p><img src="a.png"/></p></div>',
+        200.0,
+      ),
+      (
+        'float com width e sangria em bloco',
+        '.f{float:left;width:200px;padding-left:40px} img{display:block;margin-left:-40px;width:150%}',
+        '<div class="f"><img src="a.png"/></div>',
+        240.0,
+      ),
+      (
+        'sangria à esquerda com margem à direita',
+        'body{margin:0 10%} img{display:block;margin:0 30px 0 -40px}',
+        '<p>a</p><img src="a.png"/>',
+        370.0,
+      ),
+    ]) {
+      test('sangria: $name', () {
+        final image = run(body, css).items<ImageItem>().single.rect;
+        expect(image.width, closeTo(width, 1e-6));
+      });
+    }
+
     // Quantos parágrafos foram medidos (o caminho quente: a medida com a
     // imagem encolhida só quando uma imagem é que tiraria a margem).
     int layouts(String body, String css) {
