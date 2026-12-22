@@ -151,14 +151,17 @@ final class FontRegistry {
   /// [usedFamilies]; as demais não são lidas.
   ///
   /// Uma [GalleyException] (ex.: livro fechado) propaga e não memoriza a
-  /// face; outros erros de leitura/carga só descartam a fonte.
-  Future<void> ensure(
+  /// face; outros erros de leitura/carga só descartam a fonte. `false` se
+  /// algum deles foi transitório: a face não ficou memorizada, e um
+  /// [ensure] seguinte tenta de novo.
+  Future<bool> ensure(
     List<FontFaceRule> faces,
     Set<String> usedFamilies,
   ) async {
+    var settled = true;
     for (final face in faces) {
       if (!usedFamilies.contains(face.internalFamily)) continue;
-      final key = _faceKey(face);
+      final key = faceKey(face);
       var pending = _faces[key];
       if (pending == null) {
         if (_faces.length >= maxFaces) {
@@ -172,12 +175,16 @@ final class FontRegistry {
       }
       try {
         final memoize = await pending;
-        if (!memoize && identical(_faces[key], pending)) _faces.remove(key);
+        if (!memoize) {
+          settled = false;
+          if (identical(_faces[key], pending)) _faces.remove(key);
+        }
       } on Object {
         if (identical(_faces[key], pending)) _faces.remove(key);
         rethrow;
       }
     }
+    return settled;
   }
 
   /// O tamanho descomprimido de um digest `<crc32>-<tamanho>` do worker,
@@ -187,7 +194,8 @@ final class FontRegistry {
     return dash < 0 ? null : int.tryParse(digest.substring(dash + 1));
   }
 
-  static String _faceKey(FontFaceRule face) {
+  /// Identidade de [face] no livro: a família interna e os arquivos dela.
+  static String faceKey(FontFaceRule face) {
     final b = StringBuffer(face.internalFamily);
     for (final s in face.sources) {
       if (s is FontUrlSource) b.write('\u0000${s.path}');
@@ -254,11 +262,20 @@ final class FontRegistry {
         _reportPath(source.path, 'erro ao ler/carregar ($e)');
       }
     }
+    reportUnusable(face);
+    return !transient;
+  }
+
+  /// A face [key] ([faceKey]) já foi resolvida (carregada ou descartada de
+  /// vez): o [ensure] dela não lê nada. Vale entre chamadas de [ensure].
+  bool isSettled(String key) => _faces.containsKey(key);
+
+  /// Reporta (uma vez por família) que [face] não pôde ser usada.
+  void reportUnusable(FontFaceRule face) {
     if (_reportedFamilies.add(face.internalFamily)) {
       _report(
         'nenhuma fonte utilizável para "${face.family}"; vale o fallback',
       );
     }
-    return !transient;
   }
 }

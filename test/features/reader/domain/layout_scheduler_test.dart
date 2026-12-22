@@ -905,6 +905,199 @@ void main() {
       });
     }
 
+    // No arremesso, cada quadro foca uma faixa nova e o relatório dele chega
+    // outra vez no meio da fatia. A espera da fatia não pode tirar a vez do
+    // capítulo pedido: conta por fatias, sem tempo.
+    for (final refocus in const [false, true]) {
+      test('urgente, foco novo a cada quadro'
+          '${refocus ? ' e outro na mesma faixa no meio da fatia' : ''}: o '
+          'capítulo pedido começa na 1ª fatia', () async {
+        rig = await Rig.open(
+          chapters: 4,
+          config: _scroll,
+          body: (spine) => '<p>${wordsForLines(400)}</p>',
+        );
+        rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        await rig.untilTargetReady();
+        await rig.driver.urgentOnly();
+        final index = rig.paginator.index;
+        const frames = 5;
+        // A janela do alvo não chega ao capítulo 3 em nenhum dos quadros.
+        expect(index.isComplete(0), isTrue);
+        expect(index.pageCountOf(0), greaterThan(frames + 4));
+        expect(index.isStarted(3), isFalse);
+
+        late DocumentPosition at;
+        void report(int offset) => rig.scheduler.focus(
+          DocumentPosition(at.spineIndex, at.node, at.offset + offset),
+        );
+        var reports = 0;
+        // A pintura da vista em andamento: o relatório chega na espera dela.
+        rig.scheduler.addUrgentWork((_) async {
+          await Future<void>.delayed(Duration.zero);
+          if (refocus) {
+            report(1);
+            reports++;
+          }
+          return true;
+        });
+        rig.scheduler.demandChapters([
+          (spine: 3, urgent: true, beforeWindow: false),
+        ]);
+        var slices = 0;
+        while (!index.isStarted(3) && slices < frames) {
+          at = rig.paginator.positionOf(slices + 1);
+          report(0);
+          expect(rig.scheduler.targetReady, isFalse, reason: 'faixa nova');
+          await rig.driver.urgentUpTo(1);
+          slices++;
+        }
+        // Dois por fatia: com o foco trocado no meio dela, a fase 4 roda a
+        // pintura da vista outra vez.
+        if (refocus) expect(reports, 2 * slices, reason: 'controle');
+        expect(index.isStarted(3), isTrue, reason: '$slices fatias sem ele');
+        expect(slices, 1);
+      });
+    }
+
+    // O foco (ou a repaginação) chega enquanto o `retarget` da fatia espera a
+    // vez no paginador, ocupado com outra operação. O pronto dele só vale se
+    // nada repaginou e o alvo segue na mesma página.
+    for (final (name, accepted) in const [
+      ('foco na mesma página', true),
+      ('foco noutra página', false),
+      ('foco noutro capítulo', false),
+      ('vai a outra página e volta', true),
+      ('invalidatePages', false),
+      ('invalidatePages e foco na mesma página', false),
+      ('dispose', false),
+    ]) {
+      test('retarget em espera, $name: o pronto dele '
+          '${accepted ? 'vale' : 'não vale'}', () async {
+        rig = await Rig.open(
+          chapters: 4,
+          config: _scroll,
+          body: (spine) => '<p>${wordsForLines(400)}</p>',
+        );
+        final s = rig.scheduler;
+        const pages = [1, 2, 3];
+        s.focus(const DocumentPosition(0, 0, 0), wantPages: pages);
+        await rig.untilTargetReady();
+        await rig.driver.urgentOnly();
+        final index = rig.paginator.index;
+        expect(rig.paginator.complete, isFalse);
+        expect(index.isStarted(3), isFalse);
+
+        // O paginador fica ocupado com o capítulo 2, seguro.
+        final hold = rig.source.holdChapter[2] = Completer<void>();
+        final busy = rig.paginator.stepChapter(2, budgetMicros: 1);
+        // O alvo e as páginas pedidas já estão presas: falta só o retarget.
+        final at = rig.paginator.positionOf(1);
+        final same = DocumentPosition(at.spineIndex, at.node, at.offset + 1);
+        s
+          ..focus(at, wantPages: pages)
+          ..demandChapters([(spine: 3, urgent: true, beforeWindow: false)]);
+        expect(s.targetReady, isFalse);
+        final slice = rig.driver.urgentUpTo(1);
+        await pumpEventQueue();
+        expect(rig.driver.inFlight, 1, reason: 'controle: a fatia espera');
+
+        switch (name) {
+          case 'foco na mesma página':
+            s.focus(same, wantPages: pages);
+          case 'foco noutra página':
+            s.focus(rig.paginator.positionOf(3), wantPages: pages);
+          case 'foco noutro capítulo':
+            s.focus(const DocumentPosition(2, 0, 0), wantPages: pages);
+          case 'vai a outra página e volta':
+            s
+              ..focus(rig.paginator.positionOf(3), wantPages: pages)
+              ..focus(same, wantPages: pages);
+          case 'invalidatePages':
+            s.invalidatePages();
+          case 'invalidatePages e foco na mesma página':
+            s
+              ..invalidatePages()
+              ..focus(same, wantPages: pages);
+          case 'dispose':
+            s.dispose();
+        }
+        final changes = rig.changes;
+        hold.complete();
+        await busy;
+        await slice;
+        if (accepted) {
+          expect(s.targetReady, isTrue);
+          expect(index.isStarted(3), isTrue, reason: 'a fase 4 teve a vez');
+          return;
+        }
+        // O pronto aceito emitiria; e a fase 4 não roda por ele.
+        expect(rig.changes, changes);
+        expect(s.targetReady, isFalse);
+        expect(index.isStarted(3), isFalse);
+        if (name == 'dispose') return;
+        // As fatias seguintes trabalham no pedido novo até o fim.
+        await rig.driver.urgentOnly();
+        expect(s.targetReady, isTrue);
+        expect(index.isComplete(3), isTrue);
+      });
+    }
+
+    // O mesmo no `step`, com o capítulo do alvo ainda por chegar.
+    for (final (name, accepted) in const [
+      ('foco na mesma página', true),
+      ('foco noutro capítulo', false),
+      ('invalidatePages', false),
+    ]) {
+      test('step em espera, $name: o pronto dele '
+          '${accepted ? 'vale' : 'não vale'}', () async {
+        rig = await Rig.open(
+          chapters: 6,
+          config: _scroll,
+          body: (spine) => '<p>${wordsForLines(4)}</p>',
+        );
+        final s = rig.scheduler;
+        final hold = rig.source.holdChapter[3] = Completer<void>();
+        s.focus(const DocumentPosition(3, 0, 0));
+        final slice = rig.driver.urgentUpTo(1);
+        await pumpEventQueue();
+        expect(rig.driver.inFlight, 1, reason: 'controle: a fatia espera');
+        switch (name) {
+          case 'foco na mesma página':
+            s.focus(const DocumentPosition(3, 0, 1));
+          case 'foco noutro capítulo':
+            s.focus(const DocumentPosition(5, 0, 0));
+          case 'invalidatePages':
+            s.invalidatePages();
+        }
+        hold.complete();
+        await slice;
+        expect(
+          rig.paginator.pageOf(const DocumentPosition(3, 0, 0)),
+          isNotNull,
+          reason: 'controle: o passo pôs o capítulo do alvo mirado',
+        );
+        final before = rig.changes;
+        await rig.driver.urgentUpTo(1);
+        // Com o pronto aceito, a fatia seguinte só prende a página do alvo;
+        // sem ele, mira de novo e emite também o pronto.
+        expect(rig.changes - before, accepted ? 1 : greaterThan(1));
+        await rig.driver.urgentOnly();
+        expect(s.targetReady, isTrue);
+      });
+    }
+
+    // Sem página nenhuma, `pageOf` não responde: o pronto vale por ser o
+    // mesmo alvo.
+    test('livro sem páginas: o alvo fica pronto e as fatias acabam', () async {
+      rig = await Rig.open(chapters: 2, config: _scroll, body: (_) => '');
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.urgentUpTo(20);
+      expect(rig.paginator.index.length, 0, reason: 'controle');
+      expect(rig.scheduler.targetReady, isTrue);
+      expect(rig.driver.hasUrgent, isFalse);
+    });
+
     test('de fundo: só em fatias de fundo, nenhuma urgente', () async {
       await openReady();
       rig.scheduler.demandChapters([
