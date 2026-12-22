@@ -916,8 +916,9 @@ final class FlowLayouter {
     }
 
     // Quanto a tabela passa do contêiner, sobre as margens de fora.
-    final over = overhang ? _overhang(box, e, cw, outerMin, outerMax) : 0.0;
-    if (over > _epsilon) _reportLimited(node, what);
+    final over = overhang
+        ? _overhang(box, e, cw, outerMin, outerMax, what)
+        : 0.0;
     // Página: o começo da área mais a área mínima cabem até a borda direita.
     if (outerMax.isFinite && !atom) {
       final begin = outerMax + e.ml + e.bl + e.pl;
@@ -963,14 +964,15 @@ final class FlowLayouter {
   /// contêiner de [cw] px (posição na página: [_keepInside]), mas não mais
   /// que a página: cede as margens dela, e depois avança sobre as de fora.
   /// Primeiro no fim da linha, para começar alinhada ao texto. Devolve
-  /// quanto passou do contêiner. A que nem na página cabe fica entre as
-  /// margens, com as colunas reduzidas.
+  /// quanto passou do contêiner, com um diagnóstico [what]. A que nem na
+  /// página cabe fica entre as margens, com as colunas reduzidas.
   double _overhang(
     LayoutBox box,
     _Edges e,
     double cw,
     double outerMin,
     double outerMax,
+    String what,
   ) {
     // A margem negativa já usou parte da de fora.
     final start = math.max(0.0, outerMin + math.min(0.0, e.ml));
@@ -983,6 +985,7 @@ final class FlowLayouter {
     final (width, _) = _contentIntrinsic(box);
     var miss = width - (cw - e.ml - e.mr);
     if (miss <= _epsilon || width > contentWidth + _epsilon) return 0;
+    _reportLimited(box.node, what);
     final rtl =
         _keyword(_own(box), PropertyId.direction, CssKeywords.ltr) ==
         CssKeywords.rtl;
@@ -1048,6 +1051,12 @@ final class FlowLayouter {
   /// Coluna de texto, em em, abaixo da qual as margens cedem.
   static const double _minColumn = 4;
 
+  /// Até onde [_columnFor] olha antes de dar a coluna mínima: caixas, e
+  /// unidades UTF-16 de texto (o menor pedaço de parágrafo que o paginador
+  /// pede numa unidade).
+  static const int _columnBoxes = 32;
+  static const int _columnChars = 200;
+
   /// A área mínima de um bloco: 1em, sem medir nada. Só numa coluna mais
   /// estreita que [_minColumn], em que o texto sairia letra a letra, ela vai
   /// até a palavra mais larga caber ou a coluna chegar a isso.
@@ -1055,30 +1064,67 @@ final class FlowLayouter {
     final em = _emOf(_own(box));
     final column = math.min(_minColumn * em, contentWidth);
     if (available >= column - _epsilon) return math.min(em, contentWidth);
-    return math.max(math.min(em, contentWidth), _widestWord(box, column));
+    return math.max(math.min(em, contentWidth), _columnFor(box, column));
   }
 
   /// A largura mínima do conteúdo de [box], com as imagens encolhidas, até
-  /// [limit]: para no primeiro bloco que chega a ele, então quase nunca passa
-  /// do primeiro parágrafo.
-  double _widestWord(BlockBox box, double limit) {
+  /// [limit]. Olha só o começo do bloco ([_columnBoxes], [_columnChars]): a
+  /// abertura custa o mesmo num capítulo inteiro e em blocos aninhados, e não
+  /// depende de como o fluxo foi fatiado. O que não foi visto, a tabela e o
+  /// `inline-block` pedem [limit].
+  double _columnFor(BlockBox box, double limit) {
     var widest = 0.0;
+    var boxes = _columnBoxes;
+    var chars = _columnChars;
     final stack = <LayoutBox>[box];
-    while (stack.isNotEmpty && widest < limit) {
+    while (stack.isNotEmpty) {
+      if (boxes-- == 0) return limit;
       final b = stack.removeLast();
-      if (b is BlockBox && b.children.any((c) => c is! InlineContentBox)) {
-        for (final c in b.children.reversed) {
-          final child = c is FloatBox ? c.content : c;
-          if (_hasEntry(child)) stack.add(child);
-        }
-        continue;
+      switch (b) {
+        case BlockBox(:final children):
+          // Mais filhos que isto não chegam a ser olhados.
+          for (
+            var i = math.min(children.length, _columnBoxes) - 1;
+            i >= 0;
+            i--
+          ) {
+            final c = children[i];
+            stack.add(c is FloatBox ? c.content : c);
+          }
+        case InlineContentBox(:final segments):
+          chars = _charsLeft(segments, chars);
+          if (chars < 0) return limit;
+          widest = math.max(widest, _shrunkMin(b));
+          if (widest >= limit) return limit;
+        case TableBox():
+          return limit;
+        default:
+          break;
       }
-      widest = math.max(
-        widest,
-        _widestImage(b) == _noImage ? _contentIntrinsic(b).$1 : _shrunkMin(b),
-      );
     }
-    return math.min(widest, limit);
+    return widest;
+  }
+
+  /// O que sobra de [left] depois do texto de [segments]; negativo se não
+  /// basta ou se há uma caixa em linha que não é imagem.
+  static int _charsLeft(List<InlineSegment> segments, int left) {
+    var n = left;
+    for (final s in segments) {
+      switch (s) {
+        case TextSegment(:final start, :final end):
+          n -= end - start;
+        case GeneratedTextSegment(:final text):
+          n -= text.length;
+        case RubySegment(:final base, :final annotation):
+          n = _charsLeft(base, n - annotation.length);
+        case AtomicSegment(:final box) when box is! ImageBox:
+          return -1;
+        default:
+          n--;
+      }
+      if (n < 0) return -1;
+    }
+    return n;
   }
 
   /// 1em de [s] (o `font-size`; 16 sem estilo).
