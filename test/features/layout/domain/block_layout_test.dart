@@ -1030,9 +1030,19 @@ void main() {
           budget: budget,
           chunkChars: chunk,
         );
-        final whole = _geometry(at());
-        final sliced = _geometry(at(clock: FakeClock(), budget: 0, chunk: 200));
-        expect(sliced, whole);
+        // Por linha: um parágrafo em pedaços sai em mais de um item.
+        List<double> tops(_Run r) => [
+          for (final item in r.items<TextLinesItem>())
+            for (var l = 0; l < item.lineCount; l++)
+              item.dy +
+                  r.page.paragraphs[item.paragraph]
+                      .lineAt(item.firstLine + l)
+                      .top,
+        ];
+        final whole = at();
+        final sliced = at(clock: FakeClock(), budget: 0, chunk: 200);
+        expect(lines(sliced), lines(whole));
+        expect(tops(sliced), [for (final y in tops(whole)) closeTo(y, 1e-6)]);
       },
     );
 
