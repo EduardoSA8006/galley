@@ -1420,7 +1420,7 @@ final class BookPaginator {
 
   /// Fontes, árvore de caixas e tamanhos das imagens de [ch] (uma vez);
   /// `false` se o layout não deve seguir ([_stops]). Uma fonte ou imagem
-  /// que não chega ([_fetch]) não apaga o capítulo: ele segue com o texto,
+  /// que não chega ([_retryEach]) não apaga o capítulo: ele segue com o texto,
   /// na fonte reserva ou com o `alt`. Erro interno na árvore →
   /// [_Chapter.simple]. [quiet]: refazendo o layout (diagnósticos do
   /// capítulo já reportados).
@@ -1463,7 +1463,7 @@ final class BookPaginator {
     return true;
   }
 
-  /// Registra as fontes do livro que [ch] usa; `false` como em [_fetch].
+  /// Registra as fontes do livro que [ch] usa; `false` como em [_retryEach].
   Future<bool> _ensureFonts(_Chapter ch) async {
     final fonts = _fonts;
     final styled = ch.input.styled;
@@ -1475,12 +1475,20 @@ final class BookPaginator {
       if (_isLost(ch, FontRegistry.faceKey, face)) continue;
       wanted.add(face);
     }
-    if (!await _fetch(
+    if (wanted.isEmpty) return true;
+    GalleyException? error;
+    try {
+      if (await fonts.ensure(wanted, used)) return true;
+    } on GalleyException catch (e) {
+      error = e;
+    }
+    if (!await _retryEach(
       ch,
       'fontes',
+      error,
       wanted,
       FontRegistry.faceKey,
-      (faces) => fonts.ensure(faces, used),
+      (face) => fonts.ensure([face], used),
     )) {
       return false;
     }
@@ -1492,37 +1500,53 @@ final class BookPaginator {
   }
 
   /// Resolve os tamanhos das imagens [paths] de [ch] que ainda não se
-  /// sabem; `false` como em [_fetch].
+  /// sabem; `false` como em [_retryEach].
   Future<bool> _ensureSizes(_Chapter ch, List<String> paths) async {
     if (paths.isEmpty) return true;
-    String keyOf(String path) => path;
     final wanted = [
       for (final path in paths)
-        if (!_sizes.containsKey(path) && !_isLost(ch, keyOf, path)) path,
+        if (!_sizes.containsKey(path) && !_isLost(ch, _pathKey, path)) path,
     ];
-    if (!await _fetch(ch, 'imagens', wanted, keyOf, (asked) async {
-      var got = const <String, ImageSize?>{};
+    if (wanted.isNotEmpty) {
       try {
-        got = await _imageSizes(asked, _resources);
-      } on GalleyException {
-        rethrow;
+        final got = await _imageSizes(wanted, _resources);
+        for (final path in wanted) {
+          _sizes[path] = got[path];
+        }
+        if (wanted.length == paths.length) {
+          ch.sizes = got;
+          return true;
+        }
+      } on GalleyException catch (e) {
+        if (!await _retryEach(ch, 'imagens', e, wanted, _pathKey, _readSize)) {
+          return false;
+        }
+        for (final path in wanted) {
+          _isLost(ch, _pathKey, path);
+        }
       } on Object {
         // Ilegíveis: o layout as reporta.
-      }
-      for (final path in asked) {
-        _sizes[path] = got[path];
-      }
-      return true;
-    })) {
-      return false;
-    }
-    if (_lost.isNotEmpty) {
-      for (final path in wanted) {
-        _isLost(ch, keyOf, path);
+        for (final path in wanted) {
+          _sizes[path] = null;
+        }
       }
     }
     // A perdida fica sem tamanho: `alt` e `layout.imageUnreadable`.
     ch.sizes = {for (final path in paths) path: _sizes[path]};
+    return true;
+  }
+
+  static String _pathKey(String path) => path;
+
+  /// O tamanho da imagem [path], pedida sozinha.
+  Future<bool> _readSize(String path) async {
+    try {
+      _sizes[path] = (await _imageSizes([path], _resources))[path];
+    } on GalleyException {
+      rethrow;
+    } on Object {
+      _sizes[path] = null;
+    }
     return true;
   }
 
@@ -1535,34 +1559,29 @@ final class BookPaginator {
     return killsWorker != null;
   }
 
-  /// Pede [items] (as fontes ou as imagens de [ch], [what]) com [ask], que
-  /// devolve `false` ou lança `GalleyException` se algum não chegou. Se
-  /// falha, repete uma vez, um a um, para achar o culpado: o que falha de
-  /// novo vai a [_lost] e os outros ficam. Depois de duas quedas na
-  /// repetição (três ao todo), os que faltam vão a [_lost] sem outro
-  /// pedido, só até o próximo [reconfigure]: outra queda por item
-  /// esgotaria o orçamento da sessão num capítulo só. `false` se o layout
-  /// deve parar ([_stops]).
-  Future<bool> _fetch<T>(
+  /// Repete um pedido que falhou com [error] (`null`: sem exceção), das
+  /// fontes ou das imagens [items] de [ch] ([what]), uma vez e um a um, para
+  /// achar o culpado: o que falha de novo ([ask] lança `GalleyException` ou
+  /// devolve `false`) vai a [_lost] e os outros ficam. Depois de duas quedas
+  /// na repetição (três ao todo), os que faltam vão a [_lost] sem outro
+  /// pedido, só até o próximo [reconfigure]: outra queda por item esgotaria
+  /// o orçamento da sessão num capítulo só. `false` se o layout deve parar
+  /// ([_stops]).
+  Future<bool> _retryEach<T>(
     _Chapter ch,
     String what,
+    GalleyException? error,
     List<T> items,
     String Function(T) keyOf,
-    Future<bool> Function(List<T>) ask,
+    Future<bool> Function(T) ask,
   ) async {
-    if (items.isEmpty) return true;
-    try {
-      if (await ask(items)) return true;
-      if (_stops(ch, what, null)) return false;
-    } on GalleyException catch (e) {
-      if (_stops(ch, what, e)) return false;
-    }
+    if (_stops(ch, what, error)) return false;
     var deaths = 0;
     for (final item in items) {
       var died = false;
       if (deaths < 2) {
         try {
-          if (await ask([item])) continue;
+          if (await ask(item)) continue;
           if (_stops(ch, what, null)) return false;
         } on GalleyException catch (e) {
           if (_stops(ch, what, e)) return false;
