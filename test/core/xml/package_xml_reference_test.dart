@@ -51,6 +51,22 @@ void main() {
     );
   });
 
+  test('innerXml: entidades, controles e CRLF', () {
+    for (final (name, inner) in [
+      ('CRLF no texto', 'x\r\ny'),
+      (
+        'entidade e CRLF em CDATA, comentário e PI ficam literais',
+        '<![CDATA[&amp;\r\n]]><!--&amp;--><?p &amp;?>',
+      ),
+      (
+        'entidades e controles nos dois tipos de aspas',
+        '<a b="&quot;&amp;&#x7F;&#xB;" c=\'"&apos;\'>&#x7F;&#xB;</a>',
+      ),
+    ]) {
+      expect(_root(_case(name)).innerXml, inner, reason: name);
+    }
+  });
+
   test('namespace herdado por atributo sem prefixo; xml: dá null', () {
     final attributes = _root('<a xmlns="u" b="1" xml:lang="x"/>').attributes;
     expect(attributes.map((e) => e.name.namespaceUri), ['u', 'u', null]);
