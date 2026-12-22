@@ -2,6 +2,9 @@
 
 ### Fixed
 
+* Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
+* Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.
+* Fixed speech merging sentences after `"No."` (it is now an abbreviation only before a number, as in `No. 5` or `No. IV`) and after a note reference that follows a number (`1990.¹`), and splitting full-width compound numbering (`１．２．`) from its heading.
 * Fixed screen readers reading superscript and subscript text after the paragraph instead of in place (`H<sub>2</sub>O` is now read as "H2O", and a note reference stays next to its word).
 * Fixed screen readers splitting into separate readings a long paragraph, or one next to a float, in text without spaces (such as Chinese or Japanese).
 
