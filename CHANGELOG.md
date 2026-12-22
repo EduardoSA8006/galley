@@ -10,6 +10,8 @@
 * Fixed a chapter disappearing (0 pages) when its fonts or image sizes could not be loaded: the request is retried once, and the chapter is shown with its text, using the fallback font or the `alt` text for what still cannot be read.
 * Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some sound fonts or images may be left out too, until the book is reopened.
 * Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
+* Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
+* Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
 
 ## 0.2.4
 

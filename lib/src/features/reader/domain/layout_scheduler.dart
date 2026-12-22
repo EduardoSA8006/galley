@@ -109,8 +109,14 @@ final class LayoutScheduler {
   /// [_wantAhead].
   List<int> _windowAhead = const [];
 
-  /// Conta os [focus]: uma fatia de um foco anterior não prende páginas.
+  /// Conta os [focus] e os [invalidatePages]: uma fatia de um foco anterior
+  /// não prende páginas.
   int _generation = 0;
+
+  /// Conta só os [invalidatePages]: um "pronto" pedido antes de uma
+  /// repaginação nunca vale depois dela, mesmo com o alvo na mesma página
+  /// ([_stillAims]).
+  int _invalidations = 0;
 
   /// O último `step` deste foco disse `targetReady` ou `complete`.
   bool _stepReady = false;
@@ -284,6 +290,7 @@ final class LayoutScheduler {
     }
     _stepReady = false;
     _generation++;
+    _invalidations++;
     if (!_disposed && _target != null) _driver.urgent(_urgentSlice);
   }
 
@@ -459,9 +466,13 @@ final class LayoutScheduler {
     if (target != null && !_stepReady) {
       // Com a janela do alvo pronta, só `retarget` (sem layout), também na
       // rolagem: o capítulo seguinte é da demanda ([demandChapters]).
+      // O resultado vale pelo alvo mirado, não pelo foco do começo da fatia:
+      // na rolagem, o relatório de todo quadro refoca no meio dela, e
+      // descartá-lo pulava a fase 4 quadro após quadro.
+      final invalidations = _invalidations;
       if (await _paginator.retarget(target)) {
         if (_disposed) return false;
-        if (generation == _generation) {
+        if (_stillAims(target, invalidations)) {
           _stepReady = true;
           _emit();
         }
@@ -473,7 +484,7 @@ final class LayoutScheduler {
           budgetMicros: remaining(),
         );
         if (_disposed) return false;
-        if (generation == _generation) {
+        if (_stillAims(target, invalidations)) {
           _stepReady = step != LayoutStep.progressed;
           if (_stepReady) _emit();
         }
@@ -487,9 +498,10 @@ final class LayoutScheduler {
 
     // 4. Com o alvo pronto: conteúdo e pintura da janela à frente — a do
     // foco de agora. Na rolagem, o relatório de cada quadro (pós-quadro,
-    // como esta fatia) refoca no meio dela e zera o `_stepReady`; com o
-    // livro completo a janela do paginador está pronta para qualquer alvo,
-    // e a janela do foco novo ainda tem a vez (senão, no arremesso, nunca).
+    // como esta fatia) refoca no meio dela e, noutra faixa depois da fase 3,
+    // zera o `_stepReady`; com o livro completo a janela do paginador está
+    // pronta para qualquer alvo, e a janela do foco novo ainda tem a vez
+    // (senão, no arremesso, nunca).
     if (_target != null &&
         _missing().isEmpty &&
         (targetReady || _paginator.complete)) {
@@ -532,6 +544,20 @@ final class LayoutScheduler {
     if (_needsUrgent()) return true;
     if (_needsIdle()) _driver.idle(_idleSlice);
     return false;
+  }
+
+  /// O que o paginador respondeu para [aimed] (com [invalidations] de então)
+  /// vale para o alvo de agora: nenhuma repaginação no meio, e o alvo é o
+  /// mesmo ou está na mesma página (a janela do paginador é a da página).
+  bool _stillAims(DocumentPosition aimed, int invalidations) {
+    if (invalidations != _invalidations) return false;
+    final now = _target;
+    if (now == null) return false;
+    // Sem página nenhuma no livro, `pageOf` não responde nem para o mirado.
+    if (now == aimed) return true;
+    final page = _paginator.pageOf(now);
+    // O `null` é defesa: dois alvos que ainda não se sabe onde caem.
+    return page != null && page == _paginator.pageOf(aimed);
   }
 
   /// `preparePage` de cada página de [keys] enquanto houver orçamento,
