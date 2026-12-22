@@ -2,6 +2,8 @@
 // (citação com contexto, corte no capítulo do início), `positionAfter`
 // (contagem sem U+FFFC, fronteira de capítulo valendo 0) e a re-ancoragem
 // por etapas (`resolveAnchor`/`resolveAnchors`).
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -717,6 +719,42 @@ void _resolverTests() {
         expect(r2.status, bare, reason: name);
         expect(r2.start, saved.start, reason: name);
         expect(r2.end, saved.end, reason: name);
+      }
+    });
+
+    test('âncora salva com aspas curvas volta à ocorrência dela, mesmo '
+        'depois de a busca achar todas', () async {
+      const variants = ['"sim"', '\u00ABsim\u00BB', '\u201Csim\u201D'];
+      _book = await readerBook(
+        chapters: 1,
+        body: (_) => [for (final v in variants) '<p>x $v y</p>'].join(),
+      );
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(_book);
+      // A busca guarda o texto normalizado dela no cache do capítulo.
+      final search = h.controller.search('"sim"');
+      expect((await search.done).total, 3);
+      final t = await _text(h, 0);
+      for (final v in variants) {
+        // Como o app a guarda, com a grafia de uma versão anterior.
+        final saved = TextAnchor.fromJson(
+          jsonDecode(
+            jsonEncode(
+              TextAnchor(
+                start: _at(t, v),
+                end: _after(t, v),
+                quote: TextQuote(v, prefix: 'x ', suffix: ' y'),
+              ).toJson(),
+            ),
+          ),
+        );
+        final byPosition = await _resolve(h, saved);
+        expect(byPosition.status, AnchorStatus.exact);
+        expect((byPosition.start, byPosition.end), (saved.start, saved.end));
+        final byQuote = await _resolve(h, TextAnchor.fromQuote(saved.quote));
+        expect(byQuote.status, AnchorStatus.relocated);
+        expect((byQuote.start, byQuote.end), (saved.start, saved.end));
       }
     });
 

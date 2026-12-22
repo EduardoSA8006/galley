@@ -17,7 +17,7 @@ search.results.listen(hits.add, onError: showError);
 
 `SearchOptions`:
 
-- `matchCase` and `matchDiacritics`, both `false` by default: "acao" finds "ação" and "ABC" finds "abc";
+- `matchCase` and `matchDiacritics`, both `false` by default: "acao" finds "ação" and "ABC" finds "abc". With any options, straight and typographic quotation marks match each other ("don't" finds "don’t"), single and double ones stay distinct, and the invisible characters U+200B, U+2060 and U+FEFF are ignored;
 - `maxResults` (1000 by default): only the first results in book order are kept;
 - `highlightAll`: paints every result on the visible pages, more faintly than the chosen one.
 
