@@ -1567,6 +1567,8 @@ Codificação (`decodeText`, fix do windows-1252):
   livro `us-ascii` com UTF-8 guardou o texto trocado (`â€œ`) e não casa se a
   citação tem algum caractere não ASCII; a da 0.2.3 em livro `us-ascii` com
   bytes windows-1252 guardou U+FFFD, e o caractere se perdeu.
+  A posição de leitura salva na 0.2.4 no primeiro caso pode cair alguns
+  caracteres adiante (cada `“` valia 3 unidades e agora vale 1).
 - Um arquivo `us-ascii` em UTF-8 com um só byte inválido (por exemplo,
   cortado no meio de um caractere) é lido inteiro como windows-1252.
 - UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.

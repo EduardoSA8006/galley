@@ -339,8 +339,9 @@ NormalizedText _normalize(
       while (i < n) {
         final s = text.codeUnitAt(i);
         if (!isFoldSpace(s)) break;
-        // Na citação, U+0085 é `…` (ver [normalizeForQuote]).
-        if (quote && s == 0x85) break;
+        // Na citação, U+0085 é `…` (ver [normalizeForQuote]). No começo ele
+        // sai pela tabela; `i > start` garante que o laço sempre avança.
+        if (quote && s == 0x85 && i > start) break;
         // Só o `\n` é quebra de bloco (ver `ReadingText.isBlockBreak`).
         if (!block && s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
           block = true;
