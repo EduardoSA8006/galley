@@ -128,7 +128,7 @@ void main() {
     }
 
     String chapterTimeout(int spine) =>
-        'Request ChapterRequest of chapter $spine timed out; the chapter '
+        'Request ChapterRequest for chapter $spine timed out; the chapter '
         'worker was killed.';
 
     test('resposta aos 50 s com prazo de 60 s, num avanço só de 70 s: sem '
@@ -903,7 +903,7 @@ void main() {
     ]);
     expect(
       diags.first.message,
-      'Request ChapterRequest of chapter 0 timed out; the chapter worker '
+      'Request ChapterRequest for chapter 0 timed out; the chapter worker '
       'was killed.',
     );
     // Cada prazo estourado dá exatamente uma recriação (o `kill` não

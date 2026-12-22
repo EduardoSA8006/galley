@@ -5644,8 +5644,8 @@ final class FlowLayouter {
     if (t.spacingLimited) {
       _reportLimited(
         f.table.node,
-        'border-spacing larger than the available width: reduced to fit '
-        'the table',
+        'border-spacing larger than the available width: reduced so that '
+        'the table fits',
       );
     }
   }

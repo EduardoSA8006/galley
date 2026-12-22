@@ -316,7 +316,7 @@ final class CoverResolver {
           '1.0–2.2';
     }
     if (size < 5 * 1024 && sniffed.hasAlpha && !image.marked) {
-      return 'PNG with alpha of $size bytes, without a cover mark';
+      return '$size-byte PNG with alpha and no cover mark';
     }
     return null;
   }

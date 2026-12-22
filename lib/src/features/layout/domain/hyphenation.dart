@@ -61,7 +61,7 @@ final class HyphenationContext {
             code: DiagnosticCodes.layoutHyphenationUnavailable,
             message:
                 'no hyphenation patterns for "$languageTag"; '
-                'hyphens: auto works as manual',
+                'hyphens: auto behaves as manual',
             location: location,
           ),
         );

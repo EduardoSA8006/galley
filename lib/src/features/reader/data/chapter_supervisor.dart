@@ -1157,7 +1157,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       spine == null
           ? 'Request ${request.runtimeType} timed out; the chapter '
                 'worker was killed.'
-          : 'Request ${request.runtimeType} of chapter $spine timed '
+          : 'Request ${request.runtimeType} for chapter $spine timed '
                 'out; the chapter worker was killed.',
     );
     channel.kill();

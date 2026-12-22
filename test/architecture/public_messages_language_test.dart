@@ -2,8 +2,8 @@
 // `FormatException` dos `fromJson` públicos e o `ArgumentError`/`RangeError`
 // dos métodos públicos: esses textos saem em inglês, a língua da
 // documentação do pacote. A varredura olha todo literal de `lib/` e deixa de
-// fora só o que não chega ao app como mensagem: `assert`, `StateError`
-// (invariante interna), `toString()` e os arquivos de [_allowedFiles].
+// fora só o que não chega ao app como mensagem: `assert`, `toString()`, os
+// `StateError` internos de [_internalStateErrors] e os de [_allowedFiles].
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -26,10 +26,38 @@ const Map<String, String> _allowedFiles = {
 
 /// Chamadas cujo texto não é mensagem pública.
 /// `RegExp` é padrão de casamento de dados do livro, não mensagem.
-const Set<String> _internalCalls = {'assert', 'StateError', 'RegExp'};
+const Set<String> _internalCalls = {'assert', 'RegExp'};
+
+/// Arquivos cujos `StateError` são invariantes internas, que nenhum método
+/// público lança, com o motivo. Fora daqui o `StateError` é mensagem.
+const Map<String, String> _internalStateErrors = {
+  'lib/src/features/document/domain/tree_builder.dart':
+      'montagem da árvore, tipo não exportado',
+  'lib/src/features/document/domain/names.dart':
+      'tabela de nomes congelada, tipo não exportado',
+  'lib/src/features/layout/domain/identity_ref_counts.dart':
+      'contagem de referências do paginador',
+  'lib/src/features/layout/domain/box_builder.dart':
+      'pilha de quadros da montagem das caixas',
+  'lib/src/features/layout/data/flutter_text_measurer.dart':
+      'ciclo de vida do parágrafo medido, não exportado',
+  'lib/src/features/reader/data/chapter_worker_protocol.dart':
+      'protocolo com o worker',
+  'lib/src/features/reader/data/chapter_supervisor.dart':
+      'protocolo com o worker',
+  'lib/src/features/reader/presentation/anchors/anchor_resolver.dart':
+      'protocolo da fonte de capítulos',
+  'lib/src/features/reader/presentation/painting/page_painter.dart':
+      'ciclo de vida da pintura, não exportado',
+  'lib/src/features/reader/presentation/page/galley_page.dart':
+      'ciclo de vida do PagePictureCache, não exportado',
+};
 
 /// Endereços não são texto: o `.com` deles não é a preposição.
 final RegExp _url = RegExp(r'https?://\S+');
+
+/// Quebra de linha dentro de um literal não separa uma expressão da lista.
+final RegExp _blank = RegExp(r'\s+');
 
 /// Acento, ou palavra portuguesa que não existe em inglês.
 final RegExp _portuguese = RegExp(
@@ -41,7 +69,9 @@ final RegExp _portuguese = RegExp(
   r'malformad[oa]|lid[oa]|pelo|pela|vale|inesperado|repetid[oa]|duplicad[oa]|'
   r'ultrapassam?|truncad[oa]|inexistente|inconsistente|declara|fechad[oa]|'
   r'cortad[oa]|recortad[oa]|descartad[oa]|pulad[oa]|ficar|caiu|imagem|alvo|'
-  r'fatia|metadados|linhas|faixas|estilo|registro|numa)\b',
+  r'fatia|metadados|linhas|faixas|estilo|registro|numa|nada|esta|vazio|'
+  r'indispon[ií]vel|inv[aá]lid[oa]|posi[cç][aã]o|capitulo|quebrado|'
+  r'excedid[oa]|desconhecid[oa]|negativ[oa]|texto|leitor)\b',
   caseSensitive: false,
 );
 
@@ -49,7 +79,11 @@ final RegExp _portuguese = RegExp(
 /// chamadas abertas em volta dele, da mais externa à mais interna.
 typedef _Literal = ({String text, int line, List<String> calls});
 
-/// Os literais de texto de [source], sem os dos comentários. Uma
+/// Entre dois pedaços do mesmo literal só há branco e comentário.
+final RegExp _adjacent = RegExp(r'^(?:\s|//[^\n]*\n|/\*[\s\S]*?\*/)*r?$');
+
+/// Os literais de texto de [source], sem os dos comentários; os pedaços
+/// vizinhos (`'a ' 'b'`) viram um só, na linha do primeiro. Uma
 /// interpolação `${...}` é lida como código: os literais dela saem à parte.
 List<_Literal> _literals(String source) {
   final out = <_Literal>[];
@@ -58,6 +92,9 @@ List<_Literal> _literals(String source) {
   final name = RegExp(r'([A-Za-z_$][\w$]*)(?:<[^<>()]*>)?\s*$');
   var i = 0;
   var line = 1;
+  // Fim do último literal em [source] e o lugar dele em [out].
+  var lastEnd = -1;
+  var lastAt = -1;
 
   late void Function(int depth) code;
 
@@ -67,6 +104,7 @@ List<_Literal> _literals(String source) {
     final end = triple ? quote * 3 : quote;
     final text = StringBuffer();
     final at = line;
+    final start = i;
     i += end.length;
     while (i < source.length && !source.startsWith(end, i)) {
       final c = source[i];
@@ -86,7 +124,20 @@ List<_Literal> _literals(String source) {
       i++;
     }
     i += end.length;
-    out.add((text: text.toString(), line: at, calls: List.of(open)));
+    if (lastEnd >= 0 &&
+        lastEnd <= start &&
+        _adjacent.hasMatch(source.substring(lastEnd, start))) {
+      final head = out[lastAt];
+      out[lastAt] = (
+        text: '${head.text}$text',
+        line: head.line,
+        calls: head.calls,
+      );
+    } else {
+      lastAt = out.length;
+      out.add((text: text.toString(), line: at, calls: List.of(open)));
+    }
+    lastEnd = i;
   }
 
   code = (depth) {
@@ -149,10 +200,14 @@ Set<int> _toStringLines(String source) {
 /// As mensagens em português de [source] que chegam ao app.
 List<String> _publicPortuguese(String path, String source) {
   final skip = _toStringLines(source);
+  final internalState = _internalStateErrors.containsKey(path);
   return [
     for (final l in _literals(source))
-      if (_portuguese.hasMatch(l.text.replaceAll(_url, '')) &&
+      if (_portuguese.hasMatch(
+            l.text.replaceAll(_url, '').replaceAll(_blank, ' '),
+          ) &&
           !l.calls.any(_internalCalls.contains) &&
+          !(internalState && l.calls.contains('StateError')) &&
           !skip.contains(l.line))
         "$path:${l.line}: '${l.text}'",
   ];
@@ -170,7 +225,6 @@ void f() {
   const ns = 'http://ns.adobe.com/pdf/enc#RC';
   report('O container declara 2 rootfiles.');
   assert(a, 'não chega');
-  throw StateError('já usado');
   throw const NotAnEpubException('The mimetype entry is missing.');
 }
   @override
@@ -183,6 +237,45 @@ void f() {
       "f.dart:5: 'NCX malformado: x'",
       "f.dart:8: 'O container declara 2 rootfiles.'",
     ]);
+  });
+
+  test('controle: frases sem acento e literais partidos em linhas', () {
+    const phrases = [
+      'Nada encontrado',
+      'O spine esta vazio',
+      r'capitulo $n indisponivel',
+      'Posicao salva invalida',
+      'Link quebrado',
+      'Tamanho excedido',
+      'Profundidade excedida',
+      'Formato desconhecido',
+      'negativo',
+    ];
+    for (final phrase in phrases) {
+      expect(
+        _publicPortuguese('f.dart', "report('$phrase');"),
+        hasLength(1),
+        reason: phrase,
+      );
+    }
+    expect(
+      _publicPortuguese('f.dart', "throw RangeError('posicao invalida');"),
+      hasLength(1),
+    );
+    expect(
+      _publicPortuguese('f.dart', "report(\n  'The cache de '\n  'x',\n);"),
+      ["f.dart:2: 'The cache de x'"],
+    );
+    expect(
+      _publicPortuguese('f.dart', "report('''The cache\nde x''');"),
+      hasLength(1),
+    );
+  });
+
+  test('controle: StateError só é isento nos arquivos listados', () {
+    const source = "throw StateError('já usado');";
+    expect(_publicPortuguese('f.dart', source), hasLength(1));
+    expect(_publicPortuguese(_internalStateErrors.keys.first, source), isEmpty);
   });
 
   test('as exceções com texto fixo falam inglês', () {

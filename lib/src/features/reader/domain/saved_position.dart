@@ -68,7 +68,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
         exact: true,
       );
     }
-    mismatch('negative node ${saved.node} or offset ${saved.offset}');
+    mismatch('node ${saved.node} or offset ${saved.offset} is negative');
     return (
       position: DocumentPosition(index, 0, 0, href: spineHrefs[index]),
       exact: false,

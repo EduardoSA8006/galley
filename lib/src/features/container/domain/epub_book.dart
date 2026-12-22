@@ -219,7 +219,7 @@ final class EpubBook {
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.coverDrm,
-            message: 'DRM-protected book: the cover is not searched.',
+            message: 'DRM-protected book: the cover is not looked up.',
             location: package.opfPath,
           ),
         );

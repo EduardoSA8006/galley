@@ -317,7 +317,7 @@ void main() {
     });
 
     test('float além do teto de 64 páginas: um diagnóstico só no float, '
-        'dizendo que o resto not shown', () {
+        'dizendo que o resto não é mostrado', () {
       final x = _check(
         '<div style="float:left;width:50%">'
         '${List.filled(450, '<p>${words(10)}</p>').join()}</div><p>x</p>',

@@ -16,7 +16,9 @@ Map<String, Object?> _toReadiumLocator(
   }
   final href = anchor.href;
   if (href == null || href.isEmpty) {
-    throw StateError('a âncora não tem href; não há Locator sem ele');
+    throw StateError(
+      'the anchor has no href; a Locator cannot be built without it',
+    );
   }
   if (totalProgression != null &&
       !(totalProgression.isFinite &&

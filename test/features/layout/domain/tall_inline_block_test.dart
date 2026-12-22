@@ -182,7 +182,7 @@ void main() {
       }
     });
 
-    test('taller than 64 pages: sem teto de conteúdo, tudo aparece', () {
+    test('mais alto que 64 páginas: sem teto de conteúdo, tudo aparece', () {
       final x = _run(_poem(1100));
       expect(_oversized(x.r), isEmpty);
       expect(x.report.exceptions, isEmpty);
