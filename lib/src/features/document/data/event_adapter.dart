@@ -72,7 +72,7 @@ abstract base class RepairPolicy {
   /// O `package:xml` não reconheceu marcação na posição [offset] da
   /// entrada preparada ([EventAdapter.source]) e pulou esse caractere.
   void onMarkupError(EventAdapter adapter, int offset) =>
-      throw XmlParserException('marcação inválida', position: offset);
+      throw XmlParserException('invalid markup', position: offset);
 }
 
 /// Namespace implícito de uma raiz [rawName] sem `xmlns` padrão: SVG se o
@@ -97,21 +97,21 @@ final class StrictRepairPolicy extends RepairPolicy {
 
   @override
   void textOutsideRoot(EventAdapter adapter, String text) =>
-      throw XmlParserException('texto fora do elemento raiz');
+      throw XmlParserException('text outside the root element');
 
   @override
   void extraRoot(EventAdapter adapter, XmlStartElementEvent event) =>
-      throw XmlParserException('segundo elemento raiz <${event.name}>');
+      throw XmlParserException('second root element <${event.name}>');
 
   @override
   void endTagMismatch(EventAdapter adapter, String name) =>
-      throw XmlParserException('fechamento inesperado </$name>');
+      throw XmlParserException('unexpected end tag </$name>');
 
   @override
   void endOfInput(EventAdapter adapter) => throw XmlParserException(
     adapter.rootSeen
-        ? 'fim do documento com elemento(s) aberto(s)'
-        : 'documento sem elemento raiz',
+        ? 'end of document with unclosed element(s)'
+        : 'document without a root element',
   );
 }
 

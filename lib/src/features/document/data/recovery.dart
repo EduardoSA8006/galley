@@ -282,7 +282,7 @@ final class TolerantRepairPolicy extends RepairPolicy {
   @override
   void endOfInput(EventAdapter adapter) {
     if (!adapter.rootSeen) {
-      throw XmlParserException('documento sem conteúdo');
+      throw XmlParserException('document without content');
     }
     while (adapter.openDepth > 0) {
       final index = adapter.openDepth - 1;

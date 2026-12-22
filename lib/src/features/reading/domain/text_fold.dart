@@ -242,12 +242,12 @@ final class _Records {
     var i = start;
     while (i < end) {
       if (i + 1 >= end) {
-        throw FormatException('registro de dobra truncado', data, i);
+        throw FormatException('truncated fold record', data, i);
       }
       final unit = data.codeUnitAt(i);
       final n = data.codeUnitAt(i + 1) - 0x30;
       if (n < 0 || n > 9 || i + 2 + n > end) {
-        throw FormatException('registro de dobra inválido', data, i);
+        throw FormatException('invalid fold record', data, i);
       }
       map[unit] = data.substring(i + 2, i + 2 + n);
       i += 2 + n;

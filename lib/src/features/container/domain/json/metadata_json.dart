@@ -19,7 +19,7 @@ import 'json_reader.dart';
 
 export 'json_reader.dart' show kMetadataJsonVersion;
 
-const String _label = 'metadados JSON';
+const String _label = 'metadata JSON';
 
 // --- Metadata. ---
 

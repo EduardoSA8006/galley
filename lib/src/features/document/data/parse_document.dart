@@ -41,7 +41,7 @@ Future<ParsedDocument> parseDocument(
     throw ArgumentError.value(
       mediaType,
       'mediaType',
-      'o documento "$path" não é XHTML, HTML nem SVG',
+      'the document "$path" is not XHTML, HTML or SVG',
     );
   }
   checkContentSize(book, path);
@@ -66,7 +66,7 @@ void checkContentSize(EpubBook book, String path) {
   final max = book.limits.maxContentDocumentSize;
   if (size > max) {
     throw ArchiveLimitExceededException(
-      'O documento "$path" declara $size bytes; o limite é $max.',
+      'The document "$path" declares $size bytes; the limit is $max.',
     );
   }
 }

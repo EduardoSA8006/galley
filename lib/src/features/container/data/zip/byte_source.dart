@@ -20,7 +20,7 @@ abstract interface class ByteSource {
 
 CorruptArchiveException _outOfRange(int offset, int length, int total) =>
     CorruptArchiveException(
-      'Leitura fora dos limites: offset $offset, tamanho $length, '
+      'Read out of bounds: offset $offset, length $length, '
       'total $total.',
     );
 

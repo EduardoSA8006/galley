@@ -470,8 +470,8 @@ void main() {
         diags
             .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
             .message,
-        'O worker de capítulos caiu mais vezes do que a sessão aguenta; o '
-        'leitor não pode continuar.',
+        'The chapter worker crashed more times than the session allows; the '
+        'reader cannot continue.',
       );
       await expectLater(src.chapter(0), throwsA(fatal));
     });
@@ -569,8 +569,8 @@ void main() {
         diags
             .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
             .message,
-        '12 capítulos ficaram indisponíveis (o livro parece corrompido); o '
-        'leitor não pode continuar.',
+        '12 chapters became unavailable (the book seems corrupted); the '
+        'reader cannot continue.',
       );
       await expectLater(src.chapter(12), throwsA(fatal));
     });
@@ -1398,7 +1398,7 @@ void main() {
 
 Matcher unavailable(int spine) => isA<WorkerFailedException>()
     .having((e) => e.fatal, 'fatal', isFalse)
-    .having((e) => e.message, 'message', 'capítulo $spine indisponível');
+    .having((e) => e.message, 'message', 'chapter $spine unavailable');
 
 final Matcher nonFatal = isA<WorkerFailedException>().having(
   (e) => e.fatal,

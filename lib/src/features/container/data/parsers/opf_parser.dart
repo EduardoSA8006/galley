@@ -41,7 +41,7 @@ OpfDocument parseOpf(
   }
   if (!isOpfElement(package, 'package')) {
     throw MissingPackageDocumentException(
-      'A raiz do OPF é <${package.name.local}>, esperado <package>.',
+      'The OPF root is <${package.name.local}>, expected <package>.',
     );
   }
 
@@ -191,7 +191,7 @@ XmlElement _recoverPackage(
       !isOpfElement(package, 'package') ||
       !has('manifest') ||
       !has('spine')) {
-    throw MissingPackageDocumentException('OPF não é um XML válido: $failure');
+    throw MissingPackageDocumentException('The OPF is not valid XML: $failure');
   }
   sink.report(recoveredDiagnostic(failure, opfPath));
   return package;

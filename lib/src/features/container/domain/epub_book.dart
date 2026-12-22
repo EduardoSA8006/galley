@@ -122,7 +122,7 @@ final class EpubBook {
         // A falha original é a que interessa.
       }
       if (e is GalleyException) rethrow;
-      throw CorruptArchiveException('Falha ao interpretar o EPUB: $e');
+      throw CorruptArchiveException('Failed to parse the EPUB: $e');
     }
   }
 
@@ -257,7 +257,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw CorruptArchiveException('Falha ao interpretar o EPUB: $e');
+      throw CorruptArchiveException('Failed to parse the EPUB: $e');
     } finally {
       try {
         await (archive?.close() ?? source.close());
@@ -275,7 +275,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw NotAnEpubException('Não foi possível abrir o arquivo "$path": $e');
+      throw NotAnEpubException('Failed to open the file "$path": $e');
     }
   }
 
@@ -296,7 +296,7 @@ final class EpubBook {
       } on DrmProtectedException {
         if (!tolerateDrm) rethrow;
         throw MissingPackageDocumentException(
-          'Documento de pacote ilegível: $what cifrado.',
+          'Unreadable package document: $what is encrypted.',
         );
       }
     }
@@ -490,7 +490,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler "$path": $e');
+      throw CorruptArchiveException('Failed to read "$path": $e');
     }
   }
 
@@ -520,7 +520,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler "$path": $e');
+      throw CorruptArchiveException('Failed to read "$path": $e');
     }
   }
 
@@ -555,7 +555,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler o arquivo: $e');
+      throw CorruptArchiveException('Failed to read the file: $e');
     }
   }
 
@@ -578,7 +578,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw CorruptArchiveException('Falha ao fechar o arquivo: $e');
+      throw CorruptArchiveException('Failed to close the file: $e');
     }
   }
 
@@ -789,18 +789,18 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
   final container = archive.entry(_containerPath);
   String reason;
   if (container == null) {
-    reason = 'META-INF/container.xml ausente';
+    reason = 'META-INF/container.xml is missing';
   } else {
     final rootfiles = parseContainerXml(
       decodeText(await archive.read(container)),
       sink,
     );
     if (rootfiles.isEmpty) {
-      reason = 'container.xml sem rootfile';
+      reason = 'container.xml has no rootfile';
     } else {
       final found = _findEntry(archive, rootfiles.first, sink);
       if (found != null) return found;
-      reason = 'rootfile "${rootfiles.first}" inexistente';
+      reason = 'rootfile "${rootfiles.first}" not found';
     }
   }
   final fallback = archive.entries
@@ -808,7 +808,7 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
       .firstOrNull;
   if (fallback == null) {
     throw MissingPackageDocumentException(
-      'Nenhum documento de pacote (.opf) encontrado ($reason).',
+      'No package document (.opf) found ($reason).',
     );
   }
   sink.report(

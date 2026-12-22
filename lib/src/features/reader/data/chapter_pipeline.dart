@@ -1245,7 +1245,7 @@ final class ChapterPipeline {
     final items = _book.spine.items;
     if (spine < 0 || spine >= items.length) {
       throw InvalidPositionException(
-        'item $spine fora do spine (${items.length} itens)',
+        'item $spine outside the spine (${items.length} items)',
       );
     }
     final item = items[spine].item;

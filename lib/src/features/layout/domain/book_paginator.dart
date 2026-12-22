@@ -795,7 +795,7 @@ final class BookPaginator {
       throw ArgumentError.value(
         pagesPerChapter.length,
         'pagesPerChapter',
-        'esperado um valor por capítulo ($chapterCount)',
+        'expected one value per chapter ($chapterCount)',
       );
     }
     _estimates = [for (final n in pagesPerChapter) math.max(0, n)];

@@ -256,7 +256,7 @@ final class _IsolateChannel implements WorkerChannel {
       replies.close();
       exit.close();
       if (e is GalleyException) rethrow;
-      throw WorkerFailedException('O worker de capítulos não iniciou ($e).');
+      throw WorkerFailedException('The chapter worker failed to start ($e).');
     }
   }
 
