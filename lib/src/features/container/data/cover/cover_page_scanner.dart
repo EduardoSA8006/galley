@@ -280,39 +280,54 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
     );
   }
 
-  void visit(XmlNode node) {
+  // Pilha explícita: a profundidade da página não pode estourar a da thread
+  // (em AOT, uma página de 56 KB já bastava). O `null` marca a saída de um
+  // `section`.
+  final pending = <XmlNode?>[];
+  void pushChildren(XmlElement e) {
+    final children = e.children;
+    for (var i = children.length - 1; i >= 0; i--) {
+      pending.add(children[i]);
+    }
+  }
+
+  pushChildren(body);
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    if (node == null) {
+      containers.removeLast();
+      continue;
+    }
     if (node is XmlText || node is XmlCDATA) {
       scan.text(node.value ?? '');
-      return;
+      continue;
     }
-    if (node is! XmlElement) return;
+    if (node is! XmlElement) continue;
     final name = node.name.local.toLowerCase();
-    if (_invisible.contains(name) || _isHidden(node)) return;
+    if (_invisible.contains(name) || _isHidden(node)) continue;
     switch (name) {
       case 'img':
         final src = _attr(node, 'src');
         if (src != null) addImage(node, src);
-        return;
+        continue;
       case 'image':
         final href = _href(node);
         if (href != null) addImage(node, href);
-        return;
+        continue;
       case 'object':
         final data = _attr(node, 'data');
         final type = _attr(node, 'type')?.trim().toLowerCase();
         // O conteúdo de um object de imagem é só reserva: não é exibido.
         if (data != null && type != null && type.startsWith('image/')) {
           addImage(node, data);
-          return;
+          continue;
         }
+      case 'section':
+        containers.add(node);
+        pending.add(null);
     }
-    final isSection = name == 'section';
-    if (isSection) containers.add(node);
-    node.children.forEach(visit);
-    if (isSection) containers.removeLast();
+    pushChildren(node);
   }
-
-  body.children.forEach(visit);
 }
 
 // --- Regex (XHTML malformado) ----------------------------------------------

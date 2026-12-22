@@ -99,6 +99,9 @@ const Map<String, String> _pages = {
   'dois body':
       '<html><head><BODY><img src="a.jpg"/></BODY></head>'
       '<body><img src="b.jpg"/></body></html>',
+  'espaço antes da declaração, imagem com prefixo':
+      ' \n<?xml version="1.0"?><html xmlns:h="http://www.w3.org/1999/xhtml">'
+      '<body><h:img src="c.jpg"/></body></html>',
   'sem body': '<div><img src="c.jpg" src="d.jpg"/></div>',
   'malformada, com regex':
       '<html><body class="x"><p>&nbsp;<br><img src=\'c&amp;.jpg\' id=cover>'

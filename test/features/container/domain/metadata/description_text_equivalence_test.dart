@@ -156,6 +156,13 @@ void main() {
     }
   });
 
+  // A referência é a cópia por regex, e não a versão anterior à troca do
+  // leitor (a34bf954): as duas leem com o `XmlDocument.parse` e percorrem a
+  // árvore do mesmo jeito. Diferem nas remoções de tags e no mapa de
+  // entidades (`XmlDefaultEntityMapping.html5` aqui, `linearHtml5Entities`
+  // lá), que decodificam igual (ver o recovery_test). Os testes deste grupo,
+  // com as mesmas sementes, passaram na a34bf954 antes da troca: nestas
+  // entradas, comparar com a cópia é comparar com ela.
   group('igual ao package:xml', () {
     void same(String text) => expect(
       _outcome(() => descriptionToText(text)),

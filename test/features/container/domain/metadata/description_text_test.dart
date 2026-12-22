@@ -59,6 +59,15 @@ void main() {
       expect(descriptionToText('<p>a\r\nb</p>\r\n<p>c</p>'), 'a b\n\nc');
     });
 
+    test('script e style com prefixo somem', () {
+      expect(
+        descriptionToText(
+          '<p>a<x:script>b</x:script><X:STYLE>c</X:STYLE>d</p>',
+        ),
+        'ad',
+      );
+    });
+
     test('200 KiB de parágrafos converte rápido e sem marcação', () {
       const unit = '<p>texto &eacute;</p>';
       final inputs = {

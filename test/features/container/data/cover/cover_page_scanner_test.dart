@@ -87,6 +87,53 @@ void main() {
       expect(r?.paths, ['OEBPS/Text/c.jpg']);
     });
 
+    test('200.000 níveis não estouram a pilha', () {
+      // Em AOT a pilha acaba bem antes que em JIT: aqui a profundidade passa
+      // do que um percurso recursivo aguenta nos dois.
+      String page(String before, String after) => _xhtml(
+        '$before${'<a>' * 200000}<img src="c.jpg"/>${'</a>' * 200000}$after',
+      );
+      expect(scanCoverPage(page('', ''), pagePath: _page)?.paths, [
+        'OEBPS/Text/c.jpg',
+      ]);
+      expect(scanCoverPage(page('', 'Título'), pagePath: _page), isNull);
+      expect(
+        _scan(
+          '${'<section>' * 200000}<img src="c.jpg"/>${'</section>' * 200000}',
+        )?.paths,
+        ['OEBPS/Text/c.jpg'],
+      );
+    });
+
+    test('a marca do section vale só dentro dele', () {
+      const text = '<p>Título</p>';
+      expect(
+        _scan(
+          '<section epub:type="cover"><section><p/></section>'
+          '<img src="a.jpg"/></section>$text',
+        )?.marked,
+        isTrue,
+      );
+      expect(
+        _scan(
+          '<section epub:type="cover"><p/></section><img src="a.jpg"/>$text',
+        ),
+        isNull,
+      );
+    });
+
+    test('espaço antes da declaração, com e sem prefixo na imagem', () {
+      String page(String img) =>
+          ' \r\n<?xml version="1.0"?>\r\n'
+          '<html xmlns:h="http://www.w3.org/1999/xhtml">'
+          '<body>$img</body></html>';
+      for (final img in ['<img src="c.jpg"/>', '<h:img src="c.jpg"/>']) {
+        expect(scanCoverPage(page(img), pagePath: _page)?.paths, [
+          'OEBPS/Text/c.jpg',
+        ], reason: img);
+      }
+    });
+
     test('texto só em CDATA conta como texto visível', () {
       expect(_scan('<![CDATA[Título]]><img src="a.jpg"/>'), isNull);
       expect(_scan('<![CDATA[ \n ]]><img src="a.jpg"/>'), isNotNull);

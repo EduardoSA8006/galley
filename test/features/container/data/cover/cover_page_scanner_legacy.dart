@@ -1,4 +1,4 @@
-// Cópia congelada do scanCoverPage sobre o package:xml (commit d865caef), só
+// Cópia congelada do scanCoverPage sobre o package:xml (commit a34bf954), só
 // para o teste de equivalência: a versão em lib/.../cover_page_scanner.dart
 // tem de dar exatamente o mesmo resultado. Não usar fora dos testes.
 import 'package:galley/src/core/path/epub_path.dart';
