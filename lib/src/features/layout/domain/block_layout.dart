@@ -549,7 +549,12 @@ final class FlowLayouter {
           final child = f.children[f.child];
           // As larguras intrínsecas do filho primeiro, em unidades; ele abre
           // depois delas.
-          if (_startWarm(child, f.ctx.absMax + f.contentLeft, f.contentWidth)) {
+          if (_startWarm(
+            child,
+            f.ctx.absMax + f.contentLeft,
+            f.contentWidth,
+            floats: f.floats,
+          )) {
             return;
           }
           f.child++;
@@ -665,16 +670,8 @@ final class FlowLayouter {
     final clearance = box.kind == BlockKind.clearance;
     final s = plain || clearance ? null : _own(box);
     final e = _edges(s, cw);
-    final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
     final kind = box.kind;
-    final bfc =
-        root ||
-        plain ||
-        kind == BlockKind.flowRoot ||
-        kind == BlockKind.inlineBlock ||
-        kind == BlockKind.tableCaption ||
-        box is TableCellBox ||
-        (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
+    final bfc = root || plain || _ownContext(box, s);
     if (!root && (!plain || clearance)) {
       _addMargin(ctx, e.mt);
       if (outer != null) {
@@ -869,7 +866,7 @@ final class FlowLayouter {
   ///
   /// O texto nunca passa das margens do livro: a palavra larga quebra na
   /// coluna (#109, #112). Só a tabela do fluxo principal ([overhang]) avança
-  /// sobre elas ([_overhang]).
+  /// sobre elas, se não cobrir nada ([_overhang]).
   void _keepInside(
     LayoutBox box,
     _Edges e,
@@ -916,8 +913,8 @@ final class FlowLayouter {
     }
 
     // Quanto a tabela passa do contêiner, sobre as margens de fora.
-    final over = overhang
-        ? _overhang(box, e, cw, outerMin, outerMax, what)
+    final over = box is TableBox && !atom
+        ? _overhang(box, e, cw, outerMin, outerMax, what, advance: overhang)
         : 0.0;
     // Página: o começo da área mais a área mínima cabem até a borda direita.
     if (outerMax.isFinite && !atom) {
@@ -960,20 +957,22 @@ final class FlowLayouter {
     }
   }
 
-  /// Uma tabela mais larga que o espaço entre as margens [e] dela, num
-  /// contêiner de [cw] px (posição na página: [_keepInside]), mas não mais
-  /// que a página: cede as margens dela, e depois avança sobre as de fora.
-  /// Primeiro no fim da linha, para começar alinhada ao texto. Devolve
-  /// quanto passou do contêiner, com um diagnóstico [what]. A que nem na
-  /// página cabe fica entre as margens, com as colunas reduzidas.
+  /// Uma tabela cujo conteúdo não cabe no espaço entre as margens [e] dela,
+  /// num contêiner de [cw] px (posição na página: [_keepInside]), mas cabe na
+  /// página: cede as margens dela, e depois, com [advance], avança sobre as
+  /// de fora, se não cobrir nada ([_nothingAround]). Primeiro no fim da
+  /// linha, para começar alinhada ao texto. Devolve quanto passou do
+  /// contêiner, com um diagnóstico [what]. A que não avança, ou não cabe nem
+  /// na página, fica no contêiner, com as colunas reduzidas.
   double _overhang(
-    LayoutBox box,
+    TableBox box,
     _Edges e,
     double cw,
     double outerMin,
     double outerMax,
-    String what,
-  ) {
+    String what, {
+    required bool advance,
+  }) {
     // A margem negativa já usou parte da de fora.
     final start = math.max(0.0, outerMin + math.min(0.0, e.ml));
     final end = math.max(
@@ -982,7 +981,7 @@ final class FlowLayouter {
     );
     // Nada a ceder: a tabela é medida ao ser montada, como sempre.
     if (start + end <= _epsilon && e.ml <= 0 && e.mr <= 0) return 0;
-    final (width, _) = _contentIntrinsic(box);
+    final width = _tableMin(box);
     var miss = width - (cw - e.ml - e.mr);
     if (miss <= _epsilon || width > contentWidth + _epsilon) return 0;
     _reportLimited(box.node, what);
@@ -1002,16 +1001,38 @@ final class FlowLayouter {
 
     yieldEdge(rtl, rtl ? e.ml : e.mr);
     yieldEdge(!rtl, rtl ? e.mr : e.ml);
-    if (miss <= _epsilon) return 0;
+    if (miss <= _epsilon || !advance) return 0;
+    if (miss > start + end + _epsilon || !_nothingAround(e)) return 0;
     final over = miss;
     yieldEdge(rtl, rtl ? start : end);
     yieldEdge(!rtl, rtl ? end : start);
     // Já sem folga para centralizar: a posição sai das margens.
     e
       ..mlAuto = false
-      ..mrAuto = false
-      ..overhang = true;
+      ..mrAuto = false;
     return over - miss;
+  }
+
+  /// Uma caixa do fluxo principal (margens [e]) que passe do contêiner, a
+  /// partir de onde o fluxo está, não cobre nada: nenhum float vivo ou
+  /// adiado, em nenhum contexto aberto, nenhum bloco aberto com borda ou
+  /// fundo que ela atravessaria, nem marcador de lista à espera da linha.
+  bool _nothingAround(_Edges e) {
+    if (_pendingFloats.isNotEmpty) return false;
+    final y = _rootCtx.y + _rootCtx.strutNeg + math.min(0.0, e.mt);
+    for (final f in _stack) {
+      if (f is! _BlockFrame) continue;
+      if (f.marker != null || _paints(f)) return false;
+      if (f.floats.maxBottom > y + _epsilon) return false;
+    }
+    return true;
+  }
+
+  /// A largura mínima do conteúdo da tabela [box], sem as larguras
+  /// declaradas (dela, das colunas e das células): elas cedem antes.
+  double _tableMin(TableBox box) {
+    final (declared, _) = _contentIntrinsic(box);
+    return _tableLayouters[box]?.minContentWidth ?? declared;
   }
 
   /// A área que o conteúdo de [box] pede, se margens, bordas e padding deixam
@@ -1028,7 +1049,10 @@ final class FlowLayouter {
   /// dele, no mínimo 1em, até a página inteira (Ruling r7).
   double _minArea(LayoutBox box, ComputedStyle? s) {
     final em = math.min(_emOf(s), contentWidth);
-    final (mn, _) = _hasEntry(box) ? _contentIntrinsic(box) : (0.0, 0.0);
+    final mn = switch (box) {
+      TableBox() => _tableMin(box),
+      _ => _hasEntry(box) ? _contentIntrinsic(box).$1 : 0.0,
+    };
     return math.min(contentWidth, math.max(em, mn));
   }
 
@@ -1057,34 +1081,45 @@ final class FlowLayouter {
   static const int _columnBoxes = 32;
   static const int _columnChars = 200;
 
-  /// A área mínima de um bloco: 1em, sem medir nada. Só numa coluna mais
-  /// estreita que [_minColumn], em que o texto sairia letra a letra, ela vai
-  /// até a palavra mais larga caber ou a coluna chegar a isso.
+  /// A área mínima de um bloco: 1em, sem medir nada. Só numa coluna
+  /// estreita — menos que [_minColumn], em que o texto sairia letra a letra,
+  /// ou que meia página, em que um título de dentro pode sair assim — ela vai
+  /// até a palavra mais larga caber ou a coluna chegar a [_minColumn].
   ///
   /// O em é no mínimo o de um texto comum: os blocos de dentro podem ter
   /// fonte maior que a deste, e uma coluna de largura quase zero os perderia.
   double _textArea(BlockBox box, double available) {
     final em = math.max(_emOf(_own(box)), _emOf(null));
-    final column = math.min(_minColumn * em, contentWidth);
-    if (available >= column - _epsilon) return math.min(em, contentWidth);
-    return math.max(math.min(em, contentWidth), _columnFor(box, column));
+    final least = math.min(em, contentWidth);
+    if (available >= math.max(_columnOf(em), contentWidth / 2) - _epsilon) {
+      return least;
+    }
+    return math.max(least, _columnFor(box, available));
   }
 
-  /// A largura mínima do conteúdo de [box], com as imagens encolhidas, até
-  /// [limit]. Olha só o começo do bloco ([_columnBoxes], [_columnChars]): a
-  /// abertura custa o mesmo num capítulo inteiro e em blocos aninhados, e não
-  /// depende de como o fluxo foi fatiado. O que não foi visto, a tabela e o
-  /// `inline-block` pedem [limit].
-  double _columnFor(BlockBox box, double limit) {
+  /// [_minColumn] de uma fonte de [em] px, até a página.
+  double _columnOf(double em) => math.min(_minColumn * em, contentWidth);
+
+  /// A largura que o conteúdo de [box] pede numa coluna de [available] px:
+  /// de cada parágrafo, a mínima, com as imagens encolhidas, até
+  /// [_minColumn] na fonte dele. Olha só o começo do bloco ([_columnBoxes],
+  /// [_columnChars]): a abertura custa o mesmo num capítulo inteiro e em
+  /// blocos aninhados, e não depende de como o fluxo foi fatiado. O que não
+  /// foi visto, a tabela e o `inline-block` pedem [_minColumn].
+  double _columnFor(BlockBox box, double available) {
     var widest = 0.0;
     var boxes = _columnBoxes;
     var chars = _columnChars;
-    final stack = <LayoutBox>[box];
+    double limit(BlockBox b) =>
+        _columnOf(math.max(_emOf(_own(b)), _emOf(null)));
+    // Cada caixa com a coluna mínima do bloco em que está.
+    final stack = <(LayoutBox, double)>[(box, limit(box))];
     while (stack.isNotEmpty) {
-      if (boxes-- == 0) return limit;
-      final b = stack.removeLast();
+      final (b, column) = stack.removeLast();
+      if (boxes-- == 0) return math.max(widest, column);
       switch (b) {
         case BlockBox(:final children):
+          final own = limit(b);
           // Mais filhos que isto não chegam a ser olhados.
           for (
             var i = math.min(children.length, _columnBoxes) - 1;
@@ -1092,15 +1127,16 @@ final class FlowLayouter {
             i--
           ) {
             final c = children[i];
-            stack.add(c is FloatBox ? c.content : c);
+            stack.add((c is FloatBox ? c.content : c, own));
           }
         case InlineContentBox(:final segments):
+          // Já tem a coluna mínima dele, ou outro já pediu mais.
+          if (column <= math.max(available, widest) + _epsilon) continue;
           chars = _charsLeft(segments, chars);
-          if (chars < 0) return limit;
-          widest = math.max(widest, _shrunkMin(b));
-          if (widest >= limit) return limit;
+          if (chars < 0) return math.max(widest, column);
+          widest = math.max(widest, math.min(column, _shrunkMin(b)));
         case TableBox():
-          return limit;
+          widest = math.max(widest, column);
         default:
           break;
       }
@@ -3254,20 +3290,6 @@ final class FlowLayouter {
       if (clear != CssKeywords.none) {
         top = math.max(top, floats.clearY(clear));
       }
-      if (e.overhang) {
-        // Passa do contêiner: precisa da faixa dela inteira livre, também a
-        // de um float de fora dele.
-        top = floats
-            .fit(
-              top,
-              fragment.width,
-              split?.firstUnit ?? fragment.height,
-              containerLeft: cl + e.ml,
-              containerWidth: fragment.width,
-            )
-            .y;
-        return;
-      }
       final need =
           fragment.width + (e.mlAuto ? 0 : e.ml) + (e.mrAuto ? 0 : e.mr);
       final r = floats.fit(
@@ -3408,7 +3430,6 @@ final class FlowLayouter {
               cw,
               outerMin: parent.ctx.absMin + parent.contentLeft,
               outerMax: parent.ctx.absMax + parent.contentLeft,
-              overhang: identical(parent.ctx, _rootCtx),
             ),
             0,
             cw,
@@ -3699,6 +3720,20 @@ final class FlowLayouter {
     };
   }
 
+  /// [box] (estilo [s]) forma o próprio contexto de formatação: os floats
+  /// de fora não entram nele.
+  bool _ownContext(BlockBox box, ComputedStyle? s) {
+    final kind = box.kind;
+    if (kind == BlockKind.flowRoot ||
+        kind == BlockKind.inlineBlock ||
+        kind == BlockKind.tableCaption ||
+        box is TableCellBox) {
+      return true;
+    }
+    final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
+    return overflow != CssKeywords.visible && overflow != CssKeywords.clip;
+  }
+
   /// Largura (com as margens) que um bloco de contexto próprio precisa ao
   /// lado de floats: a da caixa com `width`, senão a mínima do conteúdo.
   double _bfcMinWidth(BlockBox box, ComputedStyle? s, double cw) {
@@ -3727,7 +3762,16 @@ final class FlowLayouter {
       case 1:
         final cw = f.block.contentWidth;
         while (f.next < f.toLayout.length) {
-          final box = f.toLayout[f.next++];
+          final box = f.toLayout[f.next];
+          if (_startWarm(
+            box,
+            f.ctx.absMax + f.block.contentLeft,
+            cw,
+            atom: true,
+          )) {
+            return;
+          }
+          f.next++;
           switch (box) {
             case ImageBox():
               final size = _sizeOf(box);
@@ -6492,11 +6536,14 @@ final class FlowLayouter {
     }
   }
 
-  /// Começa a medir em unidades as larguras intrínsecas da tabela [child] (num
+  /// Começa a medir em unidades as larguras intrínsecas de [child] (num
   /// contêiner de [cw] px cuja área de conteúdo começa [offset] px depois da
-  /// borda esquerda da página), se montá-la as pede ([_overhang]). Sem isso,
-  /// a tabela inteira seria medida numa só unidade, fora da previsão do
-  /// paginador (Task 16b). `true` se começou; o bloco pai a monta depois.
+  /// borda esquerda da página), se montá-lo as pede: a tabela com margem,
+  /// borda ou padding, ou que as de fora estreitam ([_keepInside]); o float
+  /// e o átomo em linha ([atom]), que têm a largura do conteúdo; e o bloco de
+  /// contexto próprio ao lado de [floats] ([_bfcMinWidth]). Sem isso, a caixa
+  /// inteira seria medida numa só unidade, fora da previsão do paginador
+  /// (Task 16b). `true` se começou; o pai a monta depois.
   ///
   /// Os outros blocos não medem o conteúdo antes de abrir ([_textArea]): a
   /// 1ª página não espera o capítulo (#111).
@@ -6516,17 +6563,41 @@ final class FlowLayouter {
   /// primeira mensagem por nó). Sai o mesmo multiconjunto de diagnósticos
   /// (código, local e mensagem), numa ordem determinística que pode diferir
   /// da antiga (a ordem não é contrato).
-  bool _startWarm(LayoutBox child, double offset, double cw) {
+  bool _startWarm(
+    LayoutBox child,
+    double offset,
+    double cw, {
+    FloatContext? floats,
+    bool atom = false,
+  }) {
     final box = child is FloatBox ? child.content : child;
-    if (!warmIntrinsics || box is! TableBox || !cw.isFinite) return false;
-    if (_intrinsic.containsKey(box) || !_warmed.add(box)) return false;
-    final e = _edges(_own(box), cw);
-    if (offset <= _epsilon &&
-        contentWidth - offset - cw <= _epsilon &&
-        e.ml <= 0 &&
-        e.mr <= 0) {
-      return false;
+    if (!warmIntrinsics || !cw.isFinite) return false;
+    switch (box) {
+      case TableBox():
+        final e = _edges(_own(box), cw);
+        if (offset <= _epsilon &&
+            contentWidth - offset - cw <= _epsilon &&
+            e.ml <= 0 &&
+            e.mr <= 0 &&
+            e.bl <= 0 &&
+            e.pl <= 0) {
+          return false;
+        }
+      case BlockBox():
+        if (!atom && child is! FloatBox) {
+          if (floats == null || (floats.isEmpty && _pendingFloats.isEmpty)) {
+            return false;
+          }
+          final s = _own(box);
+          if (!_ownContext(box, s)) return false;
+          if (s != null && _length(s[PropertyId.width], cw).isFinite) {
+            return false;
+          }
+        }
+      default:
+        return false;
     }
+    if (_intrinsic.containsKey(box) || !_warmed.add(box)) return false;
     final w = _Warmup(box);
     _settleWarm(w);
     if (w.done) return false;
@@ -7575,8 +7646,6 @@ final class _Edges {
   bool mlAuto = false;
   bool mrAuto = false;
 
-  /// A tabela avança sobre as margens de fora ([FlowLayouter._overhang]).
-  bool overhang = false;
   double bt = 0;
   double br = 0;
   double bb = 0;

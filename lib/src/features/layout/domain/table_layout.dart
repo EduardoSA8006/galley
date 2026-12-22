@@ -672,6 +672,20 @@ final class TableLayouter {
     return (min: min, max: max);
   }
 
+  /// Largura mínima da caixa da tabela só pelo conteúdo, sem as larguras
+  /// declaradas (dela, das colunas e das células), depois de
+  /// [setIntrinsicWidths]. No layout `fixed`, que não mede o conteúdo, só os
+  /// espaços e as bordas.
+  double get minContentWidth {
+    var min = _overheadH;
+    if (_fixed) return min;
+    final (widths, _) = _bounds(declared: false);
+    for (final w in widths) {
+      min += w;
+    }
+    return min;
+  }
+
   /// Resolve as larguras das colunas em [availableWidth] (NaN ou negativo
   /// vale 0).
   void resolveWidths(double availableWidth) {
@@ -760,7 +774,9 @@ final class TableLayouter {
       // ponto ([squeezed]). Colunas estreitas não viram uma letra por linha
       // por causa de uma larga.
       if (target > cap) target = cap;
-      if (target < sumMin - 1e-6) {
+      if (target < sumMin - 1e-6 && _fitContent(widths, target)) {
+        // As larguras declaradas cederam; as palavras ficam inteiras.
+      } else if (target < sumMin - 1e-6) {
         _squeezed = true;
         // Nenhuma coluna abaixo de 1em (a menos que a mínima dela seja
         // menor): mais estreita, o texto viraria uma letra por linha e o
@@ -1442,13 +1458,41 @@ final class TableLayouter {
     return w.isFinite ? (w < 0 ? 0 : w) : double.nan;
   }
 
+  /// Reduz as larguras declaradas das colunas em [widths] até a soma [target],
+  /// cada uma na proporção do que passa do conteúdo dela; `false`, sem mexer,
+  /// se nem o conteúdo cabe.
+  bool _fitContent(Float64List widths, double target) {
+    final (content, _) = _bounds(declared: false);
+    final min = _colMin!;
+    var used = 0.0;
+    var over = 0.0;
+    for (var c = 0; c < _columns; c++) {
+      used += content[c];
+      if (min[c] > content[c]) over += min[c] - content[c];
+    }
+    if (used > target + 1e-6 || !(over > 1e-6)) return false;
+    final share = (target - used) / over;
+    for (var c = 0; c < _columns; c++) {
+      final more = min[c] - content[c];
+      widths[c] = more > 0 ? content[c] + more * share : content[c];
+    }
+    return true;
+  }
+
+  void _columnBounds() {
+    if (_colMin != null) return;
+    final (min, max) = _bounds(declared: true);
+    _colMin = min;
+    _colMax = max;
+  }
+
   /// Mínimos e máximos das colunas (layout `auto`): células de uma coluna
   /// (o `width` dela vira mínimo e preferido), depois o `width` das
   /// colunas (`<col>`), depois as células de `colspan` em ordem crescente
   /// de alcance, cada uma repartindo o excesso igualmente pelas colunas
   /// que cobre.
-  void _columnBounds() {
-    if (_colMin != null) return;
+  /// Sem [declared], só o conteúdo: nenhum `width` conta.
+  (Float64List, Float64List) _bounds({required bool declared}) {
     final cols = _columns;
     final colMin = Float64List(cols);
     final colMax = Float64List(cols);
@@ -1461,7 +1505,7 @@ final class TableLayouter {
       final extra = _inset[i * 4 + _left] + _inset[i * 4 + _right];
       var min = _minW[i] + extra;
       var max = _maxW[i] + extra;
-      final w = _cellOuterWidth(i, double.nan);
+      final w = declared ? _cellOuterWidth(i, double.nan) : double.nan;
       if (w.isFinite) {
         if (w > min) min = w;
         max = w;
@@ -1477,10 +1521,8 @@ final class TableLayouter {
         count[_colspan[i] + 1]++;
       }
     }
-    final declared = table.columnStyles.length < cols
-        ? table.columnStyles.length
-        : cols;
-    for (var c = 0; c < declared; c++) {
+    final styled = table.columnStyles.length;
+    for (var c = 0; declared && c < styled && c < cols; c++) {
       final w = _columnWidth(c, double.nan);
       if (!w.isFinite) continue;
       if (w > colMin[c]) colMin[c] = w;
@@ -1514,8 +1556,7 @@ final class TableLayouter {
     for (var c = 0; c < cols; c++) {
       if (colMax[c] < colMin[c]) colMax[c] = colMin[c];
     }
-    _colMin = colMin;
-    _colMax = colMax;
+    return (colMin, colMax);
   }
 
   double get _hsForSpan => _collapse ? 0 : _hs;

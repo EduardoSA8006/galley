@@ -871,7 +871,7 @@ void main() {
         400,
         2,
       ),
-      ('float: na coluna', 'table{float:left}', 21, 21, 40, 360, 4),
+      ('float: na coluna', 'table{float:left}', 21, 21, 40, 352, 4),
       ('com margem negativa', 'table{margin:0 -20px}', 24, 24, 16, 400, 2),
       ('width:100%', 'table{width:100%}', 21, 21, 40, 376, 2),
     ]) {
