@@ -6,8 +6,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -15,6 +18,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import '../../../support/epub_builder.dart';
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/reader_fixture.dart';
+import '../../../support/worker_faults.dart';
 import 'chapter_source_contract.dart';
 
 Future<IsolateChapterSource> _spawn(EpubBook book) =>
@@ -25,17 +29,24 @@ Future<IsolateChapterSource> _spawn(EpubBook book) =>
     );
 
 void main() {
-  chapterSourceContract(
-    (book, {required preferences, required environment}) =>
-        IsolateChapterSource.spawn(
-          book,
-          preferences: preferences,
-          environment: environment,
-        ),
-    (source, duringRequest) => (source as IsolateChapterSource).crashForTest(
-      duringRequest: duringRequest,
-    ),
-  );
+  // No `group`: o `setUp`/`tearDown` do contrato não vale para os outros
+  // testes do arquivo.
+  group('contrato', () {
+    chapterSourceContract(
+      (book, {required preferences, required environment}) =>
+          IsolateChapterSource.spawn(
+            book,
+            preferences: preferences,
+            environment: environment,
+            // Sem espera entre recriações: o contrato provoca 5 quedas sem
+            // culpado; as esperas reais são do teste do vigia.
+            respawnWaits: kNoRespawnWaits,
+          ),
+      (source, duringRequest) => (source as IsolateChapterSource).crashForTest(
+        duringRequest: duringRequest,
+      ),
+    );
+  });
 
   group('só isolate', () {
     test('XML e cascata não rodam no isolate raiz', () async {
@@ -119,6 +130,50 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
+
+    test(
+      'laço síncrono no worker: kill derruba, pedido seguinte atendido',
+      () async {
+        final book = await contractBook();
+        addTearDown(book.close);
+        // Prazos de 2 s: o laço é infinito, e a folga evita um 2º estouro
+        // (que envenenaria o capítulo) no pedido repetido num CI lento.
+        final src = await IsolateChapterSource.spawn(
+          book,
+          preferences: ReaderPreferences.none,
+          environment: kLayoutTestEnvironment,
+          deadlines: const WatchdogDeadlines(
+            base: Duration(seconds: 2),
+            perMiB: Duration.zero,
+            cap: Duration(seconds: 2),
+            noChapter: Duration(seconds: 2),
+          ),
+          debugBuild: false,
+        );
+        addTearDown(src.dispose);
+        final codes = <String>[];
+        final sub = src.diagnostics.listen((d) => codes.add(d.code));
+        addTearDown(sub.cancel);
+        // Aquece o código do pipeline no grupo de isolates: o pedido repetido
+        // no worker novo cabe com folga no prazo.
+        await src.chapter(0);
+        final exited = src.debugWorkerExited;
+        src.hangForTest();
+        // O erro, se houver, vira valor: nunca fica sem dono.
+        final f = src
+            .chapter(1)
+            .then<Object>((v) => v, onError: (Object e, StackTrace _) => e);
+        // Só o `kill` do vigia tira o worker do `while (true) {}`.
+        await exited.timeout(const Duration(seconds: 30));
+        expect(
+          await f.timeout(const Duration(seconds: 60)),
+          isA<ChapterInput>(),
+        ); // repetido no worker novo (A2)
+        expect(codes, contains(DiagnosticCodes.readerWorkerTimedOut));
+        expect(codes, contains(DiagnosticCodes.readerWorkerRestarted));
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
 
     test('timings: o tempo de cálculo do worker vem com o capítulo', () async {
       final book = await readerBook();

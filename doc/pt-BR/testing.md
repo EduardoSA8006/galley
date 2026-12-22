@@ -59,7 +59,7 @@ testWidgets('opens the book and turns the page', (tester) async {
 - O livro é aberto e fechado dentro do `runAsync`.
 - `open` e `next` não são aguardados; o teste espera o estado a que eles levam.
 - O controller é descartado antes de o livro ser fechado, como num app.
-- Até o Flutter 3.47, o `flutter_test` confere os timers pendentes antes de rodar os `addTearDown`. Nessas versões, descarte o controller também no fim do corpo do teste (depois de `await tester.pumpWidget(const SizedBox())`), senão uma fatia de layout ainda agendada faz o teste falhar com "A Timer is still pending".
+- Até o Flutter 3.47, o `flutter_test` confere os timers pendentes antes de rodar os `addTearDown`. Nessas versões, descarte o controller também no fim do corpo do teste (depois de `await tester.pumpWidget(const SizedBox())`), senão uma fatia de layout ainda agendada, ou um pedido ainda em voo no worker, faz o teste falhar com "A Timer is still pending".
 
 ## O binding real
 

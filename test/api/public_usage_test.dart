@@ -131,7 +131,14 @@ void main() {
     unawaited(controller.goTo(restored));
     await until(() => controller.value.position == saved);
 
-    // Preferências e layout: reconfiguram sem fechar o livro.
+    // Preferências e layout: reconfiguram sem fechar o livro. O pedido só
+    // vai ao worker depois desta volta: `isRepaginating` ainda é `false`
+    // aqui, e a espera é pelo layout que volta a incompleto e se completa.
+    await until(() => controller.value.layoutComplete);
+    var restarted = false;
+    controller.addListener(() {
+      if (!controller.value.layoutComplete) restarted = true;
+    });
     controller.preferences = const ReaderPreferences(fontSize: Preference(1.5));
     controller.layout = controller.layout.copyWith(
       margins: const PageInsets.all(40),
@@ -139,12 +146,17 @@ void main() {
     );
     expect(controller.preferences.fontSize, const Preference<double>(1.5));
     expect(controller.layout.margins, const PageInsets.all(40));
-    await until(() => !controller.value.isRepaginating);
+    await until(() => restarted && controller.value.layoutComplete);
+    expect(controller.value.isRepaginating, isFalse);
     expect(controller.value.status, isA<ReaderReady>());
     expect(
       sink.diagnostics.where((d) => d.severity == DiagnosticSeverity.error),
       isEmpty,
     );
+    // No corpo: até o Flutter 3.47 o flutter_test confere os timers antes
+    // dos `addTearDown`, e um pedido em voo no worker tem prazo armado.
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('navega pelo spine e pelo sumário só com a API pública', (

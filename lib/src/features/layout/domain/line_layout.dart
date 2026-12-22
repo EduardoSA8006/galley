@@ -25,6 +25,7 @@ import 'dart:typed_data';
 
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:meta/meta.dart' show internal;
 
 /// Tamanho padrão (em unidades UTF-16) acima do qual um parágrafo é medido
 /// em pedaços: ≈ 1.000 palavras. O paginador recalibra (Task 12).
@@ -457,6 +458,23 @@ TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
 /// forte da direita para a esquerda, número, ou o resto (neutros, marcas,
 /// controles), que se pula.
 enum _Strong { ltr, rtl, number, neutral }
+
+/// O primeiro caractere forte de [text] é da direita para a esquerda
+/// (`false` sem nenhum): a direção de um texto solto, sem marcação.
+@internal
+bool startsRightToLeft(String text) {
+  for (final cp in text.runes) {
+    switch (_strongClass(cp)) {
+      case _Strong.rtl:
+        return true;
+      case _Strong.ltr:
+        return false;
+      case _Strong.number || _Strong.neutral:
+        continue;
+    }
+  }
+  return false;
+}
 
 /// [_Strong] de [cp] (UAX #9, classes L, R/AL, EN/AN; aproximado por
 /// blocos — os fortes RTL pelos blocos hebraico, árabe, siríaco, thaana,

@@ -60,7 +60,7 @@ Future<Set<String>> hyphenationLanguagesOf(
 ///
 /// `WorkerFailedException(fatal: true)` vai ao [onFatal] (uma vez; o
 /// controller vira `ReaderFailed`) e é relançada, como as outras
-/// `GalleyException` (o paginador deixa o capítulo com 0 páginas).
+/// `GalleyException` (o paginador deixa o capítulo com a página do aviso).
 ///
 /// As pré-buscas são do estilo de quando foram pedidas: depois de um
 /// `restyle` de **métricas**, monte um provedor novo (o antigo e as
