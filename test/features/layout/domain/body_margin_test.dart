@@ -166,6 +166,22 @@ void main() {
       });
     }
 
+    // Conteúdo que não cabe entre as margens (320 px), mas cabe na página
+    // (400 px): a margem cede para nenhuma palavra ser partida.
+    for (final (name, body) in [
+      ('palavra', '<p>${'b' * 45}</p>'),
+      ('palavra solta no body, ao lado de um bloco', '${'b' * 45}<p>c</p>'),
+      (
+        'tabela',
+        '<table><tr><td>${'b' * 22}</td><td>${'b' * 22}</td></tr></table>',
+      ),
+    ]) {
+      test('$name que só cabe sem a margem fica inteira', () async {
+        final book = await _Book.open('body{margin:0 40px}', body);
+        expect([for (final l in await book.lines()) l.$3], everyElement(1));
+      });
+    }
+
     test('@page: vale a maior entre a do app e a do livro', () async {
       final book = await _Book.open(
         '@page{margin:40px} body{margin:0}',
