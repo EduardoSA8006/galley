@@ -2672,16 +2672,13 @@ O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
 
 Das issues #35, #39 e #40 (spec
-`2026-12-22-galley-030-respostas-incertas-design.md`):
+`2026-12-22-galley-030-respostas-incertas-design.md`). O número da página de
+uma posição e o evento `ChapterUnavailable` ficaram fora desses três PRs, mas
+**continuam no plano da 0.3.0** ("Ideias do ReadEra" e "Worker resiliente");
+se não entrarem, vêm para cá:
 
-- **Número da página de uma posição** (`int? pageOf(posição)` no controller):
-  fora do primeiro corte da #39. Mesma família de `progressOf` e `chapterOf`;
-  cruza com o `pagesOf` em lote das ideias do ReadEra. Entra sem quebra.
-- **Evento `ChapterUnavailable { spineIndex, error }`:** complementa o
-  `skippedChapters` da #40, não o substitui (o evento conta o que o leitor
-  mostra; a lista, o que uma consulta não leu). A decidir: emitir uma vez por
-  capítulo e por sessão, e o que fazer se o capítulo voltar a abrir. O
-  `unavailableChapterBuilder` mexe na pintura e pede spec própria.
+- **`unavailableChapterBuilder`** (o app desenha o próprio aviso): mexe na
+  pintura e pede spec própria.
 - **Arquivo que some com o livro aberto e o worker precisa ser recriado:** o
   erro final continua genérico (`WorkerFailedException`); a causa se perde no
   spawn. Raro, e mexe na supervisão.
