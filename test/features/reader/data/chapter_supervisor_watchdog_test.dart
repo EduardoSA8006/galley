@@ -128,8 +128,8 @@ void main() {
     }
 
     String chapterTimeout(int spine) =>
-        'O pedido ChapterRequest do capítulo $spine passou do prazo; o '
-        'worker de capítulos foi derrubado.';
+        'Request ChapterRequest of chapter $spine timed out; the chapter '
+        'worker was killed.';
 
     test('resposta aos 50 s com prazo de 60 s, num avanço só de 70 s: sem '
         'timeout', () async {
@@ -263,8 +263,8 @@ void main() {
       expect(timedOut.severity, DiagnosticSeverity.warning);
       expect(
         timedOut.message,
-        'O pedido RestyleRequest passou do prazo; o worker de capítulos foi '
-        'derrubado.',
+        'Request RestyleRequest timed out; the chapter worker was '
+        'killed.',
       );
       expect(plan.spawns, 2);
       await expectLater(f, throwsA(nonFatal));
@@ -903,8 +903,8 @@ void main() {
     ]);
     expect(
       diags.first.message,
-      'O pedido ChapterRequest do capítulo 0 passou do prazo; o worker de '
-      'capítulos foi derrubado.',
+      'Request ChapterRequest of chapter 0 timed out; the chapter worker '
+      'was killed.',
     );
     // Cada prazo estourado dá exatamente uma recriação (o `kill` não
     // chama `onDeath` de novo), e nenhuma é fatal.

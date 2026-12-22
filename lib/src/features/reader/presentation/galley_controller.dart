@@ -991,8 +991,8 @@ class GalleyController extends ChangeNotifier
     if (range.adjusted) {
       _warn(
         DiagnosticCodes.readingPositionOutOfText,
-        'textBetween($start, $end) não cabe no texto do capítulo '
-        '${reading.spine}; cortado em ${range.start}..${range.end}.',
+        'textBetween($start, $end) does not fit in the text of chapter '
+        '${reading.spine}; cut to ${range.start}..${range.end}.',
       );
     }
     return reading.text.textBetween(range.start, range.end);

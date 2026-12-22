@@ -138,7 +138,7 @@ ChapterProvider chapterProviderOver(
             severity: DiagnosticSeverity.warning,
             code: DiagnosticCodes.readerHyphenationUnavailable,
             message:
-                'Hifenização indisponível no capítulo $spine '
+                'Hyphenation unavailable in chapter $spine '
                 '(${languages.join(', ')}): $e',
           ),
         );

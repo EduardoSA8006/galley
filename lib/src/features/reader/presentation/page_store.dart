@@ -500,8 +500,8 @@ final class PageStore {
     _report(
       DiagnosticCodes.readerJustifyFallback,
       DiagnosticSeverity.info,
-      'O motor de texto quebrou um parágrafo justificado do capítulo '
-      '$spine em outras linhas; ele é pintado com o alinhamento medido.',
+      'The text engine broke a justified paragraph of chapter '
+      '$spine into different lines; it is painted with the measured alignment.',
     );
   }
 
@@ -697,8 +697,8 @@ final class PageStore {
         _report(
           DiagnosticCodes.readerPaintFailed,
           DiagnosticSeverity.warning,
-          'A paleta do capítulo ${key.$1} (época ${key.$2}) não pôde ser '
-          'lida ($error); as páginas usam a anterior.',
+          'Failed to read the palette of chapter ${key.$1} (epoch ${key.$2}) '
+          '($error); the pages use the previous one.',
         );
       }
     }

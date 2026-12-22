@@ -240,7 +240,7 @@ final class _NoteJob {
           Diagnostic(
             severity: DiagnosticSeverity.error,
             code: DiagnosticCodes.readerLayoutFailed,
-            message: 'A nota não pôde ser posta: $e',
+            message: 'Failed to lay out the note: $e',
           ),
         );
       } on Object {

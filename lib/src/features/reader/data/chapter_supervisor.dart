@@ -1155,10 +1155,10 @@ abstract class SupervisedChapterSource implements ChapterSource {
       DiagnosticCodes.readerWorkerTimedOut,
       DiagnosticSeverity.warning,
       spine == null
-          ? 'O pedido ${request.runtimeType} passou do prazo; o worker de '
-                'capítulos foi derrubado.'
-          : 'O pedido ${request.runtimeType} do capítulo $spine passou do '
-                'prazo; o worker de capítulos foi derrubado.',
+          ? 'Request ${request.runtimeType} timed out; the chapter '
+                'worker was killed.'
+          : 'Request ${request.runtimeType} of chapter $spine timed '
+                'out; the chapter worker was killed.',
     );
     channel.kill();
     _onDeath(channel);
@@ -1269,7 +1269,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _report(
           DiagnosticCodes.readerWorkerRestarted,
           DiagnosticSeverity.warning,
-          'O worker de capítulos caiu e foi recriado.',
+          'The chapter worker crashed and was restarted.',
         );
         _pump();
       },

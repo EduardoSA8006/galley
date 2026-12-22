@@ -673,7 +673,7 @@ final class LayoutScheduler {
         Diagnostic(
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.readerLayoutFailed,
-          message: 'Um trabalho do agendador do leitor falhou: $error',
+          message: 'A reader scheduler job failed: $error',
         ),
       );
     } on Object {

@@ -25,7 +25,11 @@ const Map<String, String> _allowedFiles = {
 };
 
 /// Chamadas cujo texto não é mensagem pública.
-const Set<String> _internalCalls = {'assert', 'StateError'};
+/// `RegExp` é padrão de casamento de dados do livro, não mensagem.
+const Set<String> _internalCalls = {'assert', 'StateError', 'RegExp'};
+
+/// Endereços não são texto: o `.com` deles não é a preposição.
+final RegExp _url = RegExp(r'https?://\S+');
 
 /// Acento, ou palavra portuguesa que não existe em inglês.
 final RegExp _portuguese = RegExp(
@@ -147,7 +151,7 @@ List<String> _publicPortuguese(String path, String source) {
   final skip = _toStringLines(source);
   return [
     for (final l in _literals(source))
-      if (_portuguese.hasMatch(l.text) &&
+      if (_portuguese.hasMatch(l.text.replaceAll(_url, '')) &&
           !l.calls.any(_internalCalls.contains) &&
           !skip.contains(l.line))
         "$path:${l.line}: '${l.text}'",
@@ -162,6 +166,8 @@ void f() {
   throw NotAnEpubException('Arquivo mimetype ausente.');
   sink.report(Diagnostic(message: "a ${x('página')} b"));
   report('NCX malformado: x');
+  final capa = RegExp('capa|portada');
+  const ns = 'http://ns.adobe.com/pdf/enc#RC';
   report('O container declara 2 rootfiles.');
   assert(a, 'não chega');
   throw StateError('já usado');
@@ -175,7 +181,7 @@ void f() {
       "f.dart:3: 'Arquivo mimetype ausente.'",
       "f.dart:4: 'página'",
       "f.dart:5: 'NCX malformado: x'",
-      "f.dart:6: 'O container declara 2 rootfiles.'",
+      "f.dart:8: 'O container declara 2 rootfiles.'",
     ]);
   });
 

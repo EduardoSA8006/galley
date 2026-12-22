@@ -481,7 +481,7 @@ final class ChapterPipeline {
         '$targetPath#${id ?? ''}',
         callPath,
         callElement,
-        'link para arquivo fora do spine ($targetPath)',
+        'link to a file outside the spine ($targetPath)',
       );
       return null;
     }
@@ -509,7 +509,7 @@ final class ChapterPipeline {
           '$targetPath#$id',
           callPath,
           callElement,
-          'link para id inexistente ($targetPath#$id)',
+          'link to a missing id ($targetPath#$id)',
         );
       }
       return null;
@@ -537,7 +537,7 @@ final class ChapterPipeline {
           '$targetPath#$id',
           callPath,
           callElement,
-          'nota sem conteúdo legível ($targetPath#$id)',
+          'note without readable content ($targetPath#$id)',
         );
       }
       return null;
@@ -548,7 +548,7 @@ final class ChapterPipeline {
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.readingNoteHeuristic,
-          message: 'notas reconhecidas só pela heurística (sem marcação)',
+          message: 'notes recognized by heuristics only (no markup)',
           location: nodeLocation(callPath, callElement),
         ),
       );
@@ -822,8 +822,8 @@ final class ChapterPipeline {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.readingTextCacheLimited,
         message:
-            'cache de texto do livro no teto ($_textCacheBytes bytes): '
-            'capítulos fora dele são refeitos sob demanda',
+            'book text cache at its limit ($_textCacheBytes bytes): '
+            'chapters outside it are rebuilt on demand',
         location: nodeLocation(path, 0),
       ),
     );
@@ -1267,8 +1267,8 @@ final class ChapterPipeline {
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.mediaTypeMismatch,
           message:
-              'item do spine de tipo ${item.mediaType} com conteúdo '
-              'XHTML/HTML; lido como ${sniffed.mediaType}',
+              'spine item of type ${item.mediaType} with XHTML/HTML '
+              'content; read as ${sniffed.mediaType}',
           location: item.path,
         ),
       );
@@ -1282,8 +1282,8 @@ final class ChapterPipeline {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.unsupportedMediaType,
           message:
-              'item do spine de tipo ${item.mediaType} sem documento nem '
-              'imagem na cadeia de fallback',
+              'spine item of type ${item.mediaType} with neither a document nor '
+              'an image in the fallback chain',
           location: item.path,
         ),
       );
