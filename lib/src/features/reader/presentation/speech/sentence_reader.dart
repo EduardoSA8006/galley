@@ -30,7 +30,10 @@ import 'package:galley/src/features/reading/domain/sentence.dart';
 /// - [next] returns `null` at the end of the book and after [dispose].
 /// - A closed book or disposed controller makes [next] throw
 ///   [BookClosedException], including for a pending [next].
-/// - A chapter that fails to load: the error is thrown by [next] (see there).
+/// - A chapter that cannot be opened in this session (it brought the
+///   worker down repeatedly) is skipped, like a chapter without sentences.
+/// - Any other chapter that fails to load: the error is thrown by [next] (see
+///   there).
 final class SentenceReader {
   SentenceReader._({
     required this._readings,
@@ -39,6 +42,7 @@ final class SentenceReader {
     required this._from,
     required this._options,
     required this._bookLanguage,
+    required this._unavailable,
     required Future<void> closed,
   }) {
     unawaited(closed.then((_) => _close()));
@@ -48,6 +52,10 @@ final class SentenceReader {
   final int _spineCount;
   final SpeechOptions _options;
   final String? _bookLanguage;
+
+  /// Se o capítulo está indisponível na sessão (envenenado: derrubou o
+  /// worker repetidas vezes); o leitor o pula.
+  final bool Function(int spine) _unavailable;
 
   int _spine;
   int _from;
@@ -71,11 +79,16 @@ final class SentenceReader {
   /// The next sentence, or `null` at the end of the book (or after [dispose]).
   /// Consecutive calls without awaiting yield consecutive sentences.
   ///
-  /// If a chapter's text fails to load (for example, the worker failed while
-  /// building it), the error is thrown by this call and the reader stays at
-  /// that chapter: the next call tries to load it again and fails again if the
-  /// failure persists. To move on, create another reader with
-  /// `GalleyController.sentencesFrom` from a position after that chapter.
+  /// A chapter that cannot be opened in this session (it brought the worker
+  /// down repeatedly, and the rest of the book stays readable) is skipped:
+  /// this call goes on to the next chapter without throwing and without
+  /// asking the worker for that chapter again.
+  ///
+  /// If any other chapter's text fails to load (for example, the worker
+  /// failed once while building it), the error is thrown by this call and the
+  /// reader stays at that chapter: the next call tries to load it again and
+  /// fails again if the failure persists. To move on, create another reader
+  /// with `GalleyController.sentencesFrom` from a position after that chapter.
   Future<Sentence?> next() {
     if (_disposed) return Future<Sentence?>.value();
     if (_closed) return Future<Sentence?>.error(const BookClosedException());
@@ -123,7 +136,19 @@ final class SentenceReader {
       if (_spine >= _spineCount) return null;
       var scanner = _scanner;
       if (scanner == null) {
-        final reading = await _get(_spine, ChapterPriority.target);
+        final ChapterReading reading;
+        try {
+          reading = await _get(_spine, ChapterPriority.target);
+        } on Object catch (e) {
+          if (_disposed) return null;
+          if (_closed || !_skips(e, _spine)) rethrow;
+          // Capítulo indisponível: segue para o seguinte (cada um uma vez:
+          // o índice só cresce, sem laço).
+          _spine++;
+          _from = 0;
+          _scanner = null;
+          continue;
+        }
         if (_disposed) return null;
         if (_closed) throw const BookClosedException();
         scanner = _scanner = SpeechScanner(
@@ -155,6 +180,14 @@ final class SentenceReader {
     }
   }
 
+  /// Se a falha [e] ao carregar [spine] é de capítulo indisponível (pula);
+  /// livro fechado e falha fatal sobem.
+  bool _skips(Object e, int spine) {
+    if (e is BookClosedException) return false;
+    if (e is WorkerFailedException && e.fatal) return false;
+    return _unavailable(spine);
+  }
+
   Future<ChapterReading> _get(int spine, ChapterPriority priority) async {
     try {
       return await _readings.get(spine, priority: priority);
@@ -180,7 +213,8 @@ final class SentenceReader {
 /// o `GalleyController.sentencesFrom`).
 ///
 /// Começa no índice [from] do texto de leitura do capítulo [spine];
-/// [closed] completa quando o livro fecha.
+/// [closed] completa quando o livro fecha. [unavailable] diz se um capítulo
+/// está indisponível na sessão (o leitor o pula; padrão: nenhum).
 @internal
 SentenceReader newSentenceReader({
   required ReadingCache readings,
@@ -190,6 +224,7 @@ SentenceReader newSentenceReader({
   required SpeechOptions options,
   required String? bookLanguage,
   required Future<void> closed,
+  bool Function(int spine)? unavailable,
 }) => SentenceReader._(
   readings: readings,
   spineCount: spineCount,
@@ -197,5 +232,8 @@ SentenceReader newSentenceReader({
   from: from,
   options: options,
   bookLanguage: bookLanguage,
+  unavailable: unavailable ?? _noneUnavailable,
   closed: closed,
 );
+
+bool _noneUnavailable(int _) => false;

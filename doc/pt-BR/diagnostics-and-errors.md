@@ -16,7 +16,7 @@ O Galley separa dois tipos de problema:
 | `NotAnEpubException` | O arquivo não existe, não pode ser lido ou não é EPUB. |
 | `DrmProtectedException` | O livro tem DRM; `algorithms` lista o que foi encontrado. |
 | `MissingPackageDocumentException` | O livro não tem documento de pacote legível. |
-| `ArchiveLimitExceededException` | O arquivo passa de um limite do `ZipLimits` (tamanho, número de entradas, taxa de compressão). |
+| `ArchiveLimitExceededException` | O arquivo passa de um limite do `ZipLimits` (tamanho, número de entradas, taxa de compressão, tamanho do XHTML de um capítulo, número de nós da árvore de um capítulo). |
 | `CorruptArchiveException` | Qualquer outra falha na leitura do arquivo. |
 | `ResourceNotFoundException` | `book.resource` recebeu um caminho que não está no livro. |
 | `BookClosedException` | O livro foi usado depois do `close`. |
@@ -51,6 +51,27 @@ Depois que o livro está num `GalleyController`, a maioria das falhas não é ma
 - `controller.open` nunca lança; a falha chega no estado como `ReaderFailed` (veja [Leitura](reading.md)).
 - A busca entrega os erros ao `onError` de `results` e ao `done` (veja [Busca](search.md)).
 - `sentencesFrom` e `next` lançam, como descrito em [Leitura em voz alta](text-to-speech.md).
+
+### Um capítulo que o worker não aguenta
+
+O layout roda num isolate worker, que o Galley supervisiona. Cada pedido ao worker tem um prazo que conta desde o envio: 15 s, mais 4 s por MiB do XHTML do capítulo (no máximo 90 s; quatro vezes mais em builds de depuração). O prazo para enquanto o app não está em primeiro plano e recomeça do zero, por inteiro, quando ele volta.
+
+- Um capítulo cujo pedido trava além do prazo, ou derruba o worker, é tentado de novo uma vez num worker novo. Se falhar outra vez, o capítulo fica indisponível pelo resto da sessão: os pedidos dele falham com `WorkerFailedException(fatal: false)`, o leitor segue `ReaderReady` e o resto do livro continua funcionando. A leitura em voz alta, a busca e as estatísticas pulam o capítulo (veja [Leitura em voz alta](text-to-speech.md)). Abrir o livro de novo recomeça.
+- Um capítulo acima de `ZipLimits.maxContentDocumentSize` (64 MiB) ou `ZipLimits.maxDocumentNodes` (4.000.000) falha com `ArchiveLimitExceededException` e fica indisponível na hora, sem derrubar o worker.
+
+Diagnósticos relacionados:
+
+| Código | Gravidade | Quando |
+|---|---|---|
+| `reader.workerTimedOut` | warning | Um pedido passou do prazo; a mensagem diz o capítulo e o tipo do pedido. O worker é recriado em seguida. |
+| `reader.workerRestarted` | warning | Um worker novo está de pé depois que o anterior caiu. Sai quando o worker novo nasce, não quando o antigo falha; com o app em segundo plano, espera a volta. |
+| `reader.workerFailed` | error | O leitor desistiu (`ReaderFailed`): veja abaixo. |
+
+O `reader.workerFailed` só sai em dois casos: o worker caiu pela quinta vez sem capítulo a culpar (ocioso, num pedido sem capítulo ou quando um worker novo não nasce; as quatro primeiras são toleradas, com esperas de 0, 250 ms, 1 s e 2 s antes de cada recriação), ou 12 capítulos ficaram indisponíveis na mesma sessão, o que marca o livro como corrompido. Falta de memória segue derrubando o app inteiro.
+
+### Capítulos mostrados como aviso
+
+Quando o documento de um capítulo não pode ser carregado (um dos dois casos acima, ou um recurso do livro que falta ou não pode ser lido), o leitor mostra um aviso no lugar dele (veja [Leitura](reading.md#capítulos-que-não-abrem)) e reporta `layout.chapterUnavailable` (warning), com `location` `spine[n]`. Esse diagnóstico é o sinal para o app. Ele também sai quando só as fontes ou as imagens de um capítulo não podem ser lidas; esse capítulo segue com 0 páginas e sem aviso.
 
 ## JSON
 

@@ -294,7 +294,8 @@ abstract final class DiagnosticCodes {
   static const String layoutFontUnusable = 'layout.fontUnusable';
 
   /// Chapter the provider could not deliver (or a spine item with no
-  /// paginable document); it has 0 pages (warning).
+  /// paginable document); it takes one page showing a notice, or 0 pages
+  /// when only its fonts or images could not be read (warning).
   static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
 
   /// Invalid or out-of-range reading preference; the default value or
@@ -311,6 +312,12 @@ abstract final class DiagnosticCodes {
 
   /// The layout worker crashed and could not be recovered (error).
   static const String readerWorkerFailed = 'reader.workerFailed';
+
+  /// A request to the layout worker ran past its deadline; the worker was
+  /// killed and the crash is handled like one during that request. The
+  /// message names the chapter (when the request has one) and the request
+  /// type (warning).
+  static const String readerWorkerTimedOut = 'reader.workerTimedOut';
 
   /// Painting a page failed; the page stays blank (error). Indicates a
   /// Galley bug.

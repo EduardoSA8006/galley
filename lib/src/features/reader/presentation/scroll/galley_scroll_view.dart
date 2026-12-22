@@ -35,9 +35,10 @@
 ///   parada (fim da rolagem, ou o dedo parado no arraste) também gera um
 ///   relatório, que volta a janela ao repouso.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
-///   semântica do sliver, com o texto de leitura dela e as imagens com
-///   `alt` como filhos. As ações de rolar são da vista, não do
-///   `Scrollable` (que fica com `excludeFromSemantics`): o nó de rolagem
+///   semântica do sliver, com o texto de leitura dela (o do bloco de
+///   aviso, num capítulo indisponível) e as imagens com `alt` como filhos.
+///   As ações de rolar são da vista, não do `Scrollable` (que fica com
+///   `excludeFromSemantics`): o nó de rolagem
 ///   ([_ScrollAccessibility]) expõe posição, extensão e `scrollUp`/
 ///   `scrollDown`, que rolam 80% da altura marcando a rolagem como de
 ///   acessibilidade — o topo dela sai com origem `accessibility`. Um
@@ -76,6 +77,15 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
+
+/// Folga (px) ao decidir em que faixa ou capítulo está uma borda da tela.
+///
+/// Um salto põe o topo de uma faixa no topo da área descoberta, mas as somas
+/// em ponto flutuante (as alturas, o recuo, a correção da rolagem) podem
+/// parar ~1e-12 px antes dele: sem a folga, a borda cairia na faixa de cima,
+/// que nem aparece. Muito acima desse erro e muito abaixo de um pixel físico:
+/// uma rolagem de verdade até a faixa de cima continua valendo.
+const double _kEdgeSlack = 1e-3;
 
 /// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
 /// e quantas faixas cada capítulo paginado tem.
@@ -352,11 +362,15 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     markNeedsPaint();
   }
 
-  /// Contexto de pintura do dono (tema).
+  /// Contexto de pintura do dono (tema e textos do bloco de aviso).
   set paintContext(PagePaintContext value) {
     if (identical(value, _ownerContext)) return;
     _ownerContext = value;
     _effective = null;
+    // O rótulo do bloco de aviso vem dos textos do contexto.
+    final known = _semantics.length;
+    _semantics.removeWhere((_, s) => s.$1.unavailable);
+    if (_semantics.length != known) markNeedsSemanticsUpdate();
     markNeedsPaint();
   }
 
@@ -518,11 +532,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final images = _images;
     final owner = _ownerContext;
     if (images == null) return owner;
-    return _effective ??= PagePaintContext(
-      fallbackBackground: owner.fallbackBackground,
-      fallbackText: owner.fallbackText,
+    return _effective ??= owner.copyWith(
       imageOf: pageImageLookup(images, _dpr, owner.imageOf),
-      onItemError: owner.onItemError,
     );
   }
 
@@ -560,7 +571,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       // ainda estimado (o anterior ao do salto), e a mudança dele não pode
       // mover a linha que o leitor vê.
       final c = model.takeCorrectionAt(
-        constraints.scrollOffset + _visibleTop(constraints),
+        constraints.scrollOffset + _visibleTop(constraints) + _kEdgeSlack,
       );
       if (c.isFinite && c != 0) {
         // Nunca antes do início.
@@ -584,8 +595,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final from = constraints.scrollOffset;
     _scrollOffset = from;
     _viewportExtent = constraints.remainingPaintExtent;
-    model.anchor = model.locate(from + _visibleTop(constraints)).spine;
-    _visible = s.stripsIn(from, from + paintExtent);
+    model.anchor = model
+        .locate(from + _visibleTop(constraints) + _kEdgeSlack)
+        .spine;
+    _visible = s.stripsIn(from + _kEdgeSlack, from + paintExtent);
     // As faixas andaram (ou um snapshot chegou): os nós delas mudam.
     markNeedsSemanticsUpdate();
     onLayout?.call();
@@ -611,7 +624,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (content == null) return null;
     final cached = _semantics[key];
     if (cached != null && identical(cached.$1, content)) return cached.$2;
-    final data = pageSemanticsDataOf(content);
+    final data = pageSemanticsDataOf(content, notice: _ownerContext);
     _semantics[key] = (content, data);
     return data;
   }
@@ -1811,7 +1824,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   PageKey? _currentStrip(RenderGalleyScrollSliver render, ScrollStrips strips) {
     final inset = _insets.within(strips.stripHeight).top;
     for (final (key, rect) in render.visibleRects) {
-      if (rect.bottom > inset) return key;
+      if (rect.bottom > inset + _kEdgeSlack) return key;
     }
     return null;
   }
@@ -1853,7 +1866,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
   /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
   /// o topo da faixa no topo; no começo do livro, também uma linha acima
-  /// do topo, sob o recuo: a rolagem não a desce mais); num capítulo ainda
+  /// do topo, sob o recuo: a rolagem não a desce mais), ou se a faixa do
+  /// topo é o bloco de aviso da página dele; num capítulo ainda
   /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
@@ -1863,7 +1877,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }) {
     final model = strips.model;
     final inset = _insets.within(strips.stripHeight).top;
-    final loc = model.locate(offset + inset);
+    final loc = model.locate(offset + inset + _kEdgeSlack);
     final count = strips.countOf(loc.spine);
     if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
@@ -1875,8 +1889,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final paginator = _engine.paginator!;
     final global = paginator.index.firstPageOfChapter(loc.spine) + local;
     if (content == null) return (paginator.positionOf(global), false);
-    final y = loc.y - local * h + 1;
+    final y = loc.y - _kEdgeSlack - local * h + 1;
     if (keep != null && keep.spineIndex == loc.spine) {
+      // O bloco de aviso não tem linhas: o lugar salvo fica enquanto a faixa
+      // dele é a do topo (e não o capítulo inteiro, que pode ter várias
+      // faixas de aviso: ali a posição acompanha a rolagem).
+      if (content.unavailable && paginator.pageOf(keep) == global) {
+        return (keep, true);
+      }
       // Antes de todo o conteúdo da faixa, a margem de cima dela também é
       // a linha de [keep] (o salto pôs o topo da faixa no topo).
       final lead = _leads(content, key, keep);
@@ -2030,7 +2050,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     snapshotOf: _snapshotOf,
     pictures: engine.pictures,
     images: engine.images,
-    paint: engine.paintContext,
+    paint: engine.paintContextFor(Localizations.maybeLocaleOf(context)),
     overlays: widget.overlays,
     marks: engine.session?.marks,
     onLayout: _onLayout,

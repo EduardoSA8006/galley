@@ -181,8 +181,10 @@ jobs:
 
   # Testes sensíveis a tempo e à carga da máquina (tag `timing`): fora do
   # `analyze-test`, num job próprio, sem matriz.
-  # - Fluidez da rolagem: o harness do arremesso, com o worker em isolate no
-  #   tempo real e centenas de quadros por caso.
+  # - Fluidez da rolagem: o harness do arremesso, com centenas de quadros por
+  #   caso; o orçamento é contado em trabalho, e só três casos (o teto de
+  #   uma fatia, a 1ª faixa de um capítulo por pôr e o livelock) usam o
+  #   tempo real, com o worker em isolate.
   # - Linearidade do modo tolerante dos capítulos
   #   (`recovery_linear_test`, t(16n)/t(n) < 64): a guarda de tempo do que
   #   o teste de trabalho da execução padrão não vê (montador, política,

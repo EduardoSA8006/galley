@@ -156,6 +156,7 @@ void main() {
     expect(DiagnosticCodes.readerPositionMismatch, 'reader.positionMismatch');
     expect(DiagnosticCodes.readerWorkerRestarted, 'reader.workerRestarted');
     expect(DiagnosticCodes.readerWorkerFailed, 'reader.workerFailed');
+    expect(DiagnosticCodes.readerWorkerTimedOut, 'reader.workerTimedOut');
     expect(DiagnosticCodes.readerPaintFailed, 'reader.paintFailed');
     expect(DiagnosticCodes.readerJustifyFallback, 'reader.justifyFallback');
     expect(DiagnosticCodes.readerLayoutFailed, 'reader.layoutFailed');

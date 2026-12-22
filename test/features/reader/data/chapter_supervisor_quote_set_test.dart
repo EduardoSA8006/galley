@@ -3,6 +3,7 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -28,6 +29,7 @@ final class _ForgetfulChannel implements WorkerChannel {
   Future<WorkerReply> execute(
     WorkerRequest request, {
     bool crash = false,
+    bool hang = false,
   }) async {
     final reply = await _core.execute(request);
     if (request is QuoteRequest && forgetAfterNextQuote) {
@@ -47,6 +49,9 @@ final class _ForgetfulChannel implements WorkerChannel {
   void crash() {}
 
   @override
+  void kill() {}
+
+  @override
   Future<void> close() => _core.close();
 }
 
@@ -57,6 +62,7 @@ final class _Source extends SupervisedChapterSource {
     required super.spineLength,
     required super.preferences,
     required super.environment,
+    required super.chapterBytes,
   });
 }
 
@@ -83,6 +89,7 @@ void main() {
       spineLength: 5,
       preferences: ReaderPreferences.none,
       environment: kLayoutTestEnvironment,
+      chapterBytes: spineContentSizes(book),
     );
     try {
       final sends = <QuoteRequest>[];
