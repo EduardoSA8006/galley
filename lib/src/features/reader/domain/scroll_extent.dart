@@ -19,8 +19,10 @@ import 'dart:typed_data';
 /// desloca o conteúdo visível; a soma dessas mudanças sai em
 /// [takeCorrection], para a vista corrigir o
 /// deslocamento de rolagem (`SliverGeometry.scrollOffsetCorrection`) sem
-/// pulo visível. Mudanças na âncora ou depois dela não mexem no que está
-/// na tela.
+/// pulo visível. Mudanças depois dela não mexem no que está na tela; as da
+/// própria âncora, só quando ela encolhe para antes do topo visível: a
+/// leitura fica no capítulo, na mesma proporção dele
+/// ([takeCorrectionAt]), em vez de cair no seguinte.
 ///
 /// Valores não finitos ou negativos não entram: uma altura inválida vira 0
 /// (exata) ou é ignorada (estimativa).
@@ -140,7 +142,13 @@ final class ScrollExtentModel {
   /// deslocamento que ainda se refere às alturas **de antes** das mudanças
   /// pendentes (o do quadro em curso, que pode ter rolado desde o último
   /// layout). A [anchor] passa a ser esse capítulo.
+  ///
+  /// Se a altura nova dela não chega mais ao topo, a correção também o põe
+  /// na mesma proporção do capítulo (a 90% da estimativa, a 90% da altura
+  /// real). O topo que ainda cabe não se move, nem o de um capítulo que
+  /// ficou sem altura.
   double takeCorrectionAt(double scrollOffset) {
+    var inside = 0.0;
     if (_pending.isNotEmpty && scrollOffset.isFinite) {
       // A geometria antiga: cada altura sem a mudança pendente dela.
       var start = 0.0;
@@ -159,11 +167,17 @@ final class ScrollExtentModel {
       }
       if (found >= 0) {
         anchor = found;
+        final height = _extents[found];
+        final old = height - (_pending[found] ?? 0);
+        final y = scrollOffset - start;
+        if (height > 0 && height < old && y >= height) {
+          inside = y * height / old - y;
+        }
       } else if (last >= 0) {
         anchor = last;
       }
     }
-    return takeCorrection();
+    return takeCorrection() + inside;
   }
 
   bool _set(int spine, double extent) {
