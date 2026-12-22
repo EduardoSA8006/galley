@@ -861,6 +861,29 @@ O app tem a sua análise e o seu teste (`cd benchmark/flutter_layout &&
 flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `flutter analyze` da raiz e do
 `dart analyze` de `benchmark/` (`analysis_options.yaml`).
 
+## Abertura a frio e comparação entre branches
+
+Três ferramentas à parte dos modos, para mudanças na leitura do pacote
+(container, OPF, NCX, nav). Rode dentro de `benchmark/`:
+
+```
+dart run tool/cold_open.dart --metric instructions --steps
+dart run tool/cold_open.dart --metric time --runs 200 --wait-quiet 15
+dart run tool/open_dump.dart --out /tmp/head.jsonl --hm [<dir|epub>...]
+```
+
+- **`cold_open`**: abre `hm/epub2-ncx` e `hm/typography` em AOT, um processo
+  por abertura, alternando o Galley e o `epub_plus`. As instruções (`perf`)
+  descontam o processo que sai antes de abrir o livro e aceitam a máquina
+  ocupada; com `--steps`, saem também por etapa do Galley, pelo `cold_probe`.
+  O tempo só vale com a máquina quieta: a ferramenta espera a carga cair a 0,5
+  antes de medir e, se não cair no prazo, sai com 1 sem medir.
+- **`open_dump`**: grava uma linha JSON por livro com o que a abertura leu
+  (metadados, manifest, spine, sumário, capa e diagnósticos, sem o texto das
+  mensagens). Rode na base e no head e compare com `cmp`: os arquivos têm de
+  ser iguais. O arquivo traz dados dos livros; não o publique se forem
+  privados.
+
 ## Configuração local
 
 - **Contador de instruções com `perf`:** o processo precisa poder usar
