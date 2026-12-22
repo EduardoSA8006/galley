@@ -4116,8 +4116,8 @@ final class FlowLayouter {
   /// Como partir a palavra de [p] em [offset], que não cabe na linha: na
   /// sílaba, com hífen, se há padrões para o idioma dela — com qualquer
   /// `hyphens`, porque ela seria cortada de todo modo. Código (`code`,
-  /// `pre`..., fonte monoespaçada) não ganha hífen; em `white-space: pre`,
-  /// `nowrap` e `word-break: break-all` fica o corte do medidor (`null`).
+  /// `pre`..., fonte monoespaçada) não ganha hífen; em `white-space: pre` e
+  /// `nowrap` fica o corte do medidor (`null`).
   OverflowRule? _overflowRule(InlineParagraph p, int offset) {
     final style = _runStyleAt(p.spec, offset);
     final ref = style.styleRef;
@@ -4127,8 +4127,6 @@ final class FlowLayouter {
           (ws.id == CssKeywords.nowrap || ws.id == CssKeywords.pre)) {
         return null;
       }
-      final wb = styled.styles[ref][PropertyId.wordBreak];
-      if (wb is CssKeyword && wb.id == CssKeywords.breakAll) return null;
     }
     final lang = style.locale;
     if (lang == null ||

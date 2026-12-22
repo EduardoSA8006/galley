@@ -14,7 +14,7 @@ import 'package:galley/src/features/layout/domain/hyphenation.dart';
 typedef OverflowRule = ({Hyphenator? hyphenator});
 
 /// Regra para a palavra no deslocamento dado; `null` deixa o corte do motor
-/// (`pre`, `nowrap`, `break-all`).
+/// (`pre`, `nowrap`).
 typedef OverflowRules = OverflowRule? Function(int offset);
 
 /// Alcance das varreduras, em unidades UTF-16. Uma palavra maior que isso

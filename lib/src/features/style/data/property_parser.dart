@@ -1352,10 +1352,6 @@ final Map<String, _Prop> _properties = {
     PropertyId.overflowWrap,
     _kw(['normal', 'break-word', 'anywhere']),
   ),
-  'word-break': _single(
-    PropertyId.wordBreak,
-    _kw(['normal', 'break-all', 'keep-all', 'break-word']),
-  ),
   'text-emphasis-style': _multi(PropertyId.textEmphasisStyle, _emphasisStyle),
   'text-emphasis-color': _single(PropertyId.textEmphasisColor, _color),
   'text-wrap': _single(
