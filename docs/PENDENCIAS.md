@@ -2715,3 +2715,21 @@ zero no público dos apps):
   imagem já funciona.
 - **`grid` e colunas CSS:** 0 / 0 / 0.
 - **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
+
+## Testes que dependem da carga da máquina (deixar robustos)
+
+Pedido do usuário (2026-12-22): como nos outros flakes, tornar robustos, sem
+afrouxar a garantia. Passam no CI e falham com a máquina carregada (carga de 40
+a 60).
+
+- **`continuous_animation_widget_test.dart`, "guarda do livelock … três viradas
+  seguidas no paginado"** (`Expected: 3, Actual: 0`). Falhou 5 de 6 na 0.2.4 e
+  6 de 6 na main de 2026-12-22: não vem da 0.2.5. O limite é de 10 quadros, mas
+  cada quadro do teste espera 5 ms reais, então o worker tem só uns 50 ms de
+  relógio para responder. Ideia: contar os quadros a partir da resposta do
+  worker, ou usar a fonte de capítulos falsa com resposta controlada.
+- **`example/test/reader_page_test.dart`, "toque no centro alterna as barras" e
+  "mudar o tema não muda a página":** relógio real (binding ao vivo). As barras
+  somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
+  falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
+  duração.
