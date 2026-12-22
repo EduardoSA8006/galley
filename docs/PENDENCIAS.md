@@ -1422,10 +1422,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
   consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
 - **Frases: aspas sem os brancos de costume** (limitação aceita):
-  - `partit.« Viens. »` com NBSP depois do `«` e sem branco antes dele: o `«`
-    abre, e as duas frases saem juntas;
-  - `» Hallo. «`, à alemã com espaço interno: o `«` com espaço antes não
-    fecha e vai para a frase seguinte;
+  - `Il partit.« Viens. »` com NBSP depois do `«` e sem branco antes dele: no
+    leitor sai `Il partit.«` / `Viens. »`, porque o `SpeechView` troca o NBSP
+    por espaço e o `«` parece fechar; só o `nextSentence` direto, que vê o
+    NBSP, junta as duas frases;
+  - `Er ging. » Hallo. «`, à alemã com espaço interno: o `»` de abertura vai
+    para a frase anterior (`Er ging. »`), e o `«` de fechamento, com espaço
+    antes, para a seguinte;
   - `« Oui ! »— Il partit.`, com o travessão colado: o `»` só fecha antes de
     branco, fim ou `,` `;` `:` `.`, e vai para a frase seguinte;
   - `« Viens ! » ; Paul vint.`, com o espaço francês antes de `;` ou `:`: a

@@ -607,6 +607,8 @@ void main() {
       'See No. XLII, please.',
       'Room No. #5 is free.',
       'It was No. IX.',
+      'Symphony No. V was played.',
+      'It was No. X.',
     ]) {
       expect(segment(s, 'en'), [s]);
     }
@@ -614,6 +616,8 @@ void main() {
       'No. I left.',
       "No. I'll go.",
       'No. Vi left.',
+      'No. Xavier left.',
+      'No. Vera left.',
       'No. IVa left.',
       'No. Mild rain fell.',
     ]) {

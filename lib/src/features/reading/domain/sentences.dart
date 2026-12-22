@@ -336,8 +336,8 @@ bool _closerStarts(bool Function(int offset)? isCloser, int dot, int i) =>
     isCloser != null && isCloser(i) && !isCloser(dot);
 
 /// Depois dos brancos a partir de [i], na mesma linha e antes de [limit], vem
-/// um número: dígito, `#` ou numeral romano maiúsculo de duas letras ou mais
-/// (`I` sozinho é o pronome inglês)?
+/// um número: dígito, `#` ou numeral romano maiúsculo (de uma letra, só `V` e
+/// `X`: `I` sozinho é o pronome inglês)?
 bool _numberFollows(String text, int i, int limit) {
   final n = limit < text.length ? limit : text.length;
   var j = i;
@@ -351,7 +351,8 @@ bool _numberFollows(String text, int i, int limit) {
   while (j < n && _isRomanNumeral(text.codeUnitAt(j))) {
     j++;
   }
-  if (j - first < 2) return false;
+  if (j == first) return false;
+  if (j - first == 1 && c != 0x56 && c != 0x58) return false; // só V e X
   if (j >= text.length) return true;
   final next = text.codeUnitAt(j);
   return !_isCased(next) && !_isDigit(next);
