@@ -20,9 +20,9 @@ sealed class PaintItem {
 /// `PageContent.paragraphs[paragraph]`, desenhado com a origem (o canto
 /// superior esquerdo do parágrafo) em ([dx], [dy]).
 ///
-/// O recorte de cada linha vem das `LineInfo` do parágrafo; a pintura
-/// recorta pela área de conteúdo da página ([PageContent.clip]), não pela
-/// linha (acentos vazam da caixa da linha).
+/// O recorte de cada linha vem das `LineInfo` do parágrafo. A tinta das
+/// letras pode passar da caixa da linha (acentos, caudas com entrelinha
+/// apertada): no modo de páginas ela vai até a margem.
 final class TextLinesItem extends PaintItem {
   /// Cria o item.
   const TextLinesItem(
@@ -365,7 +365,8 @@ final class PageContent {
   /// que o contém).
   final List<PositionSpan> positions;
 
-  /// Área de conteúdo da página (o recorte da pintura).
+  /// Área de conteúdo da página: o recorte da pintura, salvo a tinta das
+  /// letras que passa da caixa da primeira e da última linha.
   final LayoutRect clip;
 
   /// Identidade do `StyledDocument` com que a página foi posta: os

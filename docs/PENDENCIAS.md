@@ -2373,6 +2373,25 @@ Ficaram de fora:
   japonês mostrar páginas diferentes ao reabrir, começando por comparar as
   quebras possíveis do motor no pedaço e no parágrafo inteiro.
 
+## Ponta das letras na borda da página (0.2.5)
+
+- **Primeira montagem do parágrafo partido mais cara**: o texto dividido em
+  estilos (as linhas de outra página ficam transparentes) deixa de aproveitar
+  o cache de shaping do motor. Mediana por página na revisão (JIT, máquina
+  carregada, uma execução; só ordem de grandeza): ~400 caracteres, 0,28 →
+  0,75 ms; ~1.450, 0,35 → 1,6 ms; 6.000, 0,86 → 4,4 ms num livro e 0,58 →
+  0,82 ms noutro. Nas sondas, nenhum parágrafo montado passou de ~6.000
+  caracteres. A montagem de um parágrafo não é interrompida no meio, então
+  pode passar da fatia de 4 ms. Próximo passo: medir num aparelho lento, em
+  modo profile.
+- **Rolagem: linha acima de uma hifenizada**: com entrelinha apertada, a
+  cauda das letras dela ainda sai cortada no meio da faixa, como antes da
+  0.2.5 (no modo de páginas foi corrigida). Esconder também na rolagem as
+  linhas remontadas resolve, sem mexer nas da emenda entre faixas.
+- **Texto do app na margem**: a tinta da primeira e da última linha agora
+  passa para a margem; a de um título grande com entrelinha apertada pode
+  encostar num texto que o app desenhe ali (número de página, cabeçalho).
+
 ## Fluidez da rolagem (0.2.4)
 
 Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md`
