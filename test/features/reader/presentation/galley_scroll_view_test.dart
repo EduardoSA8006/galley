@@ -4101,6 +4101,131 @@ void main() {
       await _close(tester, h);
     });
 
+    // No iOS o fim do livro estica com o dedo e volta por uma mola. Um
+    // capítulo acima que muda de altura leva o conteúdo junto, e o esticado
+    // fica como estava.
+    group('fim do livro esticado (iOS), capítulo acima muda de altura', () {
+      final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+      /// Quanto o deslocamento passa do fim.
+      double over(WidgetTester tester) =>
+          _position(tester).pixels - _position(tester).maxScrollExtent;
+
+      /// Abre no fim do livro, tudo posto, e estica com o dedo.
+      Future<(ControllerHarness, TestGesture)> stretch(
+        WidgetTester tester,
+      ) async {
+        final h = await _open(tester, await _book(tester, chapters: 8));
+        await _jump(tester, h, _position(tester).maxScrollExtent);
+        await _rest(tester, h);
+        expect(over(tester), moreOrLessEquals(0, epsilon: 0.01));
+        final gesture = await tester.startGesture(const Offset(200, 400));
+        for (var i = 0; i < 8; i++) {
+          await gesture.moveBy(const Offset(0, -40));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(over(tester), greaterThan(40), reason: 'controle: esticado');
+        return (h, gesture);
+      }
+
+      /// Soma [by] à altura dos capítulos 1 e 2, até o quadro seguinte (o
+      /// relatório dele repõe as do paginador, a mudança contrária).
+      void change(WidgetTester tester, double by) {
+        final model = modelOf(tester);
+        for (final c in [1, 2]) {
+          model.setExact(c, model.extentOf(c) + by);
+        }
+        tester.allRenderObjects
+            .whereType<RenderGalleyScrollSliver>()
+            .single
+            .markNeedsLayout();
+      }
+
+      for (final (name, by) in const [('encolhe', -300.0), ('cresce', 300.0)]) {
+        testWidgets('$name, dedo na tela: o esticado é o mesmo', (
+          tester,
+        ) async {
+          final (h, gesture) = await stretch(tester);
+          final before = over(tester);
+          final end = _position(tester).maxScrollExtent;
+          change(tester, by);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            _position(tester).maxScrollExtent,
+            moreOrLessEquals(end + 2 * by, epsilon: 0.01),
+            reason: 'controle: o fim mudou',
+          );
+          expect(over(tester), moreOrLessEquals(before, epsilon: 0.01));
+          for (var i = 0; i < 3; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(over(tester), moreOrLessEquals(before, epsilon: 0.01));
+          }
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(over(tester), moreOrLessEquals(0, epsilon: 0.01));
+          await _close(tester, h);
+        }, variant: ios);
+
+        testWidgets('$name, na volta da mola: ela segue até o fim, sem passar '
+            'para dentro', (tester) async {
+          final (h, gesture) = await stretch(tester);
+          // Parado antes de soltar: só a mola move.
+          await tester.pump(const Duration(milliseconds: 200));
+          await gesture.up();
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          var last = over(tester);
+          expect(last, greaterThan(20), reason: 'controle: ainda esticado');
+          change(tester, by);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(over(tester), greaterThan(last / 2), reason: 'no quadro');
+          for (var i = 0; i < 120; i++) {
+            expect(over(tester), lessThanOrEqualTo(last + 0.01), reason: '$i');
+            expect(over(tester), greaterThan(-0.5), reason: '$i');
+            last = over(tester);
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(over(tester), moreOrLessEquals(0, epsilon: 0.5));
+          await _close(tester, h);
+        }, variant: ios);
+      }
+    });
+
+    // O fim guardado do quadro anterior é o da tela baixa: ele não pode
+    // passar por esticado, nem na tela nova nem depois da repaginação.
+    for (final (from, to) in const [(300.0, 600.0), (600.0, 300.0)]) {
+      testWidgets('altura da tela ${from.round()} → ${to.round()} no quadro em '
+          'que um capítulo acima encolhe: sem vazio no fim', (tester) async {
+        final book = await _book(tester, chapters: 8);
+        final h = await _open(tester, book, size: Size(_w, from));
+        await _jump(tester, h, _position(tester).maxScrollExtent);
+        await _rest(tester, h);
+        final model = modelOf(tester);
+        final generation = _gen(h);
+        final end = _position(tester).maxScrollExtent;
+        expect(_position(tester).pixels, moreOrLessEquals(end, epsilon: 0.01));
+        model.setExact(1, model.extentOf(1) - 300);
+        await tester.pumpWidget(_host(h, size: Size(_w, to)));
+        expect(
+          _position(tester).maxScrollExtent,
+          moreOrLessEquals(end - 300 + from - to, epsilon: 0.01),
+          reason: 'controle: ainda as faixas antigas, na tela nova',
+        );
+        expectNoVoid(tester, 'no quadro da troca');
+        h.controller.engineAttach(_w, to);
+        for (var i = 0; i < 400 && _gen(h) == generation; i++) {
+          await h.driver.pump();
+          await tester.pump(const Duration(milliseconds: 16));
+          expectNoVoid(tester, 'quadro $i');
+        }
+        expect(_gen(h), isNot(generation), reason: 'controle: repaginou');
+        await _rest(tester, h);
+        expectNoVoid(tester, 'em repouso');
+        await _close(tester, h);
+      });
+    }
+
     testWidgets('com a barra de status: a proporção é a da linha abaixo '
         'dela', (tester) async {
       const bar = 38.095;
