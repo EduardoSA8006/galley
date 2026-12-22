@@ -34,7 +34,6 @@ const _pendentes = {
   'lib/src/features/container/data/parsers/opf_parser.dart',
   'lib/src/features/container/data/parsers/opf_xml.dart',
   'lib/src/features/container/data/parsers/tolerant_xml.dart',
-  'lib/src/features/container/domain/metadata/description_text.dart',
 };
 
 /// Tudo o que `core/xml` pode importar, além dos arquivos dele.

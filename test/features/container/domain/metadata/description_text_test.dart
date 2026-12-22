@@ -48,6 +48,17 @@ void main() {
       expect(descriptionToText(input), 'x');
     });
 
+    test('20.000 níveis não estouram a pilha', () {
+      final input = '${'<b>' * 20000}x${'</b>' * 20000}';
+      expect(descriptionToText(input), 'x');
+    });
+
+    test('CDATA, instrução, prefixo e quebra de linha do Windows', () {
+      expect(descriptionToText('<p><![CDATA[a < b]]><?pi x?></p>'), 'a < b');
+      expect(descriptionToText('<x:p>Um</x:p><x:p>Dois</x:p>'), 'Um\n\nDois');
+      expect(descriptionToText('<p>a\r\nb</p>\r\n<p>c</p>'), 'a b\n\nc');
+    });
+
     test('200 KiB de parágrafos converte rápido e sem marcação', () {
       const unit = '<p>texto &eacute;</p>';
       final inputs = {

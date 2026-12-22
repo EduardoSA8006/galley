@@ -3,6 +3,9 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/metadata/description_text.dart';
 
+import '../../../../support/xml_cases.dart';
+import '../../../../support/xml_fragments.dart';
+import '../../../../support/xml_samples.dart';
 import 'description_text_legacy.dart';
 
 /// A versão linear tem de dar exatamente o resultado da versão por regex
@@ -151,6 +154,50 @@ void main() {
         reason: unit,
       );
     }
+  });
+
+  group('igual ao package:xml', () {
+    void same(String text) => expect(
+      _outcome(() => descriptionToText(text)),
+      _outcome(() => legacyDescriptionToText(text)),
+      reason: 'entrada: ${_show(text)}',
+    );
+
+    test('nos casos de XML', () {
+      for (final xml in [
+        for (final (_, xml, _) in xmlCases) xml,
+        ...xmlDetails,
+      ]) {
+        same(xml);
+        same('<p>Um</p>$xml<p>Dois</p>');
+        // Escapado, como o Calibre grava.
+        same(xml.replaceAll('&', '&amp;').replaceAll('<', '&lt;'));
+      }
+    });
+
+    test('em marcação sorteada', () {
+      final random = Random(6);
+      for (var i = 0; i < 10000; i++) {
+        same('<p>Um${randomMarkup(random, max: 5)}</p>');
+      }
+    });
+
+    for (final (i, MapEntry(key: name, value: xml))
+        in xmlSamples().entries.indexed) {
+      test('na amostra $name e em mutações dela', () {
+        same(xml);
+        mutateXml(xml, seed: 6000 + i, count: 50).forEach(same);
+      });
+    }
+
+    test('em mutações de uma sinopse', () {
+      const text =
+          '<p class="a" x:b=\'c\'>Um &amp; <b>dois</b>&nbsp;&eacute;</p>\r\n'
+          '<!-- c --><x:div>tr&#234;s<br/>quatro</x:div><![CDATA[a <p> b]]>'
+          '<?pi x?><svg:svg><svg:image xlink:href="c"/></svg:svg><li>&zz;</li>';
+      same(text);
+      mutateXml(text, seed: 60, count: 5000).forEach(same);
+    });
   });
 }
 
