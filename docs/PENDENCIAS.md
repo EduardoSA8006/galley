@@ -797,9 +797,8 @@ aqui se explica sozinho).
   ou uma paleta nunca completar, o tema da vista inteira fica congelado
   enquanto a página estiver montada. Próximo passo: soltar a barreira depois
   de N fatias ou na falha reportada pelo agendador.
-- Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
-  a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
-  antes do primeiro `focus` fica parado até haver alvo.
+- Trabalho urgente registrado antes do primeiro `focus` fica parado até
+  haver alvo.
 - A continuação depois do worker não confere `hasScheduledFrame`;
   `on Object` engole erros do medidor na calibração; `_wanted()` tem efeito
   colateral.
@@ -2527,14 +2526,15 @@ fronteira vale para capítulos até ~15.000 palavras.
   spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
   próprio que conte como queda sem culpado. Retomar se aparecer um livro
   cuja reabertura trava.
-- **Recurso que sempre derruba o worker não é isolado:** um `Resource` ou
-  `ImageSizes` (pedidos sem capítulo) que sempre derruba o worker, ou que
-  estoura o prazo de 15 s, é queda sem culpado. Cada tentativa gasta o
-  orçamento da sessão (4, com espera), e a 5ª encerra o leitor, em vez de
-  isolar o recurso como se faz com o capítulo. A spec aceita esse limite.
-  Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
-  vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
-  aparecer uma imagem ou fonte que derrube o worker.
+- **Recursos que derrubam o worker, muitos e diferentes:** a fonte ou a
+  imagem que derruba o worker duas vezes não é mais pedida pelo paginador
+  neste livro, mas cada uma gasta 2 quedas do orçamento da sessão (4, com
+  espera), ou até 3 num capítulo com várias. Três capítulos, cada um com um
+  recurso culpado diferente, encerram o leitor. O paginador das notas tem a
+  sua própria lista, e o pedido dos bytes para pintar a imagem não passa por
+  ela. Para resolver, envenenar pelo caminho do recurso na supervisão, sem
+  gastar o orçamento, como se faz com o capítulo. Retomar se aparecer um
+  livro assim.
 - **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
   `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
   (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
@@ -2571,13 +2571,20 @@ fronteira vale para capítulos até ~15.000 palavras.
   não seguem a escala de texto do sistema nem o tamanho de fonte das
   preferências. O leitor não aplica a escala do sistema em lugar nenhum:
   decidir as duas coisas juntas, para o leitor inteiro.
-- **Aviso depois de falha passageira:** um capítulo que falha ao abrir por
-  causa passageira fica com o aviso de 1 página até a próxima repaginação,
-  que pede o capítulo de novo.
-- **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
-  documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
-  `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do
-  documento vira aviso.
+- **Curar o aviso já mostrado:** um capítulo que falha ao abrir por causa
+  passageira (no pedido direto, ou na pré-busca e na repetição dela) fica
+  com o aviso de 1 página até a próxima repaginação, que pede o capítulo de
+  novo.
+- **Fonte perdida que chega por fora do paginador:** a fonte que o livro
+  não conseguiu carregar não é pedida por outro capítulo até a próxima
+  repaginação, mas o painel de notas (que tem o seu registro) ou o mesmo
+  livro aberto noutro leitor do processo podem carregá-la no motor. Uma
+  página refeita depois mede com ela e não bate com o índice até a próxima
+  repaginação.
+- **Imagem ilegível por erro passageiro de leitura:** o worker responde
+  "sem tamanho", sem erro, e o layout com o `alt` vai ao cache. Se a imagem
+  volta a ser lida, uma página refeita desse layout, restaurado do cache,
+  sai com ela e não bate com o índice.
 
 ## Eventos novos do leitor (0.3.0)
 
