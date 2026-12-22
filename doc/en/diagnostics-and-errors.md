@@ -13,11 +13,12 @@ Galley tells apart two kinds of problems:
 
 | Exception | When |
 |---|---|
-| `NotAnEpubException` | The file does not exist, cannot be read or is not an EPUB. |
+| `BookFileUnavailableException` | The file does not exist or cannot be read, when opening or later, with the book open. |
+| `NotAnEpubException` | The file was read and is not an EPUB. |
 | `DrmProtectedException` | The book is DRM-protected; `algorithms` lists what was found. |
 | `MissingPackageDocumentException` | The book has no readable package document. |
 | `ArchiveLimitExceededException` | The file exceeds a limit of `ZipLimits` (size, number of entries, compression ratio, size of a chapter's XHTML, number of nodes in a chapter's tree). |
-| `CorruptArchiveException` | Any other failure reading the file. |
+| `CorruptArchiveException` | The file was read and its content is damaged. |
 | `ResourceNotFoundException` | `book.resource` was asked for a path that is not in the book. |
 | `BookClosedException` | The book was used after `close`. |
 | `WorkerFailedException` | The layout worker failed; `fatal` says whether the reader became unusable or only one chapter was lost. |
@@ -35,6 +36,7 @@ Future<EpubBook?> openOrExplain(
     return await EpubBook.open(path);
   } on GalleyException catch (error) {
     showError(switch (error) {
+      BookFileUnavailableException() => 'The file could not be read.',
       NotAnEpubException() => 'This file is not an EPUB.',
       DrmProtectedException() => 'This book is DRM-protected.',
       _ => 'This book could not be opened.',
@@ -43,6 +45,10 @@ Future<EpubBook?> openOrExplain(
   }
 }
 ```
+
+`BookFileUnavailableException` says nothing about the content: the file may be a valid EPUB that was moved, or that the app has no access to. Offer to locate the file again rather than to remove the book. `path` is the path given to `open`, and `cause` is the original error, normally from `dart:io`: a `PathNotFoundException` when the file does not exist, a `PathAccessException` when access was denied. `EpubBook.fromBytes` never throws it. The layout worker opens the file again, so a file that disappears after `EpubBook.open` arrives as the `error` of `ReaderFailed`.
+
+Before 0.3.0, a missing or unreadable file was a `NotAnEpubException`, and a file that stopped being readable with the book open was a `CorruptArchiveException`. Code that catches those types for these cases must also handle `BookFileUnavailableException`.
 
 `GalleyException` is `sealed` and may gain subtypes in a minor version; the `_` branch above covers them (see [API stability](stability.md)).
 

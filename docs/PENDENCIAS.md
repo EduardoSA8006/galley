@@ -2590,6 +2590,22 @@ fronteira vale para capítulos até ~15.000 palavras.
   não fazia falta. Retomar só com medida num Android fraco, onde montar as
   faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
 
+## Arquivo inacessível (#35, 0.3.0)
+
+- **Worker recriado sem o arquivo:** se o arquivo some com o leitor aberto e
+  o worker cai, cada recriação falha com `BookFileUnavailableException`, mas
+  a supervisão ignora o erro do spawn (`chapter_supervisor.dart`,
+  `_respawn`). Gasto o orçamento, o `ReaderFailed` traz uma
+  `WorkerFailedException` genérica, sem o motivo. Para resolver, guardar o
+  último erro do spawn e entregá-lo na falha fatal.
+- **Falha de disco contornada na abertura:** a leitura do `mimetype` e a das
+  páginas de capa contornam qualquer `GalleyException` com um diagnóstico
+  (`container.mimetypeInvalid`, `cover.*`). Um erro de disco só nesses trechos não
+  interrompe a abertura nem sai como `BookFileUnavailableException`; o
+  motivo fica no texto do diagnóstico.
+- **`EpubBook.close()` que falha** continua `CorruptArchiveException`, embora
+  o conteúdo não tenha problema.
+
 ## Eventos novos do leitor (0.3.0)
 
 Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o

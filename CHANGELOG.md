@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* **Breaking:** a book file that does not exist or cannot be read (no permission, a directory, a disk that failed) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A file that stops being readable while the book is open throws it too, instead of `CorruptArchiveException`. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
+
 ### Fixed
 
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
