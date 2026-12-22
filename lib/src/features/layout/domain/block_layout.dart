@@ -780,7 +780,7 @@ final class FlowLayouter {
         box.node,
         0,
         rightMax(),
-        'caixa mais larga que a página: reduzida para caber nela',
+        'box wider than the page: reduced to fit in it',
       ).down;
       if (over > 0 && !atom && e.ml > 0) {
         e.ml -= math.min(e.ml, over);
@@ -892,8 +892,8 @@ final class FlowLayouter {
     bool autoWidth = false,
   }) {
     const what =
-        'margem/padding que punham o conteúdo fora da página: reduzidos para '
-        'ele ficar nela';
+        'margin/padding that put content outside the page: reduced to keep '
+        'it inside';
     final node = box.node;
     // Esquerda: a caixa de borda não começa antes da página.
     if (!atom && outerMin.isFinite) {
@@ -1066,16 +1066,16 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message:
-              'conteúdo trazido para a página ao montá-la passa do pé: '
-              'recortado',
+              'content moved onto the page while assembling it overflows the '
+              'bottom: clipped',
           location: _subtreeLocation(embed.owner),
         ),
       );
     } else {
       _reportLimited(
         embed.owner,
-        'margem negativa que punha o conteúdo acima do topo da página: '
-        'reduzida',
+        'negative margin that put content above the top of the page: '
+        'reduced',
       );
     }
     return shift;
@@ -1177,7 +1177,7 @@ final class FlowLayouter {
   _Fragment _atom(LayoutBox box, _Fragment fragment, double cw) {
     final e = fragment.edges;
     final w = math.max(0.0, fragment.width);
-    const what = 'margem de caixa em linha que a punha fora da linha: limitada';
+    const what = 'inline box margin that put it outside the line: limited';
     // Cada margem por si, pela trava comum: a direita não recua além da
     // própria caixa (a caixa vai de 0 a w; a margem direita negativa a
     // "termina" em w + mr), e a esquerda não deixa a largura na linha
@@ -1418,7 +1418,7 @@ final class FlowLayouter {
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
-          message: 'fim de caixa alto demais para partir: recortado',
+          message: 'box end too tall to split: clipped',
           location: nodeLocation(
             document.path,
             f.box.node,
@@ -1448,8 +1448,8 @@ final class FlowLayouter {
       y += _intoPageV(
         _innermostNode(ctx),
         y,
-        'margem negativa que punha o conteúdo acima do topo da página: '
-        'reduzida',
+        'negative margin that put content above the top of the page: '
+        'reduced',
       );
     } else if (ctx.strutNeg < 0 &&
         fragmentainerHeight.isFinite &&
@@ -1462,8 +1462,8 @@ final class FlowLayouter {
       // margem de −1e6 px faria a célula crescer 1e6 px).
       _reportLimited(
         _innermostNode(ctx),
-        'margem negativa que punha o conteúdo acima do topo da página: '
-        'reduzida',
+        'negative margin that put content above the top of the page: '
+        'reduced',
       );
       y = ctx.y + ctx.strutPos;
     }
@@ -1632,8 +1632,8 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message:
-              'bloco com break-inside: avoid maior que a página: cortado '
-              'entre linhas',
+              'block with break-inside: avoid larger than the page: split '
+              'between lines',
           // Nada se perde (só a quebra pedida não é cumprida): faixa
           // vazia, sem isenção.
           location: nodeLocation(
@@ -1753,8 +1753,8 @@ final class FlowLayouter {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
         message:
-            'linhas sobrepostas (margem negativa) mais altas que a página: '
-            'a linha que atravessa o fim é recortada',
+            'overlapping lines (negative margin) taller than the page: '
+            'the line crossing the end is clipped',
         location: nodeLocation(
           document.path,
           fromNode,
@@ -1800,8 +1800,8 @@ final class FlowLayouter {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message:
-                'borda/padding mais altos que $_maxFloatPages páginas: o '
-                'resto é pulado',
+                'border/padding taller than $_maxFloatPages pages: the '
+                'rest is skipped',
             location: nodeLocation(
               document.path,
               f.box.node,
@@ -2374,7 +2374,7 @@ final class FlowLayouter {
     if (shift.abs() > _epsilon && embed.owner >= 0) {
       _reportLimited(
         embed.owner,
-        'conteúdo de caixa local fora da página: trazido para ela',
+        'local box content outside the page: moved onto it',
       );
     }
     return shift.abs() > _epsilon ? shift : 0;
@@ -2802,7 +2802,7 @@ final class FlowLayouter {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.layoutImageUnreadable,
-        message: 'imagem sem tamanho legível: ${box.path}',
+        message: 'image without a readable size: ${box.path}',
         location: document.path,
       ),
     );
@@ -2900,8 +2900,8 @@ final class FlowLayouter {
         ..br *= k;
       _reportLimited(
         box.node,
-        'padding/borda de imagem maior que a área: reduzidos para ela ficar '
-        'na página',
+        'image padding/border larger than the area: reduced to keep the '
+        'image on the page',
       );
     }
     final page = maxHeight ?? fragmentainerHeight;
@@ -2914,8 +2914,8 @@ final class FlowLayouter {
         ..bb *= k;
       _reportLimited(
         box.node,
-        'padding/borda de imagem maior que a página: reduzidos para ela '
-        'ficar na página',
+        'image padding/border larger than the page: reduced to keep the '
+        'image on the page',
       );
     }
     final (w, h) = _imageContentSize(
@@ -2959,7 +2959,7 @@ final class FlowLayouter {
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutUnsupported,
-          message: 'SVG embutido: só o espaço é reservado (pintura no SP6/SP8)',
+          message: 'embedded SVG: only its space is reserved',
           location: document.path,
         ),
       );
@@ -3166,8 +3166,8 @@ final class FlowLayouter {
       top += _intoPageV(
         riseNode ?? node,
         top - rise,
-        'margem negativa que punha o conteúdo da legenda acima do topo da '
-        'página: a tabela desce',
+        'negative margin that put caption content above the top of the '
+        'page: the table moves down',
       );
     }
     // Numa página ainda sem conteúdo, a caixa não muda de página (ficaria
@@ -3338,8 +3338,8 @@ final class FlowLayouter {
     // acima do topo da página; num contexto local, quem embute ajusta.
     if (identical(ctx, _rootCtx)) {
       const what =
-          'margem negativa que punha o float acima do topo da página: '
-          'reduzida';
+          'negative margin that put the float above the top of the page: '
+          'reduced';
       y0 += _intoPageV(p.box.node, y0, what);
       if (mt < 0) mt += _intoPageV(p.box.node, y0 + mt, what);
     }
@@ -3351,7 +3351,7 @@ final class FlowLayouter {
       mb = 0;
       _reportLimited(
         p.box.node,
-        'margem de baixo negativa de float mais alto que a página: reduzida',
+        'negative bottom margin of a float taller than the page: reduced',
       );
     }
     // Conteúdo de altura ~0 (fonte de 1e-9 px) é um ponto que a caixa tem
@@ -3386,8 +3386,8 @@ final class FlowLayouter {
         if (need > _epsilon) {
           _reportLimited(
             p.box.node,
-            'margem negativa que punha o conteúdo do float acima do topo da '
-            'página: reduzida',
+            'negative margin that put float content above the top of the '
+            'page: reduced',
           );
           mt += need;
           h = math.min(
@@ -3481,7 +3481,7 @@ final class FlowLayouter {
         if (_emptyRange(range)) {
           _reportLimited(
             p.box.node,
-            'float mais alto que a página: partido entre páginas',
+            'float taller than the page: split across pages',
           );
         } else {
           context.sink.report(
@@ -3489,9 +3489,9 @@ final class FlowLayouter {
               severity: DiagnosticSeverity.info,
               code: DiagnosticCodes.layoutOversizedContent,
               message:
-                  'float mais alto que $_maxFloatPages páginas '
-                  '(${fragment.height} px): partido entre páginas até o '
-                  'teto; o resto não é mostrado',
+                  'float taller than $_maxFloatPages pages '
+                  '(${fragment.height} px): split across pages up to the '
+                  'limit; the rest is not shown',
               location: nodeLocation(document.path, p.box.node, range: range),
             ),
           );
@@ -3501,7 +3501,7 @@ final class FlowLayouter {
             Diagnostic(
               severity: DiagnosticSeverity.info,
               code: DiagnosticCodes.layoutOversizedContent,
-              message: 'caixa de float além do teto de páginas: recortada',
+              message: 'float box beyond the page limit: clipped',
               location: nodeLocation(
                 document.path,
                 box,
@@ -3750,10 +3750,10 @@ final class FlowLayouter {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
         message: atomic
-            ? 'conteúdo de caixa atômica mais alto que a página: o resto '
-                  'não é posto (seria recortado)'
-            : 'conteúdo local mais alto que $_maxFloatPages páginas: o '
-                  'resto não é posto',
+            ? 'atomic box content taller than the page: the rest is not '
+                  'placed (it would be clipped)'
+            : 'local content taller than $_maxFloatPages pages: the '
+                  'rest is not placed',
         location: nodeLocation(
           document.path,
           owner,
@@ -4010,7 +4010,7 @@ final class FlowLayouter {
         f.block.box.node,
         rtl ? 0 : areaLeftMin + q.indent,
         rtl ? areaRightMax - q.indent : 0,
-        'text-indent negativo punha o texto fora da página: limitado',
+        'negative text-indent put text outside the page: limited',
       );
       final back = rtl ? limit.down : limit.up;
       if (back > 0) q = q.withIndent(math.min(0.0, q.indent + back));
@@ -4028,7 +4028,7 @@ final class FlowLayouter {
         q = limited;
         _reportLimited(
           f.block.box.node,
-          'text-indent punha o texto fora da página: limitado',
+          'text-indent put text outside the page: limited',
         );
       }
     }
@@ -4175,16 +4175,16 @@ final class FlowLayouter {
         ctx.y += _intoPageV(
           f.block.box.node,
           ctx.y,
-          'linha sobreposta por margem negativa partida pelo corte: '
-          'recomeça no topo da página',
+          'line overlapped by a negative margin split by the page break: '
+          'restarts at the top of the page',
         );
         // E o conteúdo dos átomos dela também ([_paintLines]).
         if (f.rise > 0) {
           ctx.y += _intoPageV(
             f.block.box.node,
             ctx.y - f.rise,
-            'margem negativa que punha o conteúdo de caixa em linha acima do '
-            'topo da página: a linha desce',
+            'negative margin that put inline box content above the top of '
+            'the page: the line moves down',
           );
         }
       }
@@ -4483,8 +4483,8 @@ final class FlowLayouter {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message:
-                'linha mais alta que a página (${line.height + rise} px): '
-                'recortada na borda',
+                'line taller than the page (${line.height + rise} px): '
+                'clipped at the edge',
             location: nodeLocation(
               document.path,
               f.block.box.node,
@@ -4506,8 +4506,8 @@ final class FlowLayouter {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message:
-                'linha mais larga que a página (${line.width} px): '
-                'recortada na borda',
+                'line wider than the page (${line.width} px): '
+                'clipped at the edge',
             location: nodeLocation(
               document.path,
               f.block.box.node,
@@ -4847,8 +4847,8 @@ final class FlowLayouter {
                 severity: DiagnosticSeverity.info,
                 code: DiagnosticCodes.layoutOversizedContent,
                 message:
-                    'item de caixa em linha mais alto que a página: '
-                    'recortado',
+                    'inline box item taller than the page: '
+                    'clipped',
                 location: _subtreeLocation(a.owner),
               ),
             );
@@ -4927,8 +4927,8 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message:
-              'borda/padding de caixa em linha mais altos que '
-              '$_maxFloatPages páginas: o resto é pulado',
+              'inline box border/padding taller than '
+              '$_maxFloatPages pages: the rest is skipped',
           location: nodeLocation(
             document.path,
             node,
@@ -5466,8 +5466,8 @@ final class FlowLayouter {
             ..mb = math.max(0.0, caption.edges.mb);
           _reportLimited(
             f.table.caption?.node ?? f.table.node,
-            'margem negativa que punha a legenda acima do topo da página: '
-            'reduzida',
+            'negative margin that put the caption above the top of the page: '
+            'reduced',
           );
         }
         final captionHeight = caption == null
@@ -5618,15 +5618,15 @@ final class FlowLayouter {
       if (excess > 0 && f.e.mr > 0) f.e.mr -= math.min(f.e.mr, excess);
       _reportLimited(
         f.table.node,
-        'margem de tabela não deixava a largura mínima dela: reduzida',
+        'table margin left no room for its minimum width: reduced',
       );
     }
     t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
     for (final i in t.limitedCells) {
       _reportLimited(
         t.cellAt(i).node,
-        'padding/borda de célula maior que a coluna: reduzidos para o '
-        'conteúdo ficar na página',
+        'cell padding/border larger than the column: reduced to keep the '
+        'content on the page',
       );
     }
     if (t.overflowing) {
@@ -5635,8 +5635,8 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message:
-              'tabela mais larga que a área mesmo com colunas de 1em: '
-              'recortada na borda',
+              'table wider than the area even with 1em columns: '
+              'clipped at the edge',
           location: _subtreeLocation(f.table.node, horizontal: true),
         ),
       );
@@ -5644,8 +5644,8 @@ final class FlowLayouter {
     if (t.spacingLimited) {
       _reportLimited(
         f.table.node,
-        'border-spacing maior que a largura disponível: reduzido para a '
-        'tabela caber',
+        'border-spacing larger than the available width: reduced to fit '
+        'the table',
       );
     }
   }
@@ -5742,8 +5742,8 @@ final class FlowLayouter {
       origin += _intoPageV(
         box ?? node,
         origin + items.first.$1,
-        'margem negativa que punha o conteúdo da legenda acima do topo da '
-        'página: a legenda desce',
+        'negative margin that put caption content above the top of the '
+        'page: the caption moves down',
       );
     }
     if (items.isEmpty) {
@@ -5756,7 +5756,7 @@ final class FlowLayouter {
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
-            message: 'legenda sem conteúdo mais alta que a página: recortada',
+            message: 'empty caption taller than the page: clipped',
             location: nodeLocation(
               document.path,
               owner,
@@ -5799,7 +5799,7 @@ final class FlowLayouter {
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
-            message: 'linha de legenda mais alta que a página: recortada',
+            message: 'caption line taller than the page: clipped',
             location: _subtreeLocation(node),
           ),
         );
@@ -6884,8 +6884,8 @@ final class FlowLayouter {
     }
     _reportLimited(
       node,
-      'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
-      'ficar abaixo de 0',
+      'negative letter-spacing/word-spacing: reduced so that no advance '
+      'goes below 0',
     );
   }
 
@@ -7244,7 +7244,7 @@ const int _maxFloatPages = 64;
 
 /// Fundos e bordas que continuam uma caixa começada numa página anterior
 /// (sem o lado de cima): uma página só com eles não é emitida.
-final Expando<bool> _continued = Expando('continuação');
+final Expando<bool> _continued = Expando('continuation');
 
 /// Marca [item] (se houver) como continuação.
 void _continuation(BoxDecorationItem? item) {

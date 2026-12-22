@@ -317,7 +317,7 @@ void main() {
     });
 
     test('float além do teto de 64 páginas: um diagnóstico só no float, '
-        'dizendo que o resto não é mostrado', () {
+        'dizendo que o resto not shown', () {
       final x = _check(
         '<div style="float:left;width:50%">'
         '${List.filled(450, '<p>${words(10)}</p>').join()}</div><p>x</p>',
@@ -332,7 +332,7 @@ void main() {
             d,
       ];
       expect(own, hasLength(1), reason: own.map((d) => d.message).join('; '));
-      expect(own.single.message, contains('não é mostrado'));
+      expect(own.single.message, contains('not shown'));
       final range = rangeOfLocation(own.single.location);
       expect(range, isNotNull);
       expect(range!.fromNode, greaterThan(node));
@@ -451,7 +451,7 @@ void main() {
           (d) =>
               d.code == DiagnosticCodes.layoutOversizedContent &&
               nodeOfLocation(d.location) == div &&
-              d.message.contains('passa do pé'),
+              d.message.contains('overflows the bottom'),
         ),
         hasLength(1),
       );

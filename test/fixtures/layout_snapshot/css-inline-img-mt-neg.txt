@@ -6,7 +6,7 @@ page 0 lines 2
   pos 11:0-8 0.00,36.80,64.00,19.20
   pos 8:0-0 96.00,0.00,32.00,32.00
   img 96.00,0.00,32.00,32.00
-diag layout.contentLimited margem negativa que punha o conteúdo de caixa em linha acima do topo da página: a linha desce
+diag layout.contentLimited negative margin that put inline box content above the top of the page: the line moves down
 ### 250.0x320.0
 page 0 lines 2
   pos 7:0-12 0.00,4.80,184.00,32.00
@@ -15,4 +15,4 @@ page 0 lines 2
   pos 11:0-8 0.00,36.80,64.00,19.20
   pos 8:0-0 96.00,0.00,32.00,32.00
   img 96.00,0.00,32.00,32.00
-diag layout.contentLimited margem negativa que punha o conteúdo de caixa em linha acima do topo da página: a linha desce
+diag layout.contentLimited negative margin that put inline box content above the top of the page: the line moves down

@@ -1368,7 +1368,7 @@ final class BookPaginator {
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.layoutChapterUnavailable,
-          message: 'capítulo $spine indisponível (${e.runtimeType})',
+          message: 'chapter $spine unavailable (${e.runtimeType})',
           location: 'spine[$spine]',
         ),
       );
@@ -1484,7 +1484,7 @@ final class BookPaginator {
     }
     if (!await _retryEach(
       ch,
-      'fontes',
+      'fonts',
       error,
       wanted,
       FontRegistry.faceKey,
@@ -1518,7 +1518,7 @@ final class BookPaginator {
           return true;
         }
       } on GalleyException catch (e) {
-        if (!await _retryEach(ch, 'imagens', e, wanted, _pathKey, _readSize)) {
+        if (!await _retryEach(ch, 'images', e, wanted, _pathKey, _readSize)) {
           return false;
         }
         for (final path in wanted) {
@@ -1609,7 +1609,7 @@ final class BookPaginator {
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.layoutChapterUnavailable,
         message:
-            '$what do capítulo ${ch.spine} indisponíveis '
+            '$what of chapter ${ch.spine} unavailable '
             '(${e.runtimeType})',
         location: ch.input.document.path,
       ),
@@ -1695,10 +1695,10 @@ final class BookPaginator {
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.layoutInternalError,
         message: simple
-            ? 'erro interno no layout do capítulo $spine '
-                  '(${e.runtimeType}); capítulo no layout simples'
-            : 'erro interno ao obter o capítulo $spine (${e.runtimeType}); '
-                  'capítulo sem páginas',
+            ? 'internal error laying out chapter $spine '
+                  '(${e.runtimeType}); chapter in plain layout'
+            : 'internal error getting chapter $spine (${e.runtimeType}); '
+                  'chapter without pages',
         location: location,
       ),
     );
@@ -2212,8 +2212,8 @@ final class BookPaginator {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.layoutInternalError,
           message:
-              'erro interno no layout simples do capítulo ${ch.spine} '
-              '(${e.runtimeType}); capítulo sem páginas',
+              'internal error in the plain layout of chapter ${ch.spine} '
+              '(${e.runtimeType}); chapter without pages',
           location: ch.input.document.path,
         ),
       );
