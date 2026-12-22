@@ -2415,6 +2415,11 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
   com o item acima se a medição de bateria mostrar custo.
 
+- **Barras de espera num aparelho (#117):** o conserto foi medido só no
+  computador, com o rasterizador por software (21,5 → 6,1 bilhões de
+  instruções até o 1º texto). Falta medir em modo profile num aparelho com
+  GPU, com as barras ligadas e desligadas.
+
 ### 1ª página cedo (D4)
 
 Investigação do PR 5 (2026-12-18). Teste:

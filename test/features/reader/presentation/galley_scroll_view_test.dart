@@ -25,6 +25,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
@@ -40,6 +41,8 @@ import 'package:galley/src/features/reader/presentation/page_store.dart'
     show MountLane, PageStore;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart'
+    show kSkeletonLineAlpha;
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -3399,6 +3402,96 @@ void main() {
       return n;
     }
 
+    /// A cor das barras no tema [theme]: a do texto a 12% sobre o fundo.
+    Color barColor(PagePaintContext theme) => Color.alphaBlend(
+      Color(theme.fallbackText).withValues(alpha: kSkeletonLineAlpha),
+      Color(theme.fallbackBackground),
+    );
+
+    // #117: as barras não pedem quadro nem se repintam sozinhas.
+    testWidgets('esperando o capítulo: nenhum quadro pedido pelas barras, '
+        'nenhuma repintura num quadro alheio', (tester) async {
+      final book = (await tester.runAsync(readerBook))!;
+      addTearDown(() => tester.runAsync(book.close));
+      final hold = Completer<void>();
+      final controller = debugGalleyController(
+        sourceFactory: (b, p, e) async {
+          final s = ProbeChapterSource(
+            await InProcessChapterSource.start(
+              b,
+              preferences: p,
+              environment: e,
+            ),
+          );
+          for (var i = 0; i < 3; i++) {
+            s.holdChapter[i] = hold;
+          }
+          return s;
+        },
+      )..layout = const GalleyLayout(mode: ReadingMode.scroll);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: controller),
+        ),
+      );
+      unawaited(controller.open(book));
+      Future<void> frames(int n) async {
+        for (var i = 0; i < n; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      RenderGalleyScrollSliver sliver() =>
+          tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+      for (
+        var i = 0;
+        i < 200 && sliver().debugUncoveredPaint != StripPaint.genericSkeleton;
+        i++
+      ) {
+        await frames(1);
+      }
+      await frames(30);
+      expect(sliver().debugUncoveredPaint, StripPaint.genericSkeleton);
+      expect(sliver(), paints..rrect());
+
+      var drawn = 0;
+      var paintsSeen = 0;
+      SchedulerBinding.instance.addPersistentFrameCallback((_) => drawn++);
+      debugOnProfilePaint = (o) {
+        if (o is RenderGalleyScrollSliver) paintsSeen++;
+      };
+      try {
+        await frames(60);
+        expect(drawn, 0, reason: 'parado, nenhum quadro pedido');
+        for (var i = 0; i < 30; i++) {
+          SchedulerBinding.instance.scheduleFrame();
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(drawn, 30, reason: 'controle: os quadros do app saíram');
+        expect(paintsSeen, 0, reason: 'nada mudou: o desenho é o guardado');
+        // Controle: o texto chegando repinta.
+        hold.complete();
+        for (
+          var i = 0;
+          i < 400 && !sliver().debugStripPaint.values.contains(StripPaint.ink);
+          i++
+        ) {
+          await frames(1);
+        }
+        expect(paintsSeen, greaterThan(0));
+        expect(sliver().debugStripPaint.values, contains(StripPaint.ink));
+      } finally {
+        debugOnProfilePaint = null;
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('faixa visível sem snapshot: exactSkeleton e os rrects das '
         'linhas', (tester) async {
       final r = await _LongRig.open(tester, holdPaint: true);
@@ -3417,15 +3510,9 @@ void main() {
       final d = drawn(r.sliver);
       expect(d.rects, hasLength(1), reason: 'só o fundo (o livro sem imagem)');
       expect(d.rrects, hasLength(linesOf(r)));
-      final text = Color(
-        readerEngineOf(r.controller).paintContext.fallbackText,
-      );
+      final bar = barColor(readerEngineOf(r.controller).paintContext);
       for (final (rr, color) in d.rrects) {
-        expect(color.a, inInclusiveRange(0.08, 0.16));
-        expect(
-          color.withValues(alpha: 1).toARGB32(),
-          text.withValues(alpha: 1).toARGB32(),
-        );
+        expect(color, isSameColorAs(bar));
         expect(rr.height, inInclusiveRange(4, 40));
       }
       await r.release();
@@ -3460,8 +3547,8 @@ void main() {
         r.sliver,
         paints
           ..rect(color: const Color(0xFF000000))
-          // 12% de opacidade (0x1F = 31/255), na cor do texto do tema.
-          ..rrect(color: const Color(0x1FFFFFFF)),
+          // 12% (0x1F = 31/255) da cor do texto do tema sobre o fundo dele.
+          ..rrect(color: const Color(0xFF1F1F1F)),
       );
       await r.close();
     });
@@ -3564,8 +3651,8 @@ void main() {
         expect(d.rects.first.toARGB32(), theme.fallbackBackground);
         for (final (_, color) in d.rrects) {
           expect(
-            color.withValues(alpha: 1).toARGB32(),
-            theme.fallbackText | 0xFF000000,
+            color,
+            isSameColorAs(barColor(theme)),
             reason: 'quadro $i: esqueleto no tema do fundo',
           );
         }

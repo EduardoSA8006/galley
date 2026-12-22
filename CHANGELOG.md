@@ -19,6 +19,7 @@
 * Fixed a word wider than its line being cut mid-word with no hyphen, sometimes leaving a single letter on the next line ("Corrente / s"), as in large headings. Such a word now breaks at a syllable, with a hyphen, even where the book says `hyphens: none` or hyphenation is turned off. Without patterns for the language, and in web and e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text for selection, copy, search, speech or screen readers (#112).
 * Fixed screen readers reading one paragraph as several when a line was hyphenated or split, for example after "super-" in "super-desenvolvimento" (#112).
 * Fixed long-pressing the last word of a paragraph also selecting the first word of the next one, in books with no white space between the paragraphs (#112).
+* Fixed the placeholder bars of scroll mode making every frame much more expensive to draw with a software renderer while the text is being prepared: they are now drawn in a solid color, with the same appearance.
 
 ## 0.2.4
 
