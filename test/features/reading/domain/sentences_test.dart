@@ -380,6 +380,277 @@ void main() {
     });
   });
 
+  group('aspas de fechamento por idioma', () {
+    for (final (s, lang, expected) in [
+      ("'Hello.' She left.", 'en', ["'Hello.'", 'She left.']),
+      ('„Hallo.“ Er ging.', 'de', ['„Hallo.“', 'Er ging.']),
+      ('‚Hallo.‘ Er ging.', 'de', ['‚Hallo.‘', 'Er ging.']),
+      ('»Hallo.« Er ging.', 'de', ['»Hallo.«', 'Er ging.']),
+      ('« Bonjour. » Il partit.', 'fr', ['« Bonjour. »', 'Il partit.']),
+      (
+        '«\u00A0Bonjour\u00A0!\u00A0» Il partit.',
+        'fr',
+        ['«\u00A0Bonjour\u00A0!\u00A0»', 'Il partit.'],
+      ),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), expected));
+    }
+  });
+
+  group('títulos que não encerram', () {
+    for (final (s, lang) in [
+      ('Capt. Ahab came aboard.', 'en'),
+      ('Rev. Smith spoke.', 'en'),
+      ('Gen. Grant won.', 'en'),
+      ('Climb Mt. Everest today.', 'en'),
+      ('O Cel. Aureliano voltou.', 'pt'),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), [s]));
+    }
+  });
+
+  test('No. só é abreviação antes de número', () {
+    expect(segment('"No." He left.', 'en'), ['"No."', 'He left.']);
+    expect(segment('No. He left.', 'en'), ['No.', 'He left.']);
+    // Controle: o número continua junto.
+    expect(segment('Room No. 5 is free.', 'en'), ['Room No. 5 is free.']);
+  });
+
+  test('chamada de nota em dígito comum depois de número', () {
+    const s = 'Foi em 1990.1 Depois.';
+    final call = s.indexOf('.1') + 1;
+    expect(segment(s, 'pt', isCloser: (o) => o == call), [
+      'Foi em 1990.1',
+      'Depois.',
+    ]);
+    // Controle: sem a chamada, é um número decimal.
+    expect(segment(s, 'pt'), [s]);
+  });
+
+  test('numeração composta de largura inteira não encerra', () {
+    expect(segment('１．２．はじめに。次', 'ja'), ['１．２．はじめに。', '次']);
+  });
+
+  group('regressões das aspas', () {
+    for (final (s, lang, expected) in [
+      ('Er ging. »Hallo.«', 'de', ['Er ging.', '»Hallo.«']),
+      ("He left. 'Why?'", 'en', ['He left.', "'Why?'"]),
+      ('Ela saiu. “Vem.”', 'pt', ['Ela saiu.', '“Vem.”']),
+      ('Il partit. « Viens. »', 'fr', ['Il partit.', '« Viens. »']),
+      ('« Bonjour ! » dit-il.', 'fr', ['« Bonjour ! » dit-il.']),
+      ('Custa 3.14 hoje.', 'pt', ['Custa 3.14 hoje.']),
+      ("'Hello!' she said.", 'en', ["'Hello!' she said."]),
+      ('„Hallo!“ sagte er.', 'de', ['„Hallo!“ sagte er.']),
+      // Aspas aninhadas: a reta seguida de outro fechamento também fecha.
+      ('"He said \'No.\'" She left.', 'en', ['"He said \'No.\'"', 'She left.']),
+      // U+202F, o espaço fino da tipografia francesa.
+      (
+        '«\u202FViens.\u202F» Il partit.',
+        'fr',
+        ['«\u202FViens.\u202F»', 'Il partit.'],
+      ),
+      ('« Un. » « Deux. »', 'fr', ['« Un. »', '« Deux. »']),
+      // Colada ao ponto, mas abrindo (falta o branco): não é fechamento.
+      ('Ela saiu.“Vem.” Fim.', 'pt', ['Ela saiu.“Vem.”', 'Fim.']),
+      (
+        'Il partit.«\u00A0Viens.\u00A0» Fin.',
+        'fr',
+        ['Il partit.«\u00A0Viens.\u00A0»', 'Fin.'],
+      ),
+      // A quebra de linha separa a aspa do terminador.
+      ('Il partit.\n» Fin.', 'fr', ['Il partit.', '» Fin.']),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), expected));
+    }
+
+    test('chamada de nota depois da aspa', () {
+      for (final (s, first) in [
+        ("'Hello.'1 She left.", "'Hello.'1"),
+        ('« Viens. »1 Il partit.', '« Viens. »1'),
+      ]) {
+        expect(segment(s, 'fr', isCloser: (o) => s[o] == '1').first, first);
+      }
+    });
+
+    test('aspa além de maxChars não muda o corte', () {
+      final head = '${'a' * 200},${'a' * 98}.';
+      expect(head.length, 300);
+      expect(segment('$head » Fin.', 'fr').first, head);
+      for (final q in ["'", '“', '«', '\u00A0»']) {
+        final parts = segment('${'a' * 298}.${q * 400} Fim.', 'pt');
+        expect(parts.every((p) => p.length <= kMaxSentenceChars), isTrue);
+      }
+    });
+  });
+
+  group('títulos e página: alcance das abreviações novas', () {
+    for (final (s, lang) in [
+      ('Lt. Dan ran.', 'en'),
+      ('Col. Mustard did it.', 'en-GB'),
+      ('Sgt. Pepper played.', 'en'),
+      ('See p. 12 of the book.', 'en'),
+      ('O Gen. Osório venceu.', 'pt-BR'),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), [s]));
+    }
+
+    test('sem idioma valem todas', () {
+      for (final w in 'Capt Rev Gen Lt Col Mt Sgt Cel'.split(' ')) {
+        for (final lang in [null, '', 'und']) {
+          expect(segment('$w. Ahab.', lang), hasLength(1), reason: '$w $lang');
+        }
+      }
+    });
+
+    test('não valem em outro idioma, com ou sem lista', () {
+      for (final w in 'Capt Rev Gen Lt Col Mt Sgt Cel'.split(' ')) {
+        for (final lang in ['sv', 'it', 'nl', 'de', 'fr', 'es']) {
+          expect(segment('$w. Ahab.', lang), hasLength(2), reason: '$w $lang');
+        }
+      }
+      expect(segment('O Capt. Ahab.', 'pt'), hasLength(2));
+      expect(segment('The Cel. Ahab.', 'en'), hasLength(2));
+    });
+
+    test('p. m. e a.m./p.m. ainda encerram antes de maiúscula', () {
+      expect(segment('He came at 5 p. m. She left.', 'en'), [
+        'He came at 5 p. m.',
+        'She left.',
+      ]);
+      expect(segment('He came at 5 p.m. She left.', 'en'), [
+        'He came at 5 p.m.',
+        'She left.',
+      ]);
+    });
+
+    test('só a palavra exata: minúscula ou palavra maior encerra', () {
+      for (final s in [
+        'He crossed the col. She left.',
+        'It was the last rev. She left.',
+        'He asked for help. She left.',
+        'They met the General. She left.',
+      ]) {
+        expect(segment(s, 'en'), hasLength(2), reason: s);
+      }
+    });
+
+    // Custo aceito, como já era com `Jr.` e `Dr.`: no fim da frase, o título
+    // junta a seguinte.
+    test('título no fim da frase junta a próxima', () {
+      for (final s in [
+        'He wrote to the Col. She left.',
+        'He wrote to the Dr. She left.',
+      ]) {
+        expect(segment(s, 'en'), [s]);
+      }
+      expect(segment('He wrote to the Col.\nShe left.', 'en'), hasLength(2));
+      expect(segment('Was he a Col.? She left.', 'en'), hasLength(2));
+    });
+  });
+
+  test('No.: dígito em outra linha, NBSP e sem idioma', () {
+    for (final lang in ['en', null, 'sv']) {
+      expect(segment('See No.\u00A05 now.', lang), hasLength(1));
+      expect(segment('No. He left.', lang), hasLength(2));
+    }
+    expect(segment('No.\n5 men left.', 'en'), ['No.', '5 men left.']);
+    expect(segment('He said No.', 'en'), ['He said No.']);
+  });
+
+  test('chamada de nota depois de número: ordinal e largura inteira', () {
+    const ord = 'Foi o 1.ª Depois.';
+    expect(segment(ord, 'pt', isCloser: (o) => ord[o] == 'ª'), [
+      'Foi o 1.ª',
+      'Depois.',
+    ]);
+    expect(segment(ord, 'pt'), [ord]);
+    const wide = '第１９９０．1 次';
+    expect(segment(wide, 'ja', isCloser: (o) => wide[o] == '1'), [
+      '第１９９０．1',
+      '次',
+    ]);
+    // A chamada não desfaz a abreviação.
+    const sr = 'O Sr.1 Silva chegou.';
+    expect(segment(sr, 'pt', isCloser: (o) => sr[o] == '1'), [sr]);
+  });
+
+  test('numeração composta: três níveis, e só com dígito entre os pontos', () {
+    expect(segment('1．2．3．はじめに。', 'ja'), ['1．2．3．はじめに。']);
+    expect(segment('第１．２．次', 'ja'), ['第１．２．', '次']);
+  });
+
+  group('» depois de espaço e pontuação', () {
+    for (final (s, lang, expected) in [
+      for (final sp in [' ', '\u00A0', '\u202F']) ...[
+        ('« Viens !$sp», dit-il.', 'fr', ['« Viens !$sp», dit-il.']),
+        ('« Viens !$sp», dit Paul.', 'fr', ['« Viens !$sp», dit Paul.']),
+        (
+          'Il dit « Viens !$sp». Il partit.',
+          'fr',
+          ['Il dit « Viens !$sp».', 'Il partit.'],
+        ),
+        ('« Viens !$sp»; Paul vint.', 'fr', ['« Viens !$sp»; Paul vint.']),
+        // Sem branco depois da pontuação, o `»` abre.
+        ('Er ging.$sp»... Ja.«', 'de', ['Er ging.', '»...', 'Ja.«']),
+        ('Er ging.$sp»,Ja.«', 'de', ['Er ging.', '»,Ja.«']),
+      ],
+      ('Il dit « Viens ! ».', 'fr', ['Il dit « Viens ! ».']),
+      ('« 好！ », dit Paul.', 'fr', ['« 好！ », dit Paul.']),
+    ]) {
+      test('$lang: $s', () => expect(segment(s, lang), expected));
+    }
+  });
+
+  test('No. antes de # e de numeral romano', () {
+    for (final s in [
+      'Symphony No. IV was played.',
+      'See No. XLII, please.',
+      'Room No. #5 is free.',
+      'It was No. IX.',
+      'Symphony No. V was played.',
+      'It was No. X.',
+    ]) {
+      expect(segment(s, 'en'), [s]);
+    }
+    for (final s in [
+      'No. I left.',
+      "No. I'll go.",
+      'No. Vi left.',
+      'No. Xavier left.',
+      'No. Vera left.',
+      'No. IVa left.',
+      'No. Mild rain fell.',
+    ]) {
+      expect(segment(s, 'en'), hasLength(2), reason: s);
+    }
+    // A olhada para no limite da frase.
+    expect(segment('No.${' ' * 100000}5 men.', 'en'), ['No.', '5 men.']);
+  });
+
+  test('rótulo de nota com ponto não corta a frase', () {
+    for (final (s, label) in [
+      ('Silva1.2 Paulo concorda.', '1.2'),
+      ('Silva１．２ Paulo concorda.', '１．２'),
+      ('Silva1.ª Paulo concorda.', '1.ª'),
+    ]) {
+      final at = s.indexOf(label);
+      bool call(int o) => o >= at && o < at + label.length;
+      expect(segment(s, 'pt', isCloser: call), [s]);
+    }
+    // Depois do ponto da frase, o rótulo inteiro fica com ela.
+    const s = 'Em 1990.1.2 Paulo concorda.';
+    expect(segment(s, 'pt', isCloser: (o) => o >= 8 && o < 11), [
+      'Em 1990.1.2',
+      'Paulo concorda.',
+    ]);
+  });
+
+  test('vizinhos em CJK: aspa que abre e dois pontos largos', () {
+    expect(segment('他走了。“好。”', 'zh'), ['他走了。', '“好。”']);
+    expect(segment('１．．２．', 'ja'), ['１．．２．']);
+    expect(segment('１．．２．次', 'ja'), ['１．．２．', '次']);
+  });
+
   test('CJK quebra sem branco', () {
     expect(segment('今日は晴れ。明日は雨！本当？', 'ja'), ['今日は晴れ。', '明日は雨！', '本当？']);
   });
