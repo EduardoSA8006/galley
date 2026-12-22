@@ -83,7 +83,7 @@ int _skipMask(SpeechOptions o) =>
 /// papéis aninhados, como um link dentro de um corpo de nota, não deixam
 /// buscar direto nos `roles`).
 final Expando<Map<int, Int32List>> _intervalCache = Expando(
-  'faixas de fala por papel',
+  'speech ranges by role',
 );
 
 /// As faixas `[início, fim)` que a busca pula: anotações de ruby e chamadas
