@@ -165,6 +165,66 @@ void main() {
       });
     }
 
+    group('rótulo ASCII com byte alto', () {
+      String head(String label) => '<?xml version="1.0" encoding="$label"?><a>';
+      const asciiLabels = ['ascii', 'us-ascii', 'ansi_x3.4-1968'];
+      const phrase = '“Olá” — 3 € 日本 😀';
+
+      test('UTF-8 válido é lido como UTF-8', () {
+        for (final label in [...asciiLabels, ' US-ASCII ']) {
+          final h = head(label);
+          expect(
+            decodeText(doc(h, utf8.encode(phrase))),
+            '$h$phrase</a>',
+            reason: label,
+          );
+        }
+      });
+
+      test('os rótulos que não são ASCII não mudam: windows-1252', () {
+        for (final label in labels) {
+          if (asciiLabels.contains(label)) continue;
+          final h = head(label);
+          expect(
+            decodeText(doc(h, utf8.encode('“é”'))),
+            '$hâ€œÃ©â€\u009D</a>',
+            reason: label,
+          );
+        }
+      });
+
+      test('UTF-8 inválido em qualquer ponto: tudo windows-1252', () {
+        for (final label in asciiLabels) {
+          final h = head(label);
+          for (final (body, text) in [
+            // windows-1252 de verdade.
+            ([0x93, 0x4F, 0x6C, 0xE1, 0x94], '“Olá”'),
+            // UTF-8 válido e um byte solto depois.
+            ([0xC3, 0xA9, 0x20, 0x97], 'Ã© —'),
+            // Forma longa demais e substituto: o UTF-8 estrito recusa.
+            ([0xC0, 0xAF], 'À¯'),
+            ([0xED, 0xA0, 0x80], 'í\u00A0€'),
+          ]) {
+            expect(decodeText(doc(h, body)), '$h$text</a>', reason: label);
+          }
+          // Caractere cortado no fim do arquivo.
+          expect(
+            decodeText(doc(h, [0xC3, 0xA9, 0xE2, 0x80], '')),
+            '$hÃ©â€',
+            reason: label,
+          );
+        }
+      });
+
+      test('só ASCII e corpo vazio', () {
+        for (final label in asciiLabels) {
+          final h = head(label);
+          expect(decodeText(doc(h, ascii.encode('ok'))), '${h}ok</a>');
+          expect(decodeText(doc(h, const [], '')), h);
+        }
+      });
+    });
+
     test('rótulo em caixa mista, aspas simples e espaços em volta', () {
       for (final decl in [
         "<?xml version='1.0' encoding='Windows-1252'?>",

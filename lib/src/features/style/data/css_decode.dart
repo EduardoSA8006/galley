@@ -9,7 +9,8 @@ import '../../../core/text/windows_1252.dart';
 /// `@charset "<rótulo>";` (com os bytes exatos da especificação, só aspas
 /// duplas, no início da folha), depois UTF-8. Os rótulos do windows-1252 na
 /// WHATWG Encoding (`iso-8859-1`, `latin1`, `ascii`, `us-ascii`,
-/// `windows-1252`...) decodificam como windows-1252; `utf-16*` e
+/// `windows-1252`...) decodificam como windows-1252 (os de ASCII puro, só se
+/// os bytes não são UTF-8 válido: [decodeWindows1252Label]); `utf-16*` e
 /// rótulos desconhecidos caem em UTF-8 (a regra `@charset` de uma folha que já
 /// foi lida como ASCII não pode ser UTF-16). Bytes inválidos viram U+FFFD.
 String decodeCss(Uint8List bytes) {
@@ -24,8 +25,9 @@ String decodeCss(Uint8List bytes) {
     return _utf16(bytes, 2, littleEndian: false);
   }
   final label = _charsetLabel(bytes);
-  if (label != null && isWindows1252Label(label)) {
-    return decodeWindows1252(bytes);
+  if (label != null) {
+    final text = decodeWindows1252Label(bytes, label);
+    if (text != null) return text;
   }
   return _utf8(bytes, 0);
 }
