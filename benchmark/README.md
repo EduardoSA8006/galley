@@ -1142,6 +1142,7 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       fatiada. Catálogo `layout/*` (medidor falso, Dart puro):
       `layout/chapter-large-256kib`, `layout/repaginate-font-size`,
       `layout/fragment-many-breaks`, `layout/table-large`,
+      `layout/tables-many`,
       `layout/hyphenate-long-text`, `layout/spine-hm-<livro>` e
       `layout/steps-4ms` (com `budgetOverruns` no checksum). No SP7 o
       `layout/spine-hm-notes` virou `layout/spine-hm-notes-v2`: as notas

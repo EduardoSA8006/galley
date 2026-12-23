@@ -148,7 +148,7 @@ final class _NoteLayout {
             }
           case ImageItem(:final rect) || BoxDecorationItem(:final rect):
             add(rect.top, rect.bottom);
-          case ListMarkerItem():
+          case ListMarkerItem() || TableRegionItem():
             break;
         }
       }

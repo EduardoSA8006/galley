@@ -653,7 +653,8 @@ final class PageStore {
 
   /// A paleta da página na geração atual, ou o `Future` do pedido dela.
   Object _paletteOf(PageContent page) {
-    if (page.items.isEmpty) return _emptyPalette;
+    // Nada a pintar: a região de tabela só marca o lugar dela.
+    if (page.items.every((i) => i is TableRegionItem)) return _emptyPalette;
     final key = (page.start.spineIndex, page.styleEpoch);
     final generation = _colorGeneration;
     final known = _palettes[key];

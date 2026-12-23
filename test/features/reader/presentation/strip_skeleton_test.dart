@@ -137,7 +137,7 @@ void main() {
   const strip = Rect.fromLTWH(0, 0, 400, 700);
   const dx = 24.0;
   const dy = 40.0;
-  const image = ImageItem('a.png', LayoutRect(24, 120, 200, 100), 0);
+  const image = ImageItem('a.png', LayoutRect(24, 120, 200, 100), 0, node: 1);
   PageContent page(MeasuredParagraph p) => PageContent(
     paragraphs: [p],
     items: [const TextLinesItem(0, 0, 3, dx, dy), image],
@@ -183,6 +183,36 @@ void main() {
     );
     expect(kSkeletonImageAlpha, lessThan(kSkeletonLineAlpha));
     expect(rec.saves, 0, reason: 'save e restore pareados');
+  });
+
+  test('esqueleto exato: a região de uma tabela não pinta nada', () {
+    void paint(Canvas canvas, List<PaintItem> more) => paintStripSkeleton(
+      canvas,
+      strip,
+      PageContent(
+        paragraphs: content.paragraphs,
+        items: [...more, ...content.items],
+        positions: const [],
+        clip: content.clip,
+        start: content.start,
+      ),
+      theme: _light,
+      margins: m,
+      lineHeight: 20,
+    );
+    final plain = _RecordingCanvas();
+    final region = _RecordingCanvas();
+    paint(plain, const []);
+    paint(region, const [
+      TableRegionItem(
+        node: 1,
+        rect: LayoutRect(24, 40, 300, 200),
+        naturalWidth: 900,
+        squeezed: false,
+      ),
+    ]);
+    expect(region.rrects, plain.rrects);
+    expect(region.rects, plain.rects);
   });
 
   test('esqueleto exato: a faixa deslocada leva as caixas junto', () {
@@ -380,11 +410,11 @@ void main() {
       'exato': of([for (var i = 0; i < 8; i++) box(i * 23.7, 23.7)]),
       'imagem depois das linhas': of(
         [box(0, 24), box(24, 24)],
-        const [ImageItem('a.png', LayoutRect(24, 80, 200, 100), 0)],
+        const [ImageItem('a.png', LayoutRect(24, 80, 200, 100), 0, node: 1)],
       ),
       'imagem na linha': of(
         [box(0, 60), box(60, 24)],
-        const [ImageItem('a.png', LayoutRect(100, 12, 40, 50), 0)],
+        const [ImageItem('a.png', LayoutRect(100, 12, 40, 50), 0, node: 1)],
       ),
       'linhas sobrepostas': of([
         for (var i = 0; i < 8; i++) box(i * 9.3, 24, left: i * 5),
