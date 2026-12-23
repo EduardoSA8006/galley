@@ -187,6 +187,26 @@ final subscription = controller.events.listen((event) {
 });
 ```
 
+### The end of the book
+
+`BookEndReached` arrives once per opened book, when the reader comes to rest on the last page or, in scroll mode, with the end of the text on screen. It waits until the end is known: while the last chapters are still being laid out, nothing is emitted. A page turn that is undone does not count. A book that opens already showing its end (a short one, or a saved position there) emits it with the origin of the opening (`restore` or `program`), which the app can ignore. To react to a change of chapter, compare `position.spineIndex` of each `PageChanged`.
+
+<!-- snippet: reading.dart#book-end -->
+```dart
+var chapter = -1;
+final subscription = controller.events.listen((event) {
+  switch (event) {
+    case PageChanged(:final position) when position.spineIndex != chapter:
+      chapter = position.spineIndex;
+      onChapter(chapter);
+    case BookEndReached(:final origin)
+        when origin != PageChangeOrigin.restore:
+      onBookEnd();
+    case _:
+  }
+});
+```
+
 ### Keys and buttons
 
 The package does not listen to keys. The app maps the key to the action and reports it first, so the key counts as activity. A keyboard, volume key, remote or pedal is a `key`; a button on the app's own screen is a `tap`.

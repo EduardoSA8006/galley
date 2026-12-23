@@ -458,7 +458,10 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _settleQueued = true;
     scheduleMicrotask(() {
       _settleQueued = false;
-      if (mounted && _atRest) _session?.viewSettled();
+      if (!mounted || !_atRest) return;
+      _session
+        ?..viewSettled()
+        ..reportRest(atRest: true, endVisible: true);
     });
   }
 
@@ -740,6 +743,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _caughtDir = 0;
     _caughtBehind = null;
     _urgedDirs = 0;
+    // Arrastando, a vista não está em repouso: o fim do livro espera.
+    session?.reportRest(atRest: false, endVisible: false);
     final turn = _turn;
     if (turn != null &&
         session != null &&

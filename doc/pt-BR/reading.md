@@ -187,6 +187,26 @@ final subscription = controller.events.listen((event) {
 });
 ```
 
+### O fim do livro
+
+`BookEndReached` chega uma vez por livro aberto, quando o leitor para na última página ou, na rolagem, com o fim do texto na tela. Ele espera o fim ser conhecido: enquanto os últimos capítulos ainda estão sendo paginados, nada sai. Uma virada desfeita não conta. Um livro que abre já mostrando o fim (um curto, ou uma posição salva ali) emite o evento com a origem da abertura (`restore` ou `program`), que o app pode ignorar. Para reagir à mudança de capítulo, compare o `position.spineIndex` de cada `PageChanged`.
+
+<!-- snippet: reading.dart#book-end -->
+```dart
+var chapter = -1;
+final subscription = controller.events.listen((event) {
+  switch (event) {
+    case PageChanged(:final position) when position.spineIndex != chapter:
+      chapter = position.spineIndex;
+      onChapter(chapter);
+    case BookEndReached(:final origin)
+        when origin != PageChangeOrigin.restore:
+      onBookEnd();
+    case _:
+  }
+});
+```
+
 ### Teclas e botões
 
 O pacote não escuta teclas. O app liga a tecla à ação e a relata antes, para a tecla contar como atividade. Teclado, tecla de volume, controle e pedal são `key`; um botão na tela do próprio app é `tap`.

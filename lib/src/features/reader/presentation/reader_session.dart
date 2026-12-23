@@ -47,7 +47,7 @@ import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/reading/presentation/selection_model.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show internal, visibleForTesting;
 
 /// Quantos fragmentos de nota a sessão guarda (spec §8.5).
 const int kNoteFragmentCache = 8;
@@ -413,6 +413,15 @@ final class ReaderSession {
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
 
+  /// O que a vista informou por último ([reportRest]): parada, e com o fim
+  /// do que mostra na tela. Zerados numa troca de geração ou de página, até
+  /// a vista informar de novo.
+  bool _atRest = false;
+  bool _endVisible = false;
+
+  /// [BookEndReached] já saiu (uma vez por livro: a sessão é dele).
+  bool _bookEndReached = false;
+
   /// O leitor já ficou pronto alguma vez (uma falha depois não o desfaz).
   bool _opened = false;
 
@@ -646,6 +655,54 @@ final class ReaderSession {
     );
   }
 
+  /// Se o último relato da vista foi de repouso ([reportRest]).
+  @visibleForTesting
+  bool get debugAtRest => _atRest;
+
+  /// A vista informa se está parada ([atRest]) e se o fim do que ela mostra
+  /// está na tela ([endVisible]: na paginada, sempre; na rolagem, o fim do
+  /// conteúdo, não só o começo da última faixa). Com os dois e o fim exato
+  /// do livro, emite [BookEndReached]; a conferência volta a cada estado
+  /// publicado (o fim pode ser conhecido só depois). Diferente de
+  /// [viewSettled], vale sem movimento (abertura, repaginação). [movedBy]:
+  /// a vista andou pelo usuário desde o último relato, com esta origem (na
+  /// rolagem, poucos px não trocam a linha do topo, e [focusScroll] não vê).
+  @internal
+  void reportRest({
+    required bool atRest,
+    required bool endVisible,
+    PageChangeOrigin? movedBy,
+  }) {
+    if (_disposed) return;
+    _atRest = atRest;
+    _endVisible = endVisible;
+    if (movedBy != null) _moveOrigin = movedBy;
+    _checkBookEnd();
+  }
+
+  /// A vista na tela inclui a última página do livro, com tudo depois dela
+  /// conhecido (nunca por estimativa: um capítulo incompleto não é o fim).
+  bool get _showsExactEnd {
+    final current = _current;
+    if (current == null || current.generation != _generation) return false;
+    final last = _view.isEmpty ? current : _view.last;
+    return _move(last, 1).$1 == _Move.edge;
+  }
+
+  void _checkBookEnd() {
+    if (_bookEndReached ||
+        !_atRest ||
+        !_endVisible ||
+        _paused ||
+        _request != null ||
+        _status is! ReaderReady ||
+        !_showsExactEnd) {
+      return;
+    }
+    _bookEndReached = true;
+    _events.add(BookEndReached(origin: _moveOrigin ?? _openOrigin));
+  }
+
   /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
   /// página ficar pronta. A rolagem não informa um topo que não veio do
   /// usuário enquanto isso: [focusScroll] cancelaria o pedido.
@@ -686,6 +743,9 @@ final class ReaderSession {
         ? current
         : keys.first;
     _current = shown;
+    // A vista informa o repouso depois ([reportRest]): o de antes não vale
+    // para este topo.
+    _atRest = false;
     final anchor = _withHref(top);
     if (anchor != _anchor) {
       if (moved) {
@@ -1873,6 +1933,7 @@ final class ReaderSession {
     _paused = false;
     _generation = generation;
     _pages.layoutGeneration = generation;
+    _atRest = _endVisible = false;
     _window = kRestingWindow;
     _focusTarget = null;
     final request = _request;
@@ -2071,6 +2132,7 @@ final class ReaderSession {
     _request = null;
     _current = key;
     _view = view;
+    _atRest = _endVisible = false;
     _anchor = _withHref(target);
     _scrollTop = null;
     _status = const ReaderReady();
@@ -2584,10 +2646,11 @@ final class ReaderSession {
     final next = _computeState();
     if (next == _state) {
       if (becameKnown) _onProgressKnown?.call();
-      return;
+    } else {
+      _state = next;
+      _onStateChanged?.call();
     }
-    _state = next;
-    _onStateChanged?.call();
+    _checkBookEnd();
   }
 
   /// A posição publicada: o início da página (ou vista) na tela, com

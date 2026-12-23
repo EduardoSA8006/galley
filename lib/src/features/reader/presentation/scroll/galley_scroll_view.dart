@@ -1823,14 +1823,29 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       session.updateScrollWindow(window);
     }
     _demandChapters(session, render, strips, paginator, offset, velocity);
-    if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
     // repouso espera o relatório com a linha exata (o conteúdo chegando
     // refaz o layout), senão a posição assentada recuaria até uma tela.
     if (!exact) return;
-    _settleDue = false;
-    session.viewSettled();
+    if (settled) {
+      _settleDue = false;
+      session.viewSettled();
+    }
+    // Em todo relatório, não só nos de um movimento: repaginar ou completar
+    // o capítulo seguinte também leva ao fim.
+    session.reportRest(
+      atRest: !_scrolling,
+      endVisible: _endVisible(render, strips),
+      movedBy: moved ? origin : null,
+    );
   }
+
+  /// O fim do conteúdo do livro está na tela (os capítulos ainda estimados
+  /// contam na altura: a sessão confere se o fim é exato). A folga cobre a
+  /// física que assenta a uma fração de pixel da borda.
+  bool _endVisible(RenderGalleyScrollSliver render, ScrollStrips strips) =>
+      render.layoutScrollOffset + render.viewportExtent >=
+      strips.model.totalExtent - 1;
 
   /// A faixa do topo visível: a primeira que passa do recuo de cima da
   /// área segura (as de cima dela ficam sob a barra de status, #88), ou
@@ -1969,6 +1984,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           // de uma ação de rolar da semântica ([_semanticScroll]).
           _scrolling = true;
           _userMoved = true;
+          _session?.reportRest(atRest: false, endVisible: false);
           // Uma rolagem nova: o repouso é o do fim dela.
           _cancelSettle();
           _accessibility = _semanticsScroll;
