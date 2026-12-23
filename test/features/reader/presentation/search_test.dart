@@ -4,6 +4,7 @@
 // `showSearchHit`/`clearSearchHighlight` (destaque só nas camadas) e as
 // cores de destaque do tema (troca só de cor de destaque = só repintura).
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -22,10 +23,12 @@ import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/faulty_file.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/real_fonts.dart';
 import '../../../support/reader_fixture.dart';
@@ -393,6 +396,48 @@ void main() {
         final (_, summary) = await _all(h.controller.search('palavra'));
         expect(summary.total, 15);
         expect(summary.skippedChapters, isEmpty);
+      });
+
+      test('disco que falha e volta: a falha não fica na lista da busca nem '
+          'da âncora seguintes', () async {
+        final dir = Directory.systemTemp.createTempSync('galley_search');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final disk = FaultyFile('${dir.path}/livro.epub');
+        final memory = await _wordBook(chapters: 5);
+        File(disk.path).writeAsBytesSync(await memory.readAllBytes());
+        await memory.close();
+        // Falha a partir da fonte criada: nenhum capítulo é lido na abertura.
+        final h = await disk.run(
+          () async => _openPlain(
+            await EpubBook.open(disk.path),
+            wrap: (inner) {
+              disk.readError = const FileSystemException('disco ocupado');
+              return ProbeChapterSource(inner);
+            },
+          ),
+        );
+        await h.drain();
+        expect(h.diagnostics('layout.chapterUnavailable'), isNotEmpty);
+        final anchor = TextAnchor(
+          start: DocumentPosition(4, 0, 0, href: readerChapterPath(4)),
+          end: DocumentPosition(4, 0, 14, href: readerChapterPath(4)),
+          quote: TextQuote('x2 palavra fim'),
+        );
+
+        final (_, lost) = await _all(h.controller.search('palavra'));
+        expect(lost.total, 0);
+        expect(lost.skippedChapters, [0, 1, 2, 3, 4]);
+        final unknown = await h.controller.resolveAnchors([anchor]).single;
+        expect(unknown.status, AnchorStatus.notFound);
+        expect(unknown.skippedChapters, [0, 1, 2, 3, 4]);
+
+        disk.readError = null;
+        final (_, found) = await _all(h.controller.search('palavra'));
+        expect(found.total, 15);
+        expect(found.skippedChapters, isEmpty);
+        final resolved = await h.controller.resolveAnchors([anchor]).single;
+        expect(resolved.status, isNot(AnchorStatus.notFound));
+        expect(resolved.skippedChapters, isEmpty);
       });
     });
 
