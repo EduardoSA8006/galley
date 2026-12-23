@@ -15,8 +15,8 @@ class MainActivity : FlutterActivity() {
         private var created = false
     }
 
-    private val newProcess = !created.also { created = true }
-    private var focusLost = false
+    private val first = !created.also { created = true }
+    private val activityUs = monotonicUs()
     private var channel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +35,7 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "galleybench/launch").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "launch" -> result.success(launch(intent, newProcess))
+                    "launch" -> result.success(launch(intent, first))
                     "deviceState" -> result.success(deviceState())
                     else -> result.notImplemented()
                 }
@@ -50,18 +50,20 @@ class MainActivity : FlutterActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        focusLost = !hasFocus
-        channel?.invokeMethod("focus", hasFocus)
+        channel?.invokeMethod("focus", if (hasFocus) monotonicUs() else null)
     }
 
-    private fun launch(intent: Intent, newProcess: Boolean) = mapOf(
+    /** O relógio do `FrameTiming`: CLOCK_MONOTONIC. */
+    private fun monotonicUs() = System.nanoTime() / 1000
+
+    private fun launch(intent: Intent, firstActivity: Boolean) = mapOf(
         "run" to intent.getStringExtra("run"),
         "mode" to intent.getStringExtra("mode"),
         "book" to intent.getStringExtra("book"),
         "filesDir" to getExternalFilesDir(null)!!.absolutePath,
         "startUptimeMs" to Process.getStartUptimeMillis(),
-        "newProcess" to newProcess,
-        "focusLost" to focusLost,
+        "activityUs" to activityUs,
+        "firstActivity" to firstActivity,
     )
 
     @Suppress("DEPRECATION")

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FramePhase, FrameTiming, PlatformDispatcher;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
@@ -15,45 +16,36 @@ import 'open_mark.dart';
 import 'page_probe.dart';
 import 'run_flow.dart';
 
-/// Um pedido de abertura do app, com o que só o sistema sabe.
-typedef Launch = ({
-  Map<String, Object?> extras,
-  String filesDir,
-
-  /// Início do processo, em [monotonicUs].
-  int processStartUs,
-
-  /// Se foi este pedido que criou o processo: só então há abertura fria.
-  bool newProcess,
-  bool focusLost,
-});
-
 /// O sistema por baixo do app.
 abstract interface class HostPlatform {
   /// O pedido que abriu o app.
   Future<Launch> launch();
 
-  /// Liga os avisos de pedido novo, com o app já aberto, e de mudança de foco.
+  /// Liga os avisos de pedido novo, com o app já aberto, e de foco: o
+  /// instante em que a janela o ganhou, ou `null` se o perdeu.
   void listen({
     required void Function(Launch) onLaunch,
-    required void Function(bool hasFocus) onFocus,
+    required void Function(int? sinceUs) onFocus,
   });
 
   /// `refreshRate` e `bootMinusMonoNs`, para o resultado.
   Future<Map<String, Object?>> deviceState();
 }
 
-/// Sobe o app e atende os pedidos de [platform].
-Future<void> runHost(HostPlatform platform) async {
+/// Sobe o app e atende os pedidos de [platform], com os livros de [books].
+Future<void> runHost(
+  HostPlatform platform, {
+  Map<String, HostBook> books = hostBooks,
+}) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
-  final host = _Host(platform, binding);
+  final host = _Host(platform, books, binding);
   runApp(_HostView(shown: host.shown, root: host.root));
   platform.listen(onLaunch: host.serve, onFocus: host.onFocus);
   host.serve(await platform.launch());
 }
 
 final class _Host {
-  _Host(this._platform, WidgetsBinding binding) {
+  _Host(this._platform, this._books, WidgetsBinding binding) {
     binding.addTimingsCallback(_onTimings);
     void endOfFrame(Duration _) {
       _recorder?.onFrameEnd();
@@ -65,11 +57,13 @@ final class _Host {
   }
 
   final HostPlatform _platform;
+  final Map<String, HostBook> _books;
   final ValueNotifier<GalleyController?> shown = ValueNotifier(null);
   final GlobalKey root = GlobalKey();
   MarkRecorder? _recorder;
   Opening? _opening;
   int? _firstFrameUs;
+  int? _focusedSinceUs;
   bool _focusLost = false;
   Future<void> _queue = Future.value();
 
@@ -80,9 +74,10 @@ final class _Host {
     _recorder?.onTimings(timings);
   }
 
-  void onFocus(bool hasFocus) {
-    _focusLost = !hasFocus;
-    if (_focusLost) _recorder?.onFocusLost();
+  void onFocus(int? sinceUs) {
+    _focusedSinceUs = sinceUs;
+    _focusLost = sinceUs == null;
+    _recorder?.onFocus(sinceUs);
   }
 
   /// Um pedido por vez: o que chega no meio de outro espera a vez.
@@ -91,9 +86,8 @@ final class _Host {
       .onError<Object>((e, _) => debugPrint('pedido recusado: $e'));
 
   Future<void> _serve(Launch launch) async {
-    if (launch.focusLost) _focusLost = true;
     final request = LaunchRequest.parse(launch.extras);
-    final config = hostBooks[request.book];
+    final config = _books[request.book];
     if (config == null) throw FormatException('book inválido', request.book);
     // O sha256 no nome: outro livro com o mesmo id nunca é aproveitado.
     final book = File(
@@ -103,18 +97,16 @@ final class _Host {
     if (request.hold) {
       await _opening?.close();
       _opening = null;
-      await _copyBook(request.book, book);
+      if (!await _matches(book, config)) await _copyBook(request.book, book);
       return _write(launch, request, 'held', const {});
     }
-    // Sem processo novo ou sem o livro já copiado, a conta desde o início do
-    // processo seria outra coisa.
-    final refusal = !launch.newProcess
-        ? 'processo-antigo'
-        : !book.existsSync()
-        ? 'livro-ausente'
-        : null;
-    final measured = refusal != null
-        ? {'cold': refusedCold(refusal), 'warm': const <Object>[]}
+    Map<String, Object?> refused(String reason) => {
+      'cold': refusedCold(reason),
+      'warm': const <Object>[],
+    };
+    final refusal = coldRefusal(launch, hasBook: book.existsSync());
+    var measured = refusal != null
+        ? refused(refusal)
         : await measureRun(
             processStartUs: launch.processStartUs,
             firstFrameUs: () => _firstFrameUs,
@@ -124,8 +116,13 @@ final class _Host {
             observation: observation,
             blankPage: blankPage,
           );
+    // Conferido depois de medir: antes, a leitura entraria na abertura fria.
+    if (refusal == null && !await _matches(book, config)) {
+      measured = refused('livro-diferente');
+    }
     await _write(launch, request, 'done', {
       ...measured,
+      'processToActivityMs': (launch.activityUs - launch.processStartUs) / 1000,
       ...await _platform.deviceState(),
     });
   }
@@ -152,7 +149,9 @@ final class _Host {
       layout: const GalleyLayout(mode: ReadingMode.singlePage),
       diagnostics: _Diagnostics(recorder.onDiagnostic),
     );
-    if (_focusLost) recorder.onFocusLost();
+    if (_focusLost || _focusedSinceUs != null) {
+      recorder.onFocus(_focusedSinceUs);
+    }
     shown.value = controller;
     final book = EpubBook.open(file.path);
     unawaited(
@@ -176,8 +175,11 @@ final class _Host {
     });
   }
 
+  Future<bool> _matches(File book, HostBook config) async =>
+      book.existsSync() &&
+      '${await sha256.bind(book.openRead()).first}' == config.sha256;
+
   Future<void> _copyBook(String id, File target) async {
-    if (target.existsSync()) return;
     final data = await rootBundle.load('assets/books/$id.epub');
     await _replace(target, Uint8List.sublistView(data));
   }

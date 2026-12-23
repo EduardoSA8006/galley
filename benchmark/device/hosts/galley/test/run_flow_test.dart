@@ -24,11 +24,12 @@ void main() {
   Future<({Map<String, Object?> cold, List<Map<String, Object?>> warm})> run(
     List<OpenMark> marks, {
     int? firstFrameUs = 900000,
+    int processStartUs = 400000,
   }) async {
     log = [];
     var i = 0;
     final out = await measureRun(
-      processStartUs: 400000,
+      processStartUs: processStartUs,
       firstFrameUs: () => firstFrameUs,
       open: (observe) {
         final id = i++;
@@ -114,6 +115,43 @@ void main() {
       expect(r.cold['ms'], isNull);
       expect(r.warm, isEmpty);
     }
+  });
+
+  test(
+    'quente com a marca antes da chamada, e chamada antes do processo',
+    () async {
+      final early = await run([
+        cold,
+        const OpenMark.at(2000000),
+        ...warm.skip(1),
+      ]);
+      expect(early.warm.first['invalid'], 'marca-ausente');
+      expect(early.warm.first['ms'], isNull);
+      expect(early.warm[1]['invalid'], isNull);
+
+      // Início do processo em outro relógio, depois da chamada.
+      final r = await run([cold], processStartUs: 1000001);
+      expect(r.cold['invalid'], 'marca-ausente');
+      expect(r.cold['ms'], isNull);
+    },
+  );
+
+  test('o que serve para uma abertura fria', () {
+    String? refusal({
+      int activityUs = 3000000,
+      bool first = true,
+      bool hasBook = true,
+    }) => coldRefusal((
+      extras: const {},
+      filesDir: '',
+      processStartUs: 1000000,
+      activityUs: activityUs,
+      firstActivity: first,
+    ), hasBook: hasBook);
+    expect(refusal(), isNull);
+    expect(refusal(activityUs: 3000001), 'processo-antigo');
+    expect(refusal(first: false), 'processo-antigo');
+    expect(refusal(hasBook: false), 'livro-ausente');
   });
 
   test('pedido do PC', () {

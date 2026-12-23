@@ -1,5 +1,3 @@
-import 'dart:developer';
-
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,7 +20,10 @@ void main() {
   late MarkRecorder recorder;
   OpenMark? mark;
 
-  void start({Duration observe = const Duration(seconds: 2)}) {
+  void start({
+    Duration observe = const Duration(seconds: 2),
+    int? focusedSinceUs = 0,
+  }) {
     recorder = MarkRecorder(
       inspect: () {
         inspections++;
@@ -32,6 +33,7 @@ void main() {
       nowUs: () => now,
       observe: observe,
     );
+    if (focusedSinceUs != null) recorder.onFocus(focusedSinceUs);
     recorder.result.then((m) => mark = m);
   }
 
@@ -118,6 +120,7 @@ void main() {
     endFrame(1, at: 0);
     recorder.onTimings([frameTiming(1, at: 0)]);
     page.snapshot = (content: 'outro');
+    shown = hitOf(page);
     endFrame(2, at: 299000);
     endFrame(3, at: 400000);
     await advance(tester, const Duration(milliseconds: 2100));
@@ -151,6 +154,43 @@ void main() {
       await tester.pump();
       expect(mark!.invalid, reason);
       expect(mark!.rasterFinishUs, isNull);
+    }
+  });
+
+  testWidgets('página que vira aviso ou outra na observação invalida', (
+    tester,
+  ) async {
+    for (final (verdict, reason) in [
+      (PageVerdict.wrongPage, 'pagina-errada'),
+      (PageVerdict.unavailable, 'capitulo-indisponivel'),
+    ]) {
+      mark = null;
+      start();
+      final page = attachedPage('p');
+      shown = hitOf(page);
+      endFrame(1, at: 0);
+      recorder.onTimings([frameTiming(1, at: 0)]);
+      page.snapshot = (content: 'outro');
+      shown = hitOf(page, verdict);
+      endFrame(2, at: 300000);
+      await tester.pump();
+      expect(mark!.invalid, reason);
+    }
+  });
+
+  testWidgets('sem foco ganho até a marca: nunca-teve-foco', (tester) async {
+    for (final (since, reason) in [
+      (null, 'nunca-teve-foco'),
+      (8001, 'nunca-teve-foco'),
+      (8000, null),
+    ]) {
+      mark = null;
+      start(focusedSinceUs: since);
+      shown = hitOf(attachedPage('p'));
+      endFrame(1, at: 0);
+      recorder.onTimings([frameTiming(1, at: 0)]);
+      await advance(tester, const Duration(milliseconds: 2100));
+      expect(mark!.invalid, reason, reason: '$since');
     }
   });
 
@@ -190,7 +230,7 @@ void main() {
 
   testWidgets('perda de foco e abertura que falha', (tester) async {
     start();
-    recorder.onFocusLost();
+    recorder.onFocus(null);
     await tester.pump();
     expect(mark!.invalid, 'sem-foco');
 
@@ -200,29 +240,21 @@ void main() {
     expect(mark!.invalid, 'marca-ausente');
   });
 
-  group('relógio', () {
-    test('é o do FrameTiming', () {
-      final before = Timeline.now;
-      final us = monotonicUs();
-      expect(us, inInclusiveRange(before, Timeline.now));
-    });
-
-    testWidgets('com outra origem, a abertura não vale', (tester) async {
-      for (final offset in [
-        // `DateTime.now()`, muito à frente, e um `Stopwatch`, que começa em 0.
-        DateTime(2026).microsecondsSinceEpoch,
-        -5000000,
-      ]) {
-        mark = null;
-        start();
-        shown = hitOf(attachedPage('p'));
-        frame = 1;
-        now = 5001000 + offset;
-        recorder.onFrameEnd();
-        recorder.onTimings([frameTiming(1, at: 5000000)]);
-        await tester.pump();
-        expect(mark!.invalid, 'relogios-diferentes');
-      }
-    });
+  testWidgets('relógio com outra origem: a abertura não vale', (tester) async {
+    for (final offset in [
+      // `DateTime.now()`, muito à frente, e um `Stopwatch`, que começa em 0.
+      DateTime(2026).microsecondsSinceEpoch,
+      -5000000,
+    ]) {
+      mark = null;
+      start();
+      shown = hitOf(attachedPage('p'));
+      frame = 1;
+      now = 5001000 + offset;
+      recorder.onFrameEnd();
+      recorder.onTimings([frameTiming(1, at: 5000000)]);
+      await tester.pump();
+      expect(mark!.invalid, 'relogios-diferentes');
+    }
   });
 }

@@ -31,7 +31,8 @@ final class OpenMark {
   final int? changedAtUs;
 
   /// `marca-ausente`, `pagina-errada`, `capitulo-indisponivel`,
-  /// `falha-de-pintura`, `sem-foco` ou `relogios-diferentes`.
+  /// `falha-de-pintura`, `sem-foco`, `nunca-teve-foco` ou
+  /// `relogios-diferentes`.
   final String? invalid;
 }
 
@@ -65,6 +66,7 @@ final class MarkRecorder {
   int _hitUs = 0;
   int? _markUs;
   int? _changedAtUs;
+  int? _focusedSinceUs;
 
   /// A marca, depois da observação, ou o motivo de não haver uma.
   Future<OpenMark> get result => _result.future;
@@ -90,19 +92,22 @@ final class MarkRecorder {
     }
   }
 
-  /// Uma repaginação pode trocar o conteúdo da página ou a página inteira;
-  /// só no segundo caso é preciso procurar de novo.
+  /// Uma repaginação pode trocar o conteúdo da página ou a página inteira.
   void _watch(PageHit hit) {
-    final same = hit.page!.attached;
-    final content = same ? contentOf(hit.page!) : null;
-    if (same && identical(content, hit.content)) return;
+    final page = hit.page!;
+    if (page.attached && identical(contentOf(page), hit.content)) return;
+    final found = _inspect();
+    switch (found.verdict) {
+      case PageVerdict.wrongPage:
+        return _invalid('pagina-errada');
+      case PageVerdict.unavailable:
+        return _invalid('capitulo-indisponivel');
+      case PageVerdict.ok:
+        _hit = found;
+      case PageVerdict.none:
+        break;
+    }
     _changedAtUs = _nowUs();
-    _hit = same
-        ? (verdict: hit.verdict, page: hit.page, content: content)
-        : switch (_inspect()) {
-            (page: null, verdict: _, content: _) => hit,
-            final found => found,
-          };
   }
 
   /// Recebe os tempos dos quadros, em lote e em qualquer ordem com o fim
@@ -138,13 +143,24 @@ final class MarkRecorder {
     if (code == 'reader.paintFailed') _invalid('falha-de-pintura');
   }
 
-  /// A janela perdeu o foco.
-  void onFocusLost() => _invalid('sem-foco');
+  /// A janela tem o foco desde [sinceUs], ou o perdeu (`null`).
+  void onFocus(int? sinceUs) {
+    if (sinceUs == null) return _invalid('sem-foco');
+    _focusedSinceUs = sinceUs;
+  }
 
   /// A abertura falhou: não haverá página.
   void onOpenFailed() => _invalid('marca-ausente');
 
-  void _finish() => _complete(OpenMark.at(_markUs!, changedAtUs: _changedAtUs));
+  /// Sem foco até a marca, a página pode ter sido desenhada por baixo de um
+  /// diálogo do sistema.
+  void _finish() {
+    final focused = _focusedSinceUs;
+    if (focused == null || focused > _markUs!) {
+      return _invalid('nunca-teve-foco');
+    }
+    _complete(OpenMark.at(_markUs!, changedAtUs: _changedAtUs));
+  }
 
   void _invalid(String reason) => _complete(OpenMark.invalid(reason));
 

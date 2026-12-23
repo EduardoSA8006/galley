@@ -37,6 +37,37 @@ final class LaunchRequest {
   final String book;
 }
 
+/// Um pedido de abertura do app, com o que só o sistema sabe. Os instantes
+/// são do relógio [monotonicUs].
+typedef Launch = ({
+  Map<String, Object?> extras,
+  String filesDir,
+  int processStartUs,
+
+  /// Quando a tela do app foi criada.
+  int activityUs,
+
+  /// Se foi este pedido que criou a tela: só então há abertura fria.
+  bool firstActivity,
+});
+
+/// Teto entre o início do processo e a criação da tela.
+///
+/// O sistema pode criar o processo antes, sem tela (o `ProfileInstallReceiver`
+/// do app, por exemplo), e a conta da fria somaria essa espera. Num Galaxy A13
+/// o `am start` inteiro levou ~0,6 s; 2 s dão folga a aparelhos três vezes
+/// mais lentos. O valor medido vai no resultado (`processToActivityMs`).
+const int maxActivityDelayUs = 2000000;
+
+/// Por que [launch] não serve para medir uma abertura fria, ou `null`.
+String? coldRefusal(Launch launch, {required bool hasBook}) =>
+    !launch.firstActivity ||
+        launch.activityUs - launch.processStartUs > maxActivityDelayUs
+    ? 'processo-antigo'
+    : hasBook
+    ? null
+    : 'livro-ausente';
+
 /// Uma abertura em andamento.
 abstract interface class Opening {
   /// Instante em que o app mandou abrir, em [monotonicUs].

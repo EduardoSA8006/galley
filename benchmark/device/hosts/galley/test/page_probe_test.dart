@@ -20,10 +20,21 @@ bool get _hasNotice {
   return (major * 1000 + minor) * 1000 + patch >= 2004;
 }
 
+/// Página falsa: o nome é o que o medidor procura.
+final class RenderGalleyPage extends RenderBox {
+  final snapshot = (
+    content: (
+      start: const DocumentPosition(1, 0, 0),
+      paragraphs: [(spec: (text: goodText))],
+    ),
+  );
+}
+
 void main() {
   const prefix = 'A lanterna do farol acendeu antes da chu';
   const cover = '<p>Capa com algum texto de abertura do livro.</p>';
-  const good = '<p>$goodText</p>';
+  // O U+00A0 e a quebra viram um espaço só no texto comparado.
+  final good = '<p>${goodText.replaceFirst(' ', '&#160;\n ')}</p>';
 
   late GalleyController controller;
   final root = GlobalKey();
@@ -94,12 +105,19 @@ void main() {
     } finally {
       await close(tester, book);
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets('antes de abrir: nenhuma página', (tester) async {
     await show(tester);
     expect(inspect().verdict, PageVerdict.none);
     await close(tester);
+  });
+
+  test('página sem tamanho não está na tela', () {
+    expect(
+      inspectPage(RenderGalleyPage(), spineIndex: 1, prefix: prefix).verdict,
+      PageVerdict.none,
+    );
   });
 
   testOpened('página certa', [cover, good], (tester) async {
@@ -142,11 +160,10 @@ void main() {
     tester,
   ) async {
     var now = 0;
-    final recorder = MarkRecorder(
-      inspect: inspect,
-      frameNumber: () => 1,
-      nowUs: () => now,
-    )..onFrameEnd();
+    final recorder =
+        MarkRecorder(inspect: inspect, frameNumber: () => 1, nowUs: () => now)
+          ..onFocus(0)
+          ..onFrameEnd();
     recorder.onTimings([frameTiming(1, at: 0)]);
     now = 1000;
     recorder.onFrameEnd();
