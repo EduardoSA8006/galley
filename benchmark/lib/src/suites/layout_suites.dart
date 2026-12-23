@@ -65,6 +65,9 @@ const int kRepaginateBytes = 96 * 1024;
 /// Tamanho do capítulo do `layout/steps-4ms`.
 const int kStepsBytes = 256 * 1024;
 
+/// Tabelas do `layout/tables-many`.
+const int kManyTables = 200;
+
 /// Linhas e colunas da tabela do `layout/table-large`.
 const int kTableRows = 300;
 
@@ -199,8 +202,10 @@ Future<int> _checksum(BookPaginator paginator) async {
   var sum = paginator.index.length * 7 + paginator.budgetOverruns * 1009;
   for (var n = 0; n < paginator.index.length; n++) {
     final content = await paginator.page(n);
-    sum += content.items.length;
     for (final item in content.items) {
+      // Só o que pinta: a região de tabela marca um lugar.
+      if (item is TableRegionItem) continue;
+      sum++;
       if (item is TextLinesItem) sum += item.lineCount;
     }
   }
@@ -356,6 +361,30 @@ Uint8List buildLargeTableXhtml() {
   );
 }
 
+/// [kManyTables] tabelas de 8 × 5 sem nenhuma largura declarada, com 12 a 40
+/// caracteres por célula: um capítulo dominado por tabelas comuns.
+Uint8List buildManyTablesXhtml() {
+  const words = 'medida valor coluna região norte leste total parcial ';
+  final b = StringBuffer();
+  for (var t = 0; t < kManyTables; t++) {
+    b.write('<table><tbody>');
+    for (var r = 0; r < 8; r++) {
+      b.write('<tr>');
+      for (var c = 0; c < 5; c++) {
+        final k = t * 40 + r * 5 + c;
+        final from = k % 9;
+        b.write('<td>${words.substring(from, from + 12 + k * 7 % 29)}</td>');
+      }
+      b.write('</tr>');
+    }
+    b.write('</tbody></table>');
+  }
+  return _page(
+    b.toString(),
+    css: 'body{margin:0} table{margin:0 0 1em} td{padding:2px 4px}',
+  );
+}
+
 /// Texto de pelo menos [targetBytes] bytes, em parágrafos alternando pt e en.
 List<(String, String)> buildHyphenationText(int targetBytes) {
   const pt =
@@ -435,6 +464,10 @@ List<Bench> layoutBenches() => <Bench>[
   }),
   PreparedBench('layout/table-large', () async {
     final chapter = _styleBytes(buildLargeTableXhtml());
+    return () => _paginate([chapter]);
+  }),
+  PreparedBench('layout/tables-many', () async {
+    final chapter = _styleBytes(buildManyTablesXhtml());
     return () => _paginate([chapter]);
   }),
   PreparedBench('layout/hyphenate-long-text', () async {

@@ -209,7 +209,7 @@ final class PagePaintParagraphsBuilder {
           }
         case ListMarkerItem():
           _units.add(-1 - i);
-        case BoxDecorationItem() || ImageItem():
+        case BoxDecorationItem() || ImageItem() || TableRegionItem():
           break;
       }
     }
@@ -741,6 +741,8 @@ final class _ItemPainter {
       case ImageItem():
         canvas.clipRect(content);
         _image(item);
+      case TableRegionItem():
+        break;
     }
   }
 

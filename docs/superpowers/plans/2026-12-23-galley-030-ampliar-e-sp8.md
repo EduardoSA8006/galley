@@ -43,7 +43,7 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 
 - **Desligado por padrão, custo zero:** sem `doubleTapTargets`, nenhum reconhecedor é registrado e nenhum toque espera.
 - **Instruções:** no máximo **+0,5%** por caso. Capítulo sem o recurso: nada além do ruído.
-- **Valores fixos:** 48 px (menor imagem-alvo); 1,5 (razão da tabela-alvo); 2,5 (teto da vista, em telas); −900 px (fora da tela); 1.000 caracteres (texto de `counters()`); tabela-alvo com ≥ 2 linhas e ≥ 2 colunas.
+- **Valores fixos:** 48 px (menor imagem-alvo); 1,5 (razão da tabela-alvo); 2,5 (teto da vista, em telas); −900 px (fora da tela); 1.000 caracteres (texto de `counters()`); tabela-alvo com ≥ 2 linhas e ≥ 2 colunas e link em menos da metade das linhas.
 - **Sem recursão** sobre conteúdo do livro (layout, estilo): pilha explícita.
 - **Camadas:** `style` não importa `layout`; `reading` não importa `reader`; domínio em Dart puro. `test/architecture/layering_test.dart` confere.
 - **Erros:** nenhuma exceção nova. Valor de livro inválido é ignorado, sem lançar.
@@ -201,6 +201,7 @@ Set<String> missingWords(TestChapter c, PaginatedChapter r) {
   - `<td width>` por CSS `td{width:50px}` com 40 caracteres em uma linha possível: `naturalWidth` ≥ 320, não 50.
   - Alvo: 2×2 com razão 1,51 → sim; 1,49 → `null`; espremida com razão 1,2 → sim.
   - Não alvo: 1×3, 3×1, `role="presentation"`, `role="none"`, `table-layout:fixed` com `width:100px`.
+  - Não alvo: link em ao menos metade das linhas (`TableBox.mostlyLinks`; regra em [A] "O que é alvo"). Sumário → `null`; metade exata → `null`; dados com um ou outro link, espremida ou não → sim. `rowspan`, cabeçalho e aninhada como na spec.
   - `border-spacing:60px` em área de 200 px: `naturalWidth` conta os 60 px inteiros, embora o layout os reduza; o mesmo com `padding` de célula reduzido.
   - Custo, com contador `@visibleForTesting` de passadas de `_bounds`: tabela sem nenhuma largura declarada → **uma**, a de hoje; com `td{width:50px}` → no máximo uma a mais; 1×3 e `presentational` → nenhuma a mais.
 - [ ] **Step 2:** rodar → FAIL. **Step 3:** implementar. `role` vem da árvore, em `box_builder.dart`. Sair cedo se há menos de 2×2, se é `presentational` ou `fixed`. Se `_bounds(declared: true)` não achou largura em célula nem em `<col>`, somar o `_colMax` guardado: é o mesmo valor. Só nas outras chamar `_bounds(declared: false)`, com os recuos declarados. **Step 4:** → PASS.

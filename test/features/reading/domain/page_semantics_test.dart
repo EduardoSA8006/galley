@@ -135,6 +135,23 @@ void main() {
     expect((parts[2] as TextPart).text, 'Depois da figura.');
   });
 
+  test('tabela que vale ampliar: as mesmas partes da que não vale', () {
+    String table(String role) =>
+        '<p>antes</p><table role="$role"><tr><td>${wordsForLines(6)}</td>'
+        '<td>b</td></tr><tr><td>c</td><td>d <img src="m.png" alt="Mapa"/>'
+        '</td></tr></table><p>depois</p>';
+    final page = _layout(table('grid')).single;
+    final plain = _layout(table('none')).single;
+    expect(page.items.whereType<TableRegionItem>(), hasLength(1));
+    expect(plain.items.whereType<TableRegionItem>(), isEmpty);
+    String read(PageContent p) => pageSemanticsParts(p).join('\n');
+    expect([
+      for (final p in pageSemanticsParts(page)) p.runtimeType,
+    ], contains(ImagePart));
+    expect(_text(pageSemanticsParts(page)), _text(pageSemanticsParts(plain)));
+    expect(read(page), read(plain));
+  });
+
   test('dois parágrafos de várias linhas → duas partes; quebra em hífen '
       'de verdade fica', () {
     final pages = _layout(
