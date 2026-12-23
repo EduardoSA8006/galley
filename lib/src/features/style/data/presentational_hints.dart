@@ -91,7 +91,8 @@ enum _Target {
   /// e, da tabela, `border` e `cellpadding`.
   cell([_Attribute.align, _Attribute.valign, _Attribute.width]),
 
-  /// `tr`: `align` e `valign`, como na célula.
+  /// `tr`: `align` e `valign`, como na célula; e, da tabela com `border`, a
+  /// cor da borda, que passa por ela até a célula.
   row([_Attribute.align, _Attribute.valign]),
 
   /// `thead`, `tbody` e `tfoot`: como a linha.
@@ -152,7 +153,8 @@ const Map<String, _Target> _targets = {
 /// Lê os atributos de um capítulo.
 final class _HintReader {
   _HintReader(this._tree, this._ids, this._targets)
-    : _cellsRead =
+    : _bordersRead = _ids[_Attribute.border.index].isNotEmpty,
+      _cellsRead =
           _ids[_Attribute.border.index].isNotEmpty ||
           _ids[_Attribute.cellpadding.index].isNotEmpty;
 
@@ -164,12 +166,16 @@ final class _HintReader {
   /// Por nome de elemento.
   final List<_Target?> _targets;
 
+  /// Se alguma tabela pode dar borda.
+  final bool _bordersRead;
+
   /// Se alguma tabela pode dar borda ou `padding` às células.
   final bool _cellsRead;
 
   /// A última tabela procurada por uma célula e o que ela dá às suas.
   int _table = -1;
   List<Declaration>? _tableCells;
+  bool _tableBordered = false;
 
   // Declarações com valor, uma por texto de atributo.
   final Map<String, List<Declaration>?> _widths = {};
@@ -198,14 +204,19 @@ final class _HintReader {
           absmiddle: false,
         );
       case _Target.row || _Target.group:
-        return _cellAlign(element);
+        return _join(
+          _cellAlign(element),
+          _bordersRead && _findTable(element) && _tableBordered
+              ? _inheritedBorderColor
+              : null,
+        );
       case _Target.cell:
         return _join(
           _join(
             _cellAlign(element),
             _width(element, _nonzeroWidths, zero: false),
           ),
-          _cellsRead ? _fromTable(element) : null,
+          _cellsRead && _findTable(element) ? _tableCells : null,
         );
     }
   }
@@ -273,22 +284,27 @@ final class _HintReader {
     // Ilegível ou vazio vale 1.
     final px = _nonNegativeInteger(text) ?? 1;
     if (px == 0) return null;
-    return _borders[px] ??= _border(px.toDouble(), CssKeywords.outset);
+    return _borders[px] ??= _border(
+      px.toDouble(),
+      CssKeywords.outset,
+      CssKeywords.attributeBorder,
+    );
   }
 
-  /// O que a tabela da célula [cell] dá a ela: `cellpadding`, e a borda se
-  /// `border` não é `0`. A tabela é a da estrutura (linha e grupo no máximo
-  /// uma vez), sem procurar mais acima.
-  List<Declaration>? _fromTable(int cell) {
-    var table = _tree.parentOf(cell);
+  /// Acha a tabela de [part] (célula, linha ou grupo) e lê o que ela dá às
+  /// células: `cellpadding`, e a borda se `border` não é `0`. A tabela é a da
+  /// estrutura (linha e grupo no máximo uma vez), sem procurar mais acima.
+  bool _findTable(int part) {
+    var table = _tree.parentOf(part);
     if (_targetOf(table) == _Target.row) table = _tree.parentOf(table);
     if (_targetOf(table) == _Target.group) table = _tree.parentOf(table);
-    if (_targetOf(table) != _Target.table) return null;
-    if (table == _table) return _tableCells;
+    if (_targetOf(table) != _Target.table) return false;
+    if (table == _table) return true;
     _table = table;
     final padding = _valueOf(table, _Attribute.cellpadding);
     final border = _valueOf(table, _Attribute.border);
-    return _tableCells = _join(
+    _tableBordered = border != null && _nonNegativeInteger(border) != 0;
+    _tableCells = _join(
       padding == null
           ? null
           : _paddings.putIfAbsent(padding, () {
@@ -302,8 +318,9 @@ final class _HintReader {
                 Declaration(PropertyId.paddingLeft, value),
               ];
             }),
-      border == null || _nonNegativeInteger(border) == 0 ? null : _cellBorder,
+      _tableBordered ? _cellBorder : null,
     );
+    return true;
   }
 
   _Target? _targetOf(int node) => _tree.kindOf(node) == NodeKind.element
@@ -339,7 +356,7 @@ List<Declaration>? _join(List<Declaration>? a, List<Declaration>? b) {
   return b == null ? a : [...a, ...b];
 }
 
-List<Declaration> _border(double px, int style) {
+List<Declaration> _border(double px, int style, int color) {
   final width = CssLengthSpec(px: px);
   final line = CssKeyword(style);
   return [
@@ -351,10 +368,31 @@ List<Declaration> _border(double px, int style) {
     Declaration(PropertyId.borderRightStyle, line),
     Declaration(PropertyId.borderBottomStyle, line),
     Declaration(PropertyId.borderLeftStyle, line),
+    ..._borderColor(color),
   ];
 }
 
-final List<Declaration> _cellBorder = _border(1, CssKeywords.inset);
+List<Declaration> _borderColor(int color) => [
+  for (final p in const [
+    PropertyId.borderTopColor,
+    PropertyId.borderRightColor,
+    PropertyId.borderBottomColor,
+    PropertyId.borderLeftColor,
+  ])
+    Declaration(p, CssKeyword(color)),
+];
+
+/// A cor vem da tabela, pela linha e pelo grupo, como nos navegadores: a que
+/// o livro dá a um deles vale para as células.
+final List<Declaration> _cellBorder = _border(
+  1,
+  CssKeywords.inset,
+  CssKeywords.inherit,
+);
+
+final List<Declaration> _inheritedBorderColor = _borderColor(
+  CssKeywords.inherit,
+);
 
 /// `align` de `table`: a posição da tabela na linha.
 List<Declaration>? _tableAlign(String? value) {

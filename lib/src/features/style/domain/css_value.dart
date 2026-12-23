@@ -460,6 +460,10 @@ String asciiLower(String s) {
   return out.toString();
 }
 
+/// ARGB de [CssKeywords.attributeBorder]: contraste de 3 : 1 ou mais sobre
+/// fundo branco, sépia e quase preto.
+const int kAttributeBorderColor = 0xFF808080;
+
 /// Palavras-chave de CSS conhecidas pelo motor, como ids inteiros.
 ///
 /// A busca ([idOf]) não diferencia caixa ASCII: `RED`, `Red` e `red` dão o
@@ -1119,8 +1123,13 @@ abstract final class CssKeywords {
   /// `transparent`.
   static const int transparent = 217;
 
+  /// Cor da borda que vem do atributo `border` de `table`: um cinza fixo
+  /// ([kAttributeBorderColor]). Interna: nenhuma folha a escreve. É palavra,
+  /// e não cor, para o tema do leitor a distinguir de uma cor do livro.
+  static const int attributeBorder = 218;
+
   /// Quantidade de palavras-chave.
-  static const int count = 218;
+  static const int count = 219;
 
   static const List<String> _names = [
     'inherit',
@@ -1341,6 +1350,7 @@ abstract final class CssKeywords {
     'no-close-quote',
     'currentcolor',
     'transparent',
+    '-galley-attribute-border',
   ];
 
   static final Map<String, int> _ids = {

@@ -268,8 +268,8 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   capítulo, mas só quando nenhuma regra dela tem condição. Uma folha padrão
   com `@media` (hoje não há) volta a ser indexada por capítulo; guardar um
   índice por resultado das condições se isso mudar.
-- Folha padrão: regras universais com atributo ausente; `border-color` cinza
-  em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
+- Folha padrão: regras universais com atributo ausente; `audio` sem
+  controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
 
 Leitura de CSS (diagnóstico e desempenho, sem efeito no estilo):
@@ -2716,8 +2716,8 @@ ruby e sem chamada) já entraram.
   - Não são lidos (nenhum aparece no corpus): `align="char"`, `col align`,
     `caption align`, `img align` (float), `hr align`, `td nowrap`, `td height`,
     `rules`, `frame`, `font color`, `font face`, `bgcolor`, `hspace` e `vspace`.
-  - A borda de `<table border>` sai na cor do texto; os navegadores a pintam em
-    cinza (falta `border-color` cinza em tabelas na folha padrão).
+  - A borda de `<table border>` é um cinza fixo, também com tema do leitor. Um
+    tema próprio de fundo cinza médio pode escondê-la.
   - `cellpadding` e `cellspacing` em `%` são ignorados (a norma lê `50%` como 50).
   - Com `cellpadding="0"`, colunas vizinhas podem ficar encostadas em livros que
     as separam por `padding` lateral num `span`, que o Galley não aplica em

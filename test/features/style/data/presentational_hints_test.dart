@@ -716,7 +716,8 @@ void main() {
       const body =
           '<div align="right"><p>a <font size="+1" color="red">b</font></p>'
           '<table><tr valign="top"><th>c</th><td align="center">d</td></tr>'
-          '<tr align="right"><th>e</th><td>f</td></tr></table></div>';
+          '<tr align="right"><th>e</th><td>f</td></tr></table>'
+          '<table border="2"><tr><td>g</td></tr></table></div>';
       final kept = matchCss(body, css: 'p{color:blue}', defaultSheet: true);
       for (final p in [...all, ...all.reversed]) {
         final again = restyleChecked(kept, p);
@@ -738,6 +739,112 @@ void main() {
           remap.textColor(a.elementStyles[n]),
           full.textColor(b.elementStyles[n]),
         );
+        expect(
+          remap.borderColor(a.elementStyles[n], 0),
+          full.borderColor(b.elementStyles[n], 0),
+        );
+      }
+    });
+  });
+
+  group('cor da borda do atributo', () {
+    const gray = 0xFF808080;
+    const text = 0xFF101010;
+
+    // As cores pintadas nos quatro lados do [name] de índice [index].
+    int color(
+      String body,
+      String name, {
+      int index = 0,
+      String css = '',
+      ReaderPreferences preferences = ReaderPreferences.none,
+    }) {
+      final (tree, s) = _styled(
+        body,
+        css: 'body{color:#101010} $css',
+        preferences: preferences,
+      );
+      final colors = ChapterColors.of(s, tree: tree);
+      final ref = s.elementStyles[elementsNamed(tree, name)[index]];
+      return {for (var i = 0; i < 4; i++) colors.borderColor(ref, i)}.single;
+    }
+
+    const body =
+        '<table border="1"><tbody><tr><td>a</td><th>b</th></tr></tbody>'
+        '</table>';
+
+    test('tabela e células em cinza, com a linha e o grupo no meio ou não', () {
+      for (final b in [
+        body,
+        '<table border="1"><tr><td>a</td><th>b</th></tr></table>',
+        '<table border=""><thead><tr><td>a</td><th>b</th></tr></thead></table>',
+      ]) {
+        for (final name in ['table', 'td', 'th']) {
+          expect(color(b, name), gray, reason: '$b $name');
+        }
+      }
+    });
+
+    test('sem o atributo, ou com 0, a borda do livro segue a cor do texto', () {
+      const css = 'table,td{border-style:solid}';
+      for (final a in ['', 'border="0"', 'cellpadding="4"']) {
+        final b = '<table $a><tr><td>a</td></tr></table>';
+        expect(color(b, 'table', css: css), text, reason: a);
+        expect(color(b, 'td', css: css), text, reason: a);
+      }
+    });
+
+    test('o CSS do livro vence, e a célula herda a cor dada à tabela', () {
+      const red = 0xFFFF0000;
+      for (final (css, table, cell) in [
+        ('table{border-color:red}', red, red),
+        ('tr{border-color:red}', gray, red),
+        ('tbody{border-color:red}', gray, red),
+        ('td{border-color:red}', gray, red),
+        ('td{border:1px solid}', gray, text),
+        ('td{border:1px solid red}', gray, red),
+        ('table{border:1px solid}', text, text),
+        ('*{border-color:red}', red, red),
+      ]) {
+        expect(color(body, 'table', css: css), table, reason: css);
+        expect(color(body, 'td', css: css), cell, reason: css);
+      }
+    });
+
+    test('tabela de dentro sem o atributo não fica cinza', () {
+      const nested =
+          '<table border="1"><tr><td><table><tr><td>a</td></tr></table>'
+          '</td></tr></table>';
+      const css = 'table table,table table td{border-style:solid}';
+      expect(color(nested, 'table', index: 1, css: css), text);
+      expect(color(nested, 'td', index: 1, css: css), text);
+    });
+
+    test('o tema do leitor mantém o cinza, e só o do atributo', () {
+      for (final (background, themeText) in const [
+        (0xFFFFFFFF, 0xFF1A1A1A),
+        (0xFFF4ECD8, 0xFF5B4636),
+        (0xFF121212, 0xFFD6D6D6),
+      ]) {
+        final p = ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: background,
+              text: themeText,
+              link: 0xFF8AB4F8,
+            ),
+          ),
+        );
+        expect(color(body, 'table', preferences: p), gray);
+        expect(color(body, 'td', preferences: p), gray);
+        for (final css in [
+          'table{border-color:red}',
+          'table{border:1px solid gray}',
+          '*{border:1px solid #808080}',
+        ]) {
+          expect(color(body, 'table', css: css, preferences: p), themeText);
+          expect(color(body, 'td', css: css, preferences: p), themeText);
+        }
       }
     });
   });

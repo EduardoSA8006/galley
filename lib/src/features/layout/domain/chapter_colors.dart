@@ -256,7 +256,7 @@ final class _Table {
     decoration[i] = _argb(s[PropertyId.textDecorationColor]) ?? color;
     background[i] = _visible(s[PropertyId.backgroundColor]) ?? 0;
     for (var side = 0; side < 4; side++) {
-      borders[i * 4 + side] = _argb(s[_borderColors[side]]) ?? color;
+      borders[i * 4 + side] = borderArgb(s[_borderColors[side]]) ?? color;
     }
   }
 
@@ -270,6 +270,12 @@ const List<int> _borderColors = [
   PropertyId.borderBottomColor,
   PropertyId.borderLeftColor,
 ];
+
+/// ARGB de uma cor de borda; `null` para `currentcolor` e o resto.
+int? borderArgb(CssValue v) =>
+    v is CssKeyword && v.id == CssKeywords.attributeBorder
+    ? kAttributeBorderColor
+    : _argb(v);
 
 /// ARGB de uma cor; `null` para `currentcolor` e o resto.
 int? _argb(CssValue v) => v is CssColor ? v.argb : null;
