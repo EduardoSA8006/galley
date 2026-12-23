@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/style/data/css_tokenizer.dart';
 import 'package:galley/src/features/style/data/property_parser.dart';
+import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 
@@ -486,8 +487,68 @@ void main() {
         const CssContent([ContentCounter('n', CssKeywords.decimal)]),
       );
       expect(single('content', 'none'), kw('none'));
-      invalid('content', 'counters(n, ".")');
       invalid('content', 'banana');
+    });
+
+    test('content: counters()', () {
+      expect(
+        single('content', 'counters(n, ".") " "'),
+        const CssContent([
+          ContentCounter('n', CssKeywords.decimal, separator: '.'),
+          ContentText(' '),
+        ]),
+      );
+      expect(
+        single('content', 'COUNTERS( n , "." , Upper-Roman )'),
+        const CssContent([
+          ContentCounter('n', CssKeywords.upperRoman, separator: '.'),
+        ]),
+      );
+      invalid('content', 'counters(n)');
+      invalid('content', 'counters()');
+      invalid('content', 'counters(n, x)');
+      invalid('content', 'counters("n", ".")');
+      invalid('content', 'counters(n ".")');
+      invalid('content', 'counters(n, ".", 3)');
+      invalid('content', 'counters(n, ".",)');
+      invalid('content', 'counters(n, ".", decimal, x)');
+    });
+
+    test('content: estilo de contador desconhecido vira decimal', () {
+      const decimal = CssContent([ContentCounter('n', CssKeywords.decimal)]);
+      expect(single('content', 'counter(n, xyz)'), decimal);
+      expect(single('content', 'counter(n, thai)'), decimal);
+      // Palavra-chave conhecida que não é estilo de contador.
+      expect(single('content', 'counter(n, block)'), decimal);
+      expect(
+        single('content', 'counters(n, "-", thai)'),
+        const CssContent([
+          ContentCounter('n', CssKeywords.decimal, separator: '-'),
+        ]),
+      );
+      expect(
+        single('content', 'counter(n, none)'),
+        const CssContent([ContentCounter('n', CssKeywords.none)]),
+      );
+      invalid('content', 'counter(n, 3)');
+      invalid('content', 'counter(n, "x")');
+      invalid('content', 'counter(n, inherit)');
+      invalid('content', 'counter()');
+    });
+
+    test('ContentCounter: o separador entra na igualdade e no texto', () {
+      const plain = ContentCounter('n', CssKeywords.decimal);
+      const dot = ContentCounter('n', CssKeywords.decimal, separator: '.');
+      const dash = ContentCounter('n', CssKeywords.decimal, separator: '-');
+      const empty = ContentCounter('n', CssKeywords.decimal, separator: '');
+      final all = {plain, dot, dash, empty};
+      expect(all, hasLength(4));
+      expect(all.map((c) => c.hashCode).toSet(), hasLength(4));
+      expect(all.map((c) => '$c').toSet(), hasLength(4));
+      final hashes = {
+        for (final c in all) (StableHasher()..addValue(CssContent([c]))).value,
+      };
+      expect(hashes, hasLength(4));
     });
 
     test('quotes e contadores', () {

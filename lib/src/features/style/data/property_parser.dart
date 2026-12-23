@@ -1118,6 +1118,47 @@ const Set<int> _counterStyles = {
   CssKeywords.disclosureClosed,
 };
 
+/// Nomes que não valem como nome de estilo de contador (não são
+/// `<custom-ident>`).
+const Set<String> _notCounterStyles = {
+  'inherit',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+  'default',
+};
+
+/// Argumentos de `counter(nome, estilo?)` ou, com [list], de
+/// `counters(nome, separador, estilo?)`. Um estilo fora de
+/// [_counterStyles] (também os de `@counter-style`, que não é lido) vale
+/// `decimal`; o que não é nome invalida.
+ContentCounter? _counter(List<CssToken> args, {required bool list}) {
+  // Nome, separador (só em `counters()`) e estilo, com vírgulas entre eles.
+  final required = list ? 3 : 1;
+  if (args.length != required && args.length != required + 2) return null;
+  for (var i = 1; i < args.length; i += 2) {
+    if (args[i].type != CssTokenType.comma) return null;
+  }
+  if (args.first.type != CssTokenType.ident) return null;
+  if (list && args[2].type != CssTokenType.string) return null;
+  var style = CssKeywords.decimal;
+  if (args.length > required) {
+    final name = args.last;
+    if (name.type != CssTokenType.ident ||
+        _notCounterStyles.contains(asciiLower(name.value))) {
+      return null;
+    }
+    final id = CssKeywords.idOf(name.value);
+    if (id != null && _counterStyles.contains(id)) style = id;
+  }
+  return ContentCounter(
+    args.first.value,
+    style,
+    separator: list ? args[2].value : null,
+  );
+}
+
 CssValue? _content(CssValueReader r, _Comps cs) {
   if (cs.length == 1) {
     final id = r.keyword(cs.single);
@@ -1151,21 +1192,10 @@ CssValue? _content(CssValueReader r, _Comps cs) {
         return null;
       }
       items.add(ContentAttr(args.single.value));
-    } else if (fn == 'counter') {
-      if (args.isEmpty || args.first.type != CssTokenType.ident) return null;
-      var style = CssKeywords.decimal;
-      if (args.length == 3) {
-        if (args[1].type != CssTokenType.comma ||
-            args[2].type != CssTokenType.ident) {
-          return null;
-        }
-        final id = CssKeywords.idOf(args[2].value);
-        if (id == null || !_counterStyles.contains(id)) return null;
-        style = id;
-      } else if (args.length != 1) {
-        return null;
-      }
-      items.add(ContentCounter(args.first.value, style));
+    } else if (fn == 'counter' || fn == 'counters') {
+      final counter = _counter(args, list: fn == 'counters');
+      if (counter == null) return null;
+      items.add(counter);
     } else {
       return null;
     }

@@ -243,7 +243,19 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **`vertical-align` com `%`** é relativo à largura (deveria ser ao
   `line-height`).
 - **`display: contents`** deixa os filhos sem a marca de texto corrido.
-- Contadores (`counter()`, `counter-*`) só guardados; a geração fica no SP8.
+- **Contadores do CSS** (`counter()` e `counters()` são gerados desde a
+  0.3.0; `style/domain/counters.dart`), o que falta: `counter-set` (não é
+  lido); `counter(list-item)` e `counters(list-item, …)` (dão texto vazio: o
+  marcador de lista tem contagem própria, no `box_builder`); `@counter-style`
+  e os estilos sem desenho próprio, como `lower-greek` e
+  `decimal-leading-zero` (saem em decimal).
+  - `counter(x)` sem contador vale 0 e não o cria. A CSS Lists 3 (§4.7) manda
+    criar; os navegadores divergem (`<div>` com `::before{content:counter(x)}`
+    e dois `<p><b>` que incrementam: Firefox `1 2`, Chromium e Galley
+    `1 1`). Rever se convergirem.
+  - Texto literal longo em `content`, aplicado a muitos elementos, ainda gera
+    texto na proporção CSS × elementos (74 KB → 160 M caracteres). O teto de
+    1.000 vale para contadores, aspas e `attr()` repetido, não para o literal.
 - Aspas iguais para todos os idiomas.
 - `@page :first/:left/:right` ignorados.
 - Aninhamento CSS sem suporte (0 % dos livros).
@@ -2708,8 +2720,8 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
 - **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
   `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
   Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
-- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Já são
-  guardados; falta gerar.
+- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
+  o que falta está em "Contadores do CSS".
 - **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
   `TableTapped` dos eventos novos.
 
