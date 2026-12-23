@@ -85,6 +85,12 @@ final class ValueComputer {
       _computeInitial(p, propertyInfo(p).initial),
   ]);
 
+  /// Ids das propriedades herdadas, menos `font-size` (calculado à parte).
+  static final List<int> _inheritedProperties = List.unmodifiable([
+    for (var p = 0; p < kPropertyCount; p++)
+      if (p != PropertyId.fontSize && propertyInfo(p).inherited) p,
+  ]);
+
   /// Valores calculados do elemento (ou do pseudo-elemento [pseudo]) com
   /// as declarações vencedoras [set], herdando de [parent] (`null` na
   /// raiz). [isRoot] liga as regras da raiz (`display` blocado).
@@ -121,25 +127,29 @@ final class ValueComputer {
     // (o `rem` do `font-size` da raiz é que mede sobre 16 px).
     final rem = isRoot ? fontSize : rootFontSize;
 
-    for (var p = 0; p < kPropertyCount; p++) {
+    // [out] já nasce com os iniciais: faltam as herdadas e as declaradas,
+    // que são poucas.
+    if (parent != null) {
+      for (final p in _inheritedProperties) {
+        out[p] = inherited[p];
+      }
+    }
+    final declared = set.properties;
+    for (var i = 0; i < declared.length; i++) {
+      final p = declared[i];
       if (p == PropertyId.fontSize) continue;
-      final info = propertyInfo(p);
-      final specified = set.valueOf(p);
-      CssValue value;
-      if (specified == null) {
-        value = info.inherited ? inherited[p] : initialValues[p];
-      } else if (specified is CssKeyword && _isCssWide(specified.id)) {
-        value = switch (specified.id) {
+      final specified = set.values[i];
+      if (specified is CssKeyword && _isCssWide(specified.id)) {
+        out[p] = switch (specified.id) {
           CssKeywords.inherit => inherited[p],
           CssKeywords.initial => initialValues[p],
-          _ => info.inherited ? inherited[p] : initialValues[p],
+          _ => propertyInfo(p).inherited ? inherited[p] : initialValues[p],
         };
       } else {
-        value =
+        out[p] =
             _computeSpecified(p, specified, fontSize, rem, inherited) ??
             initialValues[p];
       }
-      out[p] = value;
     }
 
     _fixUp(out, isRoot: isRoot, pseudo: pseudo);

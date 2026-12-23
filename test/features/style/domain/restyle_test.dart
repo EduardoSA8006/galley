@@ -90,6 +90,63 @@ void main() {
   });
 
   group('hash estável', () {
+    List<CssValue> withValue(int property, CssValue value) =>
+        List.of(ValueComputer.initialValues)..[property] = value;
+
+    test('valor igual ao inicial em outro objeto: mesmo hash', () {
+      final initial = ComputedStyle(ValueComputer.initialValues);
+      // Cópias de verdade: fora do isolate, nenhum valor é o mesmo objeto.
+      for (var p = 0; p < kPropertyCount; p++) {
+        final copy = switch (ValueComputer.initialValues[p]) {
+          CssLength(:final px) => CssLength(px: px + 0),
+          // ignore: prefer_const_constructors
+          CssKeyword(:final id) => CssKeyword(id),
+          CssNumber(:final value) => CssNumber(value + 0),
+          final other => other,
+        };
+        final style = ComputedStyle(withValue(p, copy));
+        expect(style, initial, reason: propertyInfo(p).name);
+        expect(style.stableHash, initial.stableHash);
+      }
+    });
+
+    test('o mesmo valor em propriedades diferentes: hashes diferentes', () {
+      const value = CssLength(px: 7);
+      final hashes = {
+        ComputedStyle(ValueComputer.initialValues).stableHash,
+        for (var p = 0; p < kPropertyCount; p++)
+          ComputedStyle(withValue(p, value)).stableHash,
+      };
+      expect(hashes, hasLength(kPropertyCount + 1));
+    });
+
+    test('pares de largura e altura: nenhum hash repetido', () {
+      final hashes = <int>{};
+      for (var w = 0; w < 60; w++) {
+        for (var h = 0; h < 60; h++) {
+          final values = withValue(PropertyId.width, CssLength(px: w * 1.0))
+            ..[PropertyId.height] = CssLength(px: h * 1.0);
+          hashes.add(ComputedStyle(values).stableHash);
+        }
+      }
+      expect(hashes, hasLength(3600));
+    });
+
+    test('hashWithout ignora só as propriedades pedidas', () {
+      final initial = ComputedStyle(ValueComputer.initialValues);
+      final red = ComputedStyle(
+        withValue(PropertyId.color, const CssColor(0xFFFF0000)),
+      );
+      final wide = ComputedStyle(
+        withValue(PropertyId.width, const CssLength(px: 7)),
+      );
+      const ignored = [PropertyId.color, PropertyId.opacity];
+      expect(red.stableHash, isNot(initial.stableHash));
+      expect(red.hashWithout(ignored), initial.hashWithout(ignored));
+      expect(wide.hashWithout(ignored), isNot(initial.hashWithout(ignored)));
+      expect(red.hashWithout(const []), red.stableHash);
+    });
+
     test('duas chamadas: estilos iguais por valor e mesmo hash', () {
       final m = matchCss(_body(20), css: _css);
       final a = restyleChecked(m, ReaderPreferences.none);
@@ -136,10 +193,9 @@ void main() {
     test('valor fixo entre execuções (estilo inicial)', () {
       // Calculado uma vez e congelado: muda só se a codificação canônica,
       // a mistura do StableHasher ou os valores iniciais mudarem. Último
-      // recálculo: mistura por palavra no esquema do MurmurHash3 com fmix32
-      // final, no lugar de `h * primo; h ^= h >> 15`, que colidia em
-      // diferenças estruturais (o hash não é gravado em disco; só chaveia
-      // caches em memória).
+      // recálculo: soma de um hash por propriedade, no lugar de um só hash
+      // em sequência (o hash não é gravado em disco; só chaveia caches em
+      // memória).
       expect(ComputedStyle(ValueComputer.initialValues).stableHash, _golden);
     });
   });
@@ -254,4 +310,4 @@ void main() {
   });
 }
 
-const int _golden = 4161507775;
+const int _golden = 3079491413;

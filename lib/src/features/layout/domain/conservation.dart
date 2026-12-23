@@ -599,9 +599,9 @@ final class _Checker {
         sides[i] = (
           width: width,
           style: style < 0 ? CssKeywords.none : style,
-          color: color is CssColor
-              ? color.argb
-              : (textColor is CssColor ? textColor.argb : 0xFF000000),
+          color:
+              borderArgb(color) ??
+              (textColor is CssColor ? textColor.argb : 0xFF000000),
         );
         any = true;
       }

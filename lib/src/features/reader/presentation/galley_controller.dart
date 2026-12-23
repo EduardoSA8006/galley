@@ -222,7 +222,7 @@ final class NoteLayoutKit {
 
   final int Function() _colorGeneration;
   final LayoutConfig Function() _config;
-  final BookPaginator Function(NoteFragment, LayoutConfig) _paginatorFor;
+  final BookPaginator Function(ChapterInput, int, LayoutConfig) _paginatorFor;
 
   /// A geração de cor da loja (0 até a primeira troca só de tema).
   int get colorGeneration => _colorGeneration();
@@ -230,12 +230,16 @@ final class NoteLayoutKit {
   /// A configuração de layout do livro (a da vista na tela).
   LayoutConfig get config => _config();
 
-  /// Um paginador de um capítulo só (o fragmento de [fragment]) com
-  /// [config], sobre as dependências do livro (medidor, hifenização,
-  /// fontes, recursos e tamanhos das imagens pelo worker). As margens do
-  /// `@page` da editora não valem na nota (só as de [config]).
-  BookPaginator paginatorFor(NoteFragment fragment, LayoutConfig config) =>
-      _paginatorFor(fragment, config);
+  /// Um paginador de um capítulo só (o fragmento [input], saído do item
+  /// [spine]) com [config], sobre as dependências do livro (medidor,
+  /// hifenização, fontes, recursos e tamanhos das imagens pelo worker). As
+  /// margens do `@page` da editora não valem no fragmento (só as de
+  /// [config]).
+  BookPaginator paginatorFor(
+    ChapterInput input,
+    int spine,
+    LayoutConfig config,
+  ) => _paginatorFor(input, spine, config);
 }
 
 /// [input] sem as margens do `@page` (a nota não é uma página do livro).
@@ -657,26 +661,25 @@ class GalleyController extends ChangeNotifier
       bookLanguage: book.metadata.language,
       colorGeneration: () => store.colorGeneration,
       config: () => _engine.shownLayoutConfig ?? paginator.config,
-      paginatorFor: (fragment, noteConfig) => BookPaginator(
+      paginatorFor: (input, spine, fragmentConfig) => BookPaginator(
         chapterCount: 1,
         provider: (_) async {
-          final spine = fragment.target.spineIndex;
           try {
             await pool.ensure(
               await hyphenationLanguagesOf(
                 source,
                 spine,
-                fragment.input,
+                input,
                 bookLanguage: book.metadata.language,
               ),
             );
           } on Object {
-            // Sem os idiomas: a nota sai sem hifenizar neles.
+            // Sem os idiomas: o fragmento sai sem hifenizar neles.
           }
-          return _withoutPageMargins(fragment.input);
+          return _withoutPageMargins(input);
         },
         measurer: measurer,
-        config: noteConfig,
+        config: fragmentConfig,
         resources: source.resource,
         imageSizes: (paths, _) => source.imageSizes(paths.toList()),
         hyphenators: pool.lookup,
