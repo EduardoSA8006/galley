@@ -15,6 +15,10 @@ const double kInitialFontSize = 16;
 /// não crescem sem limite).
 const double kMaxFontSize = 10000;
 
+/// `left` ou `top` (px) a partir do qual uma caixa `position: absolute` está
+/// jogada para fora da tela e não é mostrada.
+const double kOffscreenThreshold = -900;
+
 /// Pares de aspas do valor inicial de `quotes` (`auto`).
 const CssQuotes kDefaultQuotes = CssQuotes([('“', '”'), ('‘', '’')]);
 
@@ -139,6 +143,12 @@ final class ValueComputer {
     }
 
     _fixUp(out, isRoot: isRoot, pseudo: pseudo);
+    // Depois da blocagem do `_fixUp`, que desfaria o `none`.
+    if ((out[PropertyId.position] as CssKeyword).id == CssKeywords.absolute &&
+        (_isOffscreen(set, PropertyId.left, fontSize, rem, fontScale) ||
+            _isOffscreen(set, PropertyId.top, fontSize, rem, fontScale))) {
+      out[PropertyId.display] = const CssKeyword(CssKeywords.none);
+    }
     return out;
   }
 
@@ -198,6 +208,25 @@ final class ValueComputer {
         return kDefaultQuotes;
     }
     return CssKeyword(id);
+  }
+
+  /// Se o deslocamento declarado em [property] joga a caixa para fora da
+  /// tela ([kOffscreenThreshold]). Vale o tamanho escrito pelo livro: as
+  /// partes em `em`, `ex` e `rem` são divididas pelo [fontScale], para o
+  /// texto não sumir quando o leitor aumenta a letra, e `vw`, `vh` e `%` não
+  /// contam, para não sumir quando ele gira o aparelho.
+  static bool _isOffscreen(
+    CascadedValues set,
+    int property,
+    double fontSize,
+    double rem,
+    double fontScale,
+  ) {
+    final spec = set.valueOf(property);
+    if (spec is! CssLengthSpec) return false;
+    final relative =
+        spec.em * fontSize + spec.ex * 0.5 * fontSize + spec.rem * rem;
+    return spec.px + relative / fontScale <= kOffscreenThreshold;
   }
 
   /// Regras que dependem de mais de uma propriedade.
