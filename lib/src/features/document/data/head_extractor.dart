@@ -52,7 +52,7 @@ DocumentHead extractHead(
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.headInBody,
-          message: '<${tree.localNameOf(n)}> dentro do <body>; coletado',
+          message: '<${tree.localNameOf(n)}> inside <body>; collected',
           location: documentPath,
         ),
       );
@@ -70,7 +70,7 @@ DocumentHead extractHead(
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.externalStyleSheet,
-          message: 'folha de estilo externa ou fora do zip ignorada: $href',
+          message: 'external or out-of-zip stylesheet ignored: $href',
           location: documentPath,
         ),
       );

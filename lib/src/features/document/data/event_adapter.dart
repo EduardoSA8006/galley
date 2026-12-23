@@ -72,7 +72,7 @@ abstract base class RepairPolicy {
   /// O `package:xml` não reconheceu marcação na posição [offset] da
   /// entrada preparada ([EventAdapter.source]) e pulou esse caractere.
   void onMarkupError(EventAdapter adapter, int offset) =>
-      throw XmlParserException('marcação inválida', position: offset);
+      throw XmlParserException('invalid markup', position: offset);
 }
 
 /// Namespace implícito de uma raiz [rawName] sem `xmlns` padrão: SVG se o
@@ -97,21 +97,21 @@ final class StrictRepairPolicy extends RepairPolicy {
 
   @override
   void textOutsideRoot(EventAdapter adapter, String text) =>
-      throw XmlParserException('texto fora do elemento raiz');
+      throw XmlParserException('text outside the root element');
 
   @override
   void extraRoot(EventAdapter adapter, XmlStartElementEvent event) =>
-      throw XmlParserException('segundo elemento raiz <${event.name}>');
+      throw XmlParserException('second root element <${event.name}>');
 
   @override
   void endTagMismatch(EventAdapter adapter, String name) =>
-      throw XmlParserException('fechamento inesperado </$name>');
+      throw XmlParserException('unexpected end tag </$name>');
 
   @override
   void endOfInput(EventAdapter adapter) => throw XmlParserException(
     adapter.rootSeen
-        ? 'fim do documento com elemento(s) aberto(s)'
-        : 'documento sem elemento raiz',
+        ? 'end of document with unclosed element(s)'
+        : 'document without a root element',
   );
 }
 
@@ -150,7 +150,13 @@ final class StrictRepairPolicy extends RepairPolicy {
 /// Cada instância lê um único documento.
 final class EventAdapter {
   /// Cria o adaptador de um documento em [path] (local dos diagnósticos).
-  EventAdapter({required this.path, this.policy = const StrictRepairPolicy()});
+  ///
+  /// [maxNodes] é o teto de nós da árvore (ver [TreeBuilder]).
+  EventAdapter({
+    required this.path,
+    this.policy = const StrictRepairPolicy(),
+    int maxNodes = kDefaultMaxDocumentNodes,
+  }) : builder = TreeBuilder(maxNodes: maxNodes);
 
   /// Quantas ocorrências de cada código entram em [diagnostics]; as demais
   /// viram um único diagnóstico de resumo no fim, com o total.
@@ -167,7 +173,7 @@ final class EventAdapter {
   final RepairPolicy policy;
 
   /// O montador da árvore.
-  final TreeBuilder builder = TreeBuilder();
+  final TreeBuilder builder;
 
   /// Diagnósticos emitidos até aqui, em ordem.
   final List<Diagnostic> diagnostics = [];
@@ -412,7 +418,7 @@ final class EventAdapter {
         report(
           DiagnosticCodes.invalidNamespaceDeclaration,
           DiagnosticSeverity.info,
-          'declaração "$name="$value"" ilegal; ignorada',
+          'illegal declaration "$name="$value""; ignored',
         );
       } else {
         _pushPrefix(name.substring(6), builder.names.internNamespace(value));
@@ -422,8 +428,8 @@ final class EventAdapter {
       report(
         DiagnosticCodes.impliedNamespace,
         DiagnosticSeverity.info,
-        'raiz <${event.name}> sem xmlns; elementos sem prefixo lidos no '
-        'namespace ${Namespaces.uriOf(defaultNamespace)}',
+        'root <${event.name}> without xmlns; unprefixed elements read in '
+        'the namespace ${Namespaces.uriOf(defaultNamespace)}',
       );
     }
     _defaults.add(defaultNamespace);
@@ -599,7 +605,7 @@ final class EventAdapter {
           severity: _reportSeverities[code]!,
           code: code,
           message:
-              'mais ${count - reportLimit} ocorrência(s) de $code omitida(s) '
+              '${count - reportLimit} more occurrence(s) of $code omitted '
               '(total $count)',
           location: path,
         ),
@@ -641,7 +647,7 @@ final class EventAdapter {
       report(
         DiagnosticCodes.duplicateAttribute,
         DiagnosticSeverity.info,
-        '$duplicates atributo(s) repetido(s) em <$element>; vale o primeiro',
+        '$duplicates duplicate attribute(s) in <$element>; the first one is used',
       );
     }
   }
@@ -724,15 +730,15 @@ final class EventAdapter {
       if (_wellKnownReported & (1 << wellKnown) == 0) {
         _wellKnownReported |= 1 << wellKnown;
         _reportUndeclared(
-          'prefixo "${qualified.substring(0, colon)}" sem declaração; '
-          'usado ${Namespaces.uriOf(wellKnown)}',
+          'undeclared prefix "${qualified.substring(0, colon)}"; '
+          'using ${Namespaces.uriOf(wellKnown)}',
         );
       }
       return wellKnown;
     }
     final prefix = qualified.substring(0, colon);
     if ((_undeclared ??= {}).add(prefix)) {
-      _reportUndeclared('prefixo "$prefix" sem declaração');
+      _reportUndeclared('undeclared prefix "$prefix"');
     }
     if (_undeclaredNamespace < 0) {
       _undeclaredNamespace = builder.names.internNamespace(
@@ -755,8 +761,8 @@ final class EventAdapter {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.droppedNodes,
         message:
-            'descartados: $_comments comentário(s), $_instructions '
-            'instrução(ões) de processamento, $_doctypes doctype(s)',
+            'discarded: $_comments comment(s), $_instructions '
+            'processing instruction(s), $_doctypes doctype(s)',
         location: path,
       ),
     );

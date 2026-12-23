@@ -17,7 +17,7 @@ search.results.listen(hits.add, onError: showError);
 
 `SearchOptions`:
 
-- `matchCase` e `matchDiacritics`, ambos `false` por padrão: "acao" acha "ação" e "ABC" acha "abc";
+- `matchCase` e `matchDiacritics`, ambos `false` por padrão: "acao" acha "ação" e "ABC" acha "abc". Com qualquer opção, aspas e apóstrofos retos e tipográficos casam entre si ("don't" acha "don’t"), as simples e as duplas seguem distintas, e os caracteres invisíveis U+200B, U+2060 e U+FEFF são ignorados;
 - `maxResults` (1000 por padrão): só os primeiros resultados, na ordem do livro, ficam;
 - `highlightAll`: pinta todos os resultados nas páginas visíveis, mais fracos que o escolhido.
 

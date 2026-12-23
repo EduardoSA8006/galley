@@ -481,14 +481,24 @@ final class ChapterPipeline {
         '$targetPath#${id ?? ''}',
         callPath,
         callElement,
-        'link para arquivo fora do spine ($targetPath)',
+        'link to a file outside the spine ($targetPath)',
       );
       return null;
     }
     if (id == null) return null;
-    final target = targetSpine == spine
-        ? call
-        : await _load(targetSpine, retain: false, noteTarget: true);
+    final _Chapter target;
+    if (targetSpine == spine) {
+      target = call;
+    } else {
+      try {
+        target = await _load(targetSpine, retain: false, noteTarget: true);
+      } on ArchiveLimitExceededException {
+        // Arquivo de notas acima de um teto do `ZipLimits`: a nota não
+        // abre, como um alvo inexistente. Se a exceção subisse, o pedido
+        // (do capítulo da chamada) envenenaria o capítulo errado.
+        return null;
+      }
+    }
     final targetTree = target.document.tree;
     final element = targetTree.elementById(id);
     if (element == null) {
@@ -499,7 +509,7 @@ final class ChapterPipeline {
           '$targetPath#$id',
           callPath,
           callElement,
-          'link para id inexistente ($targetPath#$id)',
+          'link to a missing id ($targetPath#$id)',
         );
       }
       return null;
@@ -527,7 +537,7 @@ final class ChapterPipeline {
           '$targetPath#$id',
           callPath,
           callElement,
-          'nota sem conteúdo legível ($targetPath#$id)',
+          'note without readable content ($targetPath#$id)',
         );
       }
       return null;
@@ -538,7 +548,7 @@ final class ChapterPipeline {
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.readingNoteHeuristic,
-          message: 'notas reconhecidas só pela heurística (sem marcação)',
+          message: 'notes recognized by heuristics only (no markup)',
           location: nodeLocation(callPath, callElement),
         ),
       );
@@ -812,8 +822,8 @@ final class ChapterPipeline {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.readingTextCacheLimited,
         message:
-            'cache de texto do livro no teto ($_textCacheBytes bytes): '
-            'capítulos fora dele são refeitos sob demanda',
+            'book text cache at its limit ($_textCacheBytes bytes): '
+            'chapters outside it are rebuilt on demand',
         location: nodeLocation(path, 0),
       ),
     );
@@ -949,11 +959,22 @@ final class ChapterPipeline {
   ) async {
     final path = item.path;
     if (_sniffedXhtml[path] == false) return null;
+    final Uint8List prefix;
     try {
-      final prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
+      prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
       final yes = looksLikeXhtml(prefix, path);
       _sniffedXhtml[path] = yes;
       if (!yes) return null;
+    } on BookClosedException {
+      rethrow;
+    } on GalleyException {
+      _sniffedXhtml[path] = false;
+      return null;
+    }
+    // É documento: o teto de tamanho vale como para os outros capítulos
+    // (lança, fora do `try`).
+    _checkContentSize(path);
+    try {
       return (
         bytes: await _book.resource(path),
         mediaType: sniffedMediaType(prefix, path),
@@ -965,6 +986,9 @@ final class ChapterPipeline {
       return null;
     }
   }
+
+  /// O teto de tamanho de [path] (ver [checkContentSize]).
+  void _checkContentSize(String path) => checkContentSize(_book, path);
 
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>
@@ -1221,11 +1245,12 @@ final class ChapterPipeline {
     final items = _book.spine.items;
     if (spine < 0 || spine >= items.length) {
       throw InvalidPositionException(
-        'item $spine fora do spine (${items.length} itens)',
+        'item $spine outside the spine (${items.length} items)',
       );
     }
     final item = items[spine].item;
     final content = _contentOf(item);
+    final maxNodes = _book.limits.maxDocumentNodes;
     final ParsedDocument document;
     final sniffed = content == null ? await _sniffedDocument(item) : null;
     if (sniffed != null) {
@@ -1235,14 +1260,15 @@ final class ChapterPipeline {
         sniffed.bytes,
         path: item.path,
         mediaType: sniffed.mediaType,
+        maxNodes: maxNodes,
       );
       _sink.report(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.mediaTypeMismatch,
           message:
-              'item do spine de tipo ${item.mediaType} com conteúdo '
-              'XHTML/HTML; lido como ${sniffed.mediaType}',
+              'spine item of type ${item.mediaType} with XHTML/HTML '
+              'content; read as ${sniffed.mediaType}',
           location: item.path,
         ),
       );
@@ -1256,8 +1282,8 @@ final class ChapterPipeline {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.unsupportedMediaType,
           message:
-              'item do spine de tipo ${item.mediaType} sem documento nem '
-              'imagem na cadeia de fallback',
+              'spine item of type ${item.mediaType} with neither a document nor '
+              'an image in the fallback chain',
           location: item.path,
         ),
       );
@@ -1281,11 +1307,14 @@ final class ChapterPipeline {
       );
     } else {
       // The item itself or the document of its fallback, read at its own
-      // path (relative `src` and `href` resolve from it).
+      // path (relative `src` and `href` resolve from it). Above the size
+      // limit, it is not read.
+      _checkContentSize(content.item.path);
       document = parseDocumentBytes(
         await _book.resource(content.item.path),
         path: content.item.path,
         mediaType: normalizeMediaType(content.item.mediaType),
+        maxNodes: maxNodes,
       );
     }
     if (content != null || sniffed != null) {

@@ -178,29 +178,29 @@ final class TextAnchor {
   /// string.
   static TextAnchor fromJson(Object? json) {
     if (json is! Map) {
-      throw const InvalidPositionException('âncora salva não é um objeto');
+      throw const InvalidPositionException('saved anchor is not an object');
     }
     if (json['v'] is! int || json['v'] != jsonVersion) {
       throw InvalidPositionException(
-        'versão de âncora não suportada: ${json['v']}',
+        'unsupported anchor version: ${json['v']}',
       );
     }
     final q = json['quote'];
     if (q is! Map) {
-      throw const InvalidPositionException('campo "quote" inválido');
+      throw const InvalidPositionException('invalid field "quote"');
     }
     String text(String key, {bool optional = false}) {
       final v = q[key];
       if (v == null && optional) return '';
       if (v is! String) {
-        throw InvalidPositionException('campo "quote.$key" inválido: $v');
+        throw InvalidPositionException('invalid field "quote.$key": $v');
       }
       return v;
     }
 
     final exact = text('exact');
     if (exact.isEmpty) {
-      throw const InvalidPositionException('campo "quote.exact" vazio');
+      throw const InvalidPositionException('empty field "quote.exact"');
     }
     final quote = TextQuote(
       exact,
@@ -211,20 +211,20 @@ final class TextAnchor {
     final end = json['end'];
     if ((start == null) != (end == null)) {
       throw const InvalidPositionException(
-        'âncora com "start" e "end" só pela metade',
+        'anchor with only one of "start" and "end"',
       );
     }
     final spine = json['spine'];
     if (spine != null && (spine is! int || spine < 0)) {
-      throw InvalidPositionException('campo "spine" inválido: $spine');
+      throw InvalidPositionException('invalid field "spine": $spine');
     }
     final href = json['href'];
     if (href != null && href is! String) {
-      throw InvalidPositionException('campo "href" inválido: $href');
+      throw InvalidPositionException('invalid field "href": $href');
     }
     final raw = json['progression'];
     if (raw != null && raw is! num) {
-      throw InvalidPositionException('campo "progression" inválido: $raw');
+      throw InvalidPositionException('invalid field "progression": $raw');
     }
     final progression = (raw as num?)?.toDouble();
     try {
@@ -245,7 +245,7 @@ final class TextAnchor {
         progression: progression,
       );
     } on ArgumentError catch (e) {
-      throw InvalidPositionException('âncora inconsistente: ${e.message}');
+      throw InvalidPositionException('inconsistent anchor: ${e.message}');
     }
   }
 

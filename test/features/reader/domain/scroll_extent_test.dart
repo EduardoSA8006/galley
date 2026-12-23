@@ -100,16 +100,82 @@ void main() {
     final m = threeEstimated()
       ..setExact(0, 2500)
       ..setExact(1, 3100)
-      ..setExact(2, 10);
+      ..setExact(2, 200);
     expect(m.takeCorrectionAt(6100), -400);
     expect(m.anchor, 2);
     // No capítulo 1 da geometria antiga: só o 0 conta.
     final n = threeEstimated()
       ..setExact(0, 2500)
-      ..setExact(1, 100);
+      ..setExact(1, 2999.5);
     expect(n.takeCorrectionAt(5999), -500);
     expect(n.anchor, 1);
     expect(n.takeCorrectionAt(5999), 0);
+  });
+
+  group('takeCorrectionAt: o capítulo do topo encolhe', () {
+    test('o topo além da altura nova vai para a mesma proporção, junto da '
+        'correção dos capítulos acima', () {
+      final m = threeEstimated()
+        ..setExact(0, 2500)
+        ..setExact(1, 3100)
+        ..setExact(2, 10);
+      // 100 px dentro do 2 (de 3000) → 1/3 px dentro dele (de 10).
+      final c = m.takeCorrectionAt(6100);
+      expect(c, moreOrLessEquals(-400 + 100 * 10 / 3000 - 100, epsilon: 1e-9));
+      expect(m.anchor, 2);
+      final at = m.locate(6100 + c);
+      expect(at.spine, 2);
+      expect(at.y, moreOrLessEquals(1 / 3, epsilon: 1e-9));
+      // Já tomada: o quadro seguinte não corrige de novo.
+      expect(m.takeCorrectionAt(6100 + c), 0);
+
+      final n = threeEstimated()
+        ..setExact(0, 2500)
+        ..setExact(1, 100);
+      final d = n.takeCorrectionAt(5999);
+      expect(d, moreOrLessEquals(-500 + 2999 / 30 - 2999, epsilon: 1e-9));
+      expect(n.locate(5999 + d).spine, 1);
+      expect(n.takeCorrectionAt(5999 + d), 0);
+    });
+
+    test('o topo que ainda cabe não se move; no fim exato, sim', () {
+      for (final (y, moves) in [(999.0, false), (1000.0, true)]) {
+        final m = threeEstimated()..setExact(1, 1000);
+        final c = m.takeCorrectionAt(3000 + y);
+        expect(c, moves ? moreOrLessEquals(1000 / 3 - 1000) : 0, reason: '$y');
+        expect(m.locate(3000 + y + c).spine, 1, reason: '$y');
+      }
+    });
+
+    test('capítulo que cresce ou que fica sem altura: só os de cima', () {
+      final grown = threeEstimated()
+        ..setExact(0, 2500)
+        ..setExact(1, 4000);
+      expect(grown.takeCorrectionAt(5999), -500);
+      final empty = threeEstimated()
+        ..setExact(0, 2500)
+        ..setExact(1, 0);
+      expect(empty.takeCorrectionAt(5999), -500);
+    });
+
+    test('duas mudanças antes do quadro contam como uma', () {
+      final m = threeEstimated()
+        ..setEstimate(1, 2000)
+        ..setExact(1, 600);
+      final c = m.takeCorrectionAt(3000 + 2500);
+      expect(c, moreOrLessEquals(500 - 2500, epsilon: 1e-9));
+    });
+
+    test('último capítulo: fica nele; o seguinte ao do topo não conta', () {
+      final m = threeEstimated()..setExact(2, 600);
+      expect(
+        m.takeCorrectionAt(6000 + 1500),
+        moreOrLessEquals(300 - 1500, epsilon: 1e-9),
+      );
+      expect(m.anchor, 2);
+      final n = threeEstimated()..setExact(2, 600);
+      expect(n.takeCorrectionAt(5999), 0);
+    });
   });
 
   test('capítulo fora do intervalo é ignorado', () {

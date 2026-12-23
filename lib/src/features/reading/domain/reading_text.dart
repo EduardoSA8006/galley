@@ -227,7 +227,7 @@ final class ReadingText {
   /// [p] de outro item do spine → [ArgumentError].
   int offsetOf(DocumentPosition p) {
     if (p.spineIndex != spine) {
-      throw ArgumentError.value(p, 'p', 'posição de outro capítulo ($spine)');
+      throw ArgumentError.value(p, 'p', 'position of another chapter ($spine)');
     }
     final count = pieceStart.length;
     final pn = p.node;
@@ -304,7 +304,7 @@ final class ReadingText {
   /// Posições de outro item do spine → [ArgumentError].
   String textBetween(DocumentPosition a, DocumentPosition b) {
     if (a.spineIndex != spine || b.spineIndex != spine) {
-      throw ArgumentError('intervalo fora do capítulo $spine: $a, $b');
+      throw ArgumentError('range outside chapter $spine: $a, $b');
     }
     if (a > b) (a, b) = (b, a);
     final start = offsetOf(a);
@@ -507,7 +507,7 @@ ReadingText buildReadingText(
   NoteContext? notes,
 }) {
   if (styled.elementStyles.length != tree.nodeCount) {
-    throw ArgumentError('estilo de outro documento');
+    throw ArgumentError('style of another document');
   }
   final builder = _TextBuilder(tree, styled, links)
     ..walk()

@@ -81,8 +81,8 @@ StyledDocument guardRestyle(
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.cssInternalError,
         message:
-            'erro inesperado no estilo ($type); '
-            'usados só os estilos da folha padrão',
+            'unexpected error while styling ($type); '
+            'using only the default stylesheet styles',
         location: matched.path,
       ),
     );

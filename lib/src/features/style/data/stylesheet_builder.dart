@@ -104,12 +104,12 @@ final class _Builder {
           if (top) _seenOther = true;
           _styleRule(rule, conditions);
         case AtRule(name: 'charset'):
-          if (!top) _parseError(rule.offset, '@charset fora do topo');
+          if (!top) _parseError(rule.offset, '@charset not at the top');
         case AtRule(name: 'import' || 'namespace'):
           if (!top || _seenOther) {
             _parseError(
               rule.offset,
-              '@${rule.name} depois de outras regras; ignorada',
+              '@${rule.name} after other rules; ignored',
             );
           } else if (rule.name == 'import') {
             _import(rule);
@@ -128,7 +128,7 @@ final class _Builder {
       case 'media':
         final inner = rule.rules;
         if (inner == null) {
-          _parseError(rule.offset, '@media sem bloco');
+          _parseError(rule.offset, '@media without a block');
           return;
         }
         _walk(inner, [
@@ -138,7 +138,7 @@ final class _Builder {
       case 'supports':
         final inner = rule.rules;
         if (inner == null) {
-          _parseError(rule.offset, '@supports sem bloco');
+          _parseError(rule.offset, '@supports without a block');
           return;
         }
         if (_SupportsParser(rule.prelude, _namespaces, _path).evaluate()) {
@@ -150,7 +150,7 @@ final class _Builder {
             DiagnosticCodes.cssUnsupportedAtRule,
             DiagnosticSeverity.info,
             rule.offset,
-            '@page com seletor não suportada; ignorada',
+            '@page with a selector is not supported; ignored',
           );
           return;
         }
@@ -162,7 +162,7 @@ final class _Builder {
           DiagnosticCodes.cssUnsupportedAtRule,
           DiagnosticSeverity.info,
           rule.offset,
-          '@${rule.name} não suportada; ignorada',
+          '@${rule.name} is not supported; ignored',
         );
     }
   }
@@ -177,7 +177,7 @@ final class _Builder {
         DiagnosticCodes.cssUnsupportedSelector,
         DiagnosticSeverity.info,
         rule.offset,
-        'seletor não suportado ou malformado; regra descartada',
+        'unsupported or malformed selector; rule discarded',
       );
       return;
     }
@@ -211,7 +211,7 @@ final class _Builder {
             DiagnosticCodes.cssUnsupportedProperty,
             DiagnosticSeverity.info,
             d.offset,
-            'propriedade não suportada: ${d.name}',
+            'unsupported property: ${d.name}',
           );
         case InvalidValue():
           _invalidValue(d);
@@ -226,7 +226,7 @@ final class _Builder {
     DiagnosticCodes.cssInvalidValue,
     DiagnosticSeverity.info,
     d.offset,
-    'valor inválido para ${d.name}: '
+    'invalid value for ${d.name}: '
     '${_parsed.source.substring(d.valueStart, d.valueEnd)}',
   );
 
@@ -258,7 +258,7 @@ final class _Builder {
   void _import(AtRule rule) {
     final p = rule.prelude;
     if (p.isEmpty) {
-      _parseError(rule.offset, '@import sem endereço');
+      _parseError(rule.offset, '@import without a URL');
       return;
     }
     // Fim do primeiro componente.
@@ -269,7 +269,7 @@ final class _Builder {
     }
     final href = _urlOrString(p, 0, end);
     if (href == null) {
-      _parseError(rule.offset, '@import sem endereço válido');
+      _parseError(rule.offset, '@import without a valid URL');
       return;
     }
     final rest = p.sublist(end);
@@ -286,7 +286,7 @@ final class _Builder {
         DiagnosticCodes.cssUnsupportedAtRule,
         DiagnosticSeverity.info,
         rule.offset,
-        '@import com $headName não suportada; ignorada',
+        '@import with $headName is not supported; ignored',
       );
       return;
     }
@@ -321,7 +321,7 @@ final class _Builder {
         ? p.length
         : i + 1;
     if (uri == null || consumed != p.length) {
-      _parseError(rule.offset, '@namespace malformada; ignorada');
+      _parseError(rule.offset, 'malformed @namespace; ignored');
       return;
     }
     if (prefix == null) {
@@ -407,13 +407,13 @@ final class _Builder {
       }
     }
     if (family == null) {
-      _fontFaceInvalid(rule, '@font-face sem font-family; descartada');
+      _fontFaceInvalid(rule, '@font-face without font-family; discarded');
       return;
     }
     if (sources == null || sources.isEmpty) {
       _fontFaceInvalid(
         rule,
-        '@font-face "$family" sem fonte utilizável; descartada',
+        '@font-face "$family" has no usable source; discarded',
       );
       return;
     }

@@ -27,7 +27,7 @@ page 0 lines 3
   pos 16:0-6 8.00,21.44,96.00,57.60
   pos 20:0-38 8.00,100.48,304.00,28.80
   pos 23:0-43 8.00,145.28,344.00,28.80
-diag layout.unsupported writing-mode: vertical-rl não é suportado; tratado como fluxo normal
+diag layout.unsupported writing-mode: vertical-rl is not supported; treated as normal flow
 ### cap2.xhtml @ 250.0x320.0
 page 0 lines 5
   pos 16:0-6 8.00,21.44,96.00,57.60
@@ -35,4 +35,4 @@ page 0 lines 5
   pos 20:29-38 8.00,129.28,72.00,28.80
   pos 23:0-30 8.00,174.08,232.00,28.80
   pos 23:30-43 8.00,202.88,104.00,28.80
-diag layout.unsupported writing-mode: vertical-rl não é suportado; tratado como fluxo normal
+diag layout.unsupported writing-mode: vertical-rl is not supported; treated as normal flow

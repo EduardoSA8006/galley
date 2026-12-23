@@ -34,7 +34,7 @@ TextQuote anchorQuote(ReadingText text, int start, int end) {
       ? s.substring(start, end).replaceAll('\uFFFC', '')
       : '';
   if (exact.trim().isEmpty) {
-    throw ArgumentError('intervalo sem texto ($start..$end)');
+    throw ArgumentError('range without text ($start..$end)');
   }
   return TextQuote(
     exact,

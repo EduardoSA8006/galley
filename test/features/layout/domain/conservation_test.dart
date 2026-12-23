@@ -1600,7 +1600,7 @@ void main() {
       final d = out.diagnostics.singleWhere(
         (d) =>
             d.code == DiagnosticCodes.layoutOversizedContent &&
-            d.message.startsWith('linha mais larga'),
+            d.message.startsWith('line wider'),
       );
       final x = _textNode(c, 'x');
       expect(rangeOfLocation(d.location), (
@@ -1847,7 +1847,7 @@ void main() {
         out.diagnostics.any(
           (d) =>
               d.code == DiagnosticCodes.layoutOversizedContent &&
-              d.message.contains('mais larga'),
+              d.message.contains('wider'),
         ),
         isTrue,
       );

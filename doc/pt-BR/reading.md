@@ -161,6 +161,14 @@ Widget statusView(
 
 `ReaderStatus` é `sealed` e pode ganhar subtipos novos numa versão menor. Um `switch` que lista todos os subtipos deixa de compilar quando surge um novo: trate os subtipos de que precisa e termine com `case _`, como abaixo. O mesmo vale para `ReaderEvent`. Veja [Estabilidade da API](stability.md).
 
+### Capítulos que não abrem
+
+Um capítulo que não pode ser carregado não derruba o livro: o leitor segue `ReaderReady` e mostra um aviso no lugar do capítulo, com um ícone, o título do capítulo pelo sumário (quando houver) e uma mensagem curta, nas cores do tema. A mensagem sai em português quando o idioma do `Localizations` do app é `pt`, e em inglês nos outros casos. Nos modos paginados, o aviso ocupa uma página; em `ReadingMode.scroll`, ocupa uma tela. Uma posição salva dentro do capítulo abre no aviso, e o `resumePosition` a mantém enquanto o aviso está na tela.
+
+Um capítulo que deixa de carregar depois de já paginado mantém a numeração: o aviso sai em cada página (ou faixa) dele que não pode ser carregada de novo.
+
+O app fica sabendo pelo diagnóstico `layout.chapterUnavailable` (veja [Diagnósticos e erros](diagnostics-and-errors.md#capítulos-mostrados-como-aviso)).
+
 ## Eventos de página
 
 `controller.events` entrega um `PageChanged` a cada página nova, com a origem (`origin`): `gesture`, `program`, `accessibility`, `restore` ou `speech`. `PositionSettled` chega quando a posição de leitura assenta e é o evento para salvar a posição (veja [Posição de leitura](reading-position.md#salvar)). `ReaderInteraction` é um sinal de atividade de leitura: o `kind` é `tap`, `drag`, `scroll`, `accessibility`, `select`, `speech` ou `key`. O app pode usá-lo para saber que o leitor segue ativo.

@@ -33,6 +33,7 @@ ReadingText _rt(List<String> paragraphs) {
 /// U+FFFC, pares substitutos e brancos.
 const List<String> _pieces = [
   'a', 'a', 'a', 'b', 'b', 'n', 'an', 'ana', ' ', ' ', //
+  '\u0093', '“', '\u0085', '…', '\u008A', 'Š', '\u0081', //
   'A', 'B', 'é', 'é', 'E', 'ß', 's', 'ss', 'SS', //
   '­', '￼', '😀', '\u{1D400}', 'ı', 'İ', ' ', //
   'й', 'й', 'x', 'ä', 'ä', '́',

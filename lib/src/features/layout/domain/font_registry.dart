@@ -151,20 +151,23 @@ final class FontRegistry {
   /// [usedFamilies]; as demais não são lidas.
   ///
   /// Uma [GalleyException] (ex.: livro fechado) propaga e não memoriza a
-  /// face; outros erros de leitura/carga só descartam a fonte.
-  Future<void> ensure(
+  /// face; outros erros de leitura/carga só descartam a fonte. `false` se
+  /// algum deles foi transitório: a face não ficou memorizada, e um
+  /// [ensure] seguinte tenta de novo.
+  Future<bool> ensure(
     List<FontFaceRule> faces,
     Set<String> usedFamilies,
   ) async {
+    var settled = true;
     for (final face in faces) {
       if (!usedFamilies.contains(face.internalFamily)) continue;
-      final key = _faceKey(face);
+      final key = faceKey(face);
       var pending = _faces[key];
       if (pending == null) {
         if (_faces.length >= maxFaces) {
           if (!_reportedFaceCap) {
             _reportedFaceCap = true;
-            _report('mais de $maxFaces faces @font-face; as demais ignoradas');
+            _report('more than $maxFaces @font-face faces; the rest ignored');
           }
           continue;
         }
@@ -172,12 +175,16 @@ final class FontRegistry {
       }
       try {
         final memoize = await pending;
-        if (!memoize && identical(_faces[key], pending)) _faces.remove(key);
+        if (!memoize) {
+          settled = false;
+          if (identical(_faces[key], pending)) _faces.remove(key);
+        }
       } on Object {
         if (identical(_faces[key], pending)) _faces.remove(key);
         rethrow;
       }
     }
+    return settled;
   }
 
   /// O tamanho descomprimido de um digest `<crc32>-<tamanho>` do worker,
@@ -187,7 +194,8 @@ final class FontRegistry {
     return dash < 0 ? null : int.tryParse(digest.substring(dash + 1));
   }
 
-  static String _faceKey(FontFaceRule face) {
+  /// Identidade de [face] no livro: a família interna e os arquivos dela.
+  static String faceKey(FontFaceRule face) {
     final b = StringBuffer(face.internalFamily);
     for (final s in face.sources) {
       if (s is FontUrlSource) b.write('\u0000${s.path}');
@@ -208,7 +216,7 @@ final class FontRegistry {
 
   void _reportPath(String path, String why) {
     if (_reportedPaths.add(path)) {
-      _report('fonte descartada: $why', location: path);
+      _report('font discarded: $why', location: path);
     }
   }
 
@@ -231,14 +239,14 @@ final class FontRegistry {
           }
           final declared = digest == null ? null : _sizeOfDigest(digest);
           if (declared != null && declared > maxFontBytes) {
-            _reportPath(source.path, 'arquivo maior que 32 MiB');
+            _reportPath(source.path, 'file larger than 32 MiB');
             continue;
           }
         }
         final bytes = await _read(source.path);
         if (bytes == null) continue;
         if (bytes.length > maxFontBytes) {
-          _reportPath(source.path, 'arquivo maior que 32 MiB');
+          _reportPath(source.path, 'file larger than 32 MiB');
           continue;
         }
         if (!_isLoadableKind(sniffFont(bytes))) continue;
@@ -251,14 +259,21 @@ final class FontRegistry {
         rethrow;
       } on Object catch (e) {
         transient = true;
-        _reportPath(source.path, 'erro ao ler/carregar ($e)');
+        _reportPath(source.path, 'failed to read/load ($e)');
       }
     }
-    if (_reportedFamilies.add(face.internalFamily)) {
-      _report(
-        'nenhuma fonte utilizável para "${face.family}"; vale o fallback',
-      );
-    }
+    reportUnusable(face);
     return !transient;
+  }
+
+  /// A face [key] ([faceKey]) já foi resolvida (carregada ou descartada de
+  /// vez): o [ensure] dela não lê nada. Vale entre chamadas de [ensure].
+  bool isSettled(String key) => _faces.containsKey(key);
+
+  /// Reporta (uma vez por família) que [face] não pôde ser usada.
+  void reportUnusable(FontFaceRule face) {
+    if (_reportedFamilies.add(face.internalFamily)) {
+      _report('no usable font for "${face.family}"; the fallback is used');
+    }
   }
 }

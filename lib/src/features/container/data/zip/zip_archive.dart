@@ -82,7 +82,7 @@ final class ZipArchive {
     }
     if (entry.method != 0 && entry.method != 8) {
       throw _corrupt(
-        'método de compressão ${entry.method} não suportado em '
+        'compression method ${entry.method} not supported in '
         '"${entry.name}"',
       );
     }
@@ -103,7 +103,7 @@ final class ZipArchive {
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
-      throw _corrupt('falha ao ler "${entry.name}" ($e)');
+      throw _corrupt('failed to read "${entry.name}" ($e)');
     }
 
     if (crc32(result) != entry.crc32) {
@@ -111,7 +111,8 @@ final class ZipArchive {
         Diagnostic(
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.zipCrcMismatch,
-          message: 'CRC-32 da entrada diverge do diretório central.',
+          message:
+              'The CRC-32 of the entry does not match the central directory.',
           location: entry.name,
         ),
       );
@@ -138,7 +139,7 @@ final class ZipArchive {
     }
     if (entry.method != 0 && entry.method != 8) {
       throw _corrupt(
-        'método de compressão ${entry.method} não suportado em '
+        'compression method ${entry.method} not supported in '
         '"${entry.name}"',
       );
     }
@@ -152,7 +153,7 @@ final class ZipArchive {
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
-      throw _corrupt('falha ao ler "${entry.name}" ($e)');
+      throw _corrupt('failed to read "${entry.name}" ($e)');
     }
   }
 
@@ -183,25 +184,25 @@ final class ZipArchive {
     }
     final bytes = out.takeBytes();
     if (bytes.length != want) {
-      throw _corrupt('"${entry.name}" descomprimiu para menos de $want bytes');
+      throw _corrupt('"${entry.name}" decompressed to fewer than $want bytes');
     }
     return bytes;
   }
 
   void _checkLimits(ZipEntry entry) {
     if (entry.method == 0 && entry.compressedSize != entry.uncompressedSize) {
-      throw _corrupt('tamanhos de "${entry.name}" divergem no método stored');
+      throw _corrupt('sizes of "${entry.name}" differ in the stored method');
     }
     if (entry.compressedSize > limits.maxEntrySize) {
       throw ArchiveLimitExceededException(
-        'A entrada "${entry.name}" tem ${entry.compressedSize} bytes '
-        'comprimidos; o limite é ${limits.maxEntrySize}.',
+        'Entry "${entry.name}" has ${entry.compressedSize} compressed '
+        'bytes; the limit is ${limits.maxEntrySize}.',
       );
     }
     final size = entry.uncompressedSize;
     if (size > limits.maxEntrySize) {
       throw ArchiveLimitExceededException(
-        'A entrada "${entry.name}" tem $size bytes; o limite é '
+        'Entry "${entry.name}" has $size bytes; the limit is '
         '${limits.maxEntrySize}.',
       );
     }
@@ -210,7 +211,7 @@ final class ZipArchive {
           size / (entry.compressedSize < 1 ? 1 : entry.compressedSize);
       if (ratio > limits.maxCompressionRatio) {
         throw ArchiveLimitExceededException(
-          'A entrada "${entry.name}" tem razão de compressão acima de '
+          'Entry "${entry.name}" has a compression ratio above '
           '${limits.maxCompressionRatio}.',
         );
       }
@@ -221,7 +222,7 @@ final class ZipArchive {
   int _headerStart(ZipEntry entry) {
     final offset = entry.localHeaderOffset;
     if (offset < 0 || _source.length - offset < _localHeaderSize) {
-      throw _corrupt('cabeçalho local de "${entry.name}" fora da fonte');
+      throw _corrupt('local header of "${entry.name}" is outside the source');
     }
     return offset;
   }
@@ -232,21 +233,21 @@ final class ZipArchive {
     final total = _source.length;
     final view = ByteData.sublistView(header);
     if (view.getUint32(0, Endian.little) != _localSig) {
-      throw _corrupt('assinatura local inválida em "${entry.name}"');
+      throw _corrupt('invalid local signature in "${entry.name}"');
     }
     final nameLen = view.getUint16(26, Endian.little);
     final extraLen = view.getUint16(28, Endian.little);
     final dataStart =
         entry.localHeaderOffset + _localHeaderSize + nameLen + extraLen;
     if (dataStart > total || entry.compressedSize > total - dataStart) {
-      throw _corrupt('dados de "${entry.name}" ultrapassam a fonte');
+      throw _corrupt('data of "${entry.name}" runs past the end of the source');
     }
     return dataStart;
   }
 
   Uint8List _storedBytes(ZipEntry entry, Uint8List bytes) {
     if (entry.compressedSize != entry.uncompressedSize) {
-      throw _corrupt('tamanhos de "${entry.name}" divergem no método stored');
+      throw _corrupt('sizes of "${entry.name}" differ in the stored method');
     }
     return bytes;
   }
@@ -264,8 +265,8 @@ final class ZipArchive {
     final bytes = out.takeBytes();
     if (bytes.length != expected) {
       throw _corrupt(
-        '"${entry.name}" descomprimiu para ${bytes.length} bytes; '
-        'esperado $expected',
+        '"${entry.name}" decompressed to ${bytes.length} bytes; '
+        'expected $expected',
       );
     }
     return bytes;
@@ -298,7 +299,7 @@ final class _BoundedSink implements Sink<List<int>> {
   @override
   void add(List<int> data) {
     if (_builder.length + data.length > _max) {
-      throw _corrupt('"$_name" descomprime além do tamanho declarado');
+      throw _corrupt('"$_name" decompresses past its declared size');
     }
     _builder.add(data);
   }
@@ -344,7 +345,7 @@ final class _PrefixReady implements Exception {
 }
 
 CorruptArchiveException _corrupt(String detail) =>
-    CorruptArchiveException('Zip inconsistente: $detail.');
+    CorruptArchiveException('Inconsistent zip: $detail.');
 
 /// Entradas na ordem do diretório central e o índice por nome, montados na
 /// mesma passada.
@@ -368,7 +369,7 @@ Future<_Directory> _readDirectory(
 ) async {
   final total = source.length;
   if (total < _eocdMin) {
-    throw const NotAnEpubException('Arquivo pequeno demais para ser um zip.');
+    throw const NotAnEpubException('The file is too small to be a zip.');
   }
   final tailLength = total < _eocdMin + _maxComment
       ? total
@@ -385,7 +386,7 @@ Future<_Directory> _readDirectory(
     }
   }
   if (eocd < 0) {
-    throw const NotAnEpubException('Diretório central do zip não encontrado.');
+    throw const NotAnEpubException('Zip central directory not found.');
   }
 
   var count = tailView.getUint16(eocd + 10, Endian.little);
@@ -398,11 +399,11 @@ Future<_Directory> _readDirectory(
     if (loc.getUint32(0, Endian.little) == _locator64Sig) {
       final eocd64Offset = loc.getUint64(8, Endian.little);
       if (eocd64Offset < 0 || eocd64Offset > eocdAbs - 56) {
-        throw _corrupt('EOCD64 fora dos limites');
+        throw _corrupt('EOCD64 out of bounds');
       }
       final r = ByteData.sublistView(await source.read(eocd64Offset, 56));
       if (r.getUint32(0, Endian.little) != _eocd64Sig) {
-        throw _corrupt('assinatura do EOCD64 inválida');
+        throw _corrupt('invalid EOCD64 signature');
       }
       count = r.getUint64(32, Endian.little);
       cdSize = r.getUint64(40, Endian.little);
@@ -412,14 +413,14 @@ Future<_Directory> _readDirectory(
 
   if (count < 0 || count > limits.maxEntries) {
     throw ArchiveLimitExceededException(
-      'O zip declara $count entradas; o limite é ${limits.maxEntries}.',
+      'The zip declares $count entries; the limit is ${limits.maxEntries}.',
     );
   }
   if (cdSize < 0 ||
       cdOffset < 0 ||
       cdOffset > eocdAbs ||
       cdSize > eocdAbs - cdOffset) {
-    throw _corrupt('diretório central fora dos limites');
+    throw _corrupt('central directory out of bounds');
   }
 
   final cd = await source.read(cdOffset, cdSize);
@@ -452,7 +453,7 @@ _Directory _parseEntries(
 
   for (var n = 0; n < count; n++) {
     if (pos + 46 > cdLength || view.getUint32(pos, Endian.little) != _cdSig) {
-      throw _corrupt('entrada $n do diretório central inválida');
+      throw _corrupt('invalid entry $n in the central directory');
     }
     final flags = view.getUint16(pos + 8, Endian.little);
     final method = view.getUint16(pos + 10, Endian.little);
@@ -467,7 +468,7 @@ _Directory _parseEntries(
     final nameStart = pos + 46;
     final extraStart = nameStart + nameLen;
     final next = extraStart + extraLen + commentLen;
-    if (next > cdLength) throw _corrupt('entrada $n ultrapassa o diretório');
+    if (next > cdLength) throw _corrupt('entry $n overflows the directory');
 
     if (uncompressed == 0xFFFFFFFF ||
         compressed == 0xFFFFFFFF ||
@@ -484,10 +485,10 @@ _Directory _parseEntries(
     }
 
     if (compressed < 0 || uncompressed < 0 || offset < 0) {
-      throw _corrupt('tamanho ou offset negativo na entrada $n');
+      throw _corrupt('negative size or offset in entry $n');
     }
     if (offset >= sourceLength) {
-      throw _corrupt('offset do cabeçalho local fora da fonte na entrada $n');
+      throw _corrupt('local header offset outside the source in entry $n');
     }
 
     pos = next;
@@ -499,7 +500,7 @@ _Directory _parseEntries(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.zipUnsafePath,
-          message: 'Entrada com caminho inseguro ignorada.',
+          message: 'Entry with an unsafe path ignored.',
           location: name,
         ),
       );
@@ -520,7 +521,7 @@ _Directory _parseEntries(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.zipDuplicateEntry,
-          message: 'Entrada duplicada ignorada; vale a primeira.',
+          message: 'Duplicate entry ignored; the first one is used.',
           location: name,
         ),
       );
@@ -554,7 +555,7 @@ _Directory _parseEntries(
     if (id == 0x0001) {
       var p = body;
       int take() {
-        if (p + 8 > body + size) throw _corrupt('extra ZIP64 truncado');
+        if (p + 8 > body + size) throw _corrupt('truncated ZIP64 extra field');
         final v = view.getUint64(p, Endian.little);
         p += 8;
         return v;
@@ -567,7 +568,7 @@ _Directory _parseEntries(
     }
     e = body + size;
   }
-  throw _corrupt('extra ZIP64 ausente na entrada $n');
+  throw _corrupt('missing ZIP64 extra field in entry $n');
 }
 
 const Utf8Decoder _utf8Strict = Utf8Decoder();
@@ -643,7 +644,7 @@ String _decodeName(
         Diagnostic(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.zipNameNotUtf8,
-          message: 'Nome sem flag UTF-8 e inválido em UTF-8; lido como CP437.',
+          message: 'Name without the UTF-8 flag and invalid as UTF-8; read as CP437.',
           location: decoded,
         ),
       );
