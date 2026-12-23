@@ -1,133 +1,139 @@
 # Medidor em aparelho: versões do Galley e comparação com outros leitores
 
-Data: 2026-12-23. Estado: rascunho do autor da spec, à espera da revisão do
-usuário. O que o usuário decidiu está marcado *(decidido pelo usuário,
-2026-12-23)*; o que o autor escolheu, *(decisão do autor da spec)*.
+Data: 2026-12-23. Estado: rascunho revisado depois de uma checagem
+independente, à espera da revisão do usuário. Cada escolha traz a origem:
+*(decidido pelo usuário, 2026-12-23)* ou *(decisão do desenho)*, que o usuário
+ainda pode mudar.
 
 Todo número traz a origem: **[M]** medido, **[S]** simulado por reamostragem
-sobre dados medidos, **[E]** estimado.
+ou por um modelo descrito aqui, **[E]** estimado, **[K]** conhecimento geral
+de Android ainda não testado.
 
-Insumos (locais, fora do git):
+Insumos (locais, fora do git), em `.superpowers/medicao-aparelho/`:
 
-- `.superpowers/medicao-aparelho/levantamento.md` e os scripts da pasta:
-  tempos, inválidas, dispersão e simulações da campanha de 2026-12-09 no
-  Galaxy A13 (230 execuções do cenário A).
-- Branches `bench/comparativo`, `cmp-campanha` e `cmp-lockcheck`: o driver
-  atual, 82 commits fora da main.
-- A spec do comparativo de 2026-12-04, chamada aqui de **spec de 12-04**.
-  Ela **não está na main**; entra no PR 1, já com as emendas desta.
+- `levantamento.md`: tempos, inválidas e dispersão da campanha de 2026-12-09
+  no Galaxy A13 (230 execuções do cenário A);
+- `checagem-desenho.md`: a revisão independente, com 11 perguntas,
+  respondidas aqui na seção "Respostas à checagem";
+- `ajuste.py` e `criterio.py`: as simulações desta revisão.
+
+A spec do comparativo de 2026-12-04, chamada aqui de **spec de 12-04**, não
+está na main. Ela entra no PR 4, já com as emendas desta.
 
 ## Intenção
 
 Hoje não dá para responder "a 0.2.5 ficou mais rápida que a 0.2.4 num celular
 de verdade?", e a comparação com outros leitores nunca terminou.
 
-- Uma execução de abertura leva 97,5 s **[M]**; 57% disso é espera térmica e
-  10% é a abertura em si.
+- Uma execução de abertura leva 97,5 s **[M]**; 57% é espera térmica e 10% é a
+  abertura em si.
 - A campanha completa levaria cerca de 31 h **[E]**.
-- Só funciona num modelo de aparelho, num PC Linux, com calibração manual.
+- Só funciona num modelo de aparelho, com calibração manual.
 
-Esta spec desenha **uma ferramenta com dois medidores**:
+A resposta é **uma ferramenta com dois medidores**:
 
 | | `versoes` | `leitores` |
 |---|---|---|
 | Pergunta | esta versão do Galley ficou melhor que aquela? | como o Galley se sai contra os outros pacotes? |
 | Como mede | marca do próprio app, sem vídeo | de fora, com vídeo, igual para todos |
 | Quando | a qualquer momento | a cada atualização grande do Galley |
-| Tempo | ~20 min **[E]** | ~1 h 40 **[E]** |
+| Tempo provável | ~22 min **[E]** | ~1 h 45 **[E]** |
+| Muda ajustes do celular | nenhum | nenhum no começo; ver seção 4.4 |
 
-Qualquer pessoa, com qualquer Android, deve conseguir usar qualquer um dos
-dois *(decidido pelo usuário, 2026-12-23)*. O limite honesto disso está em
-"O que cada aparelho precisa ter".
+Qualquer pessoa, com qualquer Android, deve conseguir usar **qualquer um dos
+dois** *(decidido pelo usuário, 2026-12-23)*. `versoes` chega antes;
+`leitores` está no escopo, com calibração automática. O limite honesto de
+"qualquer Android" está na seção 5.
+
+**O primeiro número útil vem o quanto antes** *(decisão do desenho)*: os PRs 1
+e 2, com no máximo 2.500 linhas, já comparam duas versões do Galley.
 
 ## Metas
 
-1. Um comando só, que não exige conhecer adb, Perfetto nem o projeto.
-2. `versoes` rápido em ~20 min e `leitores` da landing em até ~2 h, com o
-   tempo mostrado **antes** de começar.
-3. O celular volta ao estado original em todo caminho de saída.
+1. Um comando, sem exigir conhecimento de adb, Perfetto ou do projeto.
+2. `versoes` rápido em até 35 min; `leitores` da landing abaixo de 2 h no caso
+   provável. O tempo é mostrado **antes** de começar.
+3. `versoes` não altera nenhum ajuste do celular. `leitores` altera o mínimo
+   comprovadamente necessário, com registro antes de aplicar.
 4. Resultado com intervalo de confiança e com "não dá para afirmar" quando
    for o caso.
-5. Resultados de terceiros por PR, sem dado pessoal, validados no CI.
+5. Resultado de terceiros por PR, sem dado pessoal.
 6. Os dois medidores alimentam a landing, com cada aparelho separado.
 
 ## Não metas
 
 - Bloquear PR ou lançamento: o resultado é informativo *(decidido pelo
   usuário, 2026-12-23)*.
-- iOS. Segue fora, como na spec de 12-04 (§3).
+- iOS, como na spec de 12-04 (§3).
 - Comparar milissegundos de aparelhos diferentes.
-- Aproveitar os dados da campanha de 2026-12-09: ela foi descartada
-  *(decidido pelo usuário, 2026-12-23)*. Os números dela só dimensionam esta
-  spec e não aparecem na landing.
+- Aproveitar os dados da campanha de 2026-12-09, descartada *(decidido pelo
+  usuário, 2026-12-23)*. Eles só dimensionam esta spec.
 - API nova no pacote `galley`, ou qualquer mudança em `lib/`.
 
 ## Restrições
 
 - Funcionar com versões do Galley **já publicadas**, sem republicá-las.
 - Sem root.
-- Toda mudança no celular é registrada antes de ser feita e desfeita depois.
-  Não existe ajuste "por fora" da ferramenta.
+- **Nunca** mexer no Play Protect nem na verificação de instalação, em nenhum
+  dos medidores *(decisão do desenho)*. Se atrapalharem, a ferramenta explica
+  e a pessoa decide.
 - O código dos concorrentes não é alterado (spec de 12-04, §4).
 - Nada disto entra no pacote do pub.dev. O `.pubignore` já exclui
   `/benchmark/`, `/docs/`, `/test/` e `/tool/`.
 - Terceiros nunca enviam vídeo, captura nem traço.
+- Nenhum teste, gravação ou exemplo contém identificador real de aparelho.
 
 ## Abordagens consideradas
 
 - **A. Dois medidores sobre um núcleo comum (escolhida pelo usuário).** Marca
   interna entre versões do Galley, onde os dois lados têm a mesma
-  arquitetura; medição externa contra outros leitores. Aparelho, ajustes,
-  retomada, estatística e envio são o mesmo código.
-- **B. Só acelerar o comparativo por vídeo e usá-lo também entre versões.**
-  Um método só, mas toda comparação de versões pagaria gravação, calibração e
-  exigências de aparelho que ela não precisa. O vídeo ainda arredonda a
-  medida para um quadro (16,7 ms a 60 Hz).
-- **C. Jetpack Macrobenchmark.** Ferramenta oficial e madura, mas é um módulo
-  Gradle em Kotlin e mede "totalmente desenhado" por um sinal do app, que os
-  leitores concorrentes não emitem. Não resolve `leitores`, e em `versoes`
-  traria uma segunda base de código para o que o host já consegue marcar.
+  arquitetura; medição externa contra outros leitores.
+- **B. Só acelerar o comparativo por vídeo e usá-lo também entre versões.** Um
+  método só, mas toda comparação de versões pagaria gravação, calibração e
+  exigências de aparelho que não precisa. O vídeo ainda arredonda a medida
+  para um quadro (16,7 ms a 60 Hz).
+- **C. Jetpack Macrobenchmark.** Ferramenta oficial, mas é um módulo Gradle em
+  Kotlin e mede "totalmente desenhado" por um sinal do app, que os leitores
+  concorrentes não emitem. Em `versoes`, seria uma segunda base de código para
+  o que o host já consegue marcar.
 
 ## Desenho
 
 ### 1. Um comando de entrada
 
-Pacote novo em `benchmark/device/`, fora do pacote publicado:
+Pacote em `benchmark/device/`, fora do pacote publicado:
 
 ```sh
 cd benchmark/device
 dart run medir            # pergunta o que medir
 dart run medir versoes    # ex.: --a 0.2.4 --b 0.2.5
 dart run medir leitores
-dart run medir restaurar  # desfaz ajustes pendentes no celular
-dart run medir enviar     # prepara o resultado para um PR
+dart run medir restaurar  # remove o que a ferramenta deixou no celular
 ```
-
-`versions`, `readers`, `restore` e `submit` são sinônimos em inglês. As
-mensagens saem em português ou inglês, conforme o idioma do sistema.
 
 Etapas, iguais nos dois medidores:
 
-1. **Confere o PC.** O que falta aparece com o comando a digitar naquele
-   sistema (ex.: `sudo pacman -S android-tools`, `brew install ffmpeg`).
-2. **Confere o celular.** Detecta "não autorizado", vários aparelhos, tela
-   bloqueada, bateria baixa e instalação por USB bloqueada. Cada caso traz
-   instrução em linguagem comum.
-3. **Escolhe o perfil** e mostra a conta: quantas execuções, quanto tempo no
-   mínimo, no provável e no máximo, e o que será alterado no celular.
+1. **Confere o PC.** O que falta aparece com o comando a digitar.
+2. **Confere o celular**: não autorizado, vários aparelhos, tela bloqueada,
+   bateria baixa ou economia de energia ligada, instalação por USB bloqueada.
+   Cada caso traz instrução em linguagem comum.
+3. **Mostra a conta**: execuções, tempo mínimo, provável e máximo, e o que
+   será instalado e apagado.
 4. **Pede uma confirmação.** Depois dela, nada mais é perguntado.
 5. **Mede**, com progresso, tempo restante recalculado pelo ritmo real e o
    motivo de cada pausa.
-6. **Restaura e confere** o celular.
+6. **Limpa** o celular.
 7. **Mostra o resultado** e onde ele ficou.
 
 Exemplo da etapa 3 (valores ilustrativos):
 
 ```
 Comparar Galley 0.2.4 (A) com 0.2.5 (B) neste aparelho
-Perfil rápido: 1 livro, 12 pares.  Provável: 20 min (de 15 a 30).
-Detecta diferenças a partir de uns 10%. Menores: use --perfil completo.
-Vou alterar e depois desfazer: brilho, animações, Não perturbe, tela ligada.
+12 pares, livro grande.  Provável: 22 min (de 18 a 35).
+Enxerga diferenças a partir de uns 10%. Com menos que isso, o normal é
+sair "não dá para afirmar".
+Vou instalar dois apps de teste e apagá-los no fim. Nenhum ajuste do
+celular muda. Dica: ligue o Não perturbe; notificações atrapalham.
 ```
 
 ### 2. Núcleo comum
@@ -135,119 +141,145 @@ Vou alterar e depois desfazer: brilho, animações, Não perturbe, tela ligada.
 ```text
 benchmark/device/
   bin/medir.dart
-  lib/src/core/      adb, processos, relógio, diário em disco
-  lib/src/shared/    aparelho, ajustes, térmica, estatística, resultado
+  lib/src/core/      adb, processos, relógio, gravação em disco
+  lib/src/shared/    aparelho, térmica, estatística, resultado
   lib/src/features/
-    versoes/  leitores/  calibracao/  restauracao/  envio/
-  hosts/             moldes dos apps (casca comum + leitor)
+    versoes/  leitores/  calibracao/  restauracao/
+  hosts/             moldes dos apps
   results/           resultados aceitos (JSON pequeno)
   .runs/             brutos locais, ignorados pelo git
 ```
 
-Dependências apontam para dentro: `features` usa `shared`, que usa `core`.
-`versoes` e `leitores` não se importam.
+`features` usa `shared`, que usa `core`. `versoes` e `leitores` não se
+importam. Cada pasta nasce no PR que precisa dela.
 
-**Ajustes com diário.** Toda alteração é um objeto com quatro operações: ler,
-aplicar, restaurar e conferir. Antes de aplicar, o valor original é gravado
-em disco no PC **e** num arquivo no aparelho. Nenhum outro código pode mudar
-configuração; um teste varre o fonte por `settings put` e equivalentes fora
-desse módulo.
+#### 2.1 O que a ferramenta faz no celular
 
-Entram no diário também o que na campanha antiga foi feito à mão:
+`versoes` faz **só** isto *(decisão do desenho)*:
 
-| item | como desfaz |
+- instala e remove os próprios apps, reconhecidos pelo prefixo do pacote;
+- cria e apaga a própria pasta em `/data/local/tmp`;
+- abre, encerra (`am force-stop`) e lê a memória dos próprios apps;
+- lê temperatura, bateria e estado da tela.
+
+Tudo o que antes era ajuste global passa para a **janela do host** e some com
+ela:
+
+| antes | agora |
 |---|---|
-| animações, brilho, Não perturbe, tema, tela ligada, taxa de atualização | valor original, ou apaga a chave que não existia |
-| verificação de instalação por adb | idem |
-| lista de isenção do Doze e grupo de espera dos hosts | remove só o que a ferramenta incluiu |
-| bateria adaptável | valor original, onde houver chave; senão não mexe e avisa |
-| modo avião, Wi-Fi | só em `leitores`; por adb onde funcionar; senão pede e lembra no fim |
-| apps, livros, vídeos, traços e arquivos temporários | apaga só o que tem o prefixo da ferramenta |
+| tela sempre ligada | `FLAG_KEEP_SCREEN_ON` na janela |
+| brilho fixo | `screenBrightness` da janela |
+| tema | fixo no app |
+| taxa de atualização | `preferredRefreshRate` da janela; a taxa real é lida e gravada |
+| animações do sistema | ficam como estão: a marca é o quadro do app, e a animação da janela não entra nela |
+| Não perturbe | sugerido à pessoa |
 
-O valor original só volta se o atual ainda for o que a ferramenta aplicou. Se
-o dono mudou o brilho no meio, vale a escolha dele, e a ferramenta avisa.
+Durante a espera entre execuções, o app da execução **anterior** continua na
+frente, numa página vazia, para a tela não apagar. Ele só é encerrado na hora
+de abrir o próximo.
 
-**Toda saída restaura:**
+Se o app perde o foco (notificação, chamada, outro app), o host registra e a
+execução é inválida.
 
-| situação | o que acontece |
-|---|---|
-| fim normal, erro, Ctrl+C | restaura antes de sair; um segundo Ctrl+C não pula a etapa |
-| cabo solto | espera 10 min, mostrando a instrução; reconectou, continua |
-| PC desligado ou processo morto | um vigia no aparelho (script sob o usuário `shell`) restaura as configurações depois de 15 min sem sinal do PC |
-| celular reiniciado no meio | o vigia morre junto; o próximo `medir` acha o diário e restaura antes de qualquer coisa |
-| PC trocado ou pasta apagada | `medir restaurar` lê o diário do próprio aparelho |
+Um teste varre o código de `versoes` e do núcleo: `settings put`, `setprop`,
+`svc`, `cmd … set` e equivalentes são proibidos.
 
-O vigia não desinstala apps, só devolve configurações; o resto fica para o
-próximo `medir`. Se ele sobrevive à retirada do cabo é **suposição a
-provar** no PR 2, em Android de fabricantes diferentes. Se não sobreviver, a
-garantia nesse caso passa a ser o `medir restaurar`, e a etapa 3 diz isso.
+**Saída.** Fim normal, erro, Ctrl+C e terminal fechado limpam antes de sair.
+Se o cabo soltou ou o PC desligou, sobram dois apps e uma pasta, sem nenhum
+ajuste alterado. O próximo `medir`, ou `medir restaurar`, acha pelo prefixo e
+apaga. Por isso `versoes` não precisa de registro no aparelho nem de vigia.
 
-O arquivo do diário no aparelho é o último a ser apagado, e só depois da
-conferência.
+#### 2.2 Tela bloqueada, cabo e retomada
 
-**Pausa e retomada.** Cada execução é gravada de forma atômica. Ao rodar de
-novo com o mesmo par, perfil e aparelho, a ferramenta oferece continuar. Uma
-sessão retomada mantém a semente e a ordem. Se mudaram o Android, a WebView,
-os APKs ou as regras, ela recomeça e diz por quê. O PC é impedido de dormir
-durante a medição.
+- A ferramenta nunca apaga a tela. Bloqueou: pausa e pede para desbloquear,
+  sem gastar tentativa. Na campanha antiga isso custou 10 execuções em 40 s
+  **[M]**; o detector pronto na `cmp-lockcheck` entra aqui.
+- Cabo solto: espera 10 min com a instrução na tela, refaz a execução cortada
+  e continua.
+- Cada execução é gravada de forma atômica desde o PR 2. A retomada de uma
+  sessão interrompida entra no PR 3: mantém a semente e a ordem, e recomeça
+  com aviso se mudaram o Android, os APKs ou as regras.
 
-**Tela.** A ferramenta nunca apaga a tela. O detector de bloqueio pronto na
-`cmp-lockcheck` entra aqui: bloqueou, pausa e pede para desbloquear, sem
-gastar tentativa. Na campanha antiga isso custou 10 execuções em 40 s
-**[M]**.
+#### 2.3 Térmica
 
-**Traços.** O `stopPerfetto` atual puxa o traço e não o apaga do aparelho;
-sobraram cerca de 75 MB **[E]**, a partir de 230 arquivos **[M]**. Passa a
-apagar depois de conferir o tamanho do arquivo puxado, e a limpeza final
-varre pelo prefixo.
+A referência é medida **depois** do aquecimento *(decisão do desenho)*. Sai o
+repouso inicial de 10 min: ele media o celular frio, estado em que a medição
+nunca acontece.
 
-**Térmica.** Sai o repouso fixo de 10 min por sessão e o de 30 s por
-execução. No lugar:
+1. **Aquecimento:** 8 execuções descartadas, no mesmo ritmo da medição.
+2. **Referência:** mediana da temperatura da CPU no começo das 3 últimas.
+3. **Portão:** cada par ou rodada só começa a até 2 °C da referência, para
+   cima ou para baixo.
+4. **Dentro do par** (`versoes`): a segunda execução começa a até 1 °C da
+   primeira. Fora disso espera até 2 min; passou, o par é refeito.
+5. **Portão fechado por 5 min:** aquece de novo, refaz a referência e abre um
+   bloco novo. Pares e rodadas não atravessam blocos.
 
-- **Início:** espera a temperatura parar de variar (menos de 0,3 °C em
-  2 min), com teto de 10 min.
-- **Aquecimento:** as primeiras execuções não contam, até o aparelho entrar
-  no regime da medição.
-- **Entre execuções:** no mínimo 10 s, e o portão abre com a CPU a até 2 °C
-  da mediana inicial da **própria sessão** e sem alerta térmico do Android.
-- Se o portão não abre em 5 min, a referência é refeita **uma vez**, começando
-  um bloco novo; pares e rodadas nunca atravessam blocos.
+Em `versoes` a medida é pareada: importa que as **duas variantes** estejam no
+mesmo estado, não que a temperatura seja uma específica. Nos dados antigos a
+abertura fria mudou cerca de 3% por °C (correlação fraca, 0,24) e a quente não
+mudou **[M]**; com até 1 °C no par e a ordem alternada, o que sobra se cancela
+em boa parte.
 
-Nos dados antigos a abertura fria variou cerca de 3% por °C (correlação
-fraca, 0,24) e a quente não variou **[M]**. Por isso o portão existe, e por
-isso a ordem alternada é obrigatória. Aparelho sem sensor legível usa a
-temperatura da bateria e o alerta do Android, e o resultado registra isso.
+O ritmo que isso permite **não foi medido**. É a premissa de todos os tempos
+desta spec, e o PR 2 a prova com ~20 min de celular antes de congelar os
+limites.
+
+Sem `thermalservice` (Android 7 a 9 **[K]**), a ferramenta usa o repouso fixo
+e a temperatura da bateria, e o resultado leva "controle térmico limitado".
 
 ### 3. `versoes`
 
 #### 3.1 A marca "página pintada"
 
-**Definição.** O instante `rasterFinish` do primeiro quadro em que a árvore
-do leitor contém uma página com conteúdo.
+**Definição.** O instante `rasterFinish` do primeiro quadro em que o leitor
+mostra **a página certa, com texto**.
 
-**Como obter, sem API nova.** O host procura, no fim de cada quadro, o objeto
-de desenho `RenderGalleyPage` com `snapshot` não nulo dentro do
-`GalleyReader`. No primeiro que achar, guarda o número do quadro e espera o
-`FrameTiming` de mesmo número. O host continua importando só
-`package:galley/galley.dart`; o acesso é pelo nome do tipo.
+**Como obter, sem API nova.** No fim de cada quadro, o host procura o objeto
+de desenho `RenderGalleyPage` dentro do `GalleyReader`. No primeiro que passar
+em todas as condições, guarda o número do quadro, para de procurar e espera o
+`FrameTiming` de mesmo número. O host importa só `package:galley/galley.dart`;
+o acesso ao resto é pelo nome.
 
-`ReaderReady`, que é público, **não serve** como marca: ele avisa que a página
-está pronta, antes de ela ser pintada.
+A página só vale se *(decisão do desenho)*:
 
-**Sonda feita [M]:** app Linux em release, versões 0.1.0, 0.2.0, 0.2.4 e
-0.2.5 baixadas do pub.dev, dois livros, três aberturas cada. A marca saiu nas
-24 aberturas, sempre depois do `ReaderReady` e sempre com `FrameTiming`
-correspondente. Isso prova que o mecanismo funciona em código compilado nas
-versões publicadas. **Não** foi provado em Android.
+1. começa na **posição esperada** do livro (item do spine e deslocamento);
+2. tem texto, e o começo dele bate com o **trecho esperado**: os primeiros 40
+   caracteres, sem espaços repetidos, por `sha256`. Só o começo, porque o fim
+   da página depende da versão e do aparelho;
+3. não é aviso de capítulo indisponível;
+4. não houve falha de pintura (`reader.paintFailed`, no canal público de
+   diagnósticos).
 
-**Quando o interno mudar.** Depender de um nome interno é frágil, então a
-falha tem de ser ruidosa:
+Posição e trecho são gravados na preparação do livro. Qualquer condição que
+falhe dá **execução inválida** com motivo (`marca-ausente`, `pagina-errada`,
+`capitulo-indisponivel`, `falha-de-pintura`), nunca um número.
 
-- sem marca, a execução é inválida (`marca-ausente`); nunca vira número;
-- cada versão suportada tem um teste de widget do host: nenhuma marca antes da
-  página, exatamente uma depois;
-- o mesmo teste roda contra a árvore local no CI, para acusar a mudança no PR
-  que a fez. Ele é informativo e não bloqueia: conserta-se o host.
+`ReaderReady`, que é público, não serve: avisa que a página está pronta, antes
+de ela ser pintada.
+
+**Sonda feita [M]:** app Linux em release, com 0.1.0, 0.2.0, 0.2.4 e 0.2.5
+baixadas do pub.dev.
+
+| situação | resultado |
+|---|---|
+| dois livros bons | marca em todas as aberturas, com a posição e o trecho certos |
+| primeiro capítulo apagado, 0.1.0 e 0.2.0 | o leitor vai **em silêncio** para o segundo item; a condição 1 pega |
+| primeiro capítulo apagado, 0.2.4 e 0.2.5 | página de aviso, sem texto; as condições 2 e 3 pegam |
+
+Sem o filtro, os dois últimos casos sairiam como aberturas rápidas. A sonda
+prova o mecanismo em código compilado; **não** prova em Android.
+
+**Página que muda depois.** Na sonda, o texto da primeira página teve tamanho
+diferente entre a primeira abertura do processo e a seguinte (ex.: 852 e 835
+caracteres na 0.2.5 **[M]**). O host observa mais 2 s e grava a última troca de
+conteúdo. Se uma versão troca a página depois da marca e a outra não, a saída
+mostra os dois instantes e **não dá veredito** de abertura.
+
+**Quando o interno mudar.** Cada versão suportada tem um teste de widget do
+host: nenhuma marca antes da página, uma depois, nenhuma com capítulo quebrado.
+O mesmo teste roda no CI contra a árvore local e é informativo: conserta-se o
+host.
 
 **Início da contagem:**
 
@@ -256,103 +288,131 @@ falha tem de ser ruidosa:
 | abertura fria | início do processo (`Process.getStartUptimeMillis`) | marca |
 | abertura quente | o host manda abrir, com o processo vivo | marca |
 
-Os dois relógios são o monotônico do Android; isso é conferido em cada
-execução (a marca tem de cair entre o início e o fim vistos pelo adb).
+A fria inclui o início do Android e do Flutter, iguais dos dois lados. Isso
+**dilui** a diferença: uma melhora de 10% no Galley aparece menor. A saída
+mostra também, como informação, o trecho "host manda abrir → marca" da fria.
 
-**Marcas idênticas nos dois lados.** O código do host é um só, copiado para as
-duas variantes e conferido por `sha256`. O resultado grava a versão da marca,
-e resultados com versões diferentes dela não se comparam.
+O código do host é um só, conferido por `sha256`. Resultados com versões
+diferentes da marca não se comparam.
 
-**Validação única contra o vídeo**, antes de publicar qualquer número:
+#### 3.2 Validação única contra o vídeo
 
-- 10 aberturas frias e 10 quentes, com a marca e o vídeo na mesma execução,
-  em duas versões do Galley, num aparelho;
-- passa se a diferença marca–vídeo variar no máximo um quadro e se a razão
-  A/B pelos dois métodos diferir menos de 2%;
-- uma diferença constante é aceitável: ela se cancela na razão;
-- não passou, `versoes` não publica abertura até a definição ser revista.
+Feita **uma vez**, com o driver **antigo**, fora da main *(decisão do
+desenho)*. O host novo aceita os mesmos argumentos de abertura do antigo, e só
+o resultado vai para o repositório. Até passar, toda saída de `versoes` leva
+"marca ainda não validada contra vídeo".
 
-#### 3.2 O que mede
+Compara-se só o **instante final**, no mesmo relógio (`BOOTTIME`): a marca
+contra o primeiro quadro estável do vídeo. Os inícios são diferentes por
+definição e ficam fora.
 
-Tudo é comandado pelo próprio host. Nenhum toque é injetado, então funciona
-também onde o fabricante bloqueia `input` por adb.
+**A conta.** Mesmo com a marca perfeita, a diferença não é constante:
 
-- **Abertura fria** e **três aberturas quentes** por execução (a mediana das
-  três vira um valor).
-- **Memória** (PSS), depois da página estável.
-- **Viradas:** 15 chamadas de `next()` com a animação padrão; quadros acima do
-  intervalo da tela, por `FrameTiming`.
-- **Rolagem:** só no perfil completo, pelos mesmos quadros.
-- **Tamanho do APK**, sem aparelho.
+- depois do `rasterFinish`, a tela espera o próximo vsync: de 0 a 1 quadro;
+- a captura pode somar outro tanto: de 0 a 1 quadro (hipótese pessimista);
+- há uns 2 ms de oscilação;
+- em 5% das vezes o vídeo reconhece a página estável um quadro depois.
 
-Viradas e rolagem saem **sem veredito** no começo: não há dado de dispersão
-delas. O PR 4 mede essa dispersão e só então congela a regra.
+O critério, para cada tipo de abertura (fria e quente), com **16 aberturas por
+versão** em **duas versões**:
 
-#### 3.3 Duas variantes instaladas juntas
+1. pelo menos 12 das 16 diferenças (75%) a até 1 quadro da mediana delas;
+2. a mediana da diferença muda no máximo **meio quadro** (8,3 ms) entre as
+   duas versões. É a condição que protege a razão B/A.
 
-`--a` e `--b` aceitam:
-
-| forma | origem |
+| caso **[S]** | passa nos dois tipos |
 |---|---|
-| `0.2.4` | pub.dev |
-| `tag:v0.2.5`, `ref:main` | git, com o commit resolvido e gravado |
-| `local` ou um caminho | árvore local; mudanças não commitadas são marcadas e o resultado não pode ser enviado |
+| marca perfeita, sem deslize do vídeo | 98,3% |
+| marca perfeita, deslize em 5% | **97,2%** |
+| marca perfeita, deslize em 10% | 95,9% |
+| marca com viés de meio quadro numa versão | 25% |
+| marca com viés de 1 quadro numa versão | 0,0% |
+
+Com a regra anterior (tudo dentro de um quadro, 20 aberturas), a marca perfeita
+passaria em cerca de 1,5% das vezes. Exigir 90% em vez de 75% daria 63%, com
+deslize de 5%.
+
+Uma diferença constante é aceitável: ela se cancela na razão. São 32 execuções
+de 97,5 s no driver antigo, ~52 min **[E]**. Não passou: `versoes` segue com o
+aviso e não alimenta a landing até a definição ser revista.
+
+#### 3.3 O que mede
+
+Tudo é comandado pelo host. Nenhum toque é injetado, então funciona onde o
+fabricante bloqueia `input` por adb.
+
+- **Abertura fria**, uma por execução.
+- **Abertura quente**, três por execução; a mediana vira um valor.
+- **Memória** (PSS), depois da página estável.
+
+Viradas e rolagem ficam para depois da fatia 1: não há dado de dispersão
+delas.
+
+#### 3.4 Duas variantes instaladas juntas
+
+`--a` e `--b` aceitam uma versão do pub.dev (`0.2.4`) ou um caminho local. Uma
+tag ou um commit se mede com um worktree e o caminho dele. Árvore com mudança
+não commitada é marcada, e o resultado não pode ser contribuído.
 
 Cada variante é uma cópia gerada do molde, com `applicationId` próprio
-(`…galleybench.a` e `…galleybench.b`), o mesmo Flutter e a mesma ABI, lida do
-aparelho. As versões resolvidas das dependências vão para o resultado; se
-diferirem entre os lados (ex.: `xml`), isso aparece na saída, porque faz parte
-do que o usuário recebe.
+(`…galleybench.a` e `…galleybench.b`) e a ABI do aparelho. O livro vai dentro
+do APK. As versões resolvidas das dependências vão para o resultado; se
+diferirem entre os lados (ex.: `xml`), a saída avisa.
 
-Dois cuidados que o código atual não tem:
+- `am start` usa o nome completo da activity. O código atual usa
+  `<pacote>/.MainActivity`, que quebra quando o pacote difere do `namespace`.
+- Qual versão recebe `a` ou `b` é sorteado por sessão, para um efeito do nome
+  ou da ordem de instalação não acompanhar sempre a mesma versão.
 
-- `am start` usa hoje `<pacote>/.MainActivity`, que só acha a classe quando o
-  pacote é igual ao `namespace`. Passa a usar o nome completo.
-- Os rótulos A e B são sorteados entre os dois `applicationId`, para um efeito
-  do nome ou da ordem de instalação não acompanhar sempre a mesma versão.
+**Versões suportadas** *(decisão do desenho)*: garantia da 0.2.0 em diante;
+antes disso, "tenta e avisa". O Flutter pode ser qualquer um que atenda ao
+mínimo das duas versões (3.47.0 hoje **[M]**), **o mesmo nos dois lados** e
+gravado no resultado. O molde usa só o que esse mínimo tem. Resultados com
+Flutter diferente não se juntam.
 
-Versão antiga que não compila com o molde ou com o Flutter atual sai com "não
-compila com esta ferramenta", sem adaptação escondida.
-
-**Instalação em aparelho restrito.** A ferramenta reconhece os erros e explica:
+**Instalação em aparelho restrito:**
 
 | erro | orientação |
 |---|---|
-| `INSTALL_FAILED_USER_RESTRICTED` | ligar "Instalar via USB" nas opções do desenvolvedor (Xiaomi e similares) |
-| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | há um host assinado por outro PC: pede para removê-lo (só pacotes da ferramenta) |
+| `INSTALL_FAILED_USER_RESTRICTED` | ligar "Instalar via USB" nas opções do desenvolvedor (Xiaomi e similares **[K]**) |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | há um host assinado por outro PC: pede para removê-lo |
+| aviso do Play Protect | explica o que é o app e pede que a **pessoa** aceite ou recuse; a ferramenta não desliga a proteção |
 | política de empresa | o aparelho não serve; nada foi alterado |
-| Play Protect | verificação de adb desligada durante a sessão e restaurada |
 
-#### 3.4 Ordem e perfis
+#### 3.5 Ordem, perfis e tempo
 
-Os pares são AB, BA, AB, BA… Um par só vale com as duas execuções válidas e no
-mesmo bloco térmico; se uma falha, o par inteiro é refeito.
+Os pares são AB, BA, AB, BA… Um par só vale com as duas execuções válidas, no
+mesmo bloco e a até 1 °C uma da outra. Se uma falha, o par inteiro é refeito.
 
-| perfil | conteúdo | conta | total |
-|---|---|---|---|
-| rápido | `large`, 12 pares + 1 sequência de viradas por versão | 24 × 35 s = 14 min; viradas 3; preparo e fim 3 | **~20 min [E]** |
-| completo | `small` e `large`, 30 pares cada, viradas e rolagem | 120 × 35 s = 70 min; gestos 12; preparo e fim 3 | **~1 h 25 [E]** |
+Uma execução leva ~35 s **[E]**: encerrar e abrir 6, três quentes 10, memória
+3, observação final 2, espera 14.
 
-Compilar fica fora da conta: 42,5 s para o host do Galley no PC do usuário
-**[M]**, e o resultado fica em cache.
+Perfil **rápido**: `large`, 12 pares.
 
-Os 35 s por execução são estimativa: parar e abrir 6 s, três quentes 10 s,
-memória 3 s, espera térmica 16 s. A ferramenta mostra o ritmo real depois do
-primeiro par.
+| parte | tempo |
+|---|---|
+| conferir e instalar | 1,5 min |
+| aquecimento, 8 × 35 s | 4,5 min |
+| 24 execuções × 35 s | 14 min |
+| pares refeitos, ~10% | 1,5 min |
+| limpar e calcular | 0,5 min |
+| **total provável** | **~22 min [E]**, de 18 a 35 |
 
-**O que cada perfil enxerga [S]**, com o ruído do Galley medido por vídeo e a
-correção para três medidas por livro:
+Perfil **completo** (PR 3): `small` e `large`, 30 pares cada, **~1 h 25 [E]**.
 
-| diferença real | rápido, 12 pares | completo, 30 pares |
+Compilar fica fora da conta: 42,5 s por host no PC do usuário **[M]**, em
+cache.
+
+**O que cada perfil enxerga [S]**, com a regra publicada (seção 3.6) e o ruído
+do Galley medido por vídeo; faixa entre fria e quente nos dois livros:
+
+| diferença real | 12 pares | 30 pares |
 |---|---|---|
-| 5% | 21–27% de chance | 60–75% |
-| 10% | 73–86% | ~100% |
-| 20% | ~100% | ~100% |
+| 5% | 28–50% de chance | 58–88% |
+| 10% | 69–80% | 98–100% |
+| 20% | 98–100% | 100% |
 
-O ruído da marca pode ser menor que o do vídeo; não se conta com isso. O
-perfil rápido, então, serve para diferenças a partir de uns 10%.
-
-#### 3.5 Saída
+#### 3.6 Saída
 
 ```
 Abertura fria (large)    B/A 0,86 [0,81; 0,92]   0.2.5 é mais rápida
@@ -361,456 +421,461 @@ Memória (large)          B/A 1,01 [0,99; 1,03]   sem diferença maior que 5%
 ```
 
 (Valores ilustrativos.) A razão é a mediana das razões dos pares, com IC por
-bootstrap e confiança corrigida pelo número de medidas do perfil (98,3% para
-três). Os vereditos:
+bootstrap. O número de pares é **fixo**: nenhuma medida decide parada, então as
+três têm veredito, com confiança de 98,3% cada (95% para o conjunto).
 
 - **mais rápida / mais lenta:** o IC inteiro fica fora de 1;
 - **sem diferença maior que 5%:** o IC inteiro cabe em 0,95–1,05;
-- **não dá para afirmar:** o resto, com a sugestão de usar o perfil completo.
+- **não dá para afirmar:** o resto.
 
-Aqui o número de pares é fixo; não se espia o resultado para decidir parar.
+Com versões iguais, "sem diferença maior que 5%" só aparece em 4–22% das
+aberturas no rápido e em 28–80% no completo **[S]**. O comum é "não dá para
+afirmar", e a etapa 3 do comando avisa isso antes.
+
+Repetir com o perfil completo depois de um "não dá para afirmar" é uma nova
+sessão. Os dados das duas **nunca se juntam**, e o resultado declara quantas
+sessões do mesmo par houve naquele aparelho.
 
 ### 4. `leitores`
 
-Continua medindo **de fora**, igual para todos: a página está pintada quando a
-imagem gravada chega ao estado final. Concorrentes, versões fixadas, hosts de
-código mínimo e regra de "margem clara" seguem a spec de 12-04.
+Continua medindo **de fora**, igual para todos. Concorrentes, versões fixadas,
+hosts de código mínimo e "margem clara" seguem a spec de 12-04.
 
-#### 4.1 Aceleração
+#### 4.1 Perfil da landing
 
-O que a landing mostra define o perfil:
+- **Abertura e memória:** `small` e `large`. Os dois ficam porque a frase
+  "abre livros mais rápido" exige margem clara em ambos (spec de 12-04, §11).
+- **Viradas:** só o `large`, 5 sequências de 15 viradas por leitor, em número
+  fixo *(decisão do desenho)*.
+- **APK**, sem aparelho.
+- Perfil **completo**: soma `ja`, `ar` e rolagem.
 
-| perfil | conteúdo |
-|---|---|
-| **landing** (padrão) | abertura fria e quente, memória, viradas e APK; livros `small` e `large` |
-| rápido | só abertura e memória, nos mesmos livros |
-| completo | landing + `ja` + `ar` + rolagem |
-
-`small` e `large` ficam porque a frase "abre livros mais rápido" exige margem
-clara nos dois (spec de 12-04, §11).
+**O que se perde sem o `small` nas viradas:** a landing não pode falar de
+viradas em livro curto, nem em trocas de capítulo frequentes. A frase diz
+"num livro grande". Com ele, o provável passaria de 2 h.
 
 Uma execução de abertura, antes e depois:
 
 | etapa | hoje [M] | novo [E] |
 |---|---|---|
-| limpar dados e abertura de aquecimento | 8,4 s | 0 (uma vez por leitor e livro na sessão) |
+| limpar dados e abertura de aquecimento | 8,4 s | 0 (ver `cosmos_epub`, abaixo) |
 | portão e repouso | 55,5 s | ~25 s |
 | preparo da gravação | 2,4 s | 3 s |
 | fria, quente e esperas do método | 25,6 s | ~24 s |
 | vídeo, traço, térmica e análise | 5,5 s | ~3 s (análise em paralelo) |
 | **total** | **97,5 s** | **~55 s** |
 
-Conta do perfil landing, com o Galley e quatro leitores:
+Conta com o Galley e quatro leitores:
 
-| parte | conta | tempo |
+| parte | provável | máximo |
 |---|---|---|
-| preparo, repouso adaptativo, instalar | | ~5 min [E] |
-| abertura, memória | 57 execuções em média **[S]** (p95 66, máx. 100) × 55 s | ~52 min [E] |
-| viradas | 4 leitores × 6 execuções (de 5 a 10) × ~95 s | ~38 min [E] |
-| restaurar e relatório | | ~2 min [E] |
-| **total** | | **~1 h 40 [E]**, até ~2 h 30 se tudo for ao máximo |
+| conferir, instalar, aquecer | 9 min | 9 min |
+| abertura: 56 execuções em média **[S]** (máx. 100) × 55 s | 51 min | 92 min |
+| limpeza por execução do `cosmos_epub`, 8,4 s | 1,5 min | 3 min |
+| viradas: 4 leitores × 5 × ~95 s | 32 min | 32 min |
+| execuções refeitas, ~10% (9,6% na campanha antiga **[M]**) | 8 min | 12 min |
+| limpar e relatório | 2 min | 2 min |
+| **total** | **~1 h 45 [E]** | **~2 h 30 [E]** |
 
 Na primeira vez somam-se a calibração, de 15 a 20 min **[E]**, e a compilação
-dos hosts, de uns 5 min **[M]** no PC do usuário. Sem nenhuma mudança por
-execução, só com menos execuções, a abertura levaria ~93 min.
+dos hosts, de uns 5 min **[M]**. Se os ~95 s por sequência não se confirmarem,
+corta-se o número de viradas, nunca a regra de decisão.
 
-A incerteza maior está nas viradas, das quais não há dado. Se o PR 10 mostrar
-que o total passa de 2 h 30, corta-se o número de viradas por sequência, nunca
-a regra de decisão.
+**O que dá o ganho:** a repetição sequencial (4.2); o portão relativo ao regime
+(2.3); viradas em ritmo fixo de 3 s, sem a espera por captura de tela (~4,9 s
+por gesto hoje **[E]**); e a edição `virada` do livro, que já começa no
+primeiro capítulo, no lugar das 8 a 32 viradas de cada leitor até lá **[M]**.
 
-**Mudanças que dão o ganho:**
+**`cosmos_epub`:** guarda a posição de leitura, e o host usa hoje o mesmo
+`bookId` para todos os livros. Sem cuidado, um livro herdaria a posição do
+outro. Passa a haver um `bookId` por livro, e leitor que guarda posição
+continua com limpeza e aquecimento em **cada** execução.
 
-1. **Repetição sequencial.** Rodadas completas até 5 execuções por célula;
-   depois, avaliação em 5, 6, 8 e 10. A célula para com veredito claro a 99%
-   (95% na última avaliação), com o IC todo entre 0,91 e 1,10, ou com IC
-   estreito (limites a até 1,20× um do outro).
-   - Erro **[S]**: quando a razão real está exatamente na margem de 1,10, a
-     regra afirma "melhor" em 1,1–1,9% das vezes, contra 1,7–2,1% com 10
-     fixas. Sem o rigor de 99% subiria a 3,3%.
-   - Preço **[S]**: com razão real de 1,25, a chance de afirmar cai de 89–94%
-     para 83–90%.
-   - Corte **[S]**: no cenário A inteiro, 41% menos execuções.
-   - O Galley só para quando todos os concorrentes daquele livro pararam.
-2. **Abertura fria e quente na mesma execução**, como já é, com a memória lida
-   entre elas.
-3. **Viradas em ritmo fixo de 3 s**, no lugar da espera por captura de tela
-   (~4,9 s por gesto hoje **[E]**). O traço mostra depois se a tela ainda se
-   mexia; o gesto contaminado é marcado, com a mesma regra para todos. São 15
-   por sequência, no lugar de 30.
-4. **Edição `virada` do livro grande**, que já começa no primeiro capítulo.
-   Hoje cada leitor que pagina precisa de 8 a 32 viradas para chegar lá
-   **[M]**, número achado à mão.
-5. **Falha sistemática desiste cedo.** Três tentativas seguidas com o mesmo
-   motivo e nenhuma válida: a célula sai como "falhou", com o motivo à vista.
-   Falhas do ambiente (cabo, bloqueio, térmica) não contam. O `cosmos_epub`
-   em árabe gastou 8 tentativas assim e iria até 20 **[M]**.
-6. **Vídeo só para abertura.** Resposta e quadros perdidos das viradas saem do
-   traço; o cenário de virada por vídeo deixa de existir.
+**Falha sistemática desiste cedo.** Três tentativas seguidas com o mesmo motivo
+e nenhuma válida: a célula sai como "falhou", com o motivo à vista. Cabo,
+bloqueio e térmica não contam.
 
-#### 4.2 Reaproveitar resultados dos concorrentes: **não** (recomendação)
+#### 4.2 Três medidas na mesma execução: quem decide a parada
 
-A ideia: se a versão do leitor, o host, o aparelho, o Android, a WebView e a
-calibração são os mesmos, guardar os resultados dos concorrentes e medir só o
-Galley e um leitor-âncora.
+*(decisão do desenho)*
 
-| | medir tudo | Galley + âncora |
-|---|---|---|
-| tempo | ~1 h 40 [E] | ~1 h 05 [E] |
+- A **primária é a abertura fria**. Só ela decide quando a célula (leitor ×
+  livro) para. As avaliações são em 5, 6, 8 e 10 execuções. Para com veredito
+  claro a 99% (95% na última), com o IC todo entre 0,91 e 1,10, ou com IC
+  estreito (limites a até 1,20× um do outro).
+- **Abertura quente e memória** saem das mesmas execuções. Mostram razão e IC
+  de 95%, **sem veredito e sem poder de parada**.
+- O IC da primária que se publica é o da avaliação que decidiu.
+- O veredito congela ali. As execuções que o Galley faz a mais, por causa de
+  outro leitor, não entram na comparação já parada: cada comparação usa só as
+  rodadas em que **os dois** rodaram.
+- As viradas têm número fixo e também saem só com razão e IC.
 
-O que os números dizem:
+A primária foi escolhida por ser o que o leitor sente primeiro, **antes** de
+haver dado novo. Fica dito que, na campanha antiga, era na quente que o Galley
+perdia algumas células. Por isso a quente aparece com o mesmo destaque
+visual da fria, e nenhuma frase da landing pode citar uma sem a outra.
 
-- Entre duas sessões **do mesmo dia**, com tudo igual, a mediana de cada
-  célula se moveu 2% no caso típico, 5,3% no p90 e até 7,9% **[M]**.
-- O movimento **não foi comum**: na fria do `small`, o Galley foi −1%, o
-  `flutter_epub_viewer` +7% e o `flutter_readium` −4% **[M]**. São amostras
-  de 4 a 6 execuções, então parte é ruído, mas uma âncora só não tem como
-  provar que os outros não se mexeram.
-- Uma âncora com 10 execuções acusa uma deriva de 10% em 78% das vezes na
-  fria; de 5%, em 38% **[S]**.
+**Erros da regra [S]**, célula a célula:
+
+- na margem exata de 1,10, afirma "Galley melhor" em 1,0–4,6% das vezes;
+- com razão real de 1,25, detecta em 76–100%, na maioria das células; o pior
+  caso é 55%;
+- largura típica do IC das secundárias: 1,12× a 1,38× na quente, 1,08× a 1,11×
+  na memória.
+
+São reamostragens de 8 a 10 valores de um único dia: ordem de grandeza, não
+garantia. As viradas ganham regra própria só depois da primeira campanha.
+
+#### 4.3 Reaproveitar resultados dos concorrentes: **não**
+
+A ideia seria medir só o Galley e um leitor-âncora quando nada mudou nos
+concorrentes. *(decisão do desenho: não)*
+
+- Entre duas sessões **do mesmo dia**, a mediana de cada célula se moveu 2% no
+  caso típico, 5,3% no p90 e até 7,9% **[M]**.
+- O movimento não foi comum: na fria do `small`, o Galley foi −1%, o
+  `flutter_epub_viewer` +7% e o `flutter_readium` −4% **[M]**. Uma âncora não
+  prova que os outros ficaram parados.
+- Com 10 execuções, a âncora acusa uma deriva de 10% em 78% das vezes; de 5%,
+  em 38% **[S]**.
 - Não há medida de um dia para outro.
 
-Recomendo **não**, porque se perde a proteção principal, a ordem intercalada,
-para poupar uns 35 min de máquina sem ninguém olhando. A condição também
-quase nunca valeria: a WebView e o Android se atualizam sozinhos entre dois
-lançamentos.
+Perde-se a ordem intercalada para poupar uns 35 min **[E]** de máquina. A
+proposta volta se três sessões em dias diferentes mostrarem cada leitor
+variando menos de 3%.
 
-Revisão possível: se três sessões completas, em dias diferentes, mostrarem
-que **cada** leitor varia menos de 3%, a proposta volta com dado. O resultado
-já grava tudo o que essa conta precisa.
+#### 4.4 Ajustes do celular
 
-#### 4.3 Calibração automática
+A lista de ajustes globais começa **vazia** *(decisão do desenho)*. A casca
+comum dos hosts resolve tela, brilho, tema e taxa na própria janela, igual para
+todos. Modo avião, Wi-Fi e Não perturbe são sugeridos à pessoa.
 
-Roda uma vez por aparelho e fica em cache, amarrada a modelo, Android,
-WebView, resolução, densidade, taxa, hosts e versão da ferramenta. Qualquer
-diferença refaz.
+Um ajuste só entra na lista com prova de que, sem ele, a medida falha ou piora.
+O candidato conhecido é ligar o serviço de traços no Android 9 e 10 **[K]**.
+Para cada um que entrar:
+
+1. o valor original é gravado no PC **e** num arquivo no aparelho **antes** de
+   aplicar;
+2. a restauração roda em toda saída, inclusive Ctrl+C, `kill` e terminal
+   fechado, e confere o valor lido;
+3. antes de **cada** execução, os ajustes são conferidos; se mudaram, o bloco
+   fecha e é reaberto;
+4. a comparação usa valores normalizados (`0` e `0.0` são iguais); se o dono
+   mudou no meio, vale a escolha dele, com aviso;
+5. a etapa 3 do comando mostra o que muda e como desfazer à mão;
+6. o próximo `medir`, em qualquer modo, avisa e restaura antes de tudo.
+
+**Limite declarado:** com cabo solto, PC desligado ou celular reiniciado, o
+ajuste fica alterado até alguém rodar `medir` ou `medir restaurar`. Um vigia no
+aparelho resolveria parte disso, mas **saiu do escopo inicial**. Volta à mesa
+se a lista deixar de ser vazia e uma prova mostrar que ele sobrevive.
+
+**Traços.** O `stopPerfetto` atual puxa o traço e não o apaga; sobraram cerca
+de 75 MB **[E]** no celular. Passa a apagar depois de conferir o tamanho, e a
+limpeza final varre pela pasta própria.
+
+#### 4.5 Calibração automática
+
+Roda uma vez por aparelho e fica em cache, amarrada a modelo, Android, WebView,
+resolução, densidade, taxa, hosts e versão da ferramenta.
 
 | o quê | como |
 |---|---|
-| resolução, densidade, barras, recorte | `wm` e `dumpsys window`; a região medida é a tela sem as barras, com folga |
-| taxa de atualização | fixa em 60 Hz quando o aparelho aceita, e confere; senão usa a ativa. Todo limite em quadros vem da taxa real. Mudou no meio, a execução é inválida |
+| resolução, densidade, barras, recorte | lidos do sistema; a região medida é a tela sem as barras |
+| taxa de atualização | 60 Hz pedidos na janela; vale a taxa real, e todo limite em quadros vem dela. Mudou no meio, execução inválida |
 | ABI | a primeira da lista do aparelho que o Flutter compila |
-| gestos | em dp: virada de 256 dp (até ⅔ da largura), rolagem de 427 dp (até metade da altura); equivalem aos valores usados no A13 |
-| botão "Abrir" | a casca comum informa a posição; nada de procurar na imagem |
-| referência de cada leitor | três aberturas têm de terminar na mesma imagem (IoU ≥ 0,90), com tinta suficiente |
+| gestos | em dp: virada de 256 dp (até ⅔ da largura), rolagem de 427 dp (até metade da altura); equivalem aos do A13 |
+| botão "Abrir" | a casca comum informa a posição |
+| referência de cada leitor | três aberturas terminam na mesma imagem (IoU ≥ 0,90), com tinta suficiente |
 | atraso do medidor | atraso conhecido de 500 ms no host `baseline`, 5 vezes |
 
-**Relógio do vídeo.** O método atual lê metadados que o `screenrecord` embute
-no arquivo e só foi confirmado no Android 14 do A13. Para outros aparelhos
-haverá um segundo caminho: a casca comum pinta um quadro de sincronia, com
-instante conhecido, no começo de cada gravação. É **suposição a provar** no
-PR 9, comparando os dois caminhos no mesmo aparelho.
-
-**Critério de aceite:** relógio disponível por um dos caminhos; atraso medido
-com variação de até um quadro; referência estável em todos os leitores;
-`input` funcionando. Falhou, a mensagem diz o quê e o que ainda dá para fazer:
+**Aceite:** relógio do vídeo disponível, atraso com variação de até um quadro,
+referência estável em todos os leitores, `input` funcionando. Falhou, a
+mensagem diz o quê e o que ainda dá para fazer:
 
 ```
-Este aparelho não serve para "leitores": o Android dele bloqueia toques
-por adb. Nas opções do desenvolvedor, ligue "Depuração USB (configurações
-de segurança)" e tente de novo. "versoes" funciona aqui do jeito que está.
+Este aparelho não serve para "leitores" do jeito que está: ele bloqueia
+toques por adb. Nas opções do desenvolvedor, ligue "Depuração USB
+(configurações de segurança)" e tente de novo. "versoes" não precisa disso.
 ```
 
-A igualdade de texto por tela (spec de 12-04, §7.4) usa as escalas de fonte
-achadas no A13. Em outro aparelho elas não são reajustadas; a ferramenta
-compara a tinta por tela com a do Galley e registra a diferença.
+A igualdade de texto por tela usa as escalas de fonte achadas no A13. Em outro
+aparelho, a ferramenta mede a tinta por tela e registra a diferença.
 
 ### 5. O que cada aparelho precisa ter
-
-"Qualquer Android" tem limites, que a ferramenta testa em vez de supor pela
-versão:
 
 | | precisa | sem isso |
 |---|---|---|
 | `versoes` | Android 7 (API 24) ou mais novo, instalação por adb | não roda |
-| `leitores`, abertura | `screenrecord`, `input` por adb e relógio do vídeo | só `versoes` |
+| `leitores`, abertura | cabo USB, `screenrecord` com relógio embutido, `input` por adb | só `versoes` |
 | `leitores`, viradas | Perfetto com os eventos de quadro | sai sem viradas, dito no resultado |
 
-Emulador é recusado para resultado; só serve para testar a ferramenta.
+A ferramenta testa cada item, em vez de supor pela versão do Android. O relógio
+do vídeo só foi confirmado no Android 14 do A13. Aparelho que não seja o A13
+sai como **"experimental"** até a primeira contribuição completa dele.
+
+Emulador só serve para testar a ferramenta.
 
 ### 6. Honestidade
 
-- **O Galley perdeu, publica-se.** O resultado enviado contém todas as células
-  do perfil, inclusive perdas, empates e "falhou". O validador recusa JSON com
-  célula faltando sem motivo.
-- **Regras congeladas.** Perfis, limites, margens e livros ficam num arquivo
-  versionado; o `sha256` dele vai no resultado. Mudou a regra, muda a versão, e
-  versões diferentes não se misturam na landing.
-- **Sem escolher a melhor sessão.** Cada sessão tem um identificador criado no
-  começo. Ao enviar, a ferramenta lista as outras sessões completas do mesmo
-  par e aparelho e declara quantas houve.
-- **Fator anunciado** é o limite inferior do IC, como na spec de 12-04 (§11).
-- **Frase da landing** cita aparelho, versão e data.
-- Falsificação não dá para impedir. O CI pega erro e incoerência; na landing
-  só entram sessões do mantenedor ou repetidas por outra pessoa.
-
-**Brutos:**
+- **O Galley perdeu, publica-se.** O resultado contém todas as células do
+  perfil, inclusive perdas, empates e "falhou". Célula faltando sem motivo é
+  erro.
+- **Regras congeladas.** Perfis, limites e livros ficam num arquivo versionado;
+  o `sha256` dele vai no resultado, e versões diferentes não se misturam.
+- **Sem escolher a melhor sessão.** O resultado declara quantas sessões do
+  mesmo par houve no aparelho.
+- **Fator anunciado** é o limite inferior do IC (spec de 12-04, §11), com
+  aparelho, versão e data.
+- Falsificação não dá para impedir. Na landing só entram sessões do mantenedor
+  ou repetidas por outra pessoa.
 
 | dado | onde fica |
 |---|---|
 | valores de cada execução, inválidas com motivo, temperaturas, ordem | no JSON, no git (~50 KB **[E]**) |
-| traços e a curva de tinta das campanhas da landing | asset de uma release `bench-device-<data>`, com `sha256` no JSON; só do mantenedor |
-| vídeos | só no PC de quem mediu, apagáveis com `medir limpar` |
-
-Com a curva de tinta por quadro qualquer um refaz a conta da abertura sem o
-vídeo. Quem duvidar do vídeo pode repetir a medição.
+| traços e curva de tinta das campanhas da landing | asset de uma release própria, com `sha256` no JSON; só do mantenedor |
+| vídeos | só no PC de quem mediu |
 
 ### 7. Contribuição
 
-`medir enviar` grava
+A ferramenta grava o arquivo já no lugar,
 `benchmark/device/results/<medidor>/<modelo>/<data>-<id>.json`, mostra o
-conteúdo inteiro e explica como abrir o PR. Se houver `gh`, oferece abrir; nunca
-envia sozinho.
+conteúdo inteiro e os passos para abrir o PR *(decisão do desenho)*. Ela não
+envia nada.
 
-**Privacidade por lista de permissão.** Só estes campos existem no esquema:
+**Lista de permissão.** Só estes campos existem:
 
-- fabricante, modelo comercial, SoC, RAM (arredondada), versão do Android e do
+- fabricante, modelo comercial, SoC, RAM arredondada, versão do Android e do
   patch, versão da WebView, resolução, densidade, taxa e ABI;
 - versões dos leitores, Flutter, ferramenta e regras; `sha256` de APKs e
   livros;
-- valores, ordem, temperaturas, bateria em faixas de 10%, motivos de
-  inválida (códigos, nunca texto livre);
-- data, sem hora, com o tempo relativo ao início.
+- valores, ordem, temperaturas, bateria em faixas de 10%, motivos de inválida
+  (códigos, nunca texto livre);
+- data, sem hora.
 
 Não existem: serial, fingerprint do build, nome do aparelho, contas, lista de
-apps, idioma, operadora, caminhos do PC e mensagens de erro cruas. Chave
-desconhecida é erro, na ferramenta e no CI. O nome de quem contribui é o do
-próprio PR.
+apps, idioma, operadora, caminhos do PC e mensagens de erro cruas.
 
-**Validação no CI**, só leitura e sem executar nada do PR: esquema, tamanho até
-200 KB, livros e regras conhecidos, ordem alternada, número de execuções,
-valores plausíveis e razões e ICs recalculados a partir dos brutos. Os APKs são
-compilados em cada PC, e o build não é reproduzível bit a bit; por isso o
-`sha256` deles identifica, mas não prova. A revisão humana decide o resto.
+Um teste comum da ferramenta lê todos os arquivos de `results/`, recusa chave
+desconhecida e recalcula razões e ICs. Como já roda no CI, valida o PR sem um
+serviço à parte e sem executar nada que venha dele.
 
-Modelos seguidos: tabela por chip com comando e versão fixos
-([llama.cpp](https://github.com/ggml-org/llama.cpp/discussions/4167)) e
-verificador automático mais revisão
-([MLPerf](https://github.com/mlcommons/policies/blob/master/submission_rules.adoc)).
+### 8. PC e APKs prontos
 
-### 8. Suporte de PC
-
-| | Linux | macOS | Windows |
-|---|---|---|---|
-| estado | funciona hoje | não testado | não testado |
-| falta | — | `trace_processor` e `sha256` por plataforma | idem; trocar `which` e `chmod`; `gradlew.bat`, `apkanalyzer.bat`; caminhos e fim de linha |
-
-`versoes` precisa só do Flutter e do SDK do Android. `leitores` pede também
-`ffmpeg`; o `trace_processor` é baixado e conferido pela ferramenta.
-
-Os três sistemas entram no CI **sem aparelho**: testes completos e o comando
-`medir versoes --simulado`, de ponta a ponta contra um adb falso. Isso prova a
-ferramenta, não a medição. macOS e Windows ficam como "experimental" até
-alguém completar uma sessão real em cada um.
-
-Exigir Flutter e SDK já é um obstáculo para quem não programa. O PR 12,
-opcional, publica a ferramenta e os APKs prontos numa release.
+- **Fatia 1:** Linux. Precisa de Flutter e SDK do Android.
+- **APKs prontos do Galley (PR 3)** *(decisão do desenho)*: um par por versão
+  publicada, numa release própria, com `sha256`, mais a ferramenta compilada.
+  Quem mede versões publicadas passa a precisar só do `adb`. A licença é nossa,
+  e os livros são de domínio público. Uma automação manual à parte gera isso;
+  a de lançamento, por tag `v*`, não muda.
+- **`leitores`** pede também `ffmpeg`; o `trace_processor` é baixado e
+  conferido. Os hosts dos concorrentes são compilados no PC de quem mede, a
+  não ser que o usuário aprove publicar os APKs deles.
+- **macOS e Windows:** adiados como plataformas suportadas. No fim da fatia 1,
+  o job do CI com adb falso tenta rodar neles; se passar sem trabalho extra,
+  fica.
 
 ### 9. Testes
 
-**adb falso.** Um executável de verdade, no lugar do `adb`, com um aparelho
-simulado em memória: configurações, pacotes, arquivos, processos, temperatura
-e tela. As respostas saem de gravações reais já limpas, com ao menos dois
-fabricantes e três versões do Android conforme aparecerem contribuições.
+**adb falso:** um executável no lugar do `adb`, com um aparelho simulado em
+memória (pacotes, arquivos, processos, temperatura, tela). As respostas são
+escritas à mão ou saem de gravações limpas.
 
-**Falhas injetadas**, cada uma em pontos diferentes da sessão:
+**Identificadores.** Nos testes, o serial é sempre `APARELHO-FALSO-1` ou `-2`,
+vindos de uma constante. Um teste recusa qualquer outro valor depois de `-s` ou
+em saídas de `adb devices` gravadas. Além disso, um script local compara os
+arquivos do commit com os seriais dos aparelhos **conectados** e recusa se
+achar algum, sem gravar o serial em lugar nenhum.
 
-| falha | esperado |
-|---|---|
-| tela bloqueada | pausa, retoma, nenhuma tentativa gasta |
-| cabo solto, antes e durante uma execução | espera, refaz a execução, continua |
-| processo morto em **cada** etapa | o próximo `medir` restaura e retoma |
-| Ctrl+C, uma e duas vezes | restaura |
-| disco cheio, no PC e no celular | para com mensagem e restaura |
-| traço ou vídeo cortado | inválida, com motivo |
-| app não abre ou morre no meio | inválida; três seguidas encerram a célula |
-| aparelho quente que não esfria | pausa e bloco novo |
-| marca ausente ou duplicada | inválida, nunca número |
-| ajuste mudado pelo dono no meio | mantém o do dono e avisa |
+**Falhas injetadas:**
 
-**Teste central:** depois de qualquer falha e do próximo `medir`, o estado do
-aparelho simulado é **igual** ao inicial. Roda com sequências sorteadas, com a
-semente impressa.
+| falha | esperado | PR |
+|---|---|---|
+| tela bloqueada, app sem foco | pausa ou inválida, nenhuma tentativa gasta à toa | 2 |
+| cabo solto, antes e durante | espera, refaz, continua | 2 |
+| Ctrl+C, terminal fechado, processo morto | limpa na saída ou no próximo `medir` | 2 |
+| app não abre ou morre | inválida, com motivo | 2 |
+| aparelho que não esfria, ou par com mais de 1 °C | espera, refaz, bloco novo | 2 |
+| página errada, aviso, sem texto, duas marcas | inválida, nunca número | 1 |
+| disco cheio, no PC e no celular | para com mensagem e limpa | 3 |
+| retomada após morte em cada etapa | mesmo resultado que sem a morte | 3 |
+| traço ou vídeo cortado | inválida, com motivo | 6 |
+| ajuste mudado pelo dono no meio | vale o do dono, com aviso | 5 |
 
-**Estatística:** as simulações desta spec viram teste, com semente fixa e
-limite para o erro.
-
-**Emulador no CI:** uma vez por noite, `versoes` com um par, sem julgar
-números, para pegar mudança no `adb`, no `am start` ou no build.
-
-Todo conserto segue a regra da casa: teste que falha antes, conserto, teste de
-regressão.
+**Testes centrais:** depois de qualquer falha e do próximo `medir`, o aparelho
+simulado fica igual ao inicial; e, em `versoes`, **nenhum** comando que altere
+ajuste chega ao adb falso. As simulações da estatística viram teste, com
+semente fixa.
 
 ### 10. Landing
 
-O `results.json` v1 aceita só frases prontas, um aparelho e uma data. O v2:
-
-```json
-{
-  "v": 2,
-  "versions": [
-    {
-      "device": "<modelo>", "android": "14", "date": "2027-01-10",
-      "base": "0.2.5", "head": "0.3.0", "source": "https://…/arquivo.json",
-      "metrics": [
-        { "id": "open-cold", "book": "large", "ratio": 0.86,
-          "ci": [0.81, 0.92], "verdict": "faster" }
-      ]
-    }
-  ],
-  "readers": [
-    {
-      "device": "<modelo>", "android": "14", "date": "2027-01-10",
-      "galley": "0.3.0", "source": "https://…/arquivo.json",
-      "cells": [
-        { "metric": "open-cold", "book": "large",
-          "reader": "flutter_readium", "version": "0.10.2",
-          "ratio": 1.66, "ci": [1.58, 1.71], "verdict": "galley-better" }
-      ]
-    }
-  ],
-  "claims": [], "methodologyUrl": "https://…"
-}
-```
-
-(Valores ilustrativos.) Um gerador monta o arquivo a partir de `results/`;
-ninguém escreve número à mão. Cada aparelho é um bloco, sem média entre eles.
-O v1 continua aceito.
-
-Neste trabalho entram o leitor do v2, o gerador e os testes. Sem
-`results.json`, a página continua em "em andamento", como hoje.
+O `results.json` atual (v1) aceita só frases prontas, um aparelho e uma data. O
+v2 traz razão, IC, aparelho, versão e data por célula, e um gerador o monta a
+partir de `results/`. Ele fica para o PR da landing: o formato depende do
+design. Até lá, a página continua em "em andamento".
 
 **Pede OK de design do usuário**, com proposta feita pela skill impeccable:
 
 - como mostrar razão e intervalo para quem não é técnico;
-- como mostrar perdas e empates com o mesmo peso das vitórias;
-- o que fazer com muitos aparelhos: seletor, lista ou só o principal;
-- se a comparação de versões fica na landing ou numa página própria.
+- perdas e empates com o mesmo peso das vitórias, e fria ao lado de quente;
+- muitos aparelhos: seletor, lista ou só o principal;
+- comparação de versões na landing ou numa página própria.
+
+## Adiado
+
+| item | motivo | volta quando |
+|---|---|---|
+| vigia no aparelho | nenhum ajuste global para devolver; sobrevivência não provada | a lista da seção 4.4 deixar de ser vazia |
+| relógio alternativo do vídeo | sem segundo aparelho, não se sabe se é preciso | um aparelho falhar por isso |
+| `enviar` automático | os passos na tela bastam para as primeiras contribuições | houver contribuições frequentes |
+| macOS e Windows como suportados | ninguém para testar com aparelho | alguém completar uma sessão |
+| `results.json` v2 | depende do design e de resultados reais | PR 7 |
+| viradas e rolagem em `versoes` | dispersão desconhecida | depois da primeira campanha `leitores` |
+| regra sequencial nas viradas | idem | idem |
+| `tag:` e `ref:` em `--a` e `--b` | caminho local com worktree resolve | houver pedido |
+| comandos em inglês, perfil rápido de `leitores`, emulador noturno | pouco ganho agora | houver pedido |
+
+## Respostas à checagem
+
+| pergunta | resposta | seção |
+|---|---|---|
+| 1. validar a marca sem vídeo nem livros? | livros no PR 1; validação com o driver antigo, uma vez | 3.2 |
+| 2. critério marca × vídeo | instante final, 75% em ±1 quadro, medianas a até meio quadro | 3.2 |
+| 3. referência térmica | depois do aquecimento, e par a até 1 °C | 2.3 |
+| 4. `versoes` precisa de ajustes globais? | não; janela do host | 2.1 |
+| 5. página certa e final? | posição, trecho, aviso, falha de pintura e observação de 2 s | 3.1 |
+| 6. três medidas na regra sequencial | a fria decide; as outras só IC; congela na parada; só rodadas em comum | 4.2 |
+| 7. viradas em quantos livros? | só `large`, 5 sequências fixas | 4.1 |
+| 8. limpeza única serve ao `cosmos_epub`? | não; `bookId` por livro e limpeza a cada execução | 4.1 |
+| 9. vigia restaura e o PC volta | sem vigia; ajustes, se houver, conferidos antes de cada execução | 4.4 |
+| 10. versões do Galley e do Flutter | 0.2.0 em diante; Flutter igual nos dois lados, a partir do mínimo delas | 3.4 |
+| 11. quem cumpre os aceites externos? | não bloqueiam: aceite no A13, demais aparelhos experimentais | 5 e critérios |
 
 ## Emendas à spec de 2026-12-04
 
-Aplicadas ao texto dela no PR 1, na seção "Emendas", com data e link para cá.
+Aplicadas no PR 4, na seção "Emendas" dela, com data e link para cá.
 
 | onde | antes | agora |
 |---|---|---|
-| §3 "Outros aparelhos" | só o Galaxy A13 | qualquer Android que passe na calibração; cada aparelho é um resultado próprio |
-| §4 e §6(b), cronômetro interno | proibido | continua proibido contra outros leitores; liberado **só** entre versões do Galley, onde a arquitetura é a mesma |
-| §5, aparelho e commit | A13; commit do 0.1.0 | aparelho livre; versões publicadas ou commit marcado |
+| §3 "Outros aparelhos" | só o Galaxy A13 | qualquer Android que passe na calibração; cada um é um resultado próprio |
+| §4 e §6(b), cronômetro interno | proibido | segue proibido contra outros leitores; liberado **só** entre versões do Galley |
+| §5, aparelho e commit | A13; commit do 0.1.0 | aparelho livre; versões publicadas |
 | §5, §7.2, ABI | `android-arm` | a do aparelho |
 | §8, livros | mesma edição em tudo | mais a edição `virada`, só para as viradas |
-| §9.1, preparação | ajustes à mão e "nunca hibernam" | só ajustes do diário; o que não dá por adb é avisado |
-| §9.1, taxa | 60 Hz do A13 | 60 Hz se possível; senão, a ativa, registrada |
-| §9.2, portão | repouso de 10 min da 1ª sessão; +3 °C / +2 °C | referência da própria sessão, adaptativa |
+| §9.1, preparação | ajustes globais e verificação de instalação | nenhum ajuste no começo; nunca a verificação |
+| §9.2, portão | referência em repouso; +3 °C / +2 °C | referência depois do aquecimento; ±2 °C |
 | §9.2, repouso | 30 s fixos | 10 s no mínimo, mais o portão |
-| §9.2, repetições **[U]** | 10 por célula | sequencial, de 5 a 10 |
-| §9.2, prelúdio | limpar e aquecer a cada execução | uma vez por leitor e livro na sessão |
+| §9.2, repetições **[U]** | 10 por célula | abertura: sequencial, de 5 a 10; viradas: 5 |
+| §9.2, prelúdio | limpar e aquecer a cada execução | uma vez por sessão, menos em leitor que guarda posição |
 | §10.3, virada por vídeo | resposta e assentamento no vídeo | pelo traço |
-| §10.9, plano | cenários A a F | perfis `landing`, `rápido` e `completo`; a CPU da abertura (B) sai |
+| §10.9, plano | cenários A a F | perfis `landing` e `completo`; a CPU da abertura (B) sai |
+| §11, medidas | todas com veredito | veredito só na abertura fria; as outras, razão e IC |
 | §11, intervalos de ordem | 2º e 9º de 10 | abaixo de 8 execuções, mínimo e máximo |
-| §11, segundo dia | repetir uma célula | sai do perfil landing; várias sessões do mesmo aparelho são mostradas lado a lado |
+| §11, segundo dia | repetir uma célula | sai do perfil landing |
 | §12, lugar | `benchmark/competitors/readers/` | `benchmark/device/` |
-| §13, resultados | `results/<data>-a13/` com CSV, capturas e quadros | um JSON por sessão; capturas não são versionadas |
+| §13, resultados | pasta por campanha, com capturas | um JSON por sessão |
 | §14, vídeo da landing | parte da campanha | tarefa à parte, opcional |
-
-A repetição **[U]** e o aparelho único **[U]** eram decisões do usuário. O
-pedido de 2026-12-23 muda o aparelho; a mudança das repetições está na lista
-de decisões dele, abaixo.
-
-A pendência "Repouso adaptativo" e a "sem nada fixo do A13" ficam cobertas
-aqui. A "Comparativo → `results.json`" muda para o v2.
 
 ## Integração e plano de PRs
 
-O trabalho existente soma 426 arquivos e cerca de 43 mil linhas **[M]**. Ele
-não entra por merge: cada PR sai da main e traz a sua parte por cópia, com um
-commit novo. O histórico da branch **não** vai para a main.
+O trabalho antigo soma 426 arquivos e cerca de 43 mil linhas **[M]**. A
+`bench/comparativo` foi **retirada do GitHub** por conter dado de aparelho;
+existe só em cópia local e não será publicada de novo. Dela se copia código,
+arquivo por arquivo, em commits novos sobre a main. O histórico não vai.
 
-Fica de fora: `results/`, `builds/`, a calibração do A13, as capturas, o
-relatório antigo, a análise de gestos por vídeo e tudo o que é fixo do A13.
+Ficam de fora: `results/`, `builds/`, a calibração do A13, capturas, o
+relatório antigo e o que é fixo do A13. Antes de cada PR, uma varredura procura
+serial, caminhos do usuário, contas e nomes de apps nos arquivos que entram. As
+gravações de teste são refeitas ou limpas.
 
-**Varredura obrigatória**, em cada PR, sobre os arquivos que entram: serial,
-caminhos do usuário, nomes de apps, contas, fingerprint. As gravações de
-teste são limpas ou refeitas. A varredura vira um teste, com padrões genéricos
-e sem listar os dados procurados.
+Linhas **[E]**, com testes, sem moldes gerados e arquivos de lock:
 
-Tamanhos **[E]**, em linhas sem moldes gerados e arquivos de lock. "Reuso" é
-código já revisado nas branches.
+| PR | conteúdo | linhas | reuso |
+|---|---|---|---|
+| **1** | esta spec; livros; molde do host com a marca e os filtros; duas variantes; testes da marca por versão | ~1.000 | médio |
+| **2** | `medir versoes` rápido em Linux: conferência simples, pares, térmica, razão e IC, JSON local, limpeza, adb falso, CI | ~1.500 | médio |
+| — | *validação contra o vídeo, com o driver antigo, fora da main* | — | — |
+| **3** | retomada, perfil completo, contribuição, APKs prontos do Galley, guia | ~1.500 | baixo |
+| **4** | spec de 12-04 com emendas; análise de vídeo e traço | ~4.000 | alto |
+| **5** | hosts dos leitores, calibração automática, registro de ajustes | ~4.000 | médio |
+| **6** | `medir leitores`: perfis, regra sequencial, desistência, relatório | ~2.500 | médio |
+| **7** | `results.json` v2, gerador e página aprovada | ~1.200 | baixo |
 
-| PR | conteúdo | linhas | reuso | depende de |
-|---|---|---|---|---|
-| 1 | docs: esta spec, a de 12-04 com emendas e o plano | ~900 | alto | — |
-| 2 | núcleo: adb, bloqueio, diário e restauração, vigia, térmica, `stopPerfetto` corrigido, adb falso | ~3.500 | médio | 1 |
-| 3 | host do Galley com a marca, variantes por origem, testes da marca nas versões publicadas | ~1.500 | baixo | 2 |
-| 4 | `versoes` completo: assistente, pares, retomada, estatística, saída | ~2.800 | médio | 3 |
-| 5 | CI nos três sistemas, emulador noturno, guia em português e inglês | ~700 | baixo | 4 |
-| 6 | `enviar`, esquema, validador no CI | ~1.200 | baixo | 4 |
-| 7 | análise de vídeo e traço | ~4.500 | alto | 2 |
-| 8 | hosts dos quatro leitores e do `baseline`, livros | ~2.500 | alto | 3 |
-| 9 | calibração automática e relógio alternativo | ~2.500 | baixo | 7, 8 |
-| 10 | `leitores`: perfis, sequencial, desistência, relatório | ~3.500 | médio | 9 |
-| 11 | `results.json` v2, gerador e página aprovada | ~1.200 | baixo | 6, 10, OK de design |
-| 12 | opcional: ferramenta e APKs prontos em release | ~600 | baixo | 10, decisão do usuário |
+São 7 PRs e ~15.700 linhas; antes, 12 e ~25.400. **A fatia 1 é o PR 1 mais o
+PR 2**, com teto de 2.500 linhas. Se passar, sai conteúdo do PR 2 para o 3,
+nunca os filtros da marca, a limpeza ou o adb falso.
 
-Os PRs 2 e 7 passam do tamanho confortável e podem ser divididos no plano
-(ex.: 2a adb e adb falso, 2b diário e restauração). Do 1 ao 4, o usuário já
-tem o medidor de versões; 7 e 8 podem andar em paralelo com 5 e 6.
+A ordem é a da tabela. O PR 4 não depende do 3, e os dois podem andar juntos.
 
-**Precisam do celular:** validação da marca (PR 4, ~40 min **[E]**), prova do
-vigia (PR 2), dispersão das viradas (PR 4), relógio alternativo (PR 9) e a
-primeira sessão `leitores` (PR 10). Antes da primeira, o celular do usuário
-tem de ser restaurado da campanha antiga com a ferramenta **antiga**; as
-branches e a pasta de resultados só podem ser apagadas depois disso.
+**Uso do celular [E]:**
+
+| quando | para quê | tempo |
+|---|---|---|
+| antes de tudo | restaurar da campanha antiga, com a ferramenta **antiga** | poucos minutos |
+| PR 2 | ritmo térmico e aceite 4 | ~20 min + 3 × 22 min |
+| depois do PR 2 | validação contra o vídeo | ~52 min |
+| PR 5 e PR 6 | calibração e primeira campanha | ~2 h 30 |
+
+A validação usa os ajustes globais da ferramenta antiga, que tem de restaurá-los
+no fim. As branches locais e a pasta da campanha só podem ser apagadas depois
+dela.
 
 ## Critérios de aceite
 
-1. Uma pessoa que não participou do projeto completa `versoes` só com o guia.
-2. Em cada falha da seção 9, o aparelho simulado termina igual ao começo; no
-   aparelho real, Ctrl+C, cabo solto e PC desligado foram testados.
-3. A marca passou na validação contra o vídeo.
-4. A mesma versão dos dois lados (0.2.5 × 0.2.5) não dá "mais rápida" nem
-   "mais lenta" em três sessões do perfil rápido.
-5. `versoes` rápido termina em até 30 min e `leitores` landing em até 2 h 30,
-   no A13.
-6. Um segundo modelo de aparelho, de outro fabricante, completa os dois ou
-   recebe a mensagem correta de por que não serve.
-7. Nenhum campo fora da lista de permissão passa pela ferramenta ou pelo CI.
-8. `dart pub publish --dry-run` não lista nada de `benchmark/device/`.
+1. **Fatia 1:** com o guia, `versoes` compara duas versões publicadas no A13
+   em até 35 min e devolve razão e IC.
+2. Nenhum comando de `versoes` altera ajuste do celular (teste), e as
+   configurações lidas antes e depois são iguais no A13.
+3. A marca passou na validação da seção 3.2, ou a saída leva o aviso.
+4. **Mesma versão dos dois lados**, três sessões do perfil rápido, nove
+   vereditos: no máximo **um** pode acusar diferença. Uma ferramenta correta
+   reprova em 0,8–0,9% das vezes **[S]**; exigir zero reprovaria em 13–14%. Uma
+   ferramenta com viés de 5% nas três medidas reprova em 98% ou mais.
+5. `leitores` landing completa no A13 em até 2 h 30.
+6. Nenhum campo fora da lista de permissão passa pelos testes, e nenhum teste
+   contém serial real.
+7. `dart pub publish --dry-run` não lista nada de `benchmark/device/`.
+
+Outro fabricante e uma pessoa de fora são **desejados**, mas não seguram a
+entrega: só há um A13.
 
 ## Riscos
 
-- **A marca depende de um nome interno.** Coberto por teste em cada versão e
-  por falha ruidosa. Se ficar caro, um evento público de "página pintada" pode
-  ser proposto em outra spec, só para versões futuras.
-- **As viradas não têm dado de dispersão.** O tempo de `leitores` pode subir.
-- **Regra sequencial calibrada num dia e num aparelho.** Cada campanha
-  guarda o necessário para refazer a simulação; mudança de regra vale só para
-  as seguintes.
-- **Menos repouso pode aumentar o ruído.** O PR 4 mede com 10 s e com 30 s
-  antes de congelar.
-- **Fabricantes que matam processos ou bloqueiam adb.** O pid é conferido, e a
-  mensagem explica.
-- **Aparelho do usuário como única fonte no começo.** A landing cita o
-  aparelho e não generaliza.
+- **O ritmo de 14 s de espera não foi medido.** Se o A13 pedir os 55 s antigos,
+  o perfil rápido vai a uns 45 min e estoura o aceite 1; a medição de 20 min no PR 2 decide.
+- **A marca depende de um nome interno.** Teste por versão e falha ruidosa. Se
+  ficar caro, um evento público pode ser proposto em outra spec.
+- **Sem controlar o sistema**, notificações, economia de energia e tarefas de
+  fundo viram ruído. O par, a ordem alternada e a perda de foco cobrem parte; o
+  aceite 4 mostra se basta.
+- **As viradas não têm dado de dispersão.** Saem só com IC na primeira
+  campanha.
+- **Primária única:** uma perda na quente não vira veredito. A regra de
+  destaque da seção 4.2 existe para não escondê-la.
+- **`leitores` fora da Samsung** é promessa por provar: depende de `input`,
+  relógio do vídeo e Perfetto.
 
 ## Decisões
 
-**Do usuário (2026-12-23):** caminho A; `versoes` sem vídeo com marca do app;
+**Do usuário (2026-12-23):** caminho A; `versoes` sem vídeo, com marca do app;
 acelerar também `leitores`, que alimenta a landing; qualquer pessoa, qualquer
 Android, qualquer um dos dois; campanha antiga descartada; resultado
-informativo, sem bloquear lançamento.
+informativo.
 
-**Do autor, revisáveis:** contribuição por PR com JSON (destino deixado a
-critério do autor); não reaproveitar resultados de concorrentes; marca pelo
-nome do tipo, sem API nova; perfis e número de pares; restaurar só o que ainda
-está como a ferramenta deixou; 60 Hz quando possível; vídeos nunca saem do PC;
-`benchmark/device/` como lugar novo; `versoes` com número fixo de pares.
+**Do desenho, revisáveis:** ordem pelo primeiro número útil; critério da
+validação; térmica relativa ao regime; `versoes` sem ajustes globais; nunca
+mexer na verificação de instalação; vigia fora do escopo inicial; filtros da
+marca; primária na abertura fria; viradas só no `large`; sem reaproveitar
+concorrentes; APKs prontos só do Galley; contribuição por arquivo e PR manual;
+lista de adiados.
 
 **Que restam ao usuário:**
 
-1. Aceitar a repetição sequencial (5 a 10) no lugar das 10 fixas que ele
-   definiu em 12-04.
-2. Aceitar que `leitores` mostre "este aparelho não serve" em alguns modelos,
-   como limite de "qualquer Android".
-3. O design da seção da landing (lista da seção 10) e se a comparação de
-   versões aparece nela.
-4. Publicar APKs prontos, inclusive os dos concorrentes, numa release (PR 12).
-5. Emprestar o celular para as provas listadas, depois de restaurá-lo.
+1. Trocar as 10 repetições fixas, definidas por ele em 12-04, por 5 a 10 na
+   abertura e 5 nas viradas.
+2. Aceitar que `leitores` diga "este aparelho não serve" em alguns modelos.
+3. Publicar ou não os APKs dos **concorrentes**. Sem eles, quem usa `leitores`
+   precisa de Flutter e do SDK.
+4. O design da landing (seção 10).
+5. Emprestar o celular nos momentos da tabela, depois de restaurá-lo.
