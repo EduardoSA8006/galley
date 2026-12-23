@@ -66,7 +66,8 @@ final class StyledDocument {
   final int? pageBackground;
 
   /// Com tema, por estilo de [styles], 1 se a editora dá fundo visível (o
-  /// tema o apaga); `null` sem tema. Ver [hasBackground].
+  /// tema o apaga); `null` sem tema ou se o livro não dá fundo a nenhum
+  /// estilo do documento. Ver [hasBackground].
   final Uint8List? publisherBackgrounds;
 
   /// Se o livro dá fundo visível ao estilo [style] (−1 = nenhum), com ou sem
@@ -74,8 +75,10 @@ final class StyledDocument {
   /// páginas. A cor que se pinta é a da `ChapterColors`.
   bool hasBackground(int style) {
     if (style < 0 || style >= styles.length) return false;
-    final publisher = publisherBackgrounds;
-    if (publisher != null) return publisher[style] != 0;
+    if (pageBackground != null) {
+      final publisher = publisherBackgrounds;
+      return publisher != null && publisher[style] != 0;
+    }
     return isVisibleColor(styles[style][PropertyId.backgroundColor]);
   }
 
