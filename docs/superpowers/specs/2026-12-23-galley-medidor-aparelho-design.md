@@ -1,9 +1,10 @@
 # Medidor em aparelho: versões do Galley e comparação com outros leitores
 
-Data: 2026-12-23. Estado: rascunho revisado depois de uma checagem
-independente, à espera da revisão do usuário. Cada escolha traz a origem:
-*(decidido pelo usuário, 2026-12-23)* ou *(decisão do desenho)*, que o usuário
-ainda pode mudar.
+Data: 2026-12-23. Estado: **aprovada pelo usuário em 2026-12-23**, depois de
+uma checagem independente. Cada escolha traz a origem: *(decidido pelo usuário,
+2026-12-23)* ou *(decisão do desenho)*, aprovada junto com a spec.
+
+Plano: `docs/superpowers/plans/2026-12-23-galley-medidor-aparelho.md`.
 
 Todo número traz a origem: **[M]** medido, **[S]** simulado por reamostragem
 ou por um modelo descrito aqui, **[E]** estimado, **[K]** conhecimento geral
@@ -158,7 +159,6 @@ importam. Cada pasta nasce no PR que precisa dela.
 `versoes` faz **só** isto *(decisão do desenho)*:
 
 - instala e remove os próprios apps, reconhecidos pelo prefixo do pacote;
-- cria e apaga a própria pasta em `/data/local/tmp`;
 - abre, encerra (`am force-stop`) e lê a memória dos próprios apps;
 - lê temperatura, bateria e estado da tela.
 
@@ -185,7 +185,7 @@ Um teste varre o código de `versoes` e do núcleo: `settings put`, `setprop`,
 `svc`, `cmd … set` e equivalentes são proibidos.
 
 **Saída.** Fim normal, erro, Ctrl+C e terminal fechado limpam antes de sair.
-Se o cabo soltou ou o PC desligou, sobram dois apps e uma pasta, sem nenhum
+Se o cabo soltou ou o PC desligou, sobram dois apps de teste, sem nenhum
 ajuste alterado. O próximo `medir`, ou `medir restaurar`, acha pelo prefixo e
 apaga. Por isso `versoes` não precisa de registro no aparelho nem de vigia.
 
@@ -243,15 +243,18 @@ o acesso ao resto é pelo nome.
 
 A página só vale se *(decisão do desenho)*:
 
-1. começa na **posição esperada** do livro (item do spine e deslocamento);
+1. começa no **item esperado** do spine (com o trecho da condição 2, isso fixa
+   a posição);
 2. tem texto, e o começo dele bate com o **trecho esperado**: os primeiros 40
-   caracteres, sem espaços repetidos, por `sha256`. Só o começo, porque o fim
-   da página depende da versão e do aparelho;
+   caracteres, sem espaços repetidos. Só o começo, porque o fim da página
+   depende da versão e do aparelho;
 3. não é aviso de capítulo indisponível;
 4. não houve falha de pintura (`reader.paintFailed`, no canal público de
    diagnósticos).
 
-Posição e trecho são gravados na preparação do livro. Qualquer condição que
+Item e trecho são constantes por livro. O livro é o original do corpus, sem
+edição, conferido por `sha256`; o app abre direto no item 1, porque o item 0 é
+uma capa só de imagem **[M]**. Qualquer condição que
 falhe dá **execução inválida** com motivo (`marca-ausente`, `pagina-errada`,
 `capitulo-indisponivel`, `falha-de-pintura`), nunca um número.
 
@@ -278,8 +281,9 @@ mostra os dois instantes e **não dá veredito** de abertura.
 
 **Quando o interno mudar.** Cada versão suportada tem um teste de widget do
 host: nenhuma marca antes da página, uma depois, nenhuma com capítulo quebrado.
-O mesmo teste roda no CI contra a árvore local e é informativo: conserta-se o
-host.
+O mesmo teste roda contra a árvore local num workflow próprio, uma vez por
+semana e quando o medidor muda, e é informativo: conserta-se o host. O CI comum
+não ganha nenhum passo.
 
 **Início da contagem:**
 
@@ -354,13 +358,16 @@ delas.
 tag ou um commit se mede com um worktree e o caminho dele. Árvore com mudança
 não commitada é marcada, e o resultado não pode ser contribuído.
 
-Cada variante é uma cópia gerada do molde, com `applicationId` próprio
-(`…galleybench.a` e `…galleybench.b`) e a ABI do aparelho. O livro vai dentro
+Cada variante é um app criado na hora pelo `flutter create`, com o código do
+molde por cima, `applicationId` próprio (`…galleybench.a` e `…galleybench.b`) e
+a ABI do aparelho. Assim o molde não carrega arquivos do Android presos a uma
+versão do Flutter. O livro vai dentro
 do APK. As versões resolvidas das dependências vão para o resultado; se
 diferirem entre os lados (ex.: `xml`), a saída avisa.
 
-- `am start` usa o nome completo da activity. O código atual usa
-  `<pacote>/.MainActivity`, que quebra quando o pacote difere do `namespace`.
+- Como cada app é criado com o próprio pacote, o `namespace` e o `applicationId`
+  coincidem, e `<pacote>/.MainActivity` funciona. Mudar só o `applicationId`
+  quebraria essa forma.
 - Qual versão recebe `a` ou `b` é sorteado por sessão, para um efeito do nome
   ou da ordem de instalação não acompanhar sempre a mesma versão.
 
@@ -670,8 +677,8 @@ serviço à parte e sem executar nada que venha dele.
   e os livros são de domínio público. Uma automação manual à parte gera isso;
   a de lançamento, por tag `v*`, não muda.
 - **`leitores`** pede também `ffmpeg`; o `trace_processor` é baixado e
-  conferido. Os hosts dos concorrentes são compilados no PC de quem mede, a
-  não ser que o usuário aprove publicar os APKs deles.
+  conferido. Os hosts dos concorrentes são compilados no PC de quem mede,
+  sem APKs publicados *(decidido pelo usuário, 2026-12-23)*.
 - **macOS e Windows:** adiados como plataformas suportadas. No fim da fatia 1,
   o job do CI com adb falso tenta rodar neles; se passar sem trabalho extra,
   fica.
@@ -812,14 +819,13 @@ A ordem é a da tabela. O PR 4 não depende do 3, e os dois podem andar juntos.
 
 | quando | para quê | tempo |
 |---|---|---|
-| antes de tudo | restaurar da campanha antiga, com a ferramenta **antiga** | poucos minutos |
-| PR 2 | ritmo térmico e aceite 4 | ~20 min + 3 × 22 min |
-| depois do PR 2 | validação contra o vídeo | ~52 min |
-| PR 5 e PR 6 | calibração e primeira campanha | ~2 h 30 |
+| sessão A, antes de tudo | restaurar da campanha antiga, com a ferramenta **antiga** | ~15 min |
+| sessão B, com o PR 2 pronto | ritmo térmico, aceite 4, validação contra o vídeo, saídas, primeiro número | ~3 h 15 |
+| sessão C, com os PRs 3, 5 e 6 prontos | calibração, perfil completo e primeira campanha | ~4 h 30 |
 
-A validação usa os ajustes globais da ferramenta antiga, que tem de restaurá-los
-no fim. As branches locais e a pasta da campanha só podem ser apagadas depois
-dela.
+A validação usa a gravação e a análise da ferramenta antiga, **sem** os ajustes
+globais dela: tela e brilho são da janela do app novo. As branches locais só
+podem ser apagadas depois da sessão B.
 
 ## Critérios de aceite
 
@@ -870,12 +876,12 @@ marca; primária na abertura fria; viradas só no `large`; sem reaproveitar
 concorrentes; APKs prontos só do Galley; contribuição por arquivo e PR manual;
 lista de adiados.
 
-**Que restam ao usuário:**
+**Do usuário, na aprovação (2026-12-23):**
 
-1. Trocar as 10 repetições fixas, definidas por ele em 12-04, por 5 a 10 na
-   abertura e 5 nas viradas.
-2. Aceitar que `leitores` diga "este aparelho não serve" em alguns modelos.
-3. Publicar ou não os APKs dos **concorrentes**. Sem eles, quem usa `leitores`
-   precisa de Flutter e do SDK.
-4. O design da landing (seção 10).
-5. Emprestar o celular nos momentos da tabela, depois de restaurá-lo.
+1. Repetições de 5 a 10, com parada antecipada, no lugar das 10 fixas de 12-04.
+2. `leitores` pode recusar um aparelho, dizendo o motivo.
+3. Os APKs dos **concorrentes não são publicados**: quem quer medir compila, com
+   Flutter e o SDK. Os do Galley podem ser publicados.
+4. O celular é emprestado, depois da restauração.
+
+**Que resta ao usuário:** o design da landing (seção 10), decidido no PR 7.
