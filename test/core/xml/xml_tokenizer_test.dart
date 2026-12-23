@@ -142,7 +142,10 @@ void main() {
       for (final source in ['a\rb\r\nc\nd', '\r\n\r\r\n\n', '']) {
         for (var i = 0; i <= source.length; i++) {
           final e = XmlException('x', source: source, offset: i);
-          final (:line, :column) = source.locationAt(i);
+          // O substituto (`locationAt`) só existe a partir do petitparser 7.3,
+          // que o Flutter mínimo do CI não resolve.
+          // ignore: deprecated_member_use
+          final [line, column] = Token.lineAndColumnOf(source, i);
           expect((e.line, e.column), (line, column), reason: '$i');
         }
       }
