@@ -1095,16 +1095,116 @@ void main() {
       expect(t.squeezed, isFalse);
     });
 
-    test('para em 1 px, e daí aperta as colunas', () {
-      final t = _layouter(two(), css: '$_css td{padding:0 21px}', width: 120);
-      near(insets(t), List.filled(4, (1.0, 1.0)));
-      expect(t.squeezed, isTrue);
-      expect(t.width, closeTo(120, 0.01));
-      expect(t.cellContentWidth(0), closeTo(58, 0.01));
+    test('para no piso, e daí aperta as colunas', () {
+      // Sem borda, 0,2em da letra da célula; com borda, 1 px além dela.
+      for (final (css, inset) in [
+        ('', 3.2),
+        ('td{font-size:20px}', 4.0),
+        ('td{border:1px solid}', 2.0),
+        ('td{border:3px solid;font-size:20px}', 4.0),
+      ]) {
+        final t = _layouter(
+          two(),
+          css: '$_css td{padding:0 21px} $css',
+          width: 120,
+        );
+        near(insets(t), List.filled(4, (inset, inset)));
+        expect(t.squeezed, isTrue);
+        expect(t.width, closeTo(120, 0.01));
+        expect(t.cellContentWidth(0), closeTo(60 - 2 * inset, 0.01));
+      }
     });
 
-    test('o que já é até 1 px fica como o livro pediu', () {
-      for (final padding in ['0', '0.5px', '1px']) {
+    test('piso por lado: conta a borda da célula ou a da vizinha', () {
+      List<(double, double)> of(String css, [String? body]) => insets(
+        _layouter(
+          body ?? two(),
+          css: '$_css td{padding:0 21px} $css',
+          width: 90,
+        ),
+      );
+      // Só a borda esquerda de cada célula: a linha entre as colunas vale para
+      // os dois lados; a ponta direita da tabela não tem nenhuma.
+      near(of('td{border-left:1px solid}'), [
+        (2.0, 1.0),
+        (2.0, 3.2),
+        (2.0, 1.0),
+        (2.0, 3.2),
+      ]);
+      near(of('td{border-right:1px solid}'), [
+        (3.2, 2.0),
+        (1.0, 2.0),
+        (3.2, 2.0),
+        (1.0, 2.0),
+      ]);
+      // Horizontal, sem estilo, de 0 px e transparente não separam colunas.
+      near(
+        of('td{border-top:1px solid;border-bottom:1px solid}'),
+        List.filled(4, (3.2, 3.2)),
+      );
+      near(of('td{border-left:5px none}'), List.filled(4, (3.2, 3.2)));
+      near(of('td{border-left:0 solid}'), List.filled(4, (3.2, 3.2)));
+      near(of('td{border-left:1px solid transparent}'), [
+        (4.2, 3.2),
+        (4.2, 3.2),
+        (4.2, 3.2),
+        (4.2, 3.2),
+      ]);
+    });
+
+    test('a moldura da tabela separa só as pontas', () {
+      final t = _layouter(
+        two(),
+        css: '$_css td{padding:0 21px} table{border:1px solid}',
+        width: 90,
+      );
+      near(insets(t), [(1.0, 3.2), (3.2, 1.0), (1.0, 3.2), (3.2, 1.0)]);
+    });
+
+    test('rowspan: a borda precisa cobrir a altura toda', () {
+      String body(String second) =>
+          '<table><tr><td rowspan="2">$word</td><td class="b">$word</td></tr>'
+          '<tr><td class="$second">$word</td></tr></table>';
+      List<(double, double)> of(String second) => insets(
+        _layouter(
+          body(second),
+          css: '$_css td{padding:0 21px} .b{border-left:1px solid}',
+          width: 90,
+        ),
+      );
+      near(of('b'), [(3.2, 1.0), (2.0, 3.2), (2.0, 3.2)]);
+      near(of('c'), [(3.2, 3.2), (2.0, 3.2), (3.2, 3.2)]);
+    });
+
+    test('colapsada: vale a borda desenhada', () {
+      List<(double, double)> of(String css, [String row2 = '']) => insets(
+        _layouter(
+          '<table><tr><td>$word</td><td>$word</td></tr>'
+          '<tr $row2><td>$word</td><td>$word</td></tr></table>',
+          css: '$_css table{border-collapse:collapse} td{padding:0 21px} $css',
+          width: 90,
+        ),
+      );
+      // Meia linha (2 px) mais o piso.
+      near(of('td{border:4px solid}'), List.filled(4, (3.0, 3.0)));
+      near(of('td{border-top:4px solid}'), List.filled(4, (3.2, 3.2)));
+      // `hidden` vence a vizinha e apaga a linha do meio.
+      near(
+        of('td{border-left:4px solid} td:first-child{border-right:hidden}'),
+        [(3.0, 3.2), (3.2, 3.2), (3.0, 3.2), (3.2, 3.2)],
+      );
+      // A linha do meio só existe na 1ª linha: a largura dela conta nas duas,
+      // a borda não.
+      near(of('td+td{border-left:4px solid} .n td{border:none}', 'class="n"'), [
+        (3.2, 3.0),
+        (3.0, 3.2),
+        (3.2, 5.2),
+        (5.2, 3.2),
+      ]);
+    });
+
+    test('o que já é menor que o piso fica como o livro pediu', () {
+      for (final padding in ['0', '0.5px', '1px', '3px']) {
         final px = double.parse(padding.replaceAll('px', ''));
         final t = _layouter(
           two(),
@@ -1119,38 +1219,38 @@ void main() {
         css: '$_css td{padding:0 21px 0 0}',
         width: 120,
       );
-      near(insets(mixed), List.filled(4, (0.0, 1.0)));
+      near(insets(mixed), List.filled(4, (0.0, 3.2)));
     });
 
     test('recuo pendurado: a 1ª linha não invade a coluna ao lado', () {
       // `text-indent: -20px` pede 20 px livres do lado em que a linha começa.
       const hanging = 'padding:0 25px 0 30px;text-indent:-20px';
       for (final (css, inner, left, right) in [
-        ('td{$hanging}', word, 21.0, 1.0),
+        ('td{$hanging}', word, 23.2, 3.2),
         (
           'td{padding:0 30px}',
           '$word<p style="text-indent:-20px">b</p>',
-          21.0,
-          1.0,
+          23.2,
+          3.2,
         ),
         // O parágrafo tem o próprio espaço: a célula pode ceder tudo.
         (
           'td{padding:0 30px} p{padding-left:20px;text-indent:-20px}',
           '$word<p>b</p>',
-          1.0,
-          1.0,
+          3.2,
+          3.2,
         ),
         (
           'td{padding:0 30px} p{margin-left:12px;text-indent:-20px}',
           '$word<p>b</p>',
-          9.0,
-          1.0,
+          11.2,
+          3.2,
         ),
-        ('td{padding:0 30px} p{margin:0 -7px}', '$word<p>b</p>', 8.0, 8.0),
-        ('td{padding:0 30px;text-indent:-20px;direction:rtl}', word, 1.0, 21.0),
+        ('td{padding:0 30px} p{margin:0 -7px}', '$word<p>b</p>', 10.2, 10.2),
+        ('td{padding:0 30px;text-indent:-20px;direction:rtl}', word, 3.2, 23.2),
         // Padding menor que o recuo pendurado: já invadia, e não piora.
-        ('td{padding:0 30px 0 12px;text-indent:-20px}', word, 12.0, 1.0),
-        ('td{padding:0 30px;text-indent:20px}', word, 1.0, 1.0),
+        ('td{padding:0 30px 0 12px;text-indent:-20px}', word, 12.0, 3.2),
+        ('td{padding:0 30px;text-indent:20px}', word, 3.2, 3.2),
       ]) {
         final t = _layouter(
           '<table><tr><td>$inner</td><td>$inner</td></tr></table>',
@@ -1173,7 +1273,7 @@ void main() {
       expect(g.contentRects[0].left, g.contentRects[2].left);
       expect(g.contentRects[1].left, g.contentRects[3].left);
       final (l, r) = insets(t).first;
-      expect((l - 1) / 30, closeTo((r - 1) / 10, 0.001));
+      expect((l - 3.2) / 27.8, closeTo((r - 3.2) / 7.8, 0.001));
       expect(l + r, closeTo(21, 0.01));
     });
 
@@ -1189,8 +1289,8 @@ void main() {
       expect(t.cellContentWidth(2), greaterThanOrEqualTo(80 - 0.01));
       expect(t.cellContentWidth(1), greaterThanOrEqualTo(80 - 0.01));
       final (l, _) = insets(t).first;
-      // Cabe com 42 px; a redução para perto disso, sem descer a 1.
-      expect(l, inInclusiveRange(38, 42.01));
+      // Cabe com 42 px; a redução para perto disso, sem descer ao piso.
+      expect(l, inInclusiveRange(37, 42.01));
     });
 
     test('colspan, bordas e bordas colapsadas', () {

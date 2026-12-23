@@ -28,7 +28,7 @@
 /// alinhamento horizontal.
 ///
 /// Tabela que não cabe na área cede nesta ordem: as larguras declaradas, o
-/// padding lateral das células (até 1 px, só o necessário) e, por fim, as
+/// padding lateral das células (até um piso, só o necessário) e, por fim, as
 /// palavras.
 ///
 /// Simplificações: `%` em `padding` e bordas de tabela e célula valem 0;
@@ -393,9 +393,14 @@ TableGeometry layoutTable(
   );
 }
 
-/// O menor padding lateral de célula a que uma tabela que não cabe chega, em
-/// px: o da folha padrão.
-const double _kMinCellPadding = 1;
+/// O menor padding lateral de célula a que uma tabela que não cabe chega, do
+/// lado em que uma borda separa o texto da coluna vizinha, em px: o da folha
+/// padrão.
+const double _kMinBorderedPadding = 1;
+
+/// O mesmo do lado sem borda, em `em` da célula: cerca de 6 px entre os
+/// textos de duas colunas a 16 px, para não parecerem um só.
+const double _kMinOpenPadding = 0.2;
 
 /// Tentativas de devolver padding às células depois de a tabela caber.
 const int _kYieldSteps = 3;
@@ -508,6 +513,44 @@ final class _Sides {
         styles.length(s[_paddingProps[side]], double.nan),
       );
     }
+  }
+}
+
+/// Trechos de cada linha vertical da grade com borda, por linhas da tabela.
+final class _ColumnRules {
+  _ColumnRules(int lines) : _spans = List.filled(lines, null);
+
+  /// Por linha da grade: início e fim (exclusivo) alternados, em ordem e sem
+  /// trechos que se toquem.
+  final List<List<int>?> _spans;
+
+  /// Acrescenta `[start, end)` a [line]; [start] não diminui entre chamadas.
+  void add(int line, int start, int end) {
+    final spans = _spans[line] ??= [];
+    if (spans.isNotEmpty && start <= spans.last) {
+      if (end > spans.last) spans.last = end;
+    } else {
+      spans
+        ..add(start)
+        ..add(end);
+    }
+  }
+
+  /// A borda cobre `[start, end)` de [line] por inteiro.
+  bool covers(int line, int start, int end) {
+    final spans = _spans[line];
+    if (spans == null) return false;
+    var lo = 0;
+    var hi = spans.length ~/ 2;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (spans[mid * 2 + 1] < end) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo * 2 < spans.length && spans[lo * 2] <= start;
   }
 }
 
@@ -950,9 +993,9 @@ final class TableLayouter {
   }
 
   /// O padding da esquerda e o da direita das células, todos na mesma
-  /// proporção, só até as palavras caberem em [target] ou até
-  /// [_kMinCellPadding], além do que o conteúdo usa ([_overhang]); o que já é
-  /// menor fica. É igual em toda a tabela para
+  /// proporção, só até as palavras caberem em [target] ou até o piso
+  /// ([_kMinBorderedPadding] ou [_kMinOpenPadding], mais o que o conteúdo usa,
+  /// [_overhang]); o que já é menor fica. A proporção é a da tabela toda, para
   /// as células de uma coluna continuarem alinhadas. Os recuos novos vão para
   /// [_yieldedInset].
   ///
@@ -963,18 +1006,32 @@ final class TableLayouter {
     final declared = _insetDeclared ??= Float64List.fromList(_inset);
     final padding = _cellSides.padding;
     Float64List? least;
+    _ColumnRules? rules;
     for (var i = 0; i < _cells.length; i++) {
       final l = i * 4 + _left;
       final r = i * 4 + _right;
-      if (padding[l] <= _kMinCellPadding && padding[r] <= _kMinCellPadding) {
-        continue;
-      }
+      if (padding[l] <= 0 && padding[r] <= 0) continue;
+      final open = _kMinOpenPadding * _cellEm(_cells[i]);
+      final lowest = open < _kMinBorderedPadding ? open : _kMinBorderedPadding;
+      if (padding[l] <= lowest && padding[r] <= lowest) continue;
+      rules ??= _columnRules();
+      final row = _cellRow[i];
+      final end = row + _rowspan[i];
+      final c = _cellCol[i];
+      double give(int side, int line) =>
+          padding[side] -
+          (rules!.covers(line, row, end) ? _kMinBorderedPadding : open);
+      final giveL = give(l, c);
+      final giveR = give(r, c + _colspan[i]);
+      if (giveL <= 0 && giveR <= 0) continue;
       final (outL, outR) = _overhang(_cells[i]);
-      for (final (k, out) in [(l, outL), (r, outR)]) {
-        final give = padding[k] - out - _kMinCellPadding;
-        if (give <= 0) continue;
+      if (giveL - outL > 0) {
         least ??= Float64List.fromList(declared);
-        least[k] -= give;
+        least[l] -= giveL - outL;
+      }
+      if (giveR - outR > 0) {
+        least ??= Float64List.fromList(declared);
+        least[r] -= giveR - outR;
       }
     }
     if (least == null) return null;
@@ -1012,6 +1069,53 @@ final class TableLayouter {
     }
     _yieldedInset = inset;
     return bounds;
+  }
+
+  /// 1em de [cell].
+  double _cellEm(TableCellBox cell) {
+    final s = styles.inherited(cell);
+    if (s == null) return _em;
+    final v = styles.length(s[PropertyId.fontSize], double.nan);
+    return v.isFinite && v > 0 ? v : _em;
+  }
+
+  /// Onde há borda visível entre as colunas: a que o modelo colapsado
+  /// desenha, ou a das células de um lado e do outro e, nas pontas, a da
+  /// tabela.
+  _ColumnRules _columnRules() {
+    final rules = _ColumnRules(_columns + 1);
+    bool painted(int styleRef, int side) {
+      if (styleRef < 0) return true;
+      final color = styles.styled.styles[styleRef][_borderProps[side].$3];
+      return color is! CssColor || (color.argb >>> 24) != 0;
+    }
+
+    if (_borders case final borders?) {
+      for (final s in borders.verticalSegments) {
+        final b = s.border;
+        if (b.width <= 0) continue;
+        // A dona está à direita da linha se for a célula que começa nela.
+        final ofCell = b.owner % 3 == 0;
+        final atLeft = ofCell ? _cellCol[b.owner ~/ 3] == s.line : s.line == 0;
+        if (painted(b.styleRef, atLeft ? _left : _right)) {
+          rules.add(s.line, s.start, s.end);
+        }
+      }
+      return rules;
+    }
+    bool drawn(_Sides s, int box, int side) =>
+        s.width[box * 4 + side] > 0 &&
+        painted(s.styleRef[box * 4 + side], side);
+    if (drawn(_tableSides, 0, _left)) rules.add(0, 0, _rows);
+    if (drawn(_tableSides, 0, _right)) rules.add(_columns, 0, _rows);
+    for (var i = 0; i < _cells.length; i++) {
+      final row = _cellRow[i];
+      final end = row + _rowspan[i];
+      final c = _cellCol[i];
+      if (drawn(_cellSides, i, _left)) rules.add(c, row, end);
+      if (drawn(_cellSides, i, _right)) rules.add(c + _colspan[i], row, end);
+    }
+    return rules;
   }
 
   /// Quanto o conteúdo de [cell] avança sobre o padding dela, à esquerda e à
@@ -1077,8 +1181,8 @@ final class TableLayouter {
   /// entra em [limitedCells] (vale um `layout.contentLimited` nela).
   void _limitInsets() {
     final declared = _insetDeclared ??= Float64List.fromList(_inset);
-    final start = _yieldedInset ?? declared;
-    _inset.setAll(0, start);
+    final yielded = _yieldedInset;
+    _inset.setAll(0, yielded ?? declared);
     _limitedCells.clear();
     final x = _colX!;
     for (var i = 0; i < _cells.length; i++) {
@@ -1088,7 +1192,8 @@ final class TableLayouter {
       final r = i * 4 + _right;
       var excess = _inset[l] + _inset[r] - (avail - 1);
       if (!(excess > 1e-6)) {
-        if (start[l] < declared[l] || start[r] < declared[r]) {
+        if (yielded != null &&
+            (yielded[l] < declared[l] || yielded[r] < declared[r])) {
           _limitedCells.add(i);
         }
         continue;

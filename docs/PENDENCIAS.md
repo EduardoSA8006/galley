@@ -2722,9 +2722,6 @@ ruby e sem chamada) já entraram.
   - Com `cellpadding="0"`, colunas vizinhas podem ficar encostadas em livros que
     as separam por `padding` lateral num `span`, que o Galley não aplica em
     texto em linha (PG 46711).
-  - Tabela que não cabe cede o padding lateral das células até 1 px; sem borda,
-    colunas vizinhas podem ficar a 2 px uma da outra (PG 77789, número do item
-    e título).
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
