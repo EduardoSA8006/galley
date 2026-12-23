@@ -927,6 +927,289 @@ void main() {
       );
     });
   });
+
+  group('largura natural e tabela que ganha ao ampliar', () {
+    /// O [TableLayouter] da primeira tabela de [body], medido e resolvido em
+    /// [width] px.
+    TableLayouter layouter(
+      String body, {
+      String css = _css,
+      double width = 200,
+    }) {
+      final c = chapter(body, css: css);
+      final fake = _Fake(c);
+      final t = TableLayouter(_firstTable(c), fake.styles);
+      if (t.needsIntrinsicWidths) {
+        for (var i = 0; i < t.cellCount; i++) {
+          final m = fake.measure(t.cellAt(i));
+          t.setIntrinsicWidths(i, m.min, m.max);
+        }
+      }
+      t.resolveWidths(width);
+      return t;
+    }
+
+    // Palavras de 1 letra ([chars] ímpar): a mínima de uma coluna é 8 px; a
+    // máxima, 8 px por caractere.
+    String text(int chars) => ('a ' * chars).substring(0, chars);
+    String grid(String a, String b, {String attributes = ''}) =>
+        '<table $attributes><tr><td>$a</td><td>$b</td></tr>'
+        '<tr><td>x</td><td>y</td></tr></table>';
+
+    test('a largura declarada da célula não conta', () {
+      final t = layouter(
+        grid(text(39), 'b'),
+        css: '$_css td{width:50px}',
+        width: 400,
+      );
+      expect(t.naturalWidth, greaterThanOrEqualTo(39 * 8));
+      expect(t.finish().enlargeableWidth, t.naturalWidth);
+    });
+
+    test('a do <col> e a da tabela também não', () {
+      const col = '<table style="width:120px"><col style="width:30px"/>';
+      final t = layouter(
+        grid(text(39), 'b').replaceFirst('<table >', col),
+        width: 400,
+      );
+      expect(t.naturalWidth, 40 * 8);
+    });
+
+    test('é alvo a partir de 1,5 vez a largura recebida', () {
+      // Máxima de 39 + 1 caracteres: 320 px.
+      final body = grid(text(39), 'b');
+      TableGeometry at(double ratio) =>
+          layouter(body, width: 320 / ratio).finish();
+      expect(at(1.51).enlargeableWidth, 320);
+      expect(at(1.49).enlargeableWidth, isNull);
+      expect(at(1.49).squeezed, isFalse);
+      expect(at(0.5).enlargeableWidth, isNull);
+    });
+
+    test('espremida é alvo em qualquer razão', () {
+      final g = layouter(grid('a' * 15, 'b' * 15), width: 200).finish();
+      expect(g.squeezed, isTrue);
+      expect(g.enlargeableWidth, 240);
+    });
+
+    test('não é alvo: uma linha, uma coluna, diagramação e fixed', () {
+      final wide = text(99);
+      double? of(String body, {String css = _css}) =>
+          layouter(body, css: css).finish().enlargeableWidth;
+      expect(of(grid(wide, 'b')), isNotNull, reason: 'controle');
+      expect(
+        of('<table><tr><td>$wide</td><td>b</td><td>c</td></tr></table>'),
+        isNull,
+      );
+      expect(
+        of(
+          '<table><tr><td>$wide</td></tr><tr><td>b</td></tr>'
+          '<tr><td>c</td></tr></table>',
+        ),
+        isNull,
+      );
+      // Grade de 2 × 2 com um lado só: colspan em todas, linha vazia.
+      expect(
+        of(
+          '<table><tr><td colspan="2">$wide</td></tr>'
+          '<tr><td colspan="2">b</td></tr></table>',
+        ),
+        isNull,
+      );
+      expect(
+        of('<table><tr></tr><tr><td>$wide</td><td>b</td></tr></table>'),
+        isNull,
+      );
+      for (final role in ['presentation', 'none', ' None ']) {
+        expect(
+          of(grid(wide, 'b', attributes: 'role="$role"')),
+          isNull,
+          reason: role,
+        );
+      }
+      expect(of(grid(wide, 'b', attributes: 'role="grid"')), isNotNull);
+      expect(
+        of(grid(wide, 'b'), css: '$_css table{table-layout:fixed;width:100px}'),
+        isNull,
+      );
+    });
+
+    group('tabela com link em metade das linhas ou mais não é alvo', () {
+      final wide = text(99);
+      const link = '<a href="c1.xhtml">z</a>';
+      String row(String a, [String b = 'b']) =>
+          '<tr><td>$a</td><td>$b</td></tr>';
+      bool target(String rows) =>
+          layouter('<p>$link</p><table>$rows</table><p>$link</p>')
+              .finish()
+              .enlargeableWidth !=
+          null;
+
+      test('sumário, com o link em qualquer célula e profundidade', () {
+        expect(target(row(wide) * 4), isTrue, reason: 'controle');
+        expect(target(row('$link $wide') * 4), isFalse);
+        expect(target(row(wide, link) * 4), isFalse);
+        // Os links dela são os únicos do capítulo.
+        expect(
+          layouter('<table>${row(link) + row(wide)}</table>')
+              .finish()
+              .enlargeableWidth,
+          isNull,
+        );
+        expect(target(row(wide, '<p><b>$link</b></p>') * 4), isFalse);
+      });
+
+      test('espremida também', () {
+        String squeezed(String b) => row('a' * 15, b) * 3;
+        expect(target(squeezed('b' * 15)), isTrue, reason: 'controle');
+        expect(target(squeezed('<a href="#n">${'b' * 15}</a>')), isFalse);
+      });
+
+      test('de dados com um ou outro link continua alvo', () {
+        final ref = row('$wide <a href="#n1">1</a>');
+        expect(target('$ref${row(wide) * 4}'), isTrue);
+        expect(target('$ref${row(wide)}$ref${row(wide) * 2}'), isTrue);
+        // Vários links na mesma linha contam uma vez.
+        expect(target('${row(link * 9)}${row(wide) * 2}'), isTrue);
+        expect(
+          target('${row('a' * 15, 'b' * 15) * 3}${row(link)}'),
+          isTrue,
+          reason: 'espremida',
+        );
+      });
+
+      test('exatamente metade já não é', () {
+        expect(target(row(link) * 2 + row(wide) * 2), isFalse);
+        expect(target(row(link) * 2 + row(wide) * 3), isTrue);
+        expect(target(row(link) + row(wide)), isFalse);
+      });
+
+      test('uma linha nunca é alvo, com ou sem link', () {
+        expect(target(row(wide)), isFalse);
+        expect(target(row(wide, link)), isFalse);
+      });
+
+      test('a linha do cabeçalho conta; a sem célula não', () {
+        final head = '<thead>${row('t', 'u')}</thead>';
+        final foot = '<tfoot>${row('v', 'x')}</tfoot>';
+        String body(String rows) => '<tbody>$rows</tbody>';
+        expect(target('$head${body(row(wide, link))}'), isFalse);
+        expect(target('$head$foot${body(row(wide, link))}'), isTrue);
+        expect(target('$head$foot${body(row(wide, link) * 2)}'), isFalse);
+        expect(target('${row(link) * 2}${row(wide) * 2}<tr></tr>'), isFalse);
+      });
+
+      test('a célula com rowspan conta só na linha em que começa', () {
+        String spanned(int n) =>
+            '<tr><td rowspan="$n">$link</td><td>$wide</td></tr>'
+            '${'<tr><td>$wide</td></tr>' * (n - 1)}';
+        expect(target(spanned(3)), isTrue);
+        expect(target(spanned(2)), isFalse);
+      });
+
+      test('o link da tabela de dentro conta para a linha de fora', () {
+        final inner = '<table>${row(link) * 2}</table>';
+        expect(target(row(inner, wide) + row(wide)), isFalse);
+        expect(target(row(inner, wide) + row(wide) * 2), isTrue);
+      });
+
+      test('só <a> com href é link; o da legenda não é de linha', () {
+        expect(target(row('<a id="p1">z</a> $wide') * 4), isTrue);
+        expect(
+          target('<caption>$link</caption>${row('<a id="q"/>$wide') * 2}'),
+          isTrue,
+        );
+        // A âncora sem href antes do link, na mesma linha.
+        expect(target(row('<a id="p"/>$link $wide') * 4), isFalse);
+      });
+    });
+
+    test('caixas sem elemento de tabela não são alvo', () {
+      final wide = text(99);
+      const row = 'display:table-row';
+      const cell = 'display:table-cell';
+      String rows() =>
+          '<div style="$row"><div style="$cell">$wide</div>'
+          '<div style="$cell">b</div></div>';
+      expect(
+        layouter('<div>${rows()}${rows()}</div>').finish().enlargeableWidth,
+        isNull,
+      );
+      expect(
+        layouter('<div style="display:table">${rows()}${rows()}</div>')
+            .finish()
+            .enlargeableWidth,
+        isNotNull,
+      );
+    });
+
+    test('tabela sem conteúdo não é alvo', () {
+      expect(layouter(grid('', '')).finish().enlargeableWidth, isNull);
+    });
+
+    test('conta os espaços do livro, não os reduzidos para caber', () {
+      final spaced = layouter(
+        grid(text(39), 'b'),
+        css: '$_css table{border-spacing:80px}',
+      );
+      expect(spaced.spacingLimited, isTrue);
+      expect(spaced.naturalWidth, 320 + 3 * 80);
+
+      final framed = layouter(
+        grid(text(39), 'b'),
+        css: '$_css table{padding:0 150px;border:4px solid}',
+      );
+      expect(framed.spacingLimited, isTrue);
+      expect(framed.naturalWidth, 320 + 300 + 8);
+
+      for (final width in ['', 'width:10px']) {
+        final padded = layouter(
+          grid(text(39), 'b'),
+          css: '$_css td{padding:0 150px;$width}',
+        );
+        expect(padded.limitedCells, isNotEmpty);
+        expect(padded.naturalWidth, 320 + 4 * 150, reason: width);
+      }
+    });
+
+    test('ler a largura natural não muda o layout', () {
+      final body = grid(text(39), 'b');
+      const css = '$_css table{border-spacing:60px} td{width:50px}';
+      final a = layouter(body, css: css);
+      final b = layouter(body, css: css)..naturalWidth;
+      expect(b.width, a.width);
+      expect(b.finish().cellRects, a.finish().cellRects);
+    });
+
+    test('colspan: a largura natural conta o espaçamento coberto', () {
+      final t = layouter(
+        '<table><tr><td colspan="2">${text(39)}</td></tr>'
+        '<tr><td>a</td><td>b</td></tr></table>',
+        css: '$_css table{border-spacing:10px}',
+      );
+      // A célula cobre o espaço do meio; sobram os das pontas.
+      expect(t.naturalWidth, text(39).length * 8 + 20);
+    });
+
+    test('custo: no máximo uma passada a mais, e só com largura declarada', () {
+      int passes(String body, {String css = _css}) =>
+          (layouter(body, css: css)..finish()).debugBoundsPasses;
+      final wide = grid(text(39), 'b');
+      expect(passes(wide), 1);
+      expect(passes(wide, css: '$_css td{width:50px}'), 2);
+      expect(
+        passes('<table><tr><td>a</td><td>b</td><td>c</td></tr></table>'),
+        1,
+      );
+      expect(
+        passes(
+          grid(text(39), 'b', attributes: 'role="none"'),
+          css: '$_css td{width:50px}',
+        ),
+        1,
+      );
+    });
+  });
 }
 
 /// Layout de tabelas aninhadas (célula com só uma tabela dentro) com

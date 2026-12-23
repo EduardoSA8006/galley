@@ -660,6 +660,13 @@ Robustez (Task 17):
 - **Float ou tabela mais altos que a página dentro de uma legenda ou de um
   `inline-block`** ainda são um item só, recortado (`_flowTall` e
   `_flowTallLine`). A partição da #127 vale só para as células.
+- **Região da tabela que vale ampliar** (`TableRegionItem`), limites:
+  - no modo de páginas, a legenda mais alta que a página corre no fluxo, fora
+    da tabela, e fica fora da região; na rolagem ela entra na região;
+  - a tabela anônima (células soltas, sem elemento de tabela) não tem região:
+    o nó dela é o do bloco em volta;
+  - os alvos dependem das larguras: recontar depois das larguras em `%`
+    (`.superpowers/release-0.3.0/alvos-tabela.md`).
 - **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
   antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
   do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
@@ -2697,6 +2704,10 @@ renderizar não pode sentir nada:
   numeração ainda estimada.
 - Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
   com `position.spine` basta (provável: basta; só documentar o padrão).
+
+**Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
+mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
+própria.
 
 ## Ideias do ReadEra 26.11 (0.3.0)
 

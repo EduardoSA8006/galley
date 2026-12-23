@@ -641,6 +641,37 @@ void main() {
     expect(rig.source.colorsCalls, isEmpty);
   });
 
+  test('página só com região de tabela não pede paleta', () async {
+    // Tabela espremida só pelo padding, num float: nada a pintar.
+    const row = '<tr><td></td><td></td></tr>';
+    for (final (body, asked) in [
+      ('<table style="float:left">$row$row</table>', false),
+      ('<p>texto</p>', true),
+    ]) {
+      final s = await _open(
+        chapters: 1,
+        body: (_) => body,
+        css: '$kRigCss td{padding:20px 300px}',
+      );
+      addTearDown(s.close);
+      final rig = s.rig;
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      final page = await rig.paginator.page(0);
+      expect(
+        page.items,
+        everyElement(asked ? isA<TextLinesItem>() : isA<TableRegionItem>()),
+      );
+      expect(page.items, isNotEmpty);
+      s.store.mount([_k(0, 0)], const []);
+      await rig.driver.drain();
+      expect(s.store.snapshotOf(_k(0, 0)), isNotNull);
+      await s.store.recolor(1);
+      await rig.driver.drain();
+      expect(rig.source.colorsCalls.isNotEmpty, asked, reason: body);
+    }
+  });
+
   test('a cor de reserva do builder é a do contexto de pintura', () async {
     const ctx = PagePaintContext(
       fallbackBackground: 0xFF101010,

@@ -11,6 +11,7 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/linked_elements.dart';
 import 'package:galley/src/features/layout/domain/svg_size.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/counter_text.dart';
@@ -1045,6 +1046,7 @@ final class _BoxBuilder {
       rows.length,
     ]);
     _boxCount++;
+    final presentational = t.style >= 0 && _presentational(t.node);
     return TableBox(
       node: t.node,
       style: t.style,
@@ -1054,7 +1056,46 @@ final class _BoxBuilder {
       columnStyles: t.columnStyles.length > columns
           ? t.columnStyles.sublist(0, columns)
           : t.columnStyles,
+      presentational: presentational,
+      mostlyLinks:
+          rows.length > 1 &&
+          columns > 1 &&
+          t.style >= 0 &&
+          !presentational &&
+          _mostlyLinks(rows),
     );
+  }
+
+  /// Os elementos com link; montado na primeira tabela que os pede.
+  late final LinkedElements _linked = LinkedElements(tree);
+
+  /// Ao menos metade das [rows] com célula tem um link: sumário ou lista de
+  /// ilustrações, que já se lê na página. Conta o link em qualquer
+  /// profundidade, tabela de dentro inclusive; a célula com `rowspan`, só na
+  /// linha em que começa.
+  bool _mostlyLinks(List<TableRowBox> rows) {
+    if (_linked.isEmpty) return false;
+    var filled = 0;
+    var linked = 0;
+    for (final row in rows) {
+      if (row.cells.isEmpty) continue;
+      filled++;
+      // Uma linha anônima não tem elemento próprio: valem as células.
+      if (row.style >= 0
+          ? _linked.contains(row.node)
+          : row.cells.any((c) => c.style >= 0 && _linked.contains(c.node))) {
+        linked++;
+      }
+    }
+    return linked > 0 && linked * 2 >= filled;
+  }
+
+  /// O `role` de [element] diz que ele é só diagramação.
+  bool _presentational(int element) {
+    final role = tree.attribute(element, Namespaces.none, 'role');
+    if (role == null) return false;
+    final name = role.trim().toLowerCase();
+    return name == 'presentation' || name == 'none';
   }
 
   /// Ajusta a grade de [rows] e devolve o número de colunas: `rowspan`

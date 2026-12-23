@@ -2174,7 +2174,22 @@ final class BookPaginator {
                 item.path,
                 rect.translate(0, -strips[k].top),
                 item.objectFit,
+                node: item.node,
                 alt: item.alt,
+              ),
+            );
+          }
+        case TableRegionItem(:final rect):
+          // Em cada faixa, só a parte dela.
+          final (a, b) = range(rect.top, rect.bottom);
+          for (var k = a; k <= b; k++) {
+            final s = strips[k];
+            final top = math.max(rect.top, s.top);
+            final bottom = math.min(rect.bottom, s.top + s.height);
+            if (bottom <= top) continue;
+            s.items.add(
+              item.withRect(
+                LayoutRect(rect.left, top - s.top, rect.width, bottom - top),
               ),
             );
           }

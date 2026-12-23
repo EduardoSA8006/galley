@@ -29,7 +29,7 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 | 4 gesto e imagem | `feat/030-toque-duplo` | 4 | depois do 3, do 5 e do 7 | `reader/presentation/{galley_reader,galley_controller,galley_paged_view,reader_session,content_taps,reader_events}.dart`, `scroll/galley_scroll_view.dart`, `page/galley_page.dart`, novo `activation/`, `reading/domain/page_semantics.dart` | opus |
 | 10 `%` de coluna | `feat/030-porcentagem-tabela` | 4 | depois do 9b | `layout/domain/table_layout.dart` | opus |
 | #133 `inline-block` alto | `fix/133-inline-block-celula` | própria | depois do 3 e do 9b | `layout/domain/block_layout.dart` | opus |
-| 6a vista da tabela | `feat/030-vista-tabela` | 5 | depois do 5, 10, #133 e da **#40** | `reader/domain/chapter_source.dart`, `reader/data/*`, `reader/presentation/{fragment,table}/`, `layout/domain/{table_layout,block_layout,layout_config}.dart` | opus |
+| 6a vista da tabela | `feat/030-vista-tabela` | 5 | depois do 5, 10, #133 e da **#40** | `reader/domain/chapter_source.dart`, `reader/data/*`, `reader/presentation/{galley_controller.dart,fragment/,table/}`, `layout/domain/{table_layout,block_layout,layout_config}.dart` | opus |
 | 6b evento da tabela | `feat/030-evento-tabela` | 6 | depois do 4 e do 6a | os do 4, `reader/presentation/table/`, exemplo, guias | opus |
 
 - **Dentro da mesma onda, nenhum par toca o mesmo arquivo de produção.** CHANGELOG, PENDENCIAS, `lib/galley.dart` e `tool/api_surface/test/public_surface_test.dart` conflitam sempre: são linhas acrescentadas, resolver no rebase.
@@ -43,7 +43,7 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 
 - **Desligado por padrão, custo zero:** sem `doubleTapTargets`, nenhum reconhecedor é registrado e nenhum toque espera.
 - **Instruções:** no máximo **+0,5%** por caso. Capítulo sem o recurso: nada além do ruído.
-- **Valores fixos:** 48 px (menor imagem-alvo); 1,5 (razão da tabela-alvo); 2,5 (teto da vista, em telas); −900 px (fora da tela); 1.000 caracteres (texto de `counters()`); tabela-alvo com ≥ 2 linhas e ≥ 2 colunas.
+- **Valores fixos:** 48 px (menor imagem-alvo); 1,5 (razão da tabela-alvo); 2,5 (teto da vista, em telas); −900 px (fora da tela); 1.000 caracteres (texto de `counters()`); tabela-alvo com ≥ 2 linhas e ≥ 2 colunas e link em menos da metade das linhas.
 - **Sem recursão** sobre conteúdo do livro (layout, estilo): pilha explícita.
 - **Camadas:** `style` não importa `layout`; `reading` não importa `reader`; domínio em Dart puro. `test/architecture/layering_test.dart` confere.
 - **Erros:** nenhuma exceção nova. Valor de livro inválido é ignorado, sem lançar.
@@ -201,6 +201,7 @@ Set<String> missingWords(TestChapter c, PaginatedChapter r) {
   - `<td width>` por CSS `td{width:50px}` com 40 caracteres em uma linha possível: `naturalWidth` ≥ 320, não 50.
   - Alvo: 2×2 com razão 1,51 → sim; 1,49 → `null`; espremida com razão 1,2 → sim.
   - Não alvo: 1×3, 3×1, `role="presentation"`, `role="none"`, `table-layout:fixed` com `width:100px`.
+  - Não alvo: link em ao menos metade das linhas (`TableBox.mostlyLinks`; regra em [A] "O que é alvo"). Sumário → `null`; metade exata → `null`; dados com um ou outro link, espremida ou não → sim. `rowspan`, cabeçalho e aninhada como na spec.
   - `border-spacing:60px` em área de 200 px: `naturalWidth` conta os 60 px inteiros, embora o layout os reduza; o mesmo com `padding` de célula reduzido.
   - Custo, com contador `@visibleForTesting` de passadas de `_bounds`: tabela sem nenhuma largura declarada → **uma**, a de hoje; com `td{width:50px}` → no máximo uma a mais; 1×3 e `presentational` → nenhuma a mais.
 - [ ] **Step 2:** rodar → FAIL. **Step 3:** implementar. `role` vem da árvore, em `box_builder.dart`. Sair cedo se há menos de 2×2, se é `presentational` ou `fixed`. Se `_bounds(declared: true)` não achou largura em célula nem em `<col>`, somar o `_colMax` guardado: é o mesmo valor. Só nas outras chamar `_bounds(declared: false)`, com os recuos declarados. **Step 4:** → PASS.
@@ -393,12 +394,12 @@ abstract interface class FragmentSource {
 /// Monta, pinta e dá semântica ao fragmento; tamanho = o do conteúdo.
 class FragmentView extends StatefulWidget {
   const FragmentView({super.key, required this.controller, required this.source,
-      required this.placeholder, required this.consumeTaps});
+      required this.placeholder});
 }
 ```
 
 - [ ] **Step 1: Guarda.** `galley_note_view_test.dart` verde antes, e o número de testes anotado.
-- [ ] **Step 2: Mover** em commits pequenos: (a) `_NoteLayout`, `_NoteJob` e `_NoteShown` para `fragment_job.dart`; (b) o estado para `fragment_view.dart`; (c) `GalleyNoteView` vira um `FragmentSource` com `consumeTaps: true`. Depois de cada um: vizinhos → PASS **sem editar teste**.
+- [ ] **Step 2: Mover** em commits pequenos: (a) `_NoteLayout`, `_NoteJob` e `_NoteShown` para `fragment_job.dart`; (b) o estado para `fragment_view.dart`; (c) `GalleyNoteView` vira um `FragmentSource`. Depois de cada um: vizinhos → PASS **sem editar teste**.
 - [ ] **Step 3:** `git diff origin/main -- test` → só acréscimos. O `tool/api_surface` não muda.
 - [ ] **Step 4: Commit** `refactor(reader): base comum para mostrar um fragmento do livro`. Depois, F1–F7.
 
@@ -411,6 +412,12 @@ class FragmentView extends StatefulWidget {
 Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição pode mudar a vista por dentro.
 
 **Vizinhos:** `test/features/layout`, `test/features/reader/data` e os do PR 5.
+
+**Encaixe na base comum** (conclusão da revisão do PR 5, provada em protótipo):
+
+- A `FragmentSource` não muda. A fonte da tabela pede o fragmento e mede as células dentro de `load`, em fatias (`kit.scheduler.addUrgentWork`), guarda mínimo e máximo e só então devolve o fragmento. `configFor` só calcula a largura com o que está guardado: mudar a largura não mede de novo.
+- Ela guarda o próprio fragmento, então confere em `cached` que ele veio do mesmo `kit` e devolve o que chegar depois de `release`.
+- No `NoteLayoutKit` (`galley_controller.dart`) entram três coisas: medir as células e passar as medidas ao layout; um sinal de estilo novo (hoje só o cache de notas sabe que o fragmento venceu); e o texto do diagnóstico de falha, que hoje diz "note".
 
 ### Task 6a.1: O fragmento da tabela no worker
 
@@ -435,14 +442,14 @@ Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição 
 - Produces: `double tableViewWidth({required double page, required double min, required double max, double maxConstraint = double.infinity})` = `min(maxConstraint, max(page, min(max, max(min, 2.5 * page))))`; `TableLayouter(..., bool enlarged = false)`, que vale só para a tabela raiz do fragmento. Com `enlarged`, contam apenas os `%` de coluna e célula; são ignorados as larguras em px delas, `width`, `min-width` e `max-width` da própria tabela (px e `%`), as margens dela e o `table-layout: fixed`, tratado como `auto` (as células são medidas).
 
 - [ ] **Step 1: Testes que falham.** Com `page` 340: `(min 100, max 200)` → 340; `(100, 600)` → 600; `(100, 8010)` → 850; `(1000, 8010)` → 1000; `maxConstraint: 500` com `(100, 600)` → 500. `enlarged`, um teste para cada: `table{width:50%}`, `table{width:200px}`, `table{max-width:50%}` e `table{margin:0 25%}` dão as mesmas colunas que sem a declaração; `table-layout:fixed` com `width:100px` dá as mesmas de `auto`, com as células medidas; coluna `width:50px` ignorada; coluna `40%` numa vista de 600 dá 240 (menos bordas e espaços); tabela aninhada mantém o próprio px.
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar; a medida das células é um passo do `fragment_job`, uma célula por unidade, e o layout reaproveita os valores. **Step 4:** → PASS.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar; a medida das células corre dentro do `load` da fonte (ver "Encaixe na base comum"), uma célula por unidade, e o layout reaproveita os valores. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(layout): largura natural para a tabela ampliada`.
 
 ### Task 6a.3: O widget
 
 **Files:**
 - Create: `reader/presentation/table/{galley_table_view,reader_table}.dart`; `test/features/reader/presentation/galley_table_view_test.dart`
-- Modify: `fragment/fragment_view.dart` (reconhecedor só de link quando `consumeTaps` é `false`)
+- Modify: `fragment/fragment_view.dart` (entra `consumeTaps`: `true` na nota; com `false`, reconhecedor só de link)
 
 **Interfaces:**
 - Consumes: `FragmentSource`, `tableFragment`, `tableViewWidth`. O pedido vai por `NoteLayoutKit.source`, sem mudar `reader_session.dart`.
@@ -504,11 +511,12 @@ Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição 
 
 **Files:** Modify `reader_events.dart`, `reader_session.dart` (`_publish`, `:2058`), `galley_paged_view.dart:461`, `scroll/galley_scroll_view.dart:1795-1832`, `lib/galley.dart`; Create `test/features/reader/presentation/book_end_test.dart`; Modify `doc/snippets/reading.dart`, `doc/{en,pt-BR}/reading.md`
 
-**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})` e, em `ReaderSession`, `@internal void reportRest({required bool atRest, required bool endVisible})`.
+**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})` e, em `ReaderSession`, `@internal void reportRest({required bool atRest, required bool endVisible})` e `noteUserMove(origin)`.
 
-**Dois pontos que o código de hoje não dá de graça:**
-- **`restore` na abertura.** `viewSettled` não serve: na abertura, `_moveOrigin` fica `null` e `_lastSettled` já é a âncora (`:2057`), e ele sai cedo. A conferência do fim é um método à parte, sem essas saídas, e a origem é `_moveOrigin ?? _openOrigin`.
-- **Repouso na rolagem.** A vista só chama `viewSettled` com `_settleDue`, que nasce de um movimento: repaginar ou completar o capítulo seguinte não passa por ali. Então a vista chama `reportRest` em **todo** relatório com o topo exato, com ou sem `_settleDue` (`atRest` = `!_scrolling`); a paginada, no mesmo lugar em que chama `viewSettled`, com `endVisible: true`. A sessão guarda os dois valores e confere ali e em `_publish`. Troca de geração zera os dois, até a vista informar de novo.
+**Três pontos que o código de hoje não dá de graça:**
+- **`restore` na abertura.** `viewSettled` não serve: na abertura, `_moveOrigin` fica `null` e `_lastSettled` já é a âncora, e ele sai cedo. A conferência do fim é um método à parte, sem essas saídas, e a origem é a do último movimento do fim (`_endOrigin ?? _openOrigin`), um registro separado: inclui a fala na mesma página e a rolagem que não troca a linha do topo, e não muda o `PositionSettled`.
+- **Repouso nos dois modos.** O evento sai com a vista em repouso, depois do `PositionSettled`. A paginada chama `reportRest` no mesmo lugar em que chama `viewSettled`, com `endVisible: true`; a rolagem, em **todo** relatório com o topo exato, com `atRest` falso enquanto rola ou a pausa do repouso não acabou.
+- **Sem leitor na tela, nada sai.** Só `reportRest` confere o fim (nunca `_publish`): o capítulo que completa muda o estado, e a vista montada informa de novo.
 
 - [ ] **Step 1: Testes que falham**, nos dois modos: chegar por gesto → 1 evento, `origin` `gesture`, depois do `PageChanged`; voltar e chegar de novo → nenhum; capítulo seguinte vazio que só completa depois da virada → sai quando completa; fonte menor que leva à última página → sai; virada desfeita → nenhum; reabrir no fim → `restore`, sem nenhum movimento; rolagem parada que chega ao fim só por fonte menor, ou porque o capítulo seguinte vazio completou → sai, sem gesto; livro vazio → nenhum; livro de uma página → 1; rolagem com o topo na última faixa e o fim fora da tela → nenhum até o fim aparecer; outro livro no mesmo controller → sai de novo.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar com um `bool` por sessão, zerado ao abrir outro livro. **Step 4:** → PASS.

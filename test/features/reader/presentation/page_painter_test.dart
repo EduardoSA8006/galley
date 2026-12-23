@@ -442,10 +442,44 @@ void main() {
     expect(px.at(34, 34), kPaintBackground);
   });
 
+  test('a região de uma tabela não pinta nada', () async {
+    final c = chapter('<p>x</p>', css: _base);
+    final image = await renderPage(
+      PageContent(
+        paragraphs: const [],
+        items: const [
+          TableRegionItem(
+            node: 1,
+            rect: LayoutRect(24, 24, 200, 200),
+            naturalWidth: 900,
+            squeezed: true,
+          ),
+        ],
+        positions: const [],
+        clip: const LayoutRect(24, 24, 400, 576),
+        start: const DocumentPosition(0, 0, 0),
+      ),
+      colorsOf(c),
+    );
+    addTearDown(image.dispose);
+    final px = await Pixels.of(image);
+    expect(
+      px.inkIn(const ui.Rect.fromLTWH(0, 0, 448, 624), kPaintBackground),
+      isEmpty,
+    );
+  });
+
   group('imagem', () {
     PageContent imagePage(int fit) => PageContent(
       paragraphs: const [],
-      items: [ImageItem('OEBPS/a.png', const LayoutRect(24, 24, 50, 50), fit)],
+      items: [
+        ImageItem(
+          'OEBPS/a.png',
+          const LayoutRect(24, 24, 50, 50),
+          fit,
+          node: 1,
+        ),
+      ],
       positions: const [],
       clip: const LayoutRect(24, 24, 400, 576),
       start: const DocumentPosition(0, 0, 0),
