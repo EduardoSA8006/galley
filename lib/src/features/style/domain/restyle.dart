@@ -572,10 +572,12 @@ final class _QuoteState {
 /// strings, `attr()` (vazio se o atributo faltar), aspas pela profundidade
 /// e contadores no valor atual de [counters] (vazios sem ele).
 ///
-/// A soma dos contadores e das repetições de um mesmo `attr()` para em
-/// [kMaxCountersLength]: sem isso, um livro pequeno que os repete gera um
-/// texto quadrático no tamanho dele. A primeira citação de cada atributo
-/// sai inteira.
+/// A soma dos contadores, das aspas e das repetições de um mesmo `attr()`
+/// para em [kMaxGeneratedLength]: sem isso, um livro pequeno que os repete
+/// gera um texto quadrático no tamanho dele. A primeira citação de cada
+/// atributo sai inteira, e as strings também: cada uma está escrita no
+/// próprio `content`. A profundidade das aspas anda mesmo com o texto
+/// cortado.
 String _generatedText(
   DocumentTree tree,
   int element,
@@ -588,8 +590,15 @@ String _generatedText(
   final q = style[PropertyId.quotes];
   final pairs = q is CssQuotes ? q.pairs : const <(String, String)>[];
   final out = StringBuffer();
-  var budget = kMaxCountersLength;
+  var budget = kMaxGeneratedLength;
   Set<String>? cited;
+
+  void limited(String text) {
+    final cut = cutText(text, budget);
+    budget -= cut.length;
+    out.write(cut);
+  }
+
   for (final item in content.items) {
     switch (item) {
       case ContentText(:final text):
@@ -599,27 +608,22 @@ String _generatedText(
         if ((cited ??= {}).add(name)) {
           out.write(value);
         } else {
-          final text = cutText(value, budget);
-          budget -= text.length;
-          out.write(text);
+          limited(value);
         }
       case ContentCounter():
-        if (counters == null) break;
-        final text = counters.textOf(item, budget);
-        budget -= text.length;
-        out.write(text);
+        if (counters != null) limited(counters.textOf(item, budget));
       case ContentQuote(:final kind):
         switch (kind) {
           case QuoteKind.open:
             if (pairs.isNotEmpty) {
-              out.write(pairs[_level(quotes.depth, pairs.length)].$1);
+              limited(pairs[_level(quotes.depth, pairs.length)].$1);
             }
             quotes.depth++;
           case QuoteKind.close:
             if (quotes.depth == 0) break;
             quotes.depth--;
             if (pairs.isNotEmpty) {
-              out.write(pairs[_level(quotes.depth, pairs.length)].$2);
+              limited(pairs[_level(quotes.depth, pairs.length)].$2);
             }
           case QuoteKind.noOpen:
             quotes.depth++;

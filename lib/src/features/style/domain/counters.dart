@@ -6,8 +6,8 @@ import 'matched_document.dart';
 import 'properties.dart';
 
 /// Tamanho máximo, em unidades UTF-16, da soma dos textos que um `content`
-/// gera com `counter()`, `counters()` e `attr()` repetido.
-const int kMaxCountersLength = 1000;
+/// gera com `counter()`, `counters()`, aspas e `attr()` repetido.
+const int kMaxGeneratedLength = 1000;
 
 /// Quantos contadores um capítulo acompanha, na ordem em que os `content`
 /// os citam; os demais valem 0. Limita o custo por elemento.

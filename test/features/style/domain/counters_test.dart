@@ -545,6 +545,45 @@ void main() {
       );
     });
 
+    test('aspas entram na mesma soma, sem partir um par substituto', () {
+      final open = 'a${'😀' * 300}';
+      final close = 'b${'😀' * 300}';
+      final texts = _generated(
+        '<p>x</p><p>y</p>',
+        css:
+            'p{quotes:"$open" "$close"} '
+            'p::before{content:${'open-quote close-quote ' * 200} "fim"}',
+      );
+      // 601 da primeira e 399 da segunda, que cabem inteiros.
+      final expected = '$open${'b${'😀' * 199}'}fim';
+      expect(texts, [expected, expected]);
+      // Deslocado em um: o corte cairia no meio do par.
+      expect(
+        _generated(
+          '<p>x</p>',
+          css:
+              'p{quotes:"$open" "$close"} '
+              'p::before{content:counter(n) open-quote close-quote}',
+        ).single,
+        '0$open${'b${'😀' * 198}'}',
+      );
+    });
+
+    test('a profundidade das aspas anda mesmo com o texto cortado', () {
+      final long = 'z' * 2000;
+      expect(
+        _generated(
+          '<p>x</p><b>y</b><i>z</i>',
+          css:
+              'body{quotes:"$long" "$long" "<" ">" "[" "]"} '
+              'p::before{content:open-quote open-quote} '
+              'b::before{content:open-quote close-quote} '
+              'i::before{content:close-quote close-quote open-quote}',
+        ),
+        ['z' * 1000, '[]', '>${'z' * 999}'],
+      );
+    });
+
     test('separador enorme é cortado sem partir um par substituto', () {
       final text = _generated(
         '<div><p>a</p></div>',

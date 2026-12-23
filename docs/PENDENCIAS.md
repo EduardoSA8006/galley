@@ -255,7 +255,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
     `1 1`). Rever se convergirem.
   - Texto literal longo em `content`, aplicado a muitos elementos, ainda gera
     texto na proporção CSS × elementos (74 KB → 160 M caracteres). O teto de
-    1.000 vale para contadores e `attr()` repetido, não para o literal.
+    1.000 vale para contadores, aspas e `attr()` repetido, não para o literal.
 - Aspas iguais para todos os idiomas.
 - `@page :first/:left/:right` ignorados.
 - Aninhamento CSS sem suporte (0 % dos livros).
