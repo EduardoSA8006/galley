@@ -19,6 +19,24 @@ final subscription = controller.events.listen((event) {
 });
 ```
 
+`value.progress`, and the `progress` of the event, only count the whole book once its page estimate has arrived, soon after opening; before that they can read 0 in the middle of the book, or be far from the right value. To record how far the reader got, ask `progressOf`, which returns `null` until then:
+
+<!-- snippet: reading_position.dart#progress -->
+```dart
+void save() {
+  // `null` until the estimate of the whole book arrives: store nothing.
+  final position = controller.value.position;
+  final progress = position == null ? null : controller.progressOf(position);
+  if (progress != null) store(progress);
+}
+
+final subscription = controller.events.listen((event) {
+  if (event is PositionSettled) save();
+});
+```
+
+It is the progress at the start of the page, so it does not reach 1 at the end of the book. To mark a book as finished, use `BookEndReached` (see [The end of the book](reading.md#the-end-of-the-book)), not `progress` or `isLastPage`.
+
 Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position. If the app writes to disk or to a server, debounce the writes in the app.
 
 Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:

@@ -23,6 +23,7 @@ String _describe(ReaderEvent e) => switch (e) {
   InternalLinkTapped() => 'internal',
   ExternalLinkTapped() => 'external',
   PositionSettled() => 'settled',
+  BookEndReached() => 'end',
 };
 
 void _equalPair(Object a, Object b, Object different) {

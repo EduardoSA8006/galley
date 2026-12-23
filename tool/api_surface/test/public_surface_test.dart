@@ -48,7 +48,7 @@ const _required = <String>{
   'GalleyController', 'GalleyReader', 'GalleyLayout', 'ReaderState',
   'ReaderStatus', 'ReaderIdle', 'ReaderOpening', 'ReaderReady',
   'ReaderFailed', 'ReaderEvent', 'PageChanged', 'ReaderInteraction',
-  'PositionSettled',
+  'PositionSettled', 'BookEndReached',
   'PageChangeOrigin', 'InteractionKind', 'ReaderChapter', 'PageTransition',
   'PageTransitions', 'PageTurnDirection', 'EdgeTapZones',
   'GalleyImageDecoder', 'PageOverlay', 'PageGeometry',

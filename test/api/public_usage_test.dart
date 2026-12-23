@@ -312,8 +312,9 @@ void main() {
       NoteTapped(note: note),
       InternalLinkTapped(target: b),
       ExternalLinkTapped(uri: Uri.parse('https://example.org')),
+      const BookEndReached(origin: PageChangeOrigin.gesture),
     ];
-    expect(events, hasLength(4));
+    expect(events, hasLength(5));
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');

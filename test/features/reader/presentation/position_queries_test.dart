@@ -101,6 +101,33 @@ void main() {
       expect(answers.last, progress);
     });
 
+    test(
+      'antes da estimativa, value.progress só conta o que está paginado: 0 '
+      'no começo de um capítulo do meio e longe do certo dentro dele',
+      () async {
+        final stats = Completer<void>();
+        final book = await _book(chapters: 6);
+        final h = _harness(stats: stats);
+        await h.openReady(book, at: _start(3));
+        expect(h.state.progress, 0);
+        expect(h.controller.progressOf(h.state.position!), isNull);
+        // Duas páginas adiante, sem esperar o fundo paginar o livro todo.
+        for (var page = 1; page <= 2; page++) {
+          unawaited(h.controller.next());
+          await h.until(() => h.currentPage?.local == page);
+        }
+        expect(_paginator(h).complete, isFalse, reason: 'o cenário');
+        // O certo, visto abaixo, é 14 de 24.
+        expect((h.state.progress - 14 / 24).abs(), greaterThan(0.1));
+        expect(h.controller.progressOf(h.state.position!), isNull);
+
+        stats.complete();
+        await h.drain();
+        expect(h.controller.progressOf(h.state.position!), h.state.progress);
+        expect(h.state.progress, closeTo(14 / 24, 0.05));
+      },
+    );
+
     test('estimativa que não muda o estado (o capítulo já passou dela): um '
         'aviso, uma vez só', () async {
       final stats = Completer<void>();
