@@ -769,31 +769,42 @@ void main() {
     });
 
     test('a âncora e a posição salva no nó escondido caem na página do '
-        'texto seguinte', () async {
+        'texto seguinte, no meio de um capítulo longo', () async {
+      Future<EpubBook> long() => _book(
+        chapters: 1,
+        css: css,
+        body: (_) =>
+            '<p>${wordsForLines(100)}</p><h2 id="t">Oculto</h2>'
+            '<p id="v">Visível</p><p>${wordsForLines(100)}</p>',
+      );
       final h = _harness();
-      await h.openReady(await book());
-      final node = (await h.source.nodeOfId(0, 't'))!;
-      final paginator = readerPaginatorOf(h.controller)!;
-      // O `h2` pede uma página só dele: visível, ela teria "Oculto".
-      expect(paginator.index.pageCountOf(0), 1);
+      await h.openReady(await long());
+      await h.drain();
+      final hidden = (await h.source.nodeOfId(0, 't'))!;
+      final visible = (await h.source.nodeOfId(0, 'v'))!;
+      final expected = readerPaginatorOf(h.controller)!
+          .pageOf(DocumentPosition(0, visible, 0))!;
+      expect(expected, greaterThan(0), reason: 'longe do começo');
+
       await h.run(
         () => h.controller.goToTocEntry(
           NavPoint(label: '', path: readerChapterPath(0), fragment: 't'),
         ),
       );
-      expect(h.globalPage, 0);
+      expect(h.globalPage, expected);
 
       // O nó de texto de "Oculto" vem logo depois do `h2`.
       final saved = DocumentPosition(
         0,
-        node + 1,
+        hidden + 1,
         2,
         href: readerChapterPath(0),
       );
       final other = _harness();
-      await other.openReady(await book(), at: saved);
+      await other.openReady(await long(), at: saved);
+      await other.drain();
       expect(other.state.status, isA<ReaderReady>());
-      expect(other.globalPage, 0);
+      expect(other.globalPage, expected);
     });
 
     testWidgets('a semântica da página não tem o texto escondido', (

@@ -143,7 +143,7 @@ final class ValueComputer {
     }
 
     _fixUp(out, isRoot: isRoot, pseudo: pseudo);
-    // Depois da blocagem do `_fixUp`, que desfaria o `none`.
+    // Vale o `position` já calculado (com `inherit` e `unset` resolvidos).
     if ((out[PropertyId.position] as CssKeyword).id == CssKeywords.absolute &&
         (_isOffscreen(set, PropertyId.left, fontSize, rem, fontScale) ||
             _isOffscreen(set, PropertyId.top, fontSize, rem, fontScale))) {
