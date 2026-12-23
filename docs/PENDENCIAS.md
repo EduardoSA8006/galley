@@ -661,12 +661,17 @@ Robustez (Task 17):
   `inline-block`** ainda são um item só, recortado (`_flowTall` e
   `_flowTallLine`). A partição da #127 vale só para as células.
 - **Região da tabela que vale ampliar** (`TableRegionItem`), limites:
-  - a legenda mais alta que a página corre no fluxo, fora da tabela, e fica
-    fora da região;
+  - no modo de páginas, a legenda mais alta que a página corre no fluxo, fora
+    da tabela, e fica fora da região; na rolagem ela entra na região;
   - a tabela anônima (células soltas, sem elemento de tabela) não tem região:
     o nó dela é o do bloco em volta;
   - os alvos dependem das larguras: recontar depois das larguras em `%`
-    (`.superpowers/release-0.3.0/alvos-tabela.md`).
+    (`.superpowers/release-0.3.0/alvos-tabela.md`);
+  - **decisão do usuário, antes do PR 6b:** sumários e listas de ilustrações
+    em tabela viram alvo, mesmo legíveis (no Gutenberg, 93 dos 422 alvos têm
+    link em pelo menos metade das linhas). Com o toque duplo ligado, o toque
+    simples fora do link espera 300 ms no sumário inteiro. Opção: excluir a
+    tabela com links na maioria das linhas.
 - **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
   antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
   do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
