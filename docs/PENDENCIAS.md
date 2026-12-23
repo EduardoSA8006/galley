@@ -2611,6 +2611,12 @@ pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
 ruby e sem chamada) já entraram.
 
 - **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
+  **Feito em parte (0.3.0):** `align` (célula, linha, grupo, `div`, `p`,
+  títulos), `valign` e `font size`. Faltam `border`, `width`, `height`,
+  `cellpadding`, `cellspacing` e `table align` (PR 9b).
+  Limites: `align` em `div`, célula, linha e grupo alinha só o texto, não os
+  blocos de dentro (a norma pede os dois); `align="char"`, `col align` e
+  `caption align` não são lidos.
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.

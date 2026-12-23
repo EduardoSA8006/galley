@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+* The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers.
+
 ## 0.2.5
 
 ### Changed
