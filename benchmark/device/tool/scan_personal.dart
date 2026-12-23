@@ -1,40 +1,32 @@
-/// Procura dado pessoal antes de um PR: a checagem do teste mais o serial de
-/// cada aparelho ligado, nos arquivos do repositório e nos commits de
-/// `origin/main..HEAD`. Mostra só onde está, nunca o valor.
+/// Procura dado pessoal antes de um PR: os padrões do teste e o serial de
+/// cada aparelho ligado, nos arquivos e nos commits de `origin/main..HEAD`.
+/// Diz o tipo e o lugar, nunca o valor. Qualquer falha sai com erro.
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:galley_device_meter/src/core/personal_data.dart';
 
 void main() {
-  final found = <String>[
-    for (final f in packageFiles())
-      for (final what in personalDataIn(readForScan(f))) '${f.path}: $what',
+  final serials = _connected();
+  final root = Directory(
+    gitOutput(Directory.current, ['rev-parse', '--show-toplevel']).trimRight(),
+  );
+  final found = [
+    ...scanFiles(Directory.current),
+    // Fora do medidor há ocorrências legítimas dos padrões: só o serial.
+    if (serials.isNotEmpty)
+      ...scanFiles(root, serials: serials, patterns: false),
+    ...scanCommits(
+      root,
+      range: 'origin/main..HEAD',
+      patternPaths: const [
+        'benchmark/device/',
+        '.github/workflows/device-meter.yml',
+      ],
+      serials: serials,
+    ),
   ];
-
-  final serials = _serials();
-  if (serials.isNotEmpty) {
-    final root = _git(['rev-parse', '--show-toplevel']).trim();
-    for (final path in const LineSplitter().convert(
-      _git(['-C', root, 'ls-files', '-co', '--exclude-standard']),
-    )) {
-      final f = File('$root/$path');
-      if (!f.existsSync()) continue;
-      final text = readForScan(f);
-      if (serials.any(text.contains)) found.add('$path: serial ligado');
-    }
-  }
-  for (final commit in const LineSplitter().convert(
-    _git(['rev-list', 'origin/main..HEAD']),
-  )) {
-    final text = _git(['show', '--format=%B', commit]);
-    if (serials.any(text.contains)) {
-      found.add('commit ${commit.substring(0, 12)}: serial ligado');
-    }
-  }
-
   if (found.isEmpty) {
     stdout.writeln('nada encontrado');
   } else {
@@ -43,26 +35,14 @@ void main() {
   }
 }
 
-List<String> _serials() {
+List<String> _connected() {
+  final ProcessResult r;
   try {
-    final r = Process.runSync('adb', ['devices']);
-    if (r.exitCode == 0) return connectedSerials(r.stdout as String);
+    r = Process.runSync('adb', ['devices']);
   } on ProcessException {
-    // Sem adb: cai no aviso.
+    stderr.writeln('aviso: sem `adb`; aparelhos ligados não foram conferidos');
+    return const [];
   }
-  stderr.writeln('aviso: sem `adb`, os aparelhos ligados não foram conferidos');
-  return const [];
-}
-
-String _git(List<String> args) {
-  final r = Process.runSync(
-    'git',
-    args,
-    stdoutEncoding: const Utf8Codec(allowMalformed: true),
-  );
-  if (r.exitCode != 0) {
-    stderr.writeln('git ${args.first} falhou: ${r.stderr}');
-    exit(2);
-  }
-  return r.stdout as String;
+  if (r.exitCode != 0) throw StateError('adb devices saiu com ${r.exitCode}');
+  return connectedSerials(r.stdout as String);
 }
