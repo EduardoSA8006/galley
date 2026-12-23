@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
+
 ## 0.2.5
 
 ### Changed

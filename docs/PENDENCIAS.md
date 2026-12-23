@@ -616,11 +616,19 @@ Robustez (Task 17):
   larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
   300 medições (2 antes da correção das margens). Raro; levar a medição para
   as unidades do aquecimento, como nos outros átomos.
-- **Célula mais alta que a página com float ou tabela aninhada perde linhas**
-  (revisão da #109, defeito antigo): a célula simples é partida entre as
-  páginas, mas o float e a tabela de dentro contam como um item só, cortado no
-  pé. Com 120 palavras num float de 64 px e página de 200 px, faltam 109. O
-  resultado também muda com a fatia do paginador. Vira issue própria.
+- **`inline-block` mais alto que a página dentro de uma célula** é cortado no
+  pé e o resto se perde: #133. O teto dele, de uma página, ainda é conferido
+  por pedaço de parágrafo, então a altura muda com a fatia do paginador. O
+  float e a tabela aninhada foram resolvidos na #127.
+- **Bloco com borda de cima direto numa célula partida** (fuzz da #127,
+  defeito antigo): quando a linha dele começa no topo da página, a borda e o
+  padding de cima ficam acima dela e não aparecem. Nenhum texto se perde. Nas
+  células abertas pela #127 (float ou tabela aninhada altos) a borda vai com a
+  linha. Correção: usar a mesma partição (`_CellFlow`) em toda célula partida,
+  o que muda cortes de página em livros que hoje saem certos.
+- **Float ou tabela mais altos que a página dentro de uma legenda ou de um
+  `inline-block`** ainda são um item só, recortado (`_flowTall` e
+  `_flowTallLine`). A partição da #127 vale só para as células.
 - **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
   antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
   do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
