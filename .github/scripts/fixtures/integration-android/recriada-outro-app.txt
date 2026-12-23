@@ -1,0 +1,3 @@
+12-23 21:49:20.551   520   550 I ActivityManager: Start proc 5592:com.example.galley_example/u0a192 for next-top-activity {com.example.galley_example/com.example.galley_example.MainActivity}
+12-23 21:49:30.560   520   539 I wm_relaunch_resume_activity: [0,118330,2,com.google.android.apps.nexuslauncher/.NexusLauncherActivity,80000000]
+12-23 21:49:31.240   520   535 D CoreBackPreview: Window{b9096f3 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}: Setting back callback OnBackInvokedCallbackInfo{mPriority=0}
