@@ -40,6 +40,13 @@ const LayoutConfig _config = LayoutConfig(
   viewportHeight: 624,
 );
 
+/// A mesma tela em rolagem contínua (`layout/scroll-*`).
+const LayoutConfig _scrollConfig = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+  mode: ReadingMode.scroll,
+);
+
 /// Ambiente de estilo da página de [_config].
 const StyleEnvironment _env = StyleEnvironment(pageWidth: 448, pageHeight: 624);
 
@@ -52,6 +59,9 @@ const int _stepBudgetMicros = 4000;
 
 /// Custo simulado por unidade UTF-16 no `layout/steps-4ms`.
 const double _stepMicrosPerChar = 0.05;
+
+/// Parágrafos (ou itens) dos `layout/scroll-*`.
+const int kScrollParagraphs = 800;
 
 /// Parágrafos do `layout/fragment-many-breaks`.
 const int kManyBreaksParagraphs = 2000;
@@ -164,11 +174,12 @@ BookPaginator _paginator(
   FakeTextMeasurer measurer,
   FakeClock clock, {
   Map<String, Uint8List> resources = const {},
+  LayoutConfig config = _config,
 }) => BookPaginator(
   chapterCount: chapters.length,
   provider: _provider(chapters),
   measurer: measurer,
-  config: _config,
+  config: config,
   resources: (p) async => resources[p],
   imageSizes: resolveImageSizes,
   clock: clock,
@@ -385,6 +396,80 @@ Uint8List buildManyTablesXhtml() {
   );
 }
 
+/// O que há num capítulo de `layout/scroll-*` ([buildScrollXhtml]).
+enum ScrollContent {
+  /// Só parágrafos.
+  paragraphs,
+
+  /// Uma lista, um parágrafo por item.
+  list,
+
+  /// Parágrafos com um float a cada 10 e uma tabela pequena a cada 40.
+  floats,
+}
+
+/// XHTML de um capítulo com [kScrollParagraphs] parágrafos de 20 a 36
+/// palavras.
+Uint8List buildScrollXhtml(ScrollContent content) {
+  final b = StringBuffer();
+  final list = content == ScrollContent.list;
+  if (list) b.write('<ol>');
+  for (var i = 0; i < kScrollParagraphs; i++) {
+    if (content == ScrollContent.floats) {
+      if (i % 10 == 0) {
+        b.write('<div class="f"><p>nota lateral $i com algum texto</p></div>');
+      }
+      if (i % 40 == 20) {
+        b.write('<table>');
+        for (var r = 0; r < 4; r++) {
+          b.write('<tr><td>linha $r</td><td>valor ${i * r}</td></tr>');
+        }
+        b.write('</table>');
+      }
+    }
+    b.write(list ? '<li>' : '<p>');
+    for (var w = 0; w < 20 + i % 17; w++) {
+      if (w > 0) b.write(' ');
+      b.write('palavra${(i * 31 + w * 7) % 97}');
+    }
+    b.write(list ? '</li>' : '</p>');
+  }
+  if (list) b.write('</ol>');
+  return _page(
+    b.toString(),
+    css:
+        'body{margin:0} p,li{margin:0 0 8px} '
+        '.f{float:left;width:30%;border:1px solid}',
+  );
+}
+
+/// Rolagem de [chapter] em passos de 4 ms simulados: até o capítulo
+/// completar ou, com [firstWindow], até `LayoutStep.targetReady` no começo
+/// (as faixas da primeira tela).
+Future<int> _scroll(
+  StyledChapterFixture chapter, {
+  bool firstWindow = false,
+}) async {
+  final clock = FakeClock();
+  final paginator = _paginator(
+    [chapter],
+    FakeTextMeasurer(clock: clock, microsPerChar: _stepMicrosPerChar),
+    clock,
+    config: _scrollConfig,
+  );
+  if (!firstWindow) {
+    await _runToEnd(paginator, _stepBudgetMicros);
+    return _checksum(paginator);
+  }
+  while (await paginator.step(
+        target: _origin,
+        budgetMicros: _stepBudgetMicros,
+      ) ==
+      LayoutStep.progressed) {}
+  // Só a primeira faixa: quantas ficam prontas até aqui não é parte da conta.
+  return (await paginator.page(0)).items.length;
+}
+
 /// Texto de pelo menos [targetBytes] bytes, em parágrafos alternando pt e en.
 List<(String, String)> buildHyphenationText(int targetBytes) {
   const pt =
@@ -506,5 +591,18 @@ List<Bench> layoutBenches() => <Bench>[
       budgetMicros: _stepBudgetMicros,
       microsPerChar: _stepMicrosPerChar,
     );
+  }),
+  for (final (name, content) in const [
+    ('chapter', ScrollContent.paragraphs),
+    ('list', ScrollContent.list),
+    ('floats', ScrollContent.floats),
+  ])
+    PreparedBench('layout/scroll-$name-$kScrollParagraphs', () async {
+      final chapter = _styleBytes(buildScrollXhtml(content));
+      return () => _scroll(chapter);
+    }),
+  PreparedBench('layout/scroll-first-window', () async {
+    final chapter = _styleBytes(buildScrollXhtml(ScrollContent.paragraphs));
+    return () => _scroll(chapter, firstWindow: true);
   }),
 ];

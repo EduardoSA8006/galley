@@ -619,6 +619,11 @@ com o medidor falso) não é suíte (passaria do ciclo de 50 ms); medido à
 mão em 2026-11-27 (AOT, i5-11400H, 12 execuções): 965 páginas,
 mediana ~195 ms (mínimo ~171 ms).
 
+`scroll-chapter-800`, `scroll-list-800` e `scroll-floats-800` montam um capítulo
+de 800 parágrafos em rolagem, em passos de 4 ms simulados, até o fim;
+`scroll-first-window` para em `LayoutStep.targetReady` no começo dele: é o
+trabalho até a primeira tela poder aparecer (#134).
+
 ### Suítes de leitura (`reading/*`)
 
 Dart puro, determinísticas, no gate de instruções como as demais (SP7):
