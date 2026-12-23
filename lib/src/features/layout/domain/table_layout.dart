@@ -732,8 +732,9 @@ final class TableLayouter {
   }
 
   /// [naturalWidth] se vale a pena ampliar a tabela: é de dados (duas linhas
-  /// e duas colunas com célula própria, sem `role` de diagramação), foi
-  /// medida e está espremida ou recebeu bem menos que a largura natural.
+  /// e duas colunas com célula própria, sem `role` de diagramação nem link em
+  /// metade das linhas), foi medida e está espremida ou recebeu bem menos que
+  /// a largura natural.
   ///
   /// Uma tabela anônima não conta: o nó dela é o do bloco em volta, que não a
   /// identifica.
@@ -742,6 +743,7 @@ final class TableLayouter {
         _columns < 2 ||
         _fixed ||
         table.presentational ||
+        table.mostlyLinks ||
         table.style < 0 ||
         _cells.isEmpty ||
         _cellRow.first == _cellRow.last) {

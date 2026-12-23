@@ -1045,6 +1045,7 @@ final class _BoxBuilder {
       rows.length,
     ]);
     _boxCount++;
+    final presentational = t.style >= 0 && _presentational(t.node);
     return TableBox(
       node: t.node,
       style: t.style,
@@ -1054,8 +1055,63 @@ final class _BoxBuilder {
       columnStyles: t.columnStyles.length > columns
           ? t.columnStyles.sublist(0, columns)
           : t.columnStyles,
-      presentational: t.style >= 0 && _presentational(t.node),
+      presentational: presentational,
+      mostlyLinks:
+          rows.length > 1 &&
+          columns > 1 &&
+          t.style >= 0 &&
+          !presentational &&
+          _mostlyLinks(rows),
     );
+  }
+
+  /// Os `<a href>` do documento, em ordem; lidos na primeira tabela que os
+  /// pede.
+  late final List<int> _links = [
+    for (final a in tree.elementsNamed(Namespaces.xhtml, 'a'))
+      if (tree.attribute(a, Namespaces.none, 'href') != null) a,
+  ];
+
+  /// Ao menos metade das [rows] com célula tem um link: sumário ou lista de
+  /// ilustrações, que já se lê na página. Conta o link em qualquer
+  /// profundidade, tabela de dentro inclusive; a célula com `rowspan`, só na
+  /// linha em que começa.
+  bool _mostlyLinks(List<TableRowBox> rows) {
+    if (_links.isEmpty) return false;
+    var filled = 0;
+    var linked = 0;
+    for (final row in rows) {
+      if (row.cells.isEmpty) continue;
+      filled++;
+      // Uma linha anônima não tem elemento próprio: valem as células.
+      if (row.style >= 0
+          ? _hasLink(row.node)
+          : row.cells.any((c) => c.style >= 0 && _hasLink(c.node))) {
+        linked++;
+      }
+    }
+    return linked > 0 && linked * 2 >= filled;
+  }
+
+  /// [element] é um link ou tem um dentro.
+  bool _hasLink(int element) {
+    var lo = 0;
+    var hi = _links.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_links[mid] < element) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo == _links.length) return false;
+    // Se há algum, o primeiro a partir de [element] está dentro dele.
+    var n = _links[lo];
+    while (n > element) {
+      n = tree.parentOf(n);
+    }
+    return n == element;
   }
 
   /// O `role` de [element] diz que ele é só diagramação.
