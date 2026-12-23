@@ -239,7 +239,16 @@ final class ReaderState {
   /// Whether [page] and [estimatedTotalPages] are still estimates.
   final bool pageIsEstimate;
 
-  /// Reading progress, from 0 to 1.
+  /// Reading progress, from 0 to 1, at the start of the page on screen (in
+  /// scroll mode, the top of the viewport), so it does not reach 1 at the end
+  /// of the book: use `BookEndReached` to know the reader got there.
+  ///
+  /// Until the page estimate of the whole book arrives, soon after opening, it
+  /// only counts the chapters already laid out: it can read 0 at the start of
+  /// a chapter in the middle of the book, and be far from the right value
+  /// inside it. Do not
+  /// store it then. `GalleyController.progressOf(position!)` returns `null`
+  /// until the estimate is there, and this same value after it.
   final double progress;
 
   /// Pages in the chapter after the current view; `null` until the chapter
@@ -249,7 +258,9 @@ final class ReaderState {
   /// Whether there is no previous view.
   final bool isFirstPage;
 
-  /// Whether there is no next view.
+  /// Whether there is no next view. In scroll mode it can be `true` with text
+  /// still to scroll (the last screenful only has to show): to mark a book as
+  /// finished, use `BookEndReached`.
   final bool isLastPage;
 
   /// Whether the whole book has been laid out.

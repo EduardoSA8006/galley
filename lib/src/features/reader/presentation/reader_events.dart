@@ -97,13 +97,19 @@ final class PositionSettled extends ReaderEvent {
   String toString() => 'PositionSettled(${origin.name}, $position, $progress)';
 }
 
-/// The reader reached the end of the book: the last page, at rest, or in
-/// scroll mode the end of the content on screen. Emitted once per opened book.
+/// The reader reached the end of the book: at rest on the last page, or in
+/// scroll mode with the end of the content on screen. Emitted once per opened
+/// book, after the [PositionSettled] of the same move. Passing through the end
+/// and leaving it without coming to rest does not count.
+///
+/// The end of the book is the end of the last item of the spine, the items
+/// marked `linear="no"` included.
 ///
 /// It is not emitted while the end is not known yet (the last chapters are
 /// still being laid out), and a page turn that is undone before it finishes
 /// does not count. A book with no content never emits it, and going back and
-/// reaching the end again does not repeat it.
+/// reaching the end again does not repeat it. Without a `GalleyReader` on
+/// screen it is not emitted.
 ///
 /// Opening a book that already shows its end (a short book, or a saved
 /// position at the end) emits it too: check [origin] to ignore that case.
@@ -111,8 +117,9 @@ final class BookEndReached extends ReaderEvent {
   /// Creates the event.
   const BookEndReached({required this.origin});
 
-  /// Where the last move before the end was reached came from; without a move
-  /// since the book was opened, the origin of the opening.
+  /// Where the last move before the end was reached came from, speech on the
+  /// same page included; without a move since the book was opened, the origin
+  /// of the opening.
   final PageChangeOrigin origin;
 
   @override

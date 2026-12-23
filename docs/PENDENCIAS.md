@@ -2696,10 +2696,7 @@ renderizar não pode sentir nada:
 
 **Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
 mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
-própria. Falta um teste do fim que só é conhecido depois que a vista parou
-(capítulo vazio completando por último, sem novo relato da vista): o
-capítulo preso no worker falso trava a fila de fatias antes de a última
-página montar.
+própria.
 
 ## Ideias do ReadEra 26.11 (0.3.0)
 

@@ -1790,6 +1790,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // pedido que o causou (ou, de propósito, não: a fala na mesma faixa, a
     // repaginação), e um relayout sem gesto só refina o topo.
     final moved = !_program && (_userMoved || _scrolling);
+    if (moved) session.noteUserMove(origin);
     // O salto assenta já (não há notificação de rolagem); a rolagem do
     // usuário assenta depois da pausa ([_settleAfterScroll]). Um relayout
     // sem interação nunca assenta por si: `_settleDue` só nasce de uma
@@ -1832,11 +1833,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       session.viewSettled();
     }
     // Em todo relatório, não só nos de um movimento: repaginar ou completar
-    // o capítulo seguinte também leva ao fim.
+    // o capítulo seguinte também leva ao fim. Depois do `viewSettled`, e só
+    // sem a pausa do repouso por cumprir: passar pelo fim não conta.
     session.reportRest(
-      atRest: !_scrolling,
+      atRest: !_scrolling && _settleTimer == null && !_settleHeld,
       endVisible: _endVisible(render, strips),
-      movedBy: moved ? origin : null,
     );
   }
 
@@ -1984,7 +1985,6 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           // de uma ação de rolar da semântica ([_semanticScroll]).
           _scrolling = true;
           _userMoved = true;
-          _session?.reportRest(atRest: false, endVisible: false);
           // Uma rolagem nova: o repouso é o do fim dela.
           _cancelSettle();
           _accessibility = _semanticsScroll;

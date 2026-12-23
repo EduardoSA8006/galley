@@ -19,6 +19,25 @@ StreamSubscription<ReaderEvent> savePosition(
   return subscription;
 }
 
+StreamSubscription<ReaderEvent> saveProgress(
+  GalleyController controller,
+  void Function(double progress) store,
+) {
+  // #docregion progress
+  void save() {
+    // `null` until the estimate of the whole book arrives: store nothing.
+    final position = controller.value.position;
+    final progress = position == null ? null : controller.progressOf(position);
+    if (progress != null) store(progress);
+  }
+
+  final subscription = controller.events.listen((event) {
+    if (event is PositionSettled) save();
+  });
+  // #enddocregion progress
+  return subscription;
+}
+
 String? currentPosition(GalleyController controller) {
   // #docregion current
   final position = controller.value.resumePosition;

@@ -413,11 +413,11 @@ final class ReaderSession {
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
 
-  /// O que a vista informou por último ([reportRest]): parada, e com o fim
-  /// do que mostra na tela. Zerados numa troca de geração ou de página, até
-  /// a vista informar de novo.
-  bool _atRest = false;
-  bool _endVisible = false;
+  /// A origem do último movimento, para [BookEndReached] (`null` antes de
+  /// qualquer um). Separada de [_moveOrigin]: conta também a fala na mesma
+  /// página e a rolagem que não troca a linha do topo, sem mudar o
+  /// `PositionSettled`.
+  PageChangeOrigin? _endOrigin;
 
   /// [BookEndReached] já saiu (uma vez por livro: a sessão é dele).
   bool _bookEndReached = false;
@@ -655,28 +655,22 @@ final class ReaderSession {
     );
   }
 
-  /// Se o último relato da vista foi de repouso ([reportRest]).
-  @visibleForTesting
-  bool get debugAtRest => _atRest;
-
-  /// A vista informa se está parada ([atRest]) e se o fim do que ela mostra
-  /// está na tela ([endVisible]: na paginada, sempre; na rolagem, o fim do
-  /// conteúdo, não só o começo da última faixa). Com os dois e o fim exato
-  /// do livro, emite [BookEndReached]; a conferência volta a cada estado
-  /// publicado (o fim pode ser conhecido só depois). Diferente de
-  /// [viewSettled], vale sem movimento (abertura, repaginação). [movedBy]:
-  /// a vista andou pelo usuário desde o último relato, com esta origem (na
-  /// rolagem, poucos px não trocam a linha do topo, e [focusScroll] não vê).
+  /// O usuário moveu a vista com [origin] (a rolagem, mesmo sem trocar a
+  /// linha do topo, que [focusScroll] não vê): a origem do fim do livro.
   @internal
-  void reportRest({
-    required bool atRest,
-    required bool endVisible,
-    PageChangeOrigin? movedBy,
-  }) {
-    if (_disposed) return;
-    _atRest = atRest;
-    _endVisible = endVisible;
-    if (movedBy != null) _moveOrigin = movedBy;
+  void noteUserMove(PageChangeOrigin origin) => _endOrigin = origin;
+
+  /// A vista informa se está parada ([atRest]: sem arraste, virada nem
+  /// rolagem, e sem a pausa do repouso por cumprir) e se o fim do que ela
+  /// mostra está na tela ([endVisible]: na paginada, sempre; na rolagem, o
+  /// fim do conteúdo, não só o começo da última faixa). Com os dois e o fim
+  /// exato do livro, emite [BookEndReached]. Vem depois de [viewSettled] e,
+  /// diferente dele, vale sem movimento (abertura, repaginação, o capítulo
+  /// seguinte que completa): só a vista chama, então sem leitor na tela nada
+  /// sai.
+  @internal
+  void reportRest({required bool atRest, required bool endVisible}) {
+    if (_disposed || !atRest || !endVisible) return;
     _checkBookEnd();
   }
 
@@ -691,8 +685,6 @@ final class ReaderSession {
 
   void _checkBookEnd() {
     if (_bookEndReached ||
-        !_atRest ||
-        !_endVisible ||
         _paused ||
         _request != null ||
         _status is! ReaderReady ||
@@ -700,7 +692,7 @@ final class ReaderSession {
       return;
     }
     _bookEndReached = true;
-    _events.add(BookEndReached(origin: _moveOrigin ?? _openOrigin));
+    _events.add(BookEndReached(origin: _endOrigin ?? _openOrigin));
   }
 
   /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
@@ -743,9 +735,6 @@ final class ReaderSession {
         ? current
         : keys.first;
     _current = shown;
-    // A vista informa o repouso depois ([reportRest]): o de antes não vale
-    // para este topo.
-    _atRest = false;
     final anchor = _withHref(top);
     if (anchor != _anchor) {
       if (moved) {
@@ -1933,7 +1922,6 @@ final class ReaderSession {
     _paused = false;
     _generation = generation;
     _pages.layoutGeneration = generation;
-    _atRest = _endVisible = false;
     _window = kRestingWindow;
     _focusTarget = null;
     final request = _request;
@@ -2051,6 +2039,7 @@ final class ReaderSession {
         // `goTo` para outra posição na mesma página: a âncora muda sem
         // troca de página (a repaginação, sem origem, não conta).
         if (request.origin != null && anchor != _anchor) {
+          _endOrigin = request.origin;
           if (request.origin == PageChangeOrigin.speech) {
             // A fala na mesma página (uma frase adiante) não emite: só o fim
             // de uma virada conta, senão sairia um evento por frase. Com
@@ -2132,7 +2121,6 @@ final class ReaderSession {
     _request = null;
     _current = key;
     _view = view;
-    _atRest = _endVisible = false;
     _anchor = _withHref(target);
     _scrollTop = null;
     _status = const ReaderReady();
@@ -2156,6 +2144,7 @@ final class ReaderSession {
       _emitPageChanged(_openOrigin);
     } else if (changed && request.origin != null) {
       _moveOrigin = request.origin;
+      _endOrigin = request.origin;
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);
@@ -2646,11 +2635,10 @@ final class ReaderSession {
     final next = _computeState();
     if (next == _state) {
       if (becameKnown) _onProgressKnown?.call();
-    } else {
-      _state = next;
-      _onStateChanged?.call();
+      return;
     }
-    _checkBookEnd();
+    _state = next;
+    _onStateChanged?.call();
   }
 
   /// A posição publicada: o início da página (ou vista) na tela, com
