@@ -1,12 +1,11 @@
 # Rolagem que mostra o texto conforme fica pronto (0.3.0)
 
-Data: 2026-12-23. Estado: **rascunho, espera aprovação do usuário**. A opção (a) da #134/#115 já está aprovada; o
-desenho abaixo, não. Plano: `docs/superpowers/plans/2026-12-23-galley-030-rolagem-progressiva.md`.
+Data: 2026-12-23. Estado: **revisado e corrigido; espera a aprovação final do usuário**. A opção (a) da #134/#115
+e as duas decisões do fim já estão aprovadas. Plano: `docs/superpowers/plans/2026-12-23-galley-030-rolagem-progressiva.md`.
 
 Base: `origin/main` em b00d16f4. Linhas citadas dessa revisão, relativas a `lib/src/features/`. Investigação, sondas
-e protótipo: `.superpowers/release-0.3.0/inv-134.md` e `inv-134/`. Os números são de sondas com medidor simulado:
-valem como ordem de grandeza. Nada foi testado em aparelho nem com leitor de tela real. **(minha)** marca escolha do
-autor que o usuário ainda não viu. **(inferido)** marca o que o código sugere e nenhum teste confirmou.
+e protótipo: `.superpowers/release-0.3.0/inv-134.md` e `inv-134/`; revisão: `spec134-review.md`. Os números são de sondas com medidor simulado:
+valem como ordem de grandeza. Nada foi testado em aparelho nem com leitor de tela real.
 
 ## Problema
 
@@ -31,7 +30,7 @@ Trocar uma preferência no meio da leitura (#115) espera a mesma conta.
 ## Não objetivos
 
 - **Começar a montar na posição de leitura** (opção b): o meio do capítulo continua crescendo com a distância até o
-  alvo, como no modo de páginas. Vai para "Fora da 0.3.0".
+  alvo, como no modo de páginas. Vira issue própria.
 - **Fatia de 12 ms** (opção c): só depois de medir em aparelho.
 - **#66:** as duas etapas somem desde a 0.2.3 nas sondas; falta conferir em aparelho.
 - **Dividir uma tabela, um float ou um `inline-block`:** cada um é montado inteiro antes de entrar no fluxo. Um
@@ -44,7 +43,7 @@ Trocar uma preferência no meio da leitura (#115) espera a mesma conta.
 3. O capítulo passa a ter três estados na rolagem: **estimado**, **parcial** (começo exato, resto estimado) e
    **exato**.
 4. A vista mostra as faixas publicadas; abaixo delas fica o esqueleto que já existe para capítulo estimado.
-5. O agendador termina o capítulo depois que a tela está servida, sem depender da fatia ociosa.
+5. Com a tela servida, o agendador alterna o resto do capítulo com os vizinhos, sem depender da fatia ociosa.
 
 ### Abordagens
 
@@ -53,11 +52,12 @@ Trocar uma preferência no meio da leitura (#115) espera a mesma conta.
 | Cortar | Cortador com estado, uma passada só | Refazer todas as faixas a cada dobra (protótipo): +10% com 800 parágrafos, +16% com 3.000 |
 | Garantir que não muda | Limite de subida no layout | Confiar no corpus; refazer a faixa se mudar: o texto pularia |
 | Resto do capítulo | Fase própria do agendador | Fatia ociosa: não roda com o app animando. Em `chapterDemands` (protótipo): mistura "vizinho" com "este" |
-| Fim provisório | Esqueleto, como hoje | Travar a rolagem no fim do texto pronto: ver "Decisões abertas" |
+| Fim provisório | Esqueleto com rolagem livre (decisão 1) | Travar a rolagem no fim do texto pronto |
 
 ## 1. A linha assentada, e por que nada acima dela muda
 
-Em cada ponto do fluxo principal: `alto` é o maior `y` já alcançado, `h` a altura da tela, e
+Tudo em coordenadas da faixa do capítulo, que começa na margem de cima (o `y` do fluxo mais `originTop`). `alto` é o
+maior `y` já alcançado no fluxo principal, `h` a altura da tela, e
 
 ```
 assentado = min( alto − h , topo de cada barreira aberta )
@@ -70,19 +70,34 @@ A folga é de duas telas: uma é o limite de subida, a outra garante a altura (�
 |---|---|
 | **Margem negativa** que sobe o conteúdo seguinte | **Limite de subida (novo):** na rolagem, nada sobe mais de uma tela acima de `alto`. É a trava que o modo de páginas já tem no topo da página (`_intoPageV`), com o mesmo aviso `layout.contentLimited`. Depende só do conteúdo e da tela, nunca de quando se publicou |
 | **Floats** | Um float entra no `y` do fluxo ou abaixo e nunca acima de onde apareceu (`_tryPlaceFloat`, `minY`). Sem páginas, nenhum é adiado |
-| **Conteúdo que sobe para fora de um float, célula, legenda ou `inline-block`** (margem negativa interna) | Hoje só o modo de páginas trava isso. Cada contexto local passa a guardar quanto subiu acima da própria origem, somando os aninhados; ao entrar no fluxo, desce o que passar do limite. Custo constante por contexto, sem reler o conteúdo |
+| **Conteúdo que sobe para fora de um float, célula, legenda ou `inline-block`** (margem negativa interna) | Ao entrar no fluxo principal, uma leitura de `_deepV` dá o topo real do conteúdo, aninhados incluídos; se passar do limite, desce. É o que o modo de páginas já faz com floats |
 | **Texto ao lado de um float alto** | `alto` é o `y` do texto, não o fim do float. O float já posto entra em todas as faixas que cruza, inclusive as ainda abertas |
 | **Tabelas, legendas, `inline-block`, notas no texto** | Montados à parte e postos de uma vez, já com posição final. Enquanto não entram, `alto` não anda |
 | **Fundo e borda de caixa ainda aberta** | Entra na faixa com altura provisória que passa do pé da faixa. Reta, sai o mesmo desenho |
-| **Canto arredondado** | O raio encolhe com a altura quando ela é pequena. A caixa é **barreira** até ter altura ≥ 2 × largura; dali em diante quem limita é a largura |
+| **Canto arredondado** | O raio encolhe com a altura quando ela é pequena. A caixa é **barreira** até a altura mínima garantida (`alto − h − topo`) ser ≥ 2 × largura; dali em diante quem limita é a largura. A curva de baixo sobe o raio acima do pé: a folga dessa caixa soma o maior raio |
 | **Borda lateral tracejada ou pontilhada** | O pintor traça o lado esquerdo do pé para o topo (`page_painter.dart:977`): o desenho depende da altura final. A caixa é **barreira** até fechar |
 | **Marcador de lista ainda não posto** | Item sem linha de texto põe o marcador ao fechar, no topo dele (`_closeBlock` → `_emitMarker`). O item é **barreira** enquanto o marcador está pendente |
 | **Órfãs, viúvas, quebras** | Sem páginas não há corte: nenhuma dessas regras age. O vão de quebra forçada é somado antes do bloco |
 | **Imagem que chega depois** | Os tamanhos são lidos antes do layout; faltando, a caixa já nasce com o tamanho de reserva |
 | **Última faixa** (altura menor, itens além do fim) | O capítulo termina sempre abaixo da faixa publicada, pelo limite de subida |
 
+### Quando a posição de leitura está pronta
+
+`isDetermined` responde "sim" quando uma faixa já mostrou uma posição **posterior** no documento. Com conteúdo lado a
+lado a posterior aparece antes, e o livro abriria até 11 faixas longe do lugar (sonda da revisão: float alto com texto
+ao lado, duas células altas, dois `inline-block`, dois floats). Na rolagem parcial, uma posição só está pronta se:
+
+- uma faixa publicada a mostra; **ou**
+- uma faixa publicada mostra algo depois dela **e** ela vem antes de tudo o que está aberto: a menor posição nas
+  faixas por publicar e o primeiro nó do que ainda está em montagem (tabela, float, `inline-block`, parágrafo em
+  curso).
+
+O cortador guarda a menor posição de cada faixa aberta; a conta é feita ao publicar. A regra vale para `pageOf`,
+`_window`, o progresso e a janela de memória, que fazem a mesma pergunta. O modo de páginas não muda.
+
 Consequência aceita: num capítulo com margem negativa maior que uma tela, a rolagem passa a segurar a subida. Em
-5.314 capítulos do corpus não há nenhum.
+5.314 capítulos do corpus não há nenhum: a maior subida é de 71 px (livros do Project Gutenberg e do Standard Ebooks,
+que não representam livro comercial).
 
 A tabela é o argumento; os testes o conferem. Em modo de depuração, um `assert` no cortador recusa item que caia numa
 faixa publicada.
@@ -101,9 +116,38 @@ partes, refazer uma faixa e o layout simples: não há duas versões para diverg
 O fluxo entrega cada entrada uma vez e a esquece. Marcador e linhas vizinhas são resolvidos juntos, porque a faixa do
 marcador é a da linha de base dele.
 
-**Benchmark:** dois casos novos no PR 1, em commit próprio e primeiro, para a base também os ter:
+**O que é "idêntico".** Uma caixa aberta sai com altura provisória, maior que a faixa. A altura vira definitiva quando
+a caixa fecha, e só entra assim nas faixas publicadas depois. Comparam-se, faixa a faixa e na ordem de pintura:
+
+- texto, imagens, marcadores e posições: iguais;
+- caixa: esquerda, topo, largura, fundo, raios e lados; o pé e a borda de baixo só quando o pé real cai na faixa. Se
+  não cai, basta que ambas passem do pé dela;
+- índice, início de cada faixa e altura do capítulo: iguais.
+
+Uma função só (`expectSameStrips`) serve a todos os testes e ao corpus. O tamanho da fatia fica fixo na comparação:
+**já hoje** ele muda o último bit da soma das alturas, e uma linha exatamente na borda pode trocar de faixa.
+
+**Custo medido** (sonda do cortador com memória, sem as barreiras; instruções em AOT, contra b00d16f4):
+
+| Caso | Uma vez só | Em partes |
+|---|---|---|
+| 800 parágrafos | −5,1% | **−2,5%** |
+| 3.000 parágrafos | −9,2% | **−5,8%** |
+| 800 itens de lista | −3,0% | **−0,6%** |
+| 800 parágrafos numa caixa com borda | −4,6% | **−2,6%** |
+| 3.000 parágrafos curtos | −6,1% | −6,2% |
+| 800 até a primeira tela | | **−95%** |
+| 800 em modo de páginas | +0,05% | +0,06% |
+
+É mais barato porque some a página única intermediária, que copiava cada item antes de ele ser copiado para a faixa.
+
+**Igualdade medida** (320 livros, 5.634 capítulos, 157.147 faixas, 340 × 600): em partes = de uma vez em **todos**;
+142.045 faixas saíram antes do fim e nenhum item caiu depois numa delas. A regra nova de alvo pronto (§1) não errou
+nenhum; a de hoje erraria algum alvo em 185 capítulos, quase sempre por uma faixa.
+
+**Benchmark:** dois casos novos no R1, em commit próprio e primeiro, para a base também os ter:
 `layout/scroll-chapter-800` (capítulo inteiro) e `layout/scroll-first-window` (até a primeira tela). Meta: ≤ +0,3% no
-primeiro e nos existentes; o segundo deve cair muito (1,26 bi → 0,023 bi de instruções no protótipo).
+primeiro e nos existentes.
 
 ## 3. Altura do capítulo parcial
 
@@ -127,12 +171,15 @@ no fim. O texto não se move com ela.
 | Topo no esqueleto, `X` menor que o topo | Fica na mesma proporção **do trecho que faltava**, `P` a `E` → `P` a `X`. Nunca cai em texto já lido nem no capítulo seguinte |
 | **Fim provisório** | Não é fim: não há repouso, página nem fim de livro ali. A posição informada continua a última exata |
 | **Capítulo seguinte já na tela, com o de cima incompleto** | A âncora passa a ser o primeiro **texto** visível, não o capítulo do topo. A mudança de altura acima dele é corrigida no mesmo quadro (`takeCorrectionAt`) |
-| Entrada pela frente no capítulo seguinte | Ele é pedido como hoje, pela distância até `E`; enquanto o atual está parcial, o resto do atual vem antes |
+| Entrada pela frente no capítulo seguinte | Ele é pedido como hoje, pela distância até `E`, e alterna com o resto do atual (§8) |
 | **Giro de tela ou preferência no meio** | O trabalho antigo é largado e a tela antiga fica (§5). A âncora é a última posição exata, mesmo com o topo no esqueleto |
 | Topo voltando para dentro de um capítulo anterior incompleto | Esqueleto até completar. Se só há esqueleto na tela, vale a regra da distância do começo; guardar a do fim fica em PENDENCIAS |
 
 Só a âncora pelo primeiro texto visível é regra nova para capítulos de cima. Hoje a âncora é o capítulo do topo: com
 esqueleto no topo e o capítulo seguinte embaixo, o texto de baixo pularia quando o de cima completasse.
+
+`stripsIn` hoje prende o intervalo à última faixa do capítulo e, com o topo além de `P`, devolveria como visível uma
+faixa fora da tela. Passa a não devolver nenhuma desse capítulo.
 
 ## 4. Quem usa posição, quando o trecho ainda não existe
 
@@ -146,62 +193,90 @@ com capítulo em andamento, e a sessão já tem os estados (`_Waiting`, `_Move.u
 | Destaques | Pintados por faixa. Um que cruza `P` aparece até ali e continua quando a faixa entra |
 | Seleção | O texto vem do livro. A alça para na última faixa pronta e segue quando a próxima entra; faixa publicada não muda, então a seleção em curso continua válida |
 | Voz | A frase seguinte fora de `P` é um `goTo` de fala: a fala não para; a tela acompanha quando a faixa sai |
+| Esqueleto no topo da tela | A vista informa as faixas visíveis, a janela e os pedidos, mas não a posição (ver abaixo) |
 | Leitor de tela | Só anuncia faixas publicadas; o esqueleto não tem nó. Rolar para dentro dele não emite repouso |
 | Notas | O popup tem layout próprio: nada muda. A volta da nota é um `goTo` |
 | `positionAtPoint`, `_topAt` | Hoje prende o topo à última faixa (`galley_scroll_view.dart:1897`). No esqueleto passa a responder "sem posição exata": não informa, não assenta, não grava |
 | `pagesLeftInChapter` | `null` até o capítulo completar, como no modo de páginas |
 | `isLastPage` | Falso até o último capítulo completar (`_move` devolve `unknown`) |
 
-**Progresso (#39).** `progressOf` e `knownProgressOf` contam páginas feitas ou estimadas. Capítulo parcial conta
-`max(estimativa, feitas + 1)`: a faixa que falta existe sempre, e o progresso nunca chega a 1 no fim provisório.
+**Montar o visível e informar a posição são duas coisas.** `focusScroll` hoje faz as duas. Sair cedo no esqueleto
+deixaria sem texto a faixa do capítulo seguinte que já está na tela. Separam-se:
+
+- **sempre:** faixas visíveis, montagem delas, janela à frente, pedidos de capítulo;
+- **só com posição exata:** âncora, `position`, `PageChanged`, repouso e lugar salvo.
+
+Sem posição exata, o agendador mira a faixa publicada mais perto do topo, não a âncora antiga. Capítulo **sem nenhuma**
+faixa continua como hoje, informando o começo dele.
+
+**Progresso (#39).** Nada a mudar: com o capítulo incompleto, `_progressOf` já não chega a 1. Entra só o teste.
 `chapterOf` não depende do layout.
 
-**Fim do livro (PR 7).** `BookEndReached` só sai com o último capítulo **completo** e o fim dele na tela.
-`reportRest` recebe `endVisible: false` enquanto o capítulo é parcial.
-
-**Sobre `finishedBook`:** o nome não existe em nenhuma branch do repo nem nos documentos. Entendi como o aviso de
-livro terminado: no pacote, são `isLastPage`, `progress == 1` e `BookEndReached`, os três cobertos acima.
+**Fim do livro (PR 7, conferido em 7b0306dd).** Encaixa sem mudança: `_checkBookEnd` exige `_move` igual a `edge`, que
+só existe com o último capítulo **completo**, e no esqueleto o relatório sai antes do `reportRest`. Quando o capítulo
+completa com o leitor parado no fim, o relatório seguinte emite o evento, depois do `PositionSettled`. Entram testes.
 
 ## 5. Troca de preferência (#115)
 
 A sessão já segura a tela antiga até a nova ter conteúdo (`_toward` → `_commit`). O que a prendia era a espera pelo
 capítulo inteiro. Passa a valer:
 
-- `_scrollView` hoje para numa faixa fora do índice; com o capítulo parcial, isso trocaria com a tela meio vazia.
-- A troca acontece quando **todas as faixas que cobrem a tela** na posição de leitura têm texto, não só a primeira.
-- Nenhum quadro em branco nem com esqueleto entre a tela antiga e a nova.
+- A troca acontece quando as faixas do capítulo do alvo que cobrem a tela, **da posição de leitura para baixo**, têm
+  texto. `_scrollView` hoje para numa faixa fora do índice; se ela é do mesmo capítulo e para baixo, o pedido espera.
+- **Não espera** a faixa de cima nem outro capítulo, como hoje. Com barra de status, o começo de um capítulo encosta no
+  fim do anterior: esperá-lo levaria o sumário de 3 para 64 quadros (anterior de 800 parágrafos) ou 233 (3.000).
+- Na posição de leitura não há quadro em branco nem esqueleto entre a tela antiga e a nova. No fim de um capítulo, o
+  começo do seguinte pode chegar depois, como hoje.
 - Várias mudanças seguidas (o controle da fonte arrastado) largam o trabalho anterior, como hoje (#110).
 - `isRepaginating` cai na troca, com o capítulo ainda parcial. `layoutComplete` continua sendo o livro inteiro.
 
 O tempo depende da distância até a posição: perto do começo, imediato; no meio de 800 parágrafos, metade de hoje.
+
+**Fica como está:** rolar durante a espera não conta; a troca volta à posição de antes. Vai para PENDENCIAS.
 
 ## 6. Memória e o teto de 2.000 parágrafos
 
 - **Até 2.000 parágrafos:** as faixas ficam presas à medida que saem, até o capítulo sair da vizinhança. Mesmo total
   de hoje.
 - **Ao passar de 2.000:** a janela solta as faixas de longe, uma vez, e daí em diante só as da janela ficam vivas. O
-  fluxo não relê parágrafo já entregue. O pico cai, porque hoje o capítulo inteiro vive até o fim.
+  fluxo não relê parágrafo já entregue. O pico cai: na sonda, com 4.000 parágrafos, de 4.000 vivos para 2.011 (com
+  800 e 2.001, igual).
 - Parágrafo que atravessa a última faixa pronta fica preso pela faixa aberta.
-- Rolar de volta para uma faixa solta refaz o capítulo, como hoje, com até 2.000 parágrafos em volta do pedido.
+- **Voltar a uma faixa solta** refaz o capítulo do começo, com o mesmo cortador, e **para** ao cobrir a pedida e a
+  vizinhança dela (até 2.000 parágrafos, 256 faixas). Com o capítulo ainda parcial, os dois layouts convivem, e o
+  refazer nunca entrega faixa que o índice não tem.
 
 ## 7. Erro, cancelamento e caches
 
 - **Erro interno no meio do capítulo.** Hoje o capítulo recomeça no layout simples. Com faixas na tela, isso trocaria
-  o texto sob o leitor. Passa a ser tratado como **troca de preferência**: geração nova, tela antiga até a nova ter a
-  posição de leitura, âncora mantida. O diagnóstico é o mesmo.
+  o texto sob o leitor. Passa a valer: geração nova **sem** `reconfigure` (que limparia o estado e lançaria de novo),
+  capítulo mantido no layout simples até a próxima configuração, tela antiga até a nova ter a posição de leitura.
+  **No máximo um recomeço por capítulo e configuração**, com um diagnóstico só; se o simples também falhar, o capítulo
+  fica sem páginas, como hoje.
 - **Cancelamento** (o leitor foi para longe): capítulo parcial fora da tela é solto e volta a estimado, **com a
   altura que tinha**, para a rolagem não mudar. Capítulo com faixa na tela nunca é solto.
 - **Caches:** só capítulo completo é guardado. Reabrir usa o cache inteiro ou nada.
 - **Tema (só cor):** faixas publicadas seguem o caminho que o modo de páginas usa com capítulo em andamento.
 - **Livro fechado no meio:** o fluxo e as faixas são soltos juntos.
 
-## 8. Agendador
+## 8. Ordem da montagem
 
-O resto do capítulo na tela é uma fase nova, à parte de `chapterDemands`:
+1. **A tela:** as faixas visíveis.
+2. **A margem à frente:** as duas faixas depois da do topo, do capítulo na tela. Aqui sai `targetReady`.
+3. **Pedidos urgentes:** o que o leitor alcança em 0,7 s, seja o fim do texto pronto (`P`), seja um vizinho; o prazo
+   mais curto primeiro. A menos de uma tela de `P`, o capítulo atual sempre vem primeiro.
+4. **De fundo, alternando fatia a fatia:** uma do resto do capítulo atual, uma do vizinho pedido. O atual nunca para, e o
+   anterior não espera ele acabar. Sem vizinho pedido, todas são do atual.
+5. **Ocioso:** o resto do livro, começando pelo capítulo do alvo.
 
-- **De fundo**, antes dos vizinhos: o caso comum, sem pedir quadro.
-- **Urgente**, depois da janela à frente e antes dos vizinhos urgentes: quando o leitor se aproxima de `P` (§3).
-- Com a janela do alvo pronta, a fase 3 não monta mais nada: é o que mantém a vez do capítulo pedido no arremesso.
+Mudanças em relação a hoje:
+
+- **O capítulo anterior sai da janela do alvo na rolagem** (`_window`, `kPriorityPagesBehind`). Hoje ele vem inteiro
+  antes: ao abrir pelo sumário, o capítulo pararia em 3 faixas até o quadro 64 ou 233. Continua pedido pela vista, que
+  já o pede a menos de 3 telas do começo.
+- Com a janela pronta, a **fase urgente** não chama mais `step`. O `step` que já começa pronto segue adiantando o livro
+  (é o que a fatia ociosa usa), mas pelo capítulo do alvo, não pelo primeiro incompleto.
+- O resto do capítulo é uma fase do agendador, fora de `chapterDemands`.
 
 ## 9. Os 17 testes que falham no protótipo
 
@@ -210,7 +285,7 @@ Nenhum é apagado. "Defeito" quer dizer que o protótipo errou e o teste fica in
 | # | Teste | Veredito | Por quê |
 |---|---|---|---|
 | 1 | `galley_scroll_view`: pixel monotônico ao atravessar o fim do 0 | Muda o preparo | Lê `scrollExtentOf(0)!` logo ao abrir (`:669`): supõe capítulo completo. Completar o 0 antes; todas as conferências ficam |
-| 2 | idem: capítulo de cima estimado fica exato, o do topo não pula | Muda o preparo | Falha só o controle "há arredondamento": no salto, a soma das alturas de cima é outra e não cai na fração procurada **(inferido)**. Achar os recuos com os capítulos 0 e 1 exatos; "não pula" fica |
+| 2 | idem: capítulo de cima estimado fica exato, o do topo não pula | Muda o preparo | Falha só o controle "há arredondamento". Causa confirmada na revisão: no pouso o capítulo 0 deixou de ser exato (3.120 estimado, 2.023,3 real), e a soma ficou inteira. Completar o 0 antes; "não pula" fica |
 | 3 | `scroll_open_mid`: capítulo do alvo exato sem a fatia ociosa | Muda a hora | O texto aparece antes de o capítulo ser exato. Passa a esperar o exato e conferir, como hoje, que o ocioso não o fez |
 | 4 | `scroll_repagination_place` #110: 5 mudanças custam o mesmo que uma | Muda o preparo | Só o controle ("> 5 fatias") falha: agora são 3. Âncora mais funda; as igualdades ficam |
 | 5, 6 | `layout_scheduler`: capítulo urgente começa na 1ª fatia, com foco novo (2 casos) | Muda o preparo | Falha a condição inicial `isComplete(0)` (`:926`), não a vez do pedido. Completar o 0 também pelo fundo; "1 fatia" fica |
@@ -227,9 +302,11 @@ Resumo: 10 mantidos como estão, 5 com o preparo ajustado, 2 (3 e 12) com a supo
 
 - **Quadros até o texto:** 300, 800, 1.600 e 3.000 parágrafos, no começo: o mesmo número, ≤ 6 (o protótipo, com folga de uma
   tela a menos, fez 3). Hoje: 14 a 114.
+- **Alvo pronto:** os quatro casos lado a lado do §1 e a forma, em texto inventado, dos dois capítulos do corpus em que
+  a regra antiga errava. Falham com `isDetermined` como está.
+- **Sumário:** barra de status e capítulo anterior de 3.000 parágrafos: texto no mesmo quadro que com um de 5.
 - **Meio do capítulo:** medições até o texto ≤ parágrafos até o alvo + 6 telas.
-- **Igualdade:** montado em partes, com fatias de 1 unidade a infinito, idêntico ao de uma vez: itens, posições,
-  índice e altura. Em casos feitos para cada linha da tabela do §1 e em capítulos sorteados com semente fixa.
+- **Igualdade:** montado em partes, idêntico ao de uma vez, pela definição do §2. Em casos feitos para cada linha da tabela do §1 e em capítulos sorteados com semente fixa.
 - **Faixa publicada não muda:** a mesma instância do começo ao fim.
 - **Nada pula:** a cada quadro, o retângulo da linha de cima muda só pelo que o leitor rolou.
 - Uma linha de cada tabela dos §§3, 4 e 7.
@@ -238,14 +315,18 @@ Resumo: 10 mantidos como estão, 5 com o preparo ajustado, 2 (3 e 12) com a supo
 
 | PR | Onde se encontram | Ordem |
 |---|---|---|
-| #39 | `book_paginator.dart` (`_pagesFor`, `_progressOf`) | Antes; o PR 2 muda uma linha de `_pagesFor` |
-| 2 (#127) | `block_layout.dart` | Antes; mexe no corte entre páginas, que a rolagem não usa |
-| 3 (região da tabela) | `_strips` ganha o item da região | Antes; o cortador leva o caso junto |
-| 7 (fim do livro) | `reportRest` | Antes; se vier depois, o teste do parcial vai com ele |
-| 9b e #133 | `block_layout.dart` | Nunca ao mesmo tempo que o PR 1 |
-| 4 (toque duplo) | `galley_scroll_view.dart`, sessão | Depois do PR 2 |
+| #39, #127, 3 e 7 | paginador, `block_layout.dart`, `_strips`, sessão | Prontos: antes do R1 |
+| 9b | `block_layout.dart` | Já em curso: antes do R1 |
+| 4 (toque duplo) | `galley_scroll_view.dart`, sessão | Ao lado do R1; antes do R2 |
+| 10 | nenhum arquivo em comum | Ao lado do R1 |
+| #133 | `block_layout.dart` | Depois do R1, ao lado do R2 |
 
-**Dois PRs.** O 1 é só layout, desligado, sem efeito para o leitor. O 2 liga na vista, na sessão e no agendador.
+Ordem: **9b → R1 (com 4 e 10 em paralelo) → R2 (com #133 em paralelo) → R3**, e a 6a depois da #133. O 9b e o 4 não
+esperam por esta entrega; só a #133 e a 6a esperam o R1.
+
+**Três PRs.** R1: só layout, desligado, sem efeito para o leitor. R2: vista, sessão e agendador; é o que o leitor vê.
+R3: erro interno com faixas na tela. Sem o R3, esse caso raro troca o texto sob o leitor; não há falha. Os três entram
+na 0.3.0.
 
 ## 12. O que o leitor percebe
 
@@ -257,15 +338,15 @@ Resumo: 10 mantidos como estão, 5 com o preparo ajustado, 2 (3 e 12) com a supo
 
 ## 13. Riscos
 
+- **As barreiras não entraram na medição de custo.** São uma comparação por unidade; a folga até a meta é de 0,9 ponto no
+  pior caso (lista).
 - **Uma origem de mudança que a tabela do §1 não prevê.** Mitigação: limite de subida no próprio layout, `assert`,
   sorteio e corpus nos 320 livros.
-- **O PR 1 mexe em `block_layout.dart`,** o arquivo mais disputado. Mitigação: poucos pontos, onda própria.
+- **O R1 mexe em `block_layout.dart`,** o arquivo mais disputado. Mitigação: poucos pontos, onda própria.
 - **Aparelho lento:** o ganho em quadros é medido com relógio simulado. O tempo real fica para o medidor em aparelho.
 - **Fundo mais ativo:** o capítulo monta enquanto se lê. É o mesmo trabalho de antes, em outra hora.
 
-## Decisões abertas (só o usuário)
+## Decisões do usuário (2026-12-23)
 
-1. **Leitor mais rápido que a montagem:** esqueleto e rolagem livre (recomendado, igual ao que já acontece entre
-   capítulos), ou rolagem presa no fim do texto pronto?
-2. **#134 fecha com esta entrega?** O começo fica resolvido; no meio, a espera cai pela metade e ainda cresce com a
-   distância. Recomendo fechar a #134 e a #115 e abrir issue própria para a opção (b).
+1. Leitor mais rápido que a montagem: esqueleto, com rolagem livre.
+2. Esta entrega fecha a #134 e a #115. O tempo ao abrir no meio de um capítulo vira issue nova.
