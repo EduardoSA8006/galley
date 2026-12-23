@@ -620,12 +620,31 @@ Robustez (Task 17):
   pé e o resto se perde: #133. O teto dele, de uma página, ainda é conferido
   por pedaço de parágrafo, então a altura muda com a fatia do paginador. O
   float e a tabela aninhada foram resolvidos na #127.
-- **Bloco com borda de cima direto numa célula partida** (fuzz da #127,
-  defeito antigo): quando a linha dele começa no topo da página, a borda e o
-  padding de cima ficam acima dela e não aparecem. Nenhum texto se perde. Nas
-  células abertas pela #127 (float ou tabela aninhada altos) a borda vai com a
-  linha. Correção: usar a mesma partição (`_CellFlow`) em toda célula partida,
-  o que muda cortes de página em livros que hoje saem certos.
+- **Borda e `<hr>` direto numa célula partida** (fuzz e revisão da #127,
+  defeito antigo): a partição só conhece as linhas de texto. Quando a linha de
+  um bloco começa no topo da página, a borda e o padding de cima ficam acima
+  dela; no pé, a borda de baixo passa da página; e um `<hr>` ali some inteiro.
+  Nenhum texto se perde. Nas células abertas pela #127 (float ou tabela
+  aninhada altos) as bordas vão com a linha. Correção: usar a mesma partição
+  (`_CellFlow`) em toda célula partida, o que muda cortes de página em livros
+  que hoje saem certos.
+- **Página final só com fundo** (revisão da #127): numa célula aberta, com uma
+  linha de texto mais alta que a página (letra de 38 px em página de 40 px),
+  pode sobrar uma última página só com o resto do fundo, e ela depende da
+  fatia do paginador. Nenhum texto se perde; não visto em páginas de 180 px ou
+  mais.
+- **A célula aberta é montada num passo só** (`_splitItems`, #127), fora do
+  orçamento por quadro: 120 mil palavras numa célula dão um passo de 61 ms (12
+  antes); 12 mil dão 14 ms, como antes. A maior célula do corpus tem 4.190
+  letras.
+- **Tabela cuja primeira linha não cabe no resto da página começa na
+  seguinte**, mesmo quando a linha é mais alta que a página e será partida: a
+  página anterior pode ficar quase vazia (`_TableSplit`, antigo, também com
+  célula só de texto).
+- **Cantos arredondados em cada corte de página:** o bloco partido mantém os
+  raios em todas as partes; com `box-decoration-break: slice`, o padrão do
+  CSS, só o começo e o fim seriam arredondados (`_sliceEntry` e `_boxPart`,
+  antigo, em todo bloco).
 - **Float ou tabela mais altos que a página dentro de uma legenda ou de um
   `inline-block`** ainda são um item só, recortado (`_flowTall` e
   `_flowTallLine`). A partição da #127 vale só para as células.
