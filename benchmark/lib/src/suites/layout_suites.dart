@@ -202,8 +202,10 @@ Future<int> _checksum(BookPaginator paginator) async {
   var sum = paginator.index.length * 7 + paginator.budgetOverruns * 1009;
   for (var n = 0; n < paginator.index.length; n++) {
     final content = await paginator.page(n);
-    sum += content.items.length;
     for (final item in content.items) {
+      // Só o que pinta: a região de tabela marca um lugar.
+      if (item is TableRegionItem) continue;
+      sum++;
       if (item is TextLinesItem) sum += item.lineCount;
     }
   }
