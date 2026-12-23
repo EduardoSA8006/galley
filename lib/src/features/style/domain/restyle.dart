@@ -10,6 +10,7 @@ import '../../document/domain/document_tree.dart';
 import '../../document/domain/names.dart';
 import 'cascade.dart';
 import 'computed_style.dart';
+import 'counters.dart';
 import 'css_value.dart';
 import 'matched_document.dart';
 import 'preference_pass.dart';
@@ -388,20 +389,51 @@ StyledDocument _restyle(
   final generated = <String?>[];
 
   final quotes = _QuoteState();
+  // Contadores, só se algum `content` do capítulo os cita. Quem o livro
+  // esconde (`display: none` da editora), com tudo dentro dele, não conta;
+  // quem o Galley esconde ([hidden]) conta, para os números serem os do
+  // livro: por isso o `display` vem da cascata da editora, não do estilo
+  // calculado. [uncounted]: elementos abertos a partir do primeiro que não
+  // conta.
+  final counters = pseudoIn.isEmpty ? null : CounterState.forSets(sets);
+  var uncounted = 0;
   // Elementos abertos e, paralelo, a entrada de `::after` pendente (−1).
   final open = <int>[];
   final pendingAfter = <int>[];
+  // O conjunto de cada `::after` pendente (só dos elementos que o têm).
+  final pendingSets = <int>[];
+
+  /// Texto do pseudo-elemento de [element] com o conjunto [set] e o estilo
+  /// [style], contando o que ele conta.
+  String generatedText(int element, int set, ComputedStyle style) {
+    final counts =
+        counters != null && uncounted == 0 && !_isHiddenByBook(sets[set]);
+    if (counts) {
+      counters.open(
+        style[PropertyId.counterReset],
+        style[PropertyId.counterIncrement],
+      );
+    }
+    final text = _generatedText(tree, element, style, quotes, counters);
+    if (counts) counters.close();
+    return text;
+  }
 
   void close() {
     final element = open.removeLast();
     final after = pendingAfter.removeLast();
     if (after >= 0) {
-      generated[after] = _generatedText(
-        tree,
+      generated[after] = generatedText(
         element,
+        pendingSets.removeLast(),
         styles[pseudoStyles[after]],
-        quotes,
       );
+    }
+    if (counters == null) return;
+    if (uncounted > 0) {
+      uncounted--;
+    } else {
+      counters.close();
     }
   }
 
@@ -456,6 +488,17 @@ StyledDocument _restyle(
       computer.rootFontSize =
           (styles[style][PropertyId.fontSize] as CssLength).px;
     }
+    if (counters != null) {
+      if (uncounted > 0 || _isHiddenByBook(sets[matched.elementSets[n]])) {
+        uncounted++;
+      } else {
+        final own = styles[style];
+        counters.open(
+          own[PropertyId.counterReset],
+          own[PropertyId.counterIncrement],
+        );
+      }
+    }
 
     var after = -1;
     while (cursor < pseudoIn.length && pseudoIn[cursor] < n) {
@@ -482,9 +525,10 @@ StyledDocument _restyle(
       pseudoStyles.add(index);
       switch (kind) {
         case PseudoElement.before:
-          generated.add(_generatedText(tree, n, styles[index], quotes));
+          generated.add(generatedText(n, pseudoSetsIn[cursor], styles[index]));
         case PseudoElement.after:
           after = generated.length;
+          pendingSets.add(pseudoSetsIn[cursor]);
           generated.add(''); // preenchido ao fechar o elemento
         case PseudoElement.firstLetter || PseudoElement.firstLine:
           generated.add(null);
@@ -518,12 +562,13 @@ final class _QuoteState {
 
 /// Texto de `content` do pseudo-elemento com estilo [style] em [element]:
 /// strings, `attr()` (vazio se o atributo faltar), aspas pela profundidade
-/// e contadores vazios (SP8).
+/// e contadores no valor atual de [counters] (vazios sem ele).
 String _generatedText(
   DocumentTree tree,
   int element,
   ComputedStyle style,
   _QuoteState quotes,
+  CounterState? counters,
 ) {
   final content = style[PropertyId.content];
   if (content is! CssContent) return '';
@@ -537,7 +582,7 @@ String _generatedText(
       case ContentAttr(:final name):
         out.write(tree.attribute(element, Namespaces.none, name) ?? '');
       case ContentCounter():
-        break;
+        if (counters != null) out.write(counters.textOf(item));
       case ContentQuote(:final kind):
         switch (kind) {
           case QuoteKind.open:
@@ -560,6 +605,11 @@ String _generatedText(
   }
   return out.toString();
 }
+
+/// Se a editora esconde com `display: none` quem tem o conjunto [cascaded]
+/// (`display: inherit` de um pai escondido já está dentro dele).
+bool _isHiddenByBook(CascadedValues cascaded) =>
+    cascaded.valueOf(PropertyId.display) == _none;
 
 int _level(int depth, int count) => depth < count ? depth : count - 1;
 
