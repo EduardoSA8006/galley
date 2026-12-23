@@ -60,15 +60,19 @@ final class EpubBook {
 
   /// Opens the EPUB file at [path], reading it on demand.
   ///
-  /// Throws [NotAnEpubException] if the file does not exist or cannot be read.
-  /// The other errors are those of [fromBytes]. If opening fails, the file is
-  /// closed.
+  /// Throws [BookFileUnavailableException] if the file does not exist or
+  /// cannot be read, which says nothing about its content. The other errors
+  /// are those of [fromBytes]. If opening fails, the file is closed.
+  ///
+  /// The file must stay readable while the book is open: a later read that
+  /// fails, such as [resource], also throws [BookFileUnavailableException].
+  /// The cover is the exception: [readCover] returns `null` with a diagnostic.
   static Future<EpubBook> open(
     String path, {
     DiagnosticSink? diagnostics,
     ZipLimits limits = const ZipLimits(),
   }) async => _openSource(
-    await _openFile(path),
+    await FileByteSource.open(path),
     diagnostics,
     limits,
     EpubFileOrigin(path, limits: limits),
@@ -160,7 +164,8 @@ final class EpubBook {
   /// Tolerates DRM: instead of throwing [DrmProtectedException], it returns an
   /// [EpubInfo] with [EpubInfo.drmProtected] `true`, the OPF metadata and no
   /// cover (reported as a `cover.drm` diagnostic). Throws
-  /// [NotAnEpubException] (missing, unreadable or non-zip file),
+  /// [BookFileUnavailableException] (missing or unreadable file),
+  /// [NotAnEpubException] (not a zip),
   /// [MissingPackageDocumentException] (no readable OPF, including an
   /// encrypted one), [ArchiveLimitExceededException] and
   /// [CorruptArchiveException].
@@ -178,7 +183,12 @@ final class EpubBook {
     bool withCover = false,
     ZipLimits limits = const ZipLimits(),
     DiagnosticSink? diagnostics,
-  }) async => _readInfo(await _openFile(path), withCover, limits, diagnostics);
+  }) async => _readInfo(
+    await FileByteSource.open(path),
+    withCover,
+    limits,
+    diagnostics,
+  );
 
   /// Like [readInfo], over the EPUB held in [bytes], without copying them.
   static Future<EpubInfo> readInfoFromBytes(
@@ -264,18 +274,6 @@ final class EpubBook {
       } catch (_) {
         // O resumo já foi lido (ou a falha original é a que interessa).
       }
-    }
-  }
-
-  /// Fonte do arquivo em [path]; inexistente ou ilegível lança
-  /// [NotAnEpubException].
-  static Future<ByteSource> _openFile(String path) async {
-    try {
-      return await FileByteSource.open(path);
-    } on GalleyException {
-      rethrow;
-    } catch (e) {
-      throw NotAnEpubException('Failed to open the file "$path": $e');
     }
   }
 
@@ -473,8 +471,9 @@ final class EpubBook {
   /// Throws [ResourceNotFoundException] if the resource does not exist,
   /// [BookClosedException] after [close],
   /// [ArchiveLimitExceededException] if the entry exceeds the book's
-  /// [ZipLimits], [DrmProtectedException] if the entry is encrypted, and
-  /// [CorruptArchiveException] if it cannot be read.
+  /// [ZipLimits], [DrmProtectedException] if the entry is encrypted,
+  /// [BookFileUnavailableException] if the book's file can no longer be read,
+  /// and [CorruptArchiveException] if the entry is damaged.
   Future<Uint8List> resource(String path) async {
     if (_closed) throw const BookClosedException();
     try {

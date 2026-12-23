@@ -795,6 +795,44 @@ void main() {
     );
   });
 
+  testWidgets('arquivo que sumiu: ReaderFailed com o motivo', (tester) async {
+    if (Platform.isWindows) {
+      markTestSkipped('O Windows não renomeia arquivo aberto.');
+      return;
+    }
+    final dir = Directory.systemTemp.createTempSync('galley_api');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/livro.epub')..writeAsBytesSync(misfitEpub());
+    final book = (await tester.runAsync(() => EpubBook.open(file.path)))!;
+    final controller = GalleyController();
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: GalleyReader(controller: controller),
+      ),
+    );
+    // Entre o `EpubBook.open` e o `controller.open`, que o worker reabre.
+    file.renameSync('${dir.path}/outro.epub');
+    unawaited(controller.open(book));
+    for (var i = 0; i < 400 && controller.value.status is! ReaderFailed; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final status = controller.value.status as ReaderFailed;
+    final reason = switch (status.error) {
+      BookFileUnavailableException(:final path, :final cause) =>
+        '$path: ${cause is PathNotFoundException ? 'sumiu' : 'sem acesso'}',
+      final other => '$other',
+    };
+    expect(reason, '${file.path}: sumiu');
+  });
+
   test('âncoras: tipos públicos', () {
     final quote = TextQuote('alvo', prefix: 'antes ', suffix: ' depois');
     final anchor = TextAnchor(
