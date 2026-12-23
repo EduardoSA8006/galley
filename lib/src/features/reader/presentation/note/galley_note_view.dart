@@ -9,23 +9,17 @@
 library;
 
 import 'dart:async';
-import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
-import 'package:galley/src/core/diagnostics/diagnostic.dart';
-import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
-import 'package:galley/src/features/layout/domain/book_paginator.dart';
-import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
-import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/fragment/fragment_job.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
@@ -88,260 +82,6 @@ class GalleyNoteView extends StatefulWidget {
   State<GalleyNoteView> createState() => _GalleyNoteViewState();
 }
 
-/// O layout do fragmento numa largura: o paginador de um capítulo e as
-/// faixas presas nele.
-final class _NoteLayout {
-  _NoteLayout(this.fragment, this.width, this.paginator);
-
-  final NoteFragment fragment;
-  final double width;
-  final BookPaginator paginator;
-
-  /// As faixas, na ordem, e o dono da retenção de cada uma.
-  final List<PageContent> pages = [];
-  final List<Object> owners = [];
-  final List<double> heights = [];
-
-  /// O passo do paginador disse `complete`.
-  bool stepped = false;
-
-  /// As faixas estão todas presas.
-  bool complete = false;
-  bool _disposed = false;
-
-  double get extent => heights.fold(0, (a, b) => a + b);
-
-  /// O que o conteúdo ocupa na faixa contínua (coordenadas da nota): do
-  /// topo da primeira linha, imagem ou caixa ao fim da última — as margens
-  /// de fora da nota (a do `<p>`, a do `aside`) ficam de fora: o espaço em
-  /// volta é do contêiner do app. Calculado quando as faixas estão presas.
-  double top = 0;
-  double bottom = 0;
-
-  /// Altura do conteúdo.
-  double get height => math.max(0, bottom - top);
-
-  /// Calcula [top] e [bottom] pelas faixas.
-  void measure() {
-    var first = double.infinity;
-    var last = double.negativeInfinity;
-    var offset = 0.0;
-    for (var i = 0; i < pages.length; i++) {
-      final page = pages[i];
-      final h = heights[i];
-      void add(double a, double b) {
-        final from = a.clamp(0.0, h);
-        final to = b.clamp(0.0, h);
-        if (to <= from) return;
-        first = math.min(first, offset + from);
-        last = math.max(last, offset + to);
-      }
-
-      for (final item in page.items) {
-        switch (item) {
-          case TextLinesItem(:final paragraph, :final firstLine, :final dy):
-            if (paragraph < 0 || paragraph >= page.paragraphs.length) break;
-            final p = page.paragraphs[paragraph];
-            for (var l = 0; l < item.lineCount; l++) {
-              final line = p.lineAt(firstLine + l);
-              add(dy + line.top, dy + line.top + line.height);
-            }
-          case ImageItem(:final rect) || BoxDecorationItem(:final rect):
-            add(rect.top, rect.bottom);
-          case ListMarkerItem() || TableRegionItem():
-            break;
-        }
-      }
-      offset += h;
-    }
-    if (first > last) {
-      top = bottom = 0;
-    } else {
-      top = first;
-      bottom = last;
-    }
-  }
-
-  void dispose() {
-    if (_disposed) return;
-    _disposed = true;
-    for (final o in owners) {
-      paginator.retain(o, null);
-    }
-    paginator.dispose();
-  }
-}
-
-/// O que está na tela: as faixas montadas de um layout, num tema.
-final class _NoteShown {
-  _NoteShown(this.layout, this.snapshots, this.context, this.colorGeneration);
-
-  final _NoteLayout layout;
-  final List<PageSnapshot> snapshots;
-  final PagePaintContext context;
-
-  /// A geração de cor da loja do livro com que as cores foram lidas.
-  final int colorGeneration;
-
-  void disposeParagraphs() {
-    for (final s in snapshots) {
-      s.paragraphs.dispose();
-    }
-  }
-}
-
-/// Um trabalho de montagem nas fatias do agendador: pagina o fragmento
-/// (se o layout não serve), lê a paleta e monta os parágrafos de pintura.
-final class _NoteJob {
-  _NoteJob({
-    required this.kit,
-    required this.layout,
-    required this.context,
-    required this.serial,
-    required this.onDone,
-  });
-
-  final NoteLayoutKit kit;
-  final _NoteLayout layout;
-  final PagePaintContext context;
-  final int serial;
-  final void Function(_NoteJob job, List<PageSnapshot> snapshots) onDone;
-
-  bool cancelled = false;
-  ChapterColors? _colors;
-  int _colorGeneration = 0;
-  final List<PageSnapshot> _snapshots = [];
-  PagePaintParagraphsBuilder? _builder;
-
-  int get colorGeneration => _colorGeneration;
-
-  /// Uma fatia de até [budget] µs; `true` enquanto falta trabalho.
-  Future<bool> slice(int budget) async {
-    if (cancelled) return false;
-    final clock = kit.clock;
-    final start = clock.elapsedMicros;
-    int left() => math.max(1, budget - (clock.elapsedMicros - start));
-    try {
-      while (!cancelled) {
-        final more = await _advance(left());
-        if (cancelled) return false;
-        if (!more) {
-          onDone(this, List.of(_snapshots));
-          _snapshots.clear();
-          return false;
-        }
-        if (clock.elapsedMicros - start >= budget) return true;
-      }
-    } on Object catch (e) {
-      // A nota fica no que estava (ou no `placeholder`); nada lança.
-      cancel();
-      try {
-        kit.sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.error,
-            code: DiagnosticCodes.readerLayoutFailed,
-            message: 'Failed to lay out the note: $e',
-          ),
-        );
-      } on Object {
-        // Reportar não derruba a nota.
-      }
-    }
-    return false;
-  }
-
-  /// Um passo; `false` quando tudo está pronto.
-  Future<bool> _advance(int budget) async {
-    final layout = this.layout;
-    final paginator = layout.paginator;
-    if (!layout.complete) {
-      if (!layout.stepped) {
-        final step = await paginator.step(
-          target: const DocumentPosition(0, 0, 0),
-          budgetMicros: budget,
-        );
-        if (step == LayoutStep.complete) layout.stepped = true;
-        return true;
-      }
-      final n = layout.pages.length;
-      if (n < paginator.index.length) {
-        final page =
-            paginator.pageIfReady(n) ??
-            await paginator.preparePage(n, budgetMicros: budget);
-        if (cancelled || page == null) return true;
-        final owner = Object();
-        paginator.retain(owner, page);
-        layout.owners.add(owner);
-        layout.pages.add(page);
-        layout.heights.add(paginator.scrollStripHeightOf(n));
-        return true;
-      }
-      layout
-        ..measure()
-        ..complete = true;
-    }
-    if (_colors == null) {
-      _colors = await _palette();
-      return true;
-    }
-    final i = _snapshots.length;
-    if (i >= layout.pages.length) return false;
-    final page = layout.pages[i];
-    final builder = _builder ??= PagePaintParagraphsBuilder(
-      page,
-      _colors!,
-      fallbackText: context.fallbackText,
-      factory: kit.paintFactory,
-      clock: kit.clock,
-      continuous: true,
-    );
-    if (!builder.done) builder.step(budget);
-    if (!builder.done) return true;
-    _builder = null;
-    _snapshots.add(
-      PageSnapshot(
-        key: PageKey(layout.fragment.target.spineIndex, i, serial),
-        colorGeneration: serial,
-        content: page,
-        colors: _colors!,
-        paragraphs: builder.result,
-        pageSize: ui.Size(layout.width, layout.heights[i]),
-        paintContext: context,
-      ),
-    );
-    return true;
-  }
-
-  /// A paleta do fragmento no tema atual: a que veio com ele até a
-  /// primeira troca de tema do livro; depois, pedida ao worker pela época
-  /// do fragmento (falhou: a que veio com ele).
-  Future<ChapterColors> _palette() async {
-    final input = layout.fragment.input;
-    final own = input.colors ?? ChapterColors.empty();
-    _colorGeneration = kit.colorGeneration;
-    if (_colorGeneration == 0) return own;
-    try {
-      return await kit.source.colors(
-        layout.fragment.target.spineIndex,
-        input.styleEpoch,
-      );
-    } on Object {
-      return own;
-    }
-  }
-
-  void cancel() {
-    if (cancelled) return;
-    cancelled = true;
-    _builder?.dispose();
-    _builder = null;
-    for (final s in _snapshots) {
-      s.paragraphs.dispose();
-    }
-    _snapshots.clear();
-  }
-}
-
 class _GalleyNoteViewState extends State<GalleyNoteView> {
   static int _serials = 0;
 
@@ -358,12 +98,12 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
   /// ou o livro mudar.
   bool _gaveUp = false;
 
-  _NoteJob? _job;
-  _NoteShown? _shown;
+  FragmentJob? _job;
+  FragmentShown? _shown;
 
   /// O que saiu da tela no último quadro (liberado na próxima troca).
-  _NoteShown? _retired;
-  final List<_NoteLayout> _retiredLayouts = [];
+  FragmentShown? _retired;
+  final List<FragmentLayout> _retiredLayouts = [];
 
   PagePictureCache? _pictures;
   bool _rebuildQueued = false;
@@ -449,7 +189,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     if (shown != null) _retire(shown);
   }
 
-  void _retire(_NoteShown shown) {
+  void _retire(FragmentShown shown) {
     _disposeRetired();
     _retired = shown;
     _retiredLayouts.add(shown.layout);
@@ -531,8 +271,8 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     _start(kit, fragment, width, context);
   }
 
-  static bool _serves(_NoteLayout l, NoteFragment f, double width) =>
-      identical(l.fragment, f) && l.width == width;
+  static bool _serves(FragmentLayout l, NoteFragment f, double width) =>
+      identical(l.input, f.input) && l.width == width;
 
   void _cancelJob() {
     final job = _job;
@@ -551,7 +291,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     final previous = _job;
     final shown = _shown;
     // O layout na tela serve (só o tema mudou): monta de novo só a pintura.
-    _NoteLayout? layout;
+    FragmentLayout? layout;
     if (shown != null && _serves(shown.layout, fragment, width)) {
       layout = shown.layout;
     } else if (previous != null && _serves(previous.layout, fragment, width)) {
@@ -563,12 +303,17 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
         !identical(previous.layout, shown?.layout)) {
       previous.layout.dispose();
     }
-    layout ??= _NoteLayout(
-      fragment,
+    layout ??= FragmentLayout(
+      fragment.input,
+      fragment.target.spineIndex,
       width,
-      kit.paginatorFor(fragment, _configFor(kit, width)),
+      kit.paginatorFor(
+        fragment.input,
+        fragment.target.spineIndex,
+        _configFor(kit, width),
+      ),
     );
-    final job = _job = _NoteJob(
+    final job = _job = FragmentJob(
       kit: kit,
       layout: layout,
       context: context,
@@ -590,7 +335,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     );
   }
 
-  void _onJobDone(_NoteJob job, List<PageSnapshot> snapshots) {
+  void _onJobDone(FragmentJob job, List<PageSnapshot> snapshots) {
     if (!mounted || !identical(job, _job)) {
       for (final s in snapshots) {
         s.paragraphs.dispose();
@@ -599,7 +344,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     }
     _job = null;
     final old = _shown;
-    _shown = _NoteShown(
+    _shown = FragmentShown(
       job.layout,
       snapshots,
       job.context,
@@ -655,7 +400,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     final shown = _shown;
     final kit = _kit;
     if (shown == null || kit == null) return null;
-    final spine = shown.layout.fragment.target.spineIndex;
+    final spine = shown.layout.spine;
     final links = kit.readings.peek(spine)?.links;
     if (links == null) return null;
     local = local.translate(0, shown.layout.top);
@@ -693,7 +438,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
   // --------------------------------------------------------- semântica
 
   /// O texto da nota (as faixas em ordem) e a direção dominante.
-  (String, TextDirection) _semanticsOf(_NoteShown shown) {
+  (String, TextDirection) _semanticsOf(FragmentShown shown) {
     final texts = <String>[];
     var direction = TextDirection.ltr;
     var first = true;
@@ -708,13 +453,13 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
   }
 
   /// Os links de cada faixa: rótulo, caixa (coordenadas da nota) e ação.
-  List<Widget> _linkNodes(_NoteShown shown, Locale? locale) {
+  List<Widget> _linkNodes(FragmentShown shown, Locale? locale) {
     final kit = _kit;
     if (kit == null) return const [];
-    final spine = shown.layout.fragment.target.spineIndex;
+    final spine = shown.layout.spine;
     final links = kit.readings.peek(spine)?.links;
     if (links == null || links.entries.isEmpty) return const [];
-    final tree = shown.layout.fragment.input.document.tree;
+    final tree = shown.layout.input.document.tree;
     final out = <Widget>[];
     var top = 0.0;
     for (final s in shown.snapshots) {
