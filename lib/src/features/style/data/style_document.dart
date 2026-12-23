@@ -23,6 +23,7 @@ import 'book_style_context.dart';
 import 'css_syntax.dart';
 import 'css_tokenizer.dart';
 import 'default_stylesheet.dart';
+import 'presentational_hints.dart';
 import 'property_parser.dart';
 
 /// Quantos textos de `style=` distintos o último [matchDocument] leu.
@@ -226,6 +227,7 @@ MatchedDocument _matchDocument(
     rules: ruleIndex.rules,
     matcher: matcher,
     inlineStyle: inlineStyle,
+    hints: presentationalHints(tree),
     fontFaces: fontFaces,
     pageMargins: anyMargin
         ? PageMargins(top: top, right: right, bottom: bottom, left: left)

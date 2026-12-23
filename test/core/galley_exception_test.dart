@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 
@@ -31,6 +33,16 @@ void main() {
     expect(e.path, 'OEBPS/a.xhtml');
     expect(e.message, contains('OEBPS/a.xhtml'));
     expect(e.toString(), startsWith('ResourceNotFoundException: '));
+  });
+
+  test('BookFileUnavailableException expõe o caminho e a causa', () {
+    const cause = FileSystemException('sem disco');
+    const e = BookFileUnavailableException('/livros/a.epub', cause);
+    expect(e, isA<GalleyException>());
+    expect(e.path, '/livros/a.epub');
+    expect(e.cause, same(cause));
+    expect(e.message, allOf(contains('/livros/a.epub'), contains('sem disco')));
+    expect(e.toString(), startsWith('BookFileUnavailableException: '));
   });
 
   test('BookClosedException tem mensagem fixa', () {

@@ -2538,10 +2538,29 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   para o capítulo indisponível; o app só o percebe pelos diagnósticos
   (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
   aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
-  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
-  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
-  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
-  pulou). Junto, o vigia por tiques acima.
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }` e o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco).
+  Junto, o vigia por tiques acima. O `SearchSummary.chaptersSkipped`
+  previsto aqui saiu na #40 como `skippedChapters`, uma lista dos capítulos
+  em vez da contagem, também em `AnchorResolution`.
+- **`skippedChapters` (#40), o que ficou de fora:**
+  - Capítulo que falhou na etapa B da re-ancoragem e foi lido na C por causa
+    de outra âncora: o acerto dele é descartado para a âncora com dica, que
+    sai com o capítulo na lista. Aproveitá-lo não custaria pedido, mas só
+    funcionaria quando outra âncora pedisse aquele capítulo.
+  - Item do spine com tipo errado cujos bytes não puderam ser lidos na
+    sondagem (`chapter_pipeline.dart`): é entregue vazio, sem erro, e não
+    entra na lista.
+  - Capítulo danificado que ainda abre conta como lido. O CRC divergente é
+    só diagnóstico (`zip_archive.dart`) e o documento irrecuperável vira
+    capítulo vazio (`parse_document.dart`), sem falha. Reprodução: EPUB de 3
+    capítulos sem compressão, com os bytes do capítulo 1 zerados (setor
+    ruim); `resolveAnchor` com dica 1 dá `notFound` e a busca dá `total: 0`,
+    os dois com `skippedChapters: []`. Trocar um só byte dentro do trecho dá
+    o mesmo. Os guias e o dartdoc avisam. Para resolver sem mudar o leitor
+    tolerante: marcar o resultado quando o documento é irrecuperável, o CRC
+    diverge ou há `ParsedDocument.internalError` (este último, por leitura;
+    não reproduzido).
 - **Falta de memória segue derrubando o app:** o worker resiliente cobre
   travamento e queda do isolate; um capítulo que esgota a memória do
   processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
@@ -2576,6 +2595,28 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   igual (1.780 → 1.800 ms). No desktop, troca texto visível por trabalho que
   não fazia falta. Retomar só com medida num Android fraco, onde montar as
   faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
+
+## Arquivo inacessível (#35, 0.3.0)
+
+- **Worker recriado sem o arquivo:** se o arquivo some com o leitor aberto e
+  o worker cai, cada recriação falha com `BookFileUnavailableException`, mas
+  a supervisão ignora o erro do spawn (`chapter_supervisor.dart`,
+  `_respawn`). Gasto o orçamento, o `ReaderFailed` traz uma
+  `WorkerFailedException` genérica, sem o motivo. Para resolver, guardar o
+  último erro do spawn e entregá-lo na falha fatal.
+- **Falhas de disco contornadas:** estes trechos contornam qualquer
+  `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
+  já era antes:
+  - o `mimetype`, na abertura (`container.mimetypeInvalid`);
+  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
+    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
+  - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
+    `alt`, e a fonte fica inutilizável;
+  - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
+    `_sniffedDocument`): sai vazio, e `_sniffedXhtml` guarda a resposta no
+    worker mesmo que o disco volte.
+- **`EpubBook.close()` que falha** continua `CorruptArchiveException`, embora
+  o conteúdo não tenha problema.
 
 ## Eventos novos do leitor (0.3.0)
 
@@ -2634,12 +2675,41 @@ pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
 ruby e sem chamada) já entraram.
 
 - **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
+  **Feito em parte (0.3.0):** `align` (célula, linha, grupo, `div`, `p`,
+  títulos), `valign` e `font size`. Faltam `border`, `width`, `height`,
+  `cellpadding`, `cellspacing` e `table align` (PR 9b).
+  Limites: `align` em `div`, célula, linha e grupo alinha só o texto, não os
+  blocos de dentro (a norma pede os dois); por isso `<center><table>` e
+  `<div align="center"><table>` não centralizam a tabela em si.
+  Não são lidos (nenhum aparece no corpus): `align="char"`, `col align`,
+  `caption align`, `img align` (float), `hr align`, `td nowrap`, `font color`,
+  `font face`, `bgcolor`, `hspace` e `vspace`.
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
 - **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
 - **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
 - Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
+
+## Progresso e capítulo de uma posição (#39)
+
+`progressOf` e `chapterOf` entraram no `GalleyController`. Ficou de fora:
+
+- **Número da página de uma posição**: o `pagesOf` em lote da seção acima, ou
+  um `int? pageOf(posição)` na mesma família.
+- **Posição dentro de capítulo ainda não paginado**: responde pelo começo
+  dele. A `progression` do trecho, que o casamento de citações já calcula
+  (`quote_match.dart`) e descarta, daria mais detalhe às âncoras.
+- **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
+  guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
+  invalidação provada por teste.
+- **`goTo` e `open` com o mesmo arquivo duas vezes no spine**:
+  `resolveSavedPosition` procura o `href` com `indexOf` e volta à primeira
+  ocorrência, mesmo com o índice da segunda. `spineIndexOf` já prefere o
+  índice da posição; falta usá-lo lá.
+- **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
+  (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
+  vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
@@ -2738,3 +2808,6 @@ a 60).
   somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
   falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
   duração.
+- **`scroll_fling_blank_strips_widget_test.dart`, "capítulo longo a 8.000 px/s,
+  montagem 5× mais cara, no tempo real":** falha sob carga também na main (1 em
+  2). Mede a fatia no relógio real; já vale o menor máximo de até 5 rodadas.

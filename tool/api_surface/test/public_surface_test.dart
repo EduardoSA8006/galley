@@ -43,6 +43,7 @@ const _required = <String>{
   'ArchiveLimitExceededException', 'MissingPackageDocumentException',
   'DrmProtectedException', 'ResourceNotFoundException',
   'BookClosedException', 'WorkerFailedException', 'InvalidPositionException',
+  'BookFileUnavailableException',
   // Leitor
   'GalleyController', 'GalleyReader', 'GalleyLayout', 'ReaderState',
   'ReaderStatus', 'ReaderIdle', 'ReaderOpening', 'ReaderReady',

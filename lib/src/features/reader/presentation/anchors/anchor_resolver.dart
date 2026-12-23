@@ -5,11 +5,13 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
+import 'package:meta/meta.dart';
 
 /// Raio dos vizinhos da etapa B (D4).
 const int kAnchorNeighborRadius = 2;
@@ -99,6 +101,141 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
   };
 }
 
+/// Os capítulos que não puderam ser lidos em cada etapa, e a lista deles
+/// para cada âncora (`AnchorResolution.skippedChapters`).
+///
+/// Os pedidos feitos para uma âncora dependem só da dica dela (a dica na A,
+/// os vizinhos na B, os que não são `_near` na C), e a lista também: ela é
+/// montada uma vez por dica e etapa, e as âncoras a dividem. Na C, quase
+/// sempre é a mesma para todas as dicas ([_common]); uma dica com um
+/// capítulo perto dela que falhou numa etapa e não na outra recebe uma
+/// vista da comum com esse trecho trocado ([_Spliced]), sem copiá-la.
+/// Assim os itens copiados crescem com dicas + capítulos, não com dicas ×
+/// capítulos falhos.
+@visibleForTesting
+final class SkippedChapters {
+  /// Nenhuma falha ainda, num livro de [_count] capítulos.
+  SkippedChapters(this._count);
+
+  final int _count;
+
+  /// Falhas por etapa (0 = A, 1 = B, 2 = C).
+  final List<Set<int>> _failed = [{}, {}, {}];
+
+  /// As listas já montadas na etapa [_stage], por dica.
+  final Map<int?, List<int>> _byHint = {};
+  int _stage = 0;
+
+  /// Todas as falhas da etapa C, em ordem.
+  List<int>? _common;
+
+  /// Itens copiados para as listas entregues, para o teste de custo.
+  int debugCopiedItems = 0;
+
+  /// O capítulo [spine] não pôde ser lido na etapa [stage].
+  void add(int stage, int spine) => _failed[stage].add(spine);
+
+  /// A lista de uma âncora com dica [hint] que sai na etapa [stage], depois
+  /// do último resultado dela: em ordem crescente e imutável.
+  List<int> of(int? hint, int stage) {
+    if (_failed.every((s) => s.isEmpty)) return const [];
+    if (stage != _stage) {
+      _stage = stage;
+      _byHint.clear();
+    }
+    return _byHint[hint] ??= _build(hint, stage);
+  }
+
+  List<int> _build(int? hint, int stage) {
+    // Até a B: a dica e os vizinhos, cada um na etapa em que foi pedido. Na
+    // C, um capítulo perto da dica foi pedido por outra âncora: segue
+    // valendo o que aconteceu na A ou na B.
+    final rest = _failed[2];
+    final near = <int>[];
+    var same = true;
+    if (hint != null) {
+      for (
+        var s = hint - kAnchorNeighborRadius;
+        s <= hint + kAnchorNeighborRadius;
+        s++
+      ) {
+        final failed = s == hint
+            ? _failed[0].contains(s)
+            : stage > 0 && _failed[1].contains(s);
+        if (failed) near.add(s);
+        if (failed != rest.contains(s)) same = false;
+      }
+    }
+    if (stage < 2 || rest.isEmpty) return _copy(near);
+    final common = _common ??= _copy([
+      for (var s = 0; s < _count; s++)
+        if (rest.contains(s)) s,
+    ]);
+    if (hint == null || same) return common;
+    return UnmodifiableListView(
+      _Spliced(
+        common,
+        _lowerBound(common, hint - kAnchorNeighborRadius),
+        _lowerBound(common, hint + kAnchorNeighborRadius + 1),
+        _copy(near),
+      ),
+    );
+  }
+
+  /// Toda lista entregue passa por aqui, salvo as vistas.
+  List<int> _copy(List<int> list) {
+    if (list.isEmpty) return const [];
+    debugCopiedItems += list.length;
+    return List.unmodifiable(list);
+  }
+}
+
+/// O primeiro índice de [sorted] com item ≥ [value] (o tamanho, se nenhum).
+int _lowerBound(List<int> sorted, int value) {
+  var lo = 0;
+  var hi = sorted.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/// A lista [_base] com o trecho `[_from, _to)` trocado por [_middle]: uma
+/// vista, sem cópia. Só para leitura (sai dentro de um
+/// [UnmodifiableListView]).
+final class _Spliced extends ListBase<int> {
+  _Spliced(this._base, this._from, this._to, this._middle);
+
+  final List<int> _base;
+  final int _from;
+  final int _to;
+  final List<int> _middle;
+
+  @override
+  int get length => _base.length - (_to - _from) + _middle.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only view');
+
+  @override
+  int operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    if (index < _from) return _base[index];
+    final at = index - _from;
+    if (at < _middle.length) return _middle[at];
+    return _base[_to + at - _middle.length];
+  }
+
+  @override
+  void operator []=(int index, int value) =>
+      throw UnsupportedError('read-only view');
+}
+
 /// Re-ancora [anchors] no livro de [source] (um `href` por item do spine em
 /// [spineHrefs]), por etapas:
 ///
@@ -110,7 +247,9 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
 /// Cada etapa é **um** `matchQuotes` com as âncoras ainda pendentes; uma
 /// âncora sai ao fim da primeira etapa que lhe dá algum candidato
 /// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou
-/// `notFound` depois da C. As posições saem com o `href` do item. O fluxo começa na assinatura e fecha depois da última
+/// `notFound` depois da C. As posições saem com o `href` do item, e cada
+/// resultado com os capítulos pedidos para a âncora que não puderam ser
+/// lidos ([SkippedChapters]). O fluxo começa na assinatura e fecha depois da última
 /// âncora.
 ///
 /// [closed] completando (livro fechado) → erro [BookClosedException] e
@@ -131,6 +270,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
   var finished = false;
   late final StreamController<AnchorResolution> out;
   final watch = _CloseWatch();
+  final skipped = SkippedChapters(count);
 
   void finish([Object? error]) {
     if (finished) return;
@@ -143,15 +283,16 @@ Stream<AnchorResolution> resolveAnchorsWith({
     unawaited(out.close());
   }
 
-  AnchorResolution withHrefs(AnchorResolution r) {
+  /// O resultado [r] como sai: posições com `href` e os capítulos pulados.
+  AnchorResolution complete(AnchorResolution r, List<int> skippedChapters) {
     final start = r.start;
     final end = r.end;
-    if (start == null || end == null) return r;
     return AnchorResolution(
       anchor: r.anchor,
       status: r.status,
-      start: start.withHref(hrefs[start.spineIndex]),
-      end: end.withHref(hrefs[end.spineIndex]),
+      start: start?.withHref(hrefs[start.spineIndex]),
+      end: end?.withHref(hrefs[end.spineIndex]),
+      skippedChapters: skippedChapters,
     );
   }
 
@@ -161,7 +302,11 @@ Stream<AnchorResolution> resolveAnchorsWith({
       // Depois da C: o que sobrou não foi achado.
       for (final p in pending) {
         out.add(
-          AnchorResolution(anchor: p.anchor, status: AnchorStatus.notFound),
+          AnchorResolution(
+            anchor: p.anchor,
+            status: AnchorStatus.notFound,
+            skippedChapters: skipped.of(p.hint, 2),
+          ),
         );
       }
       pending = const [];
@@ -217,6 +362,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
           (result) {
             final spine = result.spine;
             final byQuery = asked;
+            if (result.failed) skipped.add(stage, spine);
             if (byQuery == null) {
               // Etapa C: a lista é a de todas as pendentes, e o capítulo
               // perto da dica (já visto em A ou B) não conta.
@@ -248,7 +394,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
               if (pick == null) {
                 next.add(p);
               } else {
-                out.add(withHrefs(pick.resolution));
+                out.add(complete(pick.resolution, skipped.of(p.hint, stage)));
               }
             }
             pending = next;

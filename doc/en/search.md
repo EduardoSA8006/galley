@@ -52,6 +52,8 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
+To show how far into the book a result is, use `controller.progressOf(hit.start)`: see [Chapter and progress of any position](reading-position.md#chapter-and-progress-of-any-position).
+
 If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker or of the reader reaches `onError`.
 
 ## Progress
@@ -84,6 +86,8 @@ report(summary.total, summary.truncated);
 ```
 
 Nobody has to listen to `done`; its error is never reported as unhandled.
+
+A chapter that cannot be read does not stop the search. `summary.skippedChapters` lists those chapters (spine indices), among the ones the search reached before it ended. If it is not empty, `total` may be lower than what the book contains: say so instead of "no results". An empty list means that none of them failed to be read; a damaged file that can still be opened counts as read, even if part of its text is missing.
 
 ## Showing a result
 
