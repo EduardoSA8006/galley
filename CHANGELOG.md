@@ -1,3 +1,21 @@
+## Unreleased
+
+### Changed
+
+* Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
+
+### Fixed
+
+* Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
+
+### Added
+
+* `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
+
+### Changed
+
+* **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
+
 ## 0.2.5
 
 ### Changed

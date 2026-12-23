@@ -1,6 +1,7 @@
-import 'package:xml/xml.dart';
-
 import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 
 /// Converte o `description` lido do OPF (texto puro, HTML escapado ou
 /// fragmento com marcação) em texto simples para exibição.
@@ -38,7 +39,7 @@ String? descriptionToText(String? description) {
 const String _blockMark = '';
 const String _lineMark = '';
 
-const XmlEntityMapping _entities = linearHtml5Entities;
+const _entities = linearHtml5Entities;
 
 // Regexes que sobraram são lineares (sem retrocesso que atravesse o texto).
 final RegExp _tagStart = RegExp(r'<(?:[a-zA-Z]|/[a-zA-Z]|!)');
@@ -84,9 +85,7 @@ String _markupToMarked(String source) {
   final fixed = _closeVoidTags(cleaned);
   String? parsed;
   try {
-    parsed = _walk(
-      XmlDocument.parse('<div>$fixed</div>', entityMapping: _entities),
-    );
+    parsed = _walk(parseXml('<div>$fixed</div>'));
   } on XmlException {
     parsed = null;
   }

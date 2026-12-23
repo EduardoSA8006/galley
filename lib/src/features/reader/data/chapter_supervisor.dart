@@ -618,6 +618,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
                 token: token,
                 matches: const [],
                 more: false,
+                failed: true,
               ),
             );
           }
@@ -702,12 +703,15 @@ abstract class SupervisedChapterSource implements ChapterSource {
     }
 
     final requests = [for (final spine in spines) requestFor(spine)];
-    ChapterQuoteResult empty(QuoteRequest r) => ChapterQuoteResult(
-      spine: r.spine,
-      token: token,
-      matches: List.filled(r.queries!.length, null),
-    );
-    // Capítulo fora do spine: sem pedido ao worker, sai vazio (não fatal).
+    ChapterQuoteResult empty(QuoteRequest r, {required bool failed}) =>
+        ChapterQuoteResult(
+          spine: r.spine,
+          token: token,
+          matches: List.filled(r.queries!.length, null),
+          failed: failed,
+        );
+    // Capítulo fora do spine: sem pedido ao worker, sai vazio (não fatal, e
+    // sem `failed`: não havia capítulo a ler).
     final valid = [
       for (final r in requests)
         if (r.spine >= 0 && r.spine < _spineLength) r,
@@ -720,7 +724,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       onQueued: jobs.add,
     );
     for (final r in requests) {
-      if (r.spine < 0 || r.spine >= _spineLength) emit(empty(r));
+      if (r.spine < 0 || r.spine >= _spineLength) emit(empty(r, failed: false));
     }
     for (final (i, future) in futures.indexed) {
       final request = valid[i];
@@ -734,7 +738,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
             unawaited(out.close());
           } else {
             // Capítulo ilegível, ou pedido perdido numa queda não fatal.
-            emit(empty(request));
+            emit(empty(request, failed: true));
           }
         },
       );

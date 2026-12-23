@@ -13,6 +13,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/zip/crc32.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
@@ -1090,12 +1091,39 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(results.map((r) => r.spine), [0, 1, 2]);
         expect(results.map((r) => r.matches.length), [1, 0, 1]);
         expect(sends, [0, 0, 1, 2]);
+        expect(results.any((r) => r.failed), isFalse);
         expect(
           diagnostics.where(
             (d) => d.code == DiagnosticCodes.readerWorkerRestarted,
           ),
           hasLength(1),
         );
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('capítulo ilegível: vazio e `failed` na busca e nas citações; os '
+        'outros, não (#40)', () async {
+      final b = await readerBook(
+        limits: const ZipLimits(maxContentDocumentSize: 8 << 10),
+        body: (i) => '<p>A ação. ${wordsForLines(i == 1 ? 320 : 2)}</p>',
+      );
+      try {
+        await start(from: b);
+        // Na 2ª vez, o capítulo já está indisponível na sessão.
+        for (var round = 0; round < 2; round++) {
+          final found = await all('acao');
+          expect(found.map((r) => r.matches.length), [1, 0, 1]);
+          expect(found.map((r) => r.failed), [false, true, false]);
+          final quotes = await source.matchQuotes({
+            for (var i = 0; i < 3; i++) i: [QuoteQuery(TextQuote('ação'))],
+          }).toList();
+          expect(
+            {for (final r in quotes) r.spine: r.failed},
+            {0: false, 1: true, 2: false},
+          );
+        }
       } finally {
         await b.close();
       }
@@ -2007,6 +2035,8 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(bySpine.keys.toSet(), {0, 1, 2});
         expect(bySpine[1]!.matches, everyElement(isNotNull));
         expect(bySpine[1]!.matches, hasLength(2));
+        // A queda isolada não deixa rastro (#40).
+        expect(results.any((r) => r.failed), isFalse);
         expect(bySpine[0]!.matches.single, isNotNull);
         expect(bySpine[2]!.matches.single, isNotNull);
         expect(
@@ -2067,6 +2097,8 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(got.keys.toSet(), {-1, 0, 3});
         expect(got[-1]!.matches, [null]);
         expect(got[3]!.matches, [null, null]);
+        // Não havia capítulo a ler: não é falha (#40).
+        expect(results.any((r) => r.failed), isFalse);
         expect(got[0]!.matches.single, isNotNull);
         expect(results.map((r) => r.token).toSet(), hasLength(1));
         expect(sends.whereType<QuoteRequest>().map((r) => r.spine), [0]);

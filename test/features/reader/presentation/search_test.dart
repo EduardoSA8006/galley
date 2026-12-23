@@ -4,11 +4,13 @@
 // `showSearchHit`/`clearSearchHighlight` (destaque só nas camadas) e as
 // cores de destaque do tema (troca só de cor de destaque = só repintura).
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -21,10 +23,12 @@ import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/faulty_file.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/real_fonts.dart';
 import '../../../support/reader_fixture.dart';
@@ -326,6 +330,116 @@ void main() {
         expect(h.source.searchCalls, isEmpty);
       },
     );
+
+    group('skippedChapters (#40)', () {
+      /// "palavra" 3 vezes por capítulo; os de [unreadable] não abrem.
+      Future<ControllerHarness> open(
+        Set<int> unreadable, {
+        int chapters = 5,
+      }) async => _openPlain(
+        await readerBook(
+          chapters: chapters,
+          limits: const ZipLimits(maxContentDocumentSize: 8 << 10),
+          body: (i) =>
+              _repeat('palavra', 3) +
+              (unreadable.contains(i) ? '<p>${wordsForLines(320)}</p>' : ''),
+        ),
+      );
+
+      test('os resultados dos outros capítulos e os ilegíveis no resumo, em '
+          'ordem e imutáveis', () async {
+        final h = await open({1, 3});
+        final (hits, summary) = await _all(h.controller.search('palavra'));
+        expect(
+          [for (final x in hits) x.spineIndex],
+          [
+            for (final i in [0, 2, 4]) ...[i, i, i],
+          ],
+        );
+        expect(
+          summary,
+          const SearchSummary(
+            total: 9,
+            truncated: false,
+            cancelled: false,
+            skippedChapters: [1, 3],
+          ),
+        );
+        expect(() => summary.skippedChapters.add(9), throwsUnsupportedError);
+      });
+
+      test('no teto: só os ilegíveis até onde a busca chegou', () async {
+        final h = await open({1, 3});
+        final (_, summary) = await _all(
+          h.controller.search(
+            'palavra',
+            options: const SearchOptions(maxResults: 4),
+          ),
+        );
+        expect(summary.truncated, isTrue);
+        expect(summary.skippedChapters, [1]);
+      });
+
+      test('cancelada: só os ilegíveis até onde a busca chegou', () async {
+        final h = await open({1, 3});
+        final s = h.controller.search('palavra');
+        s.progress.addListener(() {
+          if (s.progress.value.chaptersDone == 3) s.cancel();
+        });
+        final summary = await s.done;
+        expect(summary.cancelled, isTrue);
+        expect(summary.skippedChapters, [1]);
+      });
+
+      test('livro sadio: lista vazia', () async {
+        final h = await open({});
+        final (_, summary) = await _all(h.controller.search('palavra'));
+        expect(summary.total, 15);
+        expect(summary.skippedChapters, isEmpty);
+      });
+
+      test('disco que falha e volta: a falha não fica na lista da busca nem '
+          'da âncora seguintes', () async {
+        final dir = Directory.systemTemp.createTempSync('galley_search');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final disk = FaultyFile('${dir.path}/livro.epub');
+        final memory = await _wordBook(chapters: 5);
+        File(disk.path).writeAsBytesSync(await memory.readAllBytes());
+        await memory.close();
+        // Falha a partir da fonte criada: nenhum capítulo é lido na abertura.
+        final h = await disk.run(
+          () async => _openPlain(
+            await EpubBook.open(disk.path),
+            wrap: (inner) {
+              disk.readError = const FileSystemException('disco ocupado');
+              return ProbeChapterSource(inner);
+            },
+          ),
+        );
+        await h.drain();
+        expect(h.diagnostics('layout.chapterUnavailable'), isNotEmpty);
+        final anchor = TextAnchor(
+          start: DocumentPosition(4, 0, 0, href: readerChapterPath(4)),
+          end: DocumentPosition(4, 0, 14, href: readerChapterPath(4)),
+          quote: TextQuote('x2 palavra fim'),
+        );
+
+        final (_, lost) = await _all(h.controller.search('palavra'));
+        expect(lost.total, 0);
+        expect(lost.skippedChapters, [0, 1, 2, 3, 4]);
+        final unknown = await h.controller.resolveAnchors([anchor]).single;
+        expect(unknown.status, AnchorStatus.notFound);
+        expect(unknown.skippedChapters, [0, 1, 2, 3, 4]);
+
+        disk.readError = null;
+        final (_, found) = await _all(h.controller.search('palavra'));
+        expect(found.total, 15);
+        expect(found.skippedChapters, isEmpty);
+        final resolved = await h.controller.resolveAnchors([anchor]).single;
+        expect(resolved.status, isNot(AnchorStatus.notFound));
+        expect(resolved.skippedChapters, isEmpty);
+      });
+    });
 
     test('busca nova cancela a anterior; nada de s1 depois de s2', () async {
       final h = await _openPlain(
