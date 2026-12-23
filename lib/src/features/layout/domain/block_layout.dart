@@ -541,8 +541,8 @@ final class FlowLayouter {
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
-        if (f.child < f.children.length &&
-            _beyondLocalCap(f.ctx, f.box, _startOf(f.children[f.child]))) {
+        if (f.child < f.children.length && _pastLocalCap(f.ctx)) {
+          _reportPastCap(f.ctx, f.box, _startOf(f.children[f.child]));
           f.child = f.children.length;
         }
         if (f.child < f.children.length) {
@@ -3846,8 +3846,9 @@ final class FlowLayouter {
         _buildParagraph(f);
         f.state = 2;
       default:
-        if (_beyondLocalCap(f.ctx, f.block.box, _resumeOf(f)) ||
-            _layoutChunk(f)) {
+        final past = _pastLocalCap(f.ctx);
+        if (past) _reportPastCap(f.ctx, f.block.box, _resumeOf(f));
+        if (past || _layoutChunk(f)) {
           _stack.removeLast();
         }
     }
@@ -3904,8 +3905,9 @@ final class FlowLayouter {
   }
 
   /// O teto de altura do conteúdo do contexto local [ctx]
-  /// ([_beyondLocalCap]); infinito no fluxo principal e no `inline-block`
+  /// ([_pastLocalCap]); infinito no fluxo principal e no `inline-block`
   /// de uma linha partida, que não têm teto.
+  @pragma('vm:prefer-inline')
   double _localCap(_Ctx ctx) {
     // O `inline-block` de uma linha partida não tem teto de conteúdo: tudo
     // dele aparece, e o custo é o do que aparece (um teto em páginas
@@ -3919,6 +3921,12 @@ final class FlowLayouter {
         : _maxFloatPages * fragmentainerHeight;
   }
 
+  /// O conteúdo de [ctx] já passou do teto ([_localCap]): o resto não é
+  /// posto, e quem para relata com [_reportPastCap]. À parte porque é
+  /// conferido a cada bloco e pedaço de linha.
+  @pragma('vm:prefer-inline')
+  bool _pastLocalCap(_Ctx ctx) => ctx.y > _localCap(ctx) + _epsilon;
+
   /// Num contexto local (célula, float, `inline-block`, legenda), o
   /// conteúdo já passou do que pode aparecer — [_maxFloatPages] páginas (a
   /// linha da tabela e o float param nesse teto; o `inline-block` de uma
@@ -3928,8 +3936,7 @@ final class FlowLayouter {
   /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
   /// contexto (uma vez por contexto) cuja faixa vai de [from] (o primeiro
   /// conteúdo não posto) ao fim da subárvore do dono (Ruling r7).
-  bool _beyondLocalCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
-    if (!(ctx.y > _localCap(ctx) + _epsilon)) return false;
+  void _reportPastCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
     if (!ctx.truncated) {
       ctx.truncated = true;
       // O float do fluxo principal relata o corte e o resto perdido num
@@ -3937,7 +3944,7 @@ final class FlowLayouter {
       // do que não foi posto.
       if (ctx.rootFloat) {
         _floatCapFrom[ctx.owner] = from;
-        return true;
+        return;
       }
       _reportLocalCap(
         ctx.owner >= 0 ? ctx.owner : box.node,
@@ -3945,11 +3952,10 @@ final class FlowLayouter {
         atomic: ctx.atomic,
       );
     }
-    return true;
   }
 
   /// O `layout.oversizedContent` do teto de um contexto local de [owner]
-  /// ([_beyondLocalCap]): a faixa vai de [from] (o primeiro conteúdo não
+  /// ([_pastLocalCap]): a faixa vai de [from] (o primeiro conteúdo não
   /// posto) ao fim da subárvore do dono.
   void _reportLocalCap(
     int owner,
@@ -4386,7 +4392,7 @@ final class FlowLayouter {
     // que começa além dele já não é posta, e o que aparece não depende do
     // tamanho do pedaço (#127). O do átomo, recortado numa página, segue por
     // pedaço (#133).
-    if (!ctx.atomic) {
+    if (!ctx.atomic && !identical(ctx, _rootCtx)) {
       final cap = _localCap(ctx) + _epsilon;
       if (y0 + layout.height > cap) {
         for (var i = 1; i < limit; i++) {
@@ -6185,12 +6191,9 @@ final class FlowLayouter {
     int node,
   ) {
     final items = _itemsOf(out);
-    if (out == null ||
-        !items.any((it) => it.$2 - it.$1 > fragmentainerHeight + _epsilon) ||
-        !out.entries.any((e) => e is _Embed && e.splitHeight != null)) {
-      return items;
-    }
-    final flow = paint.flows[cell] = _CellFlow(out, fragmentainerHeight);
+    if (out == null || !_needsFlow(items, out)) return items;
+    final flow = _CellFlow(out, fragmentainerHeight);
+    (paint.flows ??= {})[cell] = flow;
     workUnits += flow.items.length;
     if (flow.clipped) {
       context.sink.report(
@@ -6203,6 +6206,21 @@ final class FlowLayouter {
       );
     }
     return flow.items;
+  }
+
+  /// Se um dos [items] de [out] não cabe em página nenhuma e há um embutido
+  /// que pode ser aberto.
+  bool _needsFlow(List<(double, double)> items, _Out out) {
+    var tall = false;
+    for (var i = 0; i < items.length && !tall; i++) {
+      final (top, bottom) = items[i];
+      tall = bottom - top > fragmentainerHeight + _epsilon;
+    }
+    if (!tall) return false;
+    for (final e in out.entries) {
+      if (e is _Embed && e.splittable) return true;
+    }
+    return false;
   }
 
   /// Uma volta da partição de [s]: um fragmento (uma página da tabela) ou
@@ -6354,7 +6372,7 @@ final class FlowLayouter {
       if (content == null) continue;
       final its = itemsOf(part.cell);
       final _Out shown;
-      final flow = st.flows[part.cell];
+      final flow = st.flows?[part.cell];
       if (flow != null) {
         // Também sem item nesta página: as caixas abertas a atravessam.
         shown = flow.take(
@@ -7539,9 +7557,7 @@ final class _TableSplit {
 
 /// Estado da pintura dos fragmentos de uma tabela.
 final class _TablePaint {
-  _TablePaint(int cells)
-    : slicers = List.filled(cells, null),
-      flows = List.filled(cells, null);
+  _TablePaint(int cells) : slicers = List.filled(cells, null);
 
   /// A caixa da tabela já começou e não terminou.
   bool gridOpen = false;
@@ -7549,8 +7565,9 @@ final class _TablePaint {
   /// Recorte incremental do conteúdo de cada célula.
   final List<_CellSlicer?> slicers;
 
-  /// As células abertas nos itens de dentro (as outras: `null`).
-  final List<_CellFlow?> flows;
+  /// As células abertas nos itens de dentro, por índice; `null` enquanto
+  /// não há nenhuma (quase sempre).
+  Map<int, _CellFlow>? flows;
 }
 
 /// Recorte incremental do conteúdo de uma célula partida: os fragmentos
@@ -7745,13 +7762,11 @@ final class _CellFlow {
   /// vale a linha.
   (double, double) _rangeOf(_Embed e) {
     final (top, bottom) = _spans[e.fragment]!;
-    final height = math.max(0.0, e.splitHeight ?? e.height);
+    final height = math.max(0.0, e.splittable ? e.splitHeight : e.height);
     return (
       e.dy + (top.isFinite ? math.min(0.0, top) : 0.0),
       e.dy +
-          (e.splitHeight != null && bottom.isFinite
-              ? math.max(height, bottom)
-              : height),
+          (e.splittable && bottom.isFinite ? math.max(height, bottom) : height),
     );
   }
 
@@ -7770,9 +7785,9 @@ final class _CellFlow {
             if (e.lineCount > 0) o.hasContent = true;
           case ImageItem():
             o.hasContent = true;
-          case _Embed(:final splitHeight):
+          case _Embed():
             final (top, bottom) = _rangeOf(e);
-            if (splitHeight != null && _tall(bottom - top)) {
+            if (e.splittable && _tall(bottom - top)) {
               final child = _OpenOut(e.fragment, o.dx + e.dx, o.dy + e.dy, o);
               byEmbed[e] = child;
               found.add(child);
@@ -7839,7 +7854,7 @@ final class _CellFlow {
             add(others, e.rect.top, e.rect.bottom, 0);
           case _Embed():
             final (top, bottom) = _rangeOf(e);
-            add(e.splitHeight == null ? lines : others, top, bottom, 0);
+            add(e.splittable ? others : lines, top, bottom, 0);
           default:
             break;
         }
@@ -8419,7 +8434,7 @@ final class _Embed {
     this.solid = false,
     this.continuation = false,
     this.owner = -1,
-    this.splitHeight,
+    this.splitHeight = double.nan,
   }) : anchor = anchor ?? dy;
 
   /// Nó dono do contexto local embutido (float, átomo), para o
@@ -8433,9 +8448,12 @@ final class _Embed {
 
   /// Altura do conteúdo de um embutido que pode ser aberto nos itens de
   /// dentro quando a célula em que está é partida ([_CellFlow]): float,
-  /// tabela aninhada, célula e legenda dela. `null` nos outros (átomos em
-  /// linha, #133).
-  final double? splitHeight;
+  /// tabela aninhada, célula e legenda dela. NaN nos outros (átomos em
+  /// linha, #133): sem anulável, que alocaria um `double` por embutido.
+  final double splitHeight;
+
+  /// Pode ser aberto ([splitHeight]).
+  bool get splittable => !splitHeight.isNaN;
   final double anchor;
 
   /// Conteúdo mesmo que só tenha fundos e bordas (float): a página que o
@@ -8514,7 +8532,7 @@ final class _Ctx {
   double lastBaseline = double.nan;
 
   /// O conteúdo passou do teto de um contexto local ([FlowLayouter]
-  /// `_beyondLocalCap`) e o resto não foi posto.
+  /// `_reportPastCap`) e o resto não foi posto.
   bool truncated = false;
 
   /// Nó dono de um contexto local (célula, float, átomo, legenda).
