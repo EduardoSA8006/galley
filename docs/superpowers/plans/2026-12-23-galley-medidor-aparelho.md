@@ -17,7 +17,7 @@ Código antigo a copiar, arquivo por arquivo, da branch **local** `cmp-lockcheck
 | PR | Branch | Pode começar | Precisa do celular | Linhas | Modelo |
 |---|---|---|---|---|---|
 | 1 app de teste e marca | `feat/medidor-host` | **hoje**, de `origin/main` | não | ~1.000 | opus |
-| 2 `medir versoes` | `feat/medidor-versoes` | tarefas 2.1 a 2.5 **hoje** (só a 2.6 usa o PR 1) | código não; **merge só depois da sessão B** | ~1.500 | opus; 2.1 e 2.5 sonnet, revisão opus |
+| 2 `medir versoes` | `feat/medidor-versoes` | tarefas 2.1 a 2.5 **hoje** (só as 2.6 e 2.7 usam o PR 1) | código não; **merge só depois da sessão B** | ~1.500 | opus; 2.1 e 2.5 sonnet, revisão opus |
 | V validação da marca | `cmp/marca-video`, **local, nunca publicada** | depois do PR 1 | código não; execução na sessão B | ~250 | opus |
 | 3 completo, contribuição, APKs | `feat/medidor-completo` | depois do 2 | não (confere na sessão C) | ~1.500 | sonnet; revisão opus |
 | 4 análise de vídeo e traço | `feat/medidor-analise` | depois do 1 | não | ~4.000 | sonnet; revisão opus |
@@ -26,31 +26,31 @@ Código antigo a copiar, arquivo por arquivo, da branch **local** `cmp-lockcheck
 | 7 landing | `feat/medidor-landing` | depois do 6 e do design aprovado | não | ~1.200 | opus |
 
 - A spec e este plano entram antes, num PR só de documentos (`docs/medidor-aparelho`), ou dentro do PR 1, como o controlador preferir.
-- **Fatia 1 = PR 1 + PR 2, no máximo 2.500 linhas.** Se passar, sai conteúdo do 2 para o 3; nunca os filtros da marca, a limpeza ou o `adb` falso.
+- **Fatia 1 = PR 1 + PR 2, no máximo 2.500 linhas.** A revisão acha que o PR 2 pode passar de 2.000; se o teto estourar, vão para o PR 3, nesta ordem: a térmica sem sensor de CPU (o aparelho é recusado até lá), o tempo restante recalculado e o aviso de dependências diferentes. Nunca saem os filtros da marca, a limpeza, a espera da instalação ou o `adb` falso. Estouro previsto se avisa ao controlador antes de escrever.
 - Os PRs 4 a 7 estão só com objetivo, interfaces, riscos e aceite: cada um ganha plano próprio quando chegar a vez.
 - Só este trabalho toca `benchmark/device/`: não disputa arquivo com as outras frentes. Exceções: `benchmark/analysis_options.yaml` (1.1), `docs/PENDENCIAS.md` e `tool/site/` (PR 7).
 - Merge só com OK do usuário, um por vez. Worktree por PR: `git fetch origin && git worktree add .worktrees/<nome> -b <branch> origin/main`.
 
 ## Sessões no celular
 
-Três sessões, com hora marcada com o usuário. Nada mais toca o aparelho.
+Duas sessões, com hora marcada com o usuário. Nada mais toca o aparelho. Ele já restaurou o celular à mão e a campanha antiga foi apagada: nada aqui depende dela, só do **código** da branch local `cmp-lockcheck`, que tem de ficar até o PR 6 (a sessão B e os PRs 4 a 6 copiam dela).
 
-| sessão | quando | o que | tempo [E] |
-|---|---|---|---|
-| **A** restauração | já, antes de qualquer outra | roteiro em `.superpowers/medicao-aparelho/roteiro-restauracao.md`, com a ferramenta antiga | ~15 min, usuário ao lado |
-| **B** `versoes` | PR 2 e PR V prontos e revisados | capítulo "Sessão B" | ~3 h 15; 15 min com o usuário |
-| **C** `leitores` | PRs 3, 5 e 6 prontos | calibração, perfil completo de `versoes`, primeira campanha | ~4 h 30; pode ser à noite |
+| sessão | quando | o que | com o usuário | sozinho | total [E] |
+|---|---|---|---|---|---|
+| **B** `versoes` | PR 2 e V prontos e revisados | capítulo "Sessão B" | ~30 min, no começo | ~2 h 35 | **~3 h 05** |
+| **C** `leitores` | PRs 3, 5 e 6 prontos | capítulo "Sessão C" | ~50 min, no começo | 3 h 15 a 4 h, à noite | **~4 h a 5 h** |
 
 Sem celular ficam prontos: o PR 1 inteiro, todo o código do 2 e do V, o 3, o 4 e o código do 5 e do 6.
 
 ## Global Constraints
 
-- **`versoes` não altera nenhum ajuste do celular.** Só instala e remove apps com o prefixo próprio, abre, encerra e lê. Não cria pasta no aparelho: o resultado fica na pasta do app e sai com ele. Comando fora da lista de permissão lança antes de chegar ao `adb`.
+- **`versoes` não altera nenhum ajuste do celular.** Só instala e remove apps com o prefixo próprio, limpa os dados deles, abre, encerra e lê. Não cria pasta no aparelho: o resultado fica na pasta do app e sai com ele. Comando fora da lista de permissão lança antes de chegar ao `adb`.
 - **Nunca** mexer em Play Protect ou verificação de instalação, em nenhum medidor.
-- **Prefixo dos apps:** `online.eduardoalves.galleybench.`; variantes `a` e `b`.
+- **Instalação uma vez só,** no começo da sessão, com a pessoa presente. Nada é reinstalado no meio; se for preciso recomeçar limpo, `pm clear` nos apps próprios.
+- **Prefixo dos apps:** `online.eduardoalves.galleybench.`; variantes `a` e `b`; `c` só na sessão B, para a mesma versão dos dois lados.
 - **API do Galley:** o molde importa só `package:galley/galley.dart`; o interno é lido por nome. Nada muda em `lib/`.
 - **Versões:** garantia da 0.2.0 em diante; mesmo Flutter nos dois lados.
-- **Valores fixos, em `lib/src/shared/rules.dart`:** 12 pares (rápido), 30 (completo); 3 quentes; observação 2 s; prazo da marca 20 s; aquecimento 8 execuções; portão ±2 °C; par ±1 °C, espera até 2 min; bloco novo após 5 min; repouso mínimo 10 s; confiança 98,3%; "sem diferença" 0,95–1,05; espera do cabo 10 min.
+- **Valores fixos, em `lib/src/shared/rules.dart`:** 12 pares (rápido), 30 (completo); 3 quentes; observação 2 s, na fria e na primeira quente; página vazia 500 ms; instalação: aviso aos 15 s, desiste aos 3 min; "trocou a página" = metade ou mais das execuções válidas do lado; prazo da marca 20 s; aquecimento 8 execuções; portão ±2 °C; par ±1 °C, espera até 2 min; bloco novo após 5 min; repouso mínimo 10 s; confiança 98,3%; "sem diferença" 0,95–1,05; espera do cabo 10 min.
 - **Privacidade:** o JSON só tem as chaves da lista de [S] §7. Serial nunca é gravado nem mostrado em arquivo. Nos testes, só `APARELHO-FALSO-1` e `APARELHO-FALSO-2`, de uma constante.
 - **APKs dos concorrentes não são publicados** *(decidido pelo usuário)*; os do Galley podem ser.
 - **CI comum sem custo:** nada em `ci.yml`. O workflow próprio só roda quando `benchmark/device/**` muda, mais uma vez por semana.
@@ -78,7 +78,7 @@ Sem celular ficam prontos: o PR 1 inteiro, todo o código do 2 e do V, o 3, o 4 
 2. **A segunda variante não instala (pouco espaço, recusa na tela):** a primeira é removida e nada fica para trás → Task 2.6.
 3. **Tela de taxa variável (60/90/120 Hz) que muda no meio do par:** o par é refeito; a taxa vai no resultado → Task 2.4.
 4. **Celular reiniciado no meio:** tratado como cabo solto, com aquecimento e bloco novos; nada medido antes se perde → Task 2.6.
-5. **Dois `medir` ao mesmo tempo:** o segundo recusa, dizendo que há uma medição em curso → Task 2.6.
+5. **Ninguém olha o celular e o aviso do Play Protect fica na tela:** a ferramenta diz o que fazer, desiste em 3 min e não deixa app para trás, nem se a pessoa aceitar depois → Tasks 2.1 e 2.6.
 
 ---
 
@@ -124,7 +124,12 @@ Future<File> fetchBook(MeterBook b, {required Directory cache,
 - [ ] **Step 3: Implementar.** `scan_personal.dart` roda a mesma checagem e, se houver aparelho em `adb devices`, procura o serial de cada um nos arquivos rastreados e nos commits de `origin/main..HEAD`. Mostra só o arquivo, nunca o serial. `rules.dart` guarda os "Valores fixos" e `const int rulesVersion = 1`.
 - [ ] **Step 4:** → PASS. **Step 5: Commit** `feat(medidor): pacote do medidor em aparelho, livros e guardas`.
 
-### Task 1.2: Reconhecer a página certa
+### Task 1.2: Gerar o app e reconhecer a página certa
+
+O gerador vem primeiro: é ele que cria a cópia em que os testes do molde rodam.
+
+- [ ] **Step 0: `generate` e `--so-testar`.** De `variant.dart` e `variant_builder.dart` (interfaces na Task 1.5), escrever já `GalleySource`, `generate` e `tool/variante.dart --so-testar`, com os testes de `generate` da Task 1.5. `build` e o cache ficam para lá.
+- **Imports dos testes do molde só relativos** (`../lib/page_probe.dart`): o pacote se chama `a` ou `b`, conforme o slot.
 
 **Files:**
 - Create: `hosts/galley/lib/page_probe.dart`, `hosts/galley/test/page_probe_test.dart`, `hosts/galley/test/support/epubs.dart`
@@ -153,7 +158,7 @@ PageHit inspectPage(RenderObject root,
 | capítulo 1 ausente, Galley < 0.2.4 | `wrongPage` (o leitor pula em silêncio) |
 | página só com imagem | `none` |
 
-- [ ] **Step 2:** rodar numa cópia gerada à mão → FAIL.
+- [ ] **Step 2:** `dart run tool/variante.dart --galley 0.2.5 --so-testar` → FAIL.
 - [ ] **Step 3: Implementar.** Percorrer com `visitChildren`; `o.runtimeType.toString() == 'RenderGalleyPage'`, `RenderBox` com tamanho não vazio; ler por `dynamic`: `snapshot.content`, dele `start.spineIndex`, `paragraphs[i].spec.text` e `unavailable`. `NoSuchMethodError` só em `unavailable` vira `false` (não existe antes da 0.2.4); nos outros, deixar subir: o interno mudou. O texto é a junção dos parágrafos, com `\s+` virando um espaço.
 - [ ] **Step 4:** → PASS com 0.2.0, 0.2.4 e 0.2.5. **Step 5: Commit** `feat(medidor): o app de teste reconhece a página certa`.
 
@@ -178,7 +183,8 @@ final class OpenMark {
 }
 final class MarkRecorder {
   MarkRecorder({required PageHit Function() inspect,
-      required int Function() frameNumber, required int Function() nowUs});
+      required int Function() frameNumber, required int Function() nowUs,
+      Duration observe = const Duration(seconds: 2)}); // zero na 2ª e na 3ª quente
   void onFrameEnd();                       // callback pós-quadro
   void onTimings(List<FrameTiming> t);     // SchedulerBinding.addTimingsCallback
   void onDiagnostic(String code);          // sink público do controller
@@ -194,7 +200,7 @@ final class MarkRecorder {
   - `wrongPage` e `unavailable` encerram na hora com o motivo; nenhum `rasterFinishUs`.
   - `reader.paintFailed` antes do fim da observação → `falha-de-pintura`; outro código não invalida.
   - 20 s sem página, ou página sem `FrameTiming` → `marca-ausente`. Perda de foco → `sem-foco`.
-  - `result` só completa 2 s depois da marca.
+  - `result` só completa `observe` depois da marca (2 s; com zero, assim que o `FrameTiming` chega).
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(medidor): instante do primeiro quadro com a página`.
 
@@ -215,17 +221,17 @@ final class MarkRecorder {
  "refreshRate":60.0,"markMonoUs":0,"bootMinusMonoNs":0}
 ```
 
-- Sequência: copia o livro dos assets na primeira vez (modo `hold`, no aquecimento); fria: `ms` = marca − `Process.getStartUptimeMillis()`; três quentes com página vazia de 500 ms entre elas, `ms` = marca − instante da chamada; grava `done` com a página ainda aberta, para o PC ler a memória.
+- Sequência: copia o livro dos assets na primeira vez (modo `hold`, no aquecimento); fria: `ms` = marca − `Process.getStartUptimeMillis()`; três quentes, cada uma depois de 500 ms de página vazia, `ms` = marca − instante da chamada; observação de 2 s na fria e na primeira quente; grava `done` com a página ainda aberta, para o PC ler a memória.
 
 - [ ] **Step 1: Testes que falham** (`run_flow` com abertura e relógio falsos): ordem `cold, warm, warm, warm`; cada quente cria controller e `EpubBook` novos e fecha os anteriores; quente inválida não apaga as outras; fria inválida encerra sem quentes, com `state: done`; `firstFrameMs > ms` → fria inválida `marca-ausente` (relógios incoerentes); `run` fora do padrão é recusado.
 - [ ] **Step 2:** → FAIL.
-- [ ] **Step 3: Implementar.** Só `package:flutter/widgets.dart`: sem `material_ui`, para valer no Flutter 3.47. `GalleyController(layout: GalleyLayout(mode: ReadingMode.singlePage), diagnostics: …)` e `open(book, at: DocumentPosition(b.spineIndex, 0, 0))`. Kotlin (~60 linhas): canal `galleybench/launch`; `FLAG_KEEP_SCREEN_ON`, `screenBrightness = 0.5f` e `preferredRefreshRate = 60f` **na janela**; `onNewIntent`; `onWindowFocusChanged`; `overridePendingTransition(0, 0)`.
+- [ ] **Step 3: Implementar.** `nowUs` é `Timeline.now`, de `dart:developer`: o mesmo relógio monotônico do `FrameTiming`. `DateTime.now()` ou `Stopwatch` dariam quentes erradas, e os testes com relógio falso não pegariam. Só `package:flutter/widgets.dart`: sem `material_ui`, para valer no Flutter 3.47. `GalleyController(layout: GalleyLayout(mode: ReadingMode.singlePage), diagnostics: …)` e `open(book, at: DocumentPosition(b.spineIndex, 0, 0))`. Kotlin (~60 linhas): canal `galleybench/launch`; `FLAG_KEEP_SCREEN_ON`, `screenBrightness = 0.5f` e `preferredRefreshRate = 60f` **na janela**; `onNewIntent`; `onWindowFocusChanged`; `overridePendingTransition(0, 0)`.
 - [ ] **Step 4:** → PASS. **Step 5: Commit** `feat(medidor): o app de teste faz uma execução completa`.
 
 ### Task 1.5: Gerar e compilar uma variante
 
 **Files:**
-- Create: `lib/src/core/process_runner.dart`, `lib/src/features/versoes/variant.dart`, `lib/src/features/versoes/variant_builder.dart`, `tool/variante.dart`
+- Create: `lib/src/core/process_runner.dart`, `lib/src/features/versoes/variant.dart`, `lib/src/features/versoes/variant_builder.dart`, `tool/variante.dart` (os três últimos nascem na Task 1.2, sem `build`)
 - Test: `test/features/versoes/variant_test.dart`, `variant_builder_test.dart`
 
 **Interfaces:**
@@ -256,7 +262,7 @@ final class VariantBuilder {
 ```
 
 - [ ] **Step 1: Testes que falham** (processos falsos):
-  - `generate` chama `flutter create --platforms=android --org online.eduardoalves.galleybench --project-name <slot>`, copia `hosts/galley/{lib,test}`, escreve o Kotlin com o pacote do slot, o `pubspec.yaml` com a origem certa e os dois livros nos assets.
+  - `generate` chama `flutter create --empty --platforms=android --org online.eduardoalves.galleybench --project-name <slot>`, não sobra `test/widget_test.dart` do modelo (usa `MyApp` e quebraria o `flutter test`); copia `hosts/galley/{lib,test}`, escreve o Kotlin com o pacote do slot, o `pubspec.yaml` com a origem certa e os dois livros nos assets.
   - `build` usa `flutter build apk --release --target-platform <plataforma>`: `arm64-v8a` → `android-arm64`, `armeabi-v7a` → `android-arm`, `x86_64` → `android-x64`; outra ABI → erro em português.
   - Mesma origem, molde, Flutter e ABI → não compila de novo; árvore local suja sempre compila.
   - Slot fora de `a|b` recusado. `flutter` ausente e build que falha → `VariantFailure` com a mensagem e o caminho do log.
@@ -272,7 +278,6 @@ final class VariantBuilder {
 - [ ] **Step 1:** `on:` `pull_request` e `push` na main com `paths: ['benchmark/device/**', '.github/workflows/device-meter.yml']`; `schedule` semanal; `workflow_dispatch`. `permissions: contents: read`, ações fixadas por hash como em `ci.yml`.
   - job `ferramenta` (`ubuntu-latest`): `dart pub get`, `dart analyze --fatal-infos`, `dart test`.
   - job `molde` (`ubuntu-latest`): `tool/variante.dart --so-testar` para 0.2.0, a última publicada e `../..`. Com `../..` é informativo (`continue-on-error: true`): acusa mudança do interno sem barrar.
-  - job `outros-sistemas` (`macos-latest`, `windows-latest`): só `dart test`, `continue-on-error: true`. Se não passar sem trabalho extra, **remover o job** e anotar em PENDENCIAS.
 - [ ] **Step 2:** `actionlint .github/workflows/device-meter.yml` → sem achado. `git diff origin/main -- .github/workflows/ci.yml` → vazio.
 - [ ] **Step 3: Commit** `ci(medidor): workflow próprio, só quando o medidor muda`. Depois, F1–F7.
 
@@ -300,7 +305,10 @@ final class Adb {
   static Future<List<({String serial, String state, String? model})>> devices(
       ProcessRunner run, {String executable = 'adb'});
   Future<String> read(String command);       // só leituras permitidas
-  Future<void> install(File apk);            // InstallFailure com o código do Android
+  // InstallFailure com o código do Android; InstallNotAnswered aos 3 min.
+  Future<void> install(File apk, {required void Function() onWaiting}); // aos 15 s
+  Future<bool> isInstalled(String pkg, String apkSha256);
+  Future<void> clearData(String pkg);        // pm clear, só no prefixo
   Future<void> uninstall(String pkg);
   Future<int> startApp(String pkg, {required String run, required String mode}); // TotalTime, ms
   Future<void> forceStop(String pkg);
@@ -310,11 +318,11 @@ final class ForbiddenCommand implements Exception {}
 final class DeviceGone implements Exception {} // 'device not found' | 'offline' | 'unauthorized'
 ```
 
-- `read` aceita só comandos que casam com: `getprop`, `settings get`, `pm list packages <prefixo>`, `pidof <pkg>`, `dumpsys` de `battery|thermalservice|trust|window|power|meminfo <pid>|display`, `wm size`, `wm density`, `cat /proc/uptime`, `cat /sys/devices/system/cpu/…/cpuinfo_max_freq`, `df /data`. Argumento com `;`, `|`, `&`, `>`, crase ou `$(` é recusado.
-- `FakeDevice`: pacotes, arquivos, processos, ajustes, temperatura, tela, `uptime`, e `List<String> log`; `Map<String, Object?> snapshot()` compara antes e depois. `failNext(FakeFault f)`, com `unplug`, `lock`, `installRestricted`, `installNoSpace`, `appCrash`, `appNeverOpens`, `reboot`, `hot`, `focusLost`.
+- `read` aceita só comandos que casam com: `getprop`, `settings get`, `pm list packages <prefixo>`, `pidof <pkg>`, `dumpsys` de `battery|thermalservice|trust|window|power|meminfo <pid>|display`, `wm size`, `wm density`, `cat /proc/uptime`, `cat /sys/devices/system/cpu/…/cpuinfo_max_freq`, `df /data`, `pm path <pkg>` e `sha256sum` do caminho que ele devolve. Argumento com `;`, `|`, `&`, `>`, crase ou `$(` é recusado.
+- `FakeDevice`: pacotes, arquivos, processos, ajustes, temperatura, tela, `uptime`, e `List<String> log`; `Map<String, Object?> snapshot()` compara antes e depois. `failNext(FakeFault f)`, com `unplug`, `lock`, `installRestricted`, `installNoSpace`, `installWaitsForUser` (com ou sem aceite tardio), `appCrash`, `appNeverOpens`, `reboot`, `hot`, `focusLost`.
 - `fake_adb.dart`: executável com o mesmo `FakeDevice`, estado em JSON no caminho de `FAKE_ADB_STATE`, para os testes que matam o processo.
 
-- [ ] **Step 1: Testes que falham.** `settings put`, `settings delete`, `svc`, `setprop`, `cmd`, `pm clear` e `settings get x; rm -rf /` → `ForbiddenCommand`, e **nada** no `log`; `settings get global zen_mode` passa (controle). Pacote fora do prefixo é recusado em `install`, `uninstall`, `startApp` e `forceStop`. As três mensagens de aparelho ausente viram `DeviceGone`. `INSTALL_FAILED_USER_RESTRICTED` chega como código, não como texto cru.
+- [ ] **Step 1: Testes que falham.** `settings put`, `settings delete`, `svc`, `setprop`, `cmd`, `pm clear` por `read` e `settings get x; rm -rf /` → `ForbiddenCommand`, e **nada** no `log`; `settings get global zen_mode` passa (controle). Pacote fora do prefixo é recusado em `install`, `uninstall`, `clearData`, `startApp` e `forceStop`. `installWaitsForUser`: `onWaiting` uma vez aos 15 s; aceite aos 60 s → instalado; sem resposta aos 3 min → `InstallNotAnswered` e o processo do `adb install` encerrado. As três mensagens de aparelho ausente viram `DeviceGone`. `INSTALL_FAILED_USER_RESTRICTED` chega como código, não como texto cru.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. `install` usa `adb install -r <apk>`, depois de ler o `application-id` com `apkanalyzer` ou do `BuiltVariant`. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(medidor): adb com lista de permissão e aparelho falso`.
 
@@ -409,12 +417,15 @@ typedef Ratio = ({double point, double low, double high});
 Ratio pairedRatio(List<double> a, List<double> b,
     {double confidence = 0.983, int resamples = 10000, int seed = 42});
 enum Verdict { faster, slower, equivalent, unclear, withheld }
+/// Um lado "troca a página" se metade ou mais das execuções válidas dele troca.
+bool contentChangedDiffers(List<bool> a, List<bool> b);
 Verdict judge(Ratio r, {bool contentChangedDiffers = false});
 ```
 
 - [ ] **Step 1: Testes que falham.**
   - `a = b` → ponto 1, IC [1; 1], `equivalent`. `b = 0,8a` com ruído de 5% e 12 pares → `faster`. Entradas de tamanhos diferentes, vazias ou não positivas → `ArgumentError`. Mesma semente, mesmo resultado.
   - `judge`: IC [0,81; 0,92] → `faster`; [1,03; 1,20] → `slower`; [0,96; 1,04] → `equivalent`; [0,93; 1,04] → `unclear`; [0,96; 0,99] → `faster` (fora de 1 vem antes de "sem diferença"); com `contentChangedDiffers` → `withheld`.
+  - `contentChangedDiffers`, em 12 e 12: 6 e 5 → `true`; 5 e 0 → `false`; 6 e 6 → `false`; 12 e 0 → `true`. Vale por medida: fria pela fria, quente pela primeira quente; memória nunca é retida.
   - Simulação (tag `slow`), 2.000 sorteios, log-normal com desvio de 7%, 12 pares: falso positivo ≤ 2,5% com razão 1; detecta razão 0,8 em ≥ 95%.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar: mediana das razões por par; reamostrar **pares**. `median` é reescrita aqui (5 linhas): importar `galley_benchmark` traria o Galley local e os concorrentes para dentro da ferramenta. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(medidor): razão pareada, intervalo e veredito`.
@@ -432,6 +443,8 @@ final class SessionPlan { final GalleySource a, b; final List<MeterBook> books; 
 Future<File> runSession(SessionPlan p, {required Adb adb, required Clock clock,
     required VariantBuilder builder, required Directory runsDir,
     required void Function(Progress) onProgress});
+Future<Installed> installOnce(Map<String, BuiltVariant> bySlot, Adb adb,
+    {required void Function(String) say}); // tudo ou nada
 Future<List<String>> cleanup(Adb adb);  // desinstala os apps do prefixo
 const Set<String> resultKeys;           // lista de permissão, por caminho
 Map<String, Object?> checkResult(Map<String, Object?> json); // lança em chave desconhecida
@@ -445,28 +458,38 @@ Map<String, Object?> checkResult(Map<String, Object?> json); // lança em chave 
   - Falhas injetadas em 5 pontos da sessão: `unplug` (volta em 2 min → continua; 10 min → para com o que tem), `lock`, `appCrash`, `hot`, `reboot` (uptime menor → aquecimento e bloco novos, pares anteriores mantidos).
   - Segunda variante com `installRestricted` ou `installNoSpace` → a primeira é removida; a mensagem tem a orientação de [S] §3.4.
   - Ctrl+C, `SIGTERM` e `SIGHUP` → limpa e sai com 130, 143 e 129; dois Ctrl+C não pulam a limpeza. `SIGKILL` com `fake_adb.dart` → o próximo `medir` limpa antes de começar.
-  - Segundo `medir` com o primeiro vivo → recusa; trava de processo morto é ignorada.
+  - **Uma instalação só:** na sessão inteira, com refeitos, `reboot` e bloco novo, o `log` tem um `install` por variante, todos antes da primeira execução.
+  - `installWaitsForUser` na 1ª e na 2ª: aos 15 s a tela diz `Olhe o celular: o Android está perguntando se pode instalar o app de teste. A escolha é sua; a ferramenta não desliga essa proteção.`; aos 3 min para, remove o que instalou e diz como tentar de novo. Aceite **depois** da desistência: o próximo `medir` ou `medir restaurar` remove.
+  - `--instalados b,c`: confere o `sha256` de cada app; bate → `clearData` nos dois, sem `install`, e no fim os apps ficam, com o último em `hold`; não bate ou falta → para e avisa, **não** reinstala. Slot `c` passa a valer em `variant.dart`, só por aqui e por `preparar`.
   - App do dono com nome parecido (`online.eduardoalves.outro`) nunca é tocado (controle).
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar. `cleanup` lista por `pm list packages` e só remove o que casa com o prefixo e `[a-z0-9_]+`; apps `galleybench` da campanha antiga também saem, com aviso antes. **Step 4:** → PASS.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar. `cleanup` lista por `pm list packages` e só remove o que casa com o prefixo e `[a-z0-9_]+`; app do prefixo que não é `a`, `b` ou `c` (de outra ferramenta) só sai com "s" da pessoa. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(medidor): sessão completa, com limpeza em toda saída`.
 
 ### Task 2.7: O comando
 
 **Files:** Create `bin/medir.dart`, `lib/src/features/versoes/versoes_command.dart`, `lib/src/features/versoes/report_text.dart`, `lib/src/features/restauracao/restaurar_command.dart`, `README.md`; Test `test/cli_test.dart`, `report_text_test.dart`
 
-**Interfaces:** `medir versoes --a <v> --b <v> [--aparelho <n>] [--sim]`; `medir restaurar`; opção oculta `--adb <caminho>` para os testes. Saída 0 mediu, 1 não mediu, 2 uso errado.
+**Interfaces:** `medir versoes --a <v> --b <v> [--aparelho <n>] [--sim]`; `medir restaurar`. Ocultos, para a sessão B e os testes: `medir preparar --slots a=<v>,b=<v>[,c=<v>]` (instala e sai), `--instalados <slot>,<slot>` e `--adb <caminho>`. Saída 0 mediu, 1 não mediu, 2 uso errado.
 
 - [ ] **Step 1: Testes que falham** (processo real com `fake_adb.dart` e build falso):
-  - sem argumentos, pergunta o que medir; sem `--sim`, nada é instalado antes do "s".
-  - a tela antes de começar tem: versões, pares, `Provável: 22 min (de 18 a 35)`, o que se instala e apaga, "Nenhum ajuste do celular muda", o aviso de que menos de 10% costuma sair como "não dá para afirmar".
-  - o texto do resultado, linha por linha, para os cinco vereditos, com vírgula decimal; `withheld` mostra os dois instantes; a linha "trecho do Galley na abertura fria" sem veredito; `local` com mudança não commitada e dependências diferentes entre os lados aparecem.
+  - sem argumentos, mostra o uso; sem `--sim`, nada é instalado antes do "s".
+  - a tela antes de começar tem: versões, pares, `Provável: 22 min (de 18 a 35)`, o que se instala e apaga, "Nenhum ajuste do celular muda", o aviso de que menos de 10% costuma sair como "não dá para afirmar", e `Fique por perto nos primeiros minutos: o Android pode perguntar se deixa instalar`.
+  - o texto do resultado, linha por linha, para os cinco vereditos, com vírgula decimal; `withheld` diz o motivo e as contagens: `sem veredito: na 0.2.5 a página mudou depois de aparecer em 7 de 12 aberturas; na 0.2.4, em 0 de 12`, com a marca e o instante da última mudança de cada lado; a linha "trecho do Galley na abertura fria" sem veredito; `local` com mudança não commitada e dependências diferentes entre os lados aparecem.
   - **"marca ainda não validada contra vídeo"** aparece enquanto `markValidated` em `rules.dart` for `false`.
   - tempo restante recalculado depois do primeiro par.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. README curto: o que precisa, os dois comandos, o que muda no celular (nada), como ler o resultado.
 - [ ] **Step 4:** → PASS; `medir versoes --a 0.2.4 --b 0.2.5 --adb <falso>` de ponta a ponta.
 - [ ] **Step 5: Commit** `feat(medidor): medir versoes`. Depois, F1–F6 e **esperar a sessão B** antes do merge.
 
-**PENDENCIAS:** viradas e rolagem em `versoes`; macOS e Windows; o que a sessão B mostrar.
+**PENDENCIAS:** viradas e rolagem em `versoes`; os três adiados abaixo; o que a sessão B mostrar.
+
+**Adiados** *(decisão do coordenador)*:
+
+| item | motivo | volta quando |
+|---|---|---|
+| macOS e Windows, inclusive no CI | ninguém para testar com aparelho; o job já nasceria para ser removido | alguém quiser usar num deles |
+| pergunta "o que medir" sem argumentos | até o PR 6 só existe `versoes` | PR 6 |
+| trava de dois `medir` ao mesmo tempo | raro; o segundo derruba o app do primeiro e a execução sai inválida, nunca um número errado | acontecer com alguém |
 **Pronto:** sessão B aprovada; [S] critérios 1, 2 e 4.
 
 ---
@@ -480,33 +503,71 @@ Worktree `.worktrees/marca-video`, branch local `cmp/marca-video` a partir de `c
 **Files:** Create [V] `driver/tool/marca_video.dart`, `driver/test/tool/marca_video_test.dart`
 
 **Interfaces:**
-- Consumes: `AdbDevice.startScreenrecord/stopScreenrecord`, `summarizeFrames`, `measureOpen` de [V]; o app do PR 1 com os slots `a` (0.2.4) e `b` (0.2.5); `markMonoUs` e `bootMinusMonoNs` do resultado.
+- Consumes, só do código da branch: `AdbDevice.startScreenrecord/stopScreenrecord`, `summarizeFrames`, `measureOpen` de [V]; o app do PR 1 com os slots `a` (0.2.4) e `b` (0.2.5); `markMonoUs` e `bootMinusMonoNs` do resultado.
 - Produces: `({bool ok, Map<String, Object?> json}) evaluateMark(List<MarkSample> s)`, com `MarkSample = ({String slot, String kind, double markBootMs, double videoBootMs})`.
 
-- [ ] **Step 1: Testes que falham.** 16 amostras por slot e tipo: diferença constante de 58 ms → `ok`; 12 de 16 a até 16,7 ms da mediana → `ok`, 11 de 16 → não; medianas entre slots a 8,3 ms → `ok`, 8,4 → não; menos de 16 válidas → não. Conversão monotônico → BOOTTIME com desvio de 205 s.
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar. O script grava, abre pelo protocolo da Task 1.4 (fria e a **primeira** quente), puxa e apaga cada vídeo. **Não chama o `doctor`** nem `applySettings`: tela e brilho são da janela do app. **Step 4:** → PASS. **Step 5: Commit** local.
+- Produces também: `List<Segment> splitOpenings(List<FrameSummary> fs)`: um trecho por abertura.
+
+**Como o vídeo é lido.** `measureOpen` exige hoje 3 s de tela parada e usa o último quadro do trecho; o app novo fica 2 s em cada página e segue, então recusaria tudo. Por isso:
+
+- `stableHoldMs` de **1500**, só neste script;
+- o vídeo é cortado pela **página vazia** de 500 ms: a divisa é o começo de um intervalo de pelo menos 300 ms com tinta abaixo de `inkFraction`, **depois** de um quadro com texto. A marca **não** é usada para cortar;
+- valem a fria e a primeira quente, as duas com 2 s de observação.
+
+**O critério não muda.** Continua: 16 aberturas por versão e tipo, 12 das 16 a até 1 quadro da mediana, medianas entre versões a até meio quadro. O corte e o `stableHoldMs` só escolhem **quais** quadros entram; o instante comparado, o primeiro quadro igual ao final, é o mesmo, então a conta de [S] §3.2 vale. Folga: 2.000 ms de página parada contra 1.500 exigidos, e 500 ms de vazio (30 quadros) contra a tolerância de 1. Página que muda depois da marca (`changedAfterMs` preenchido) sai das 16, porque o vídeo veria a última mudança e a marca a primeira; faltando amostra, repete-se até 24 tentativas por versão; se ainda faltar, o resultado é **inconclusivo** e vai para o usuário.
+
+- [ ] **Step 1: Testes que falham.**
+  - 16 amostras por slot e tipo: diferença constante de 58 ms → `ok`; 12 de 16 a até 16,7 ms da mediana → `ok`, 11 de 16 → não; medianas entre slots a 8,3 ms → `ok`, 8,4 → não; menos de 16 válidas → `inconclusivo`. Conversão monotônico → BOOTTIME com desvio de 205 s.
+  - Quadros sintéticos vazio → fria (2 s) → vazio (0,5 s) → quente (2 s) → vazio → quente: `splitOpenings` dá um trecho por abertura; `measureOpen` com 1500 aceita a fria e a primeira quente, e o instante é o do primeiro quadro com o texto final. Com 3000, `sem-quadro-estavel` (controle).
+  - Vazio de 200 ms não corta; página que muda 0,8 s depois não é aceita como parada.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar. Com `--prova`, uma execução por slot e a análise na hora. O script usa os apps já instalados (`a`, `b`), abre pelo protocolo da Task 1.4, puxa e apaga cada vídeo. **Não instala, não chama o `doctor`** nem `applySettings`: tela e brilho são da janela do app. **Step 4:** → PASS. **Step 5: Commit** local.
 
 ---
 
 ## Sessão B — no celular
 
-Pré-requisitos: sessão A concluída; PR 2 e V revisados; celular ≥ 80%, no cabo, fora da capa; APKs já compilados. Usuário: desbloquear, aceitar os avisos de instalação, ligar o Não perturbe. O controlador conduz; nenhum subagente toca o aparelho.
+Pré-requisitos: PR 2 e V revisados; três APKs já compilados: `a` = 0.2.4, `b` = 0.2.5, `c` = 0.2.5; celular ≥ 80%, no cabo, fora da capa. O controlador conduz; nenhum subagente toca o aparelho.
 
-- [ ] **B1. Antes (5 min).** Salvar em `.superpowers/medicao-aparelho/sessao-b/` a saída de `settings get` das chaves do roteiro de restauração.
-- [ ] **B2. Ritmo térmico (~25 min).** `medir versoes --a 0.2.5 --b 0.2.5 --sim`; ler do `runs.jsonl` a mediana do tempo por execução, a espera e os pares refeitos.
+### Com o usuário (~30 min)
 
-| mediana por execução | o que fazer |
+- [ ] **B1. Só ler (5 min).** Nada é escrito nem apagado:
+
+```sh
+for k in window_animation_scale transition_animation_scale animator_duration_scale \
+  zen_mode stay_on_while_plugged_in low_power \
+  adaptive_battery_management_enabled verifier_verify_adb_installs; do
+  echo "global/$k=$(adb shell settings get global $k </dev/null)"; done
+for k in screen_brightness_mode screen_brightness screen_off_timeout; do
+  echo "system/$k=$(adb shell settings get system $k </dev/null)"; done
+echo "secure/ui_night_mode=$(adb shell settings get secure ui_night_mode </dev/null)"
+adb shell pm list packages online.eduardoalves.galleybench
+adb shell ls -l /data/misc/perfetto-traces/
+adb shell ls -la /data/local/tmp/bench
+adb shell dumpsys deviceidle whitelist | grep galleybench
+```
+
+  Guardar em `.superpowers/medicao-aparelho/sessao-b/antes.txt`. As duas últimas chaves de `global` deveriam estar ausentes (`null`): valor `0` é resto da campanha. **Sobrou algo: mostrar a lista e perguntar ao usuário antes de remover**, item por item, pelo nome exato. Sem resposta, fica como está; só app antigo, traço e pasta ocupam espaço, nenhum atrapalha a sessão. Nunca mudar a verificação de instalação por adb; se ele quiser, faz pela tela.
+- [ ] **B2. Instalar e provar (12 min).** O usuário liga o Não perturbe. `medir preparar --slots a=0.2.4,b=0.2.5,c=0.2.5` instala os três **uma vez**; ele responde aos avisos. Depois, `dart run tool/marca_video.dart --prova`: uma execução de `a` e uma de `b`, com vídeo, analisadas na hora. Passa com marca nas duas, na fria e na primeira quente, vídeo aceito por `measureOpen` e diferença marca–vídeo entre 0 e 150 ms. **Não passou: a sessão para aqui**, com o usuário ainda ao lado.
+- [ ] **B3. Saídas (13 min).** Com `--instalados`: Ctrl+C no meio; cabo solto por 1 min, que tem de continuar; processo morto e `medir` de novo. Ao fim de cada um: os apps continuam instalados e a página vazia segura a tela.
+
+### Sozinho (~2 h 35), encadeado por um script, sem intervalo e sem reinstalar
+
+- [ ] **B4. Ritmo térmico (~25 min).** `medir versoes --a 0.2.5 --b 0.2.5 --instalados b,c --sim`.
+
+| mediana por execução | o que o script faz |
 |---|---|
-| ≤ 45 s | seguir com os limites de `rules.dart` |
-| 45 a 60 s | seguir; corrigir o tempo mostrado ao usuário e em [S] §3.5 |
-| > 60 s, ou > 25% dos pares refeitos | **parar** e levar os números ao usuário antes de mudar limite |
+| ≤ 45 s | segue |
+| 45 a 60 s | segue; depois, corrigir o tempo mostrado e [S] §3.5 |
+| > 60 s, ou > 25% dos pares refeitos | **para**, limpa e deixa os números para o usuário decidir |
 
-- [ ] **B3. Mesma versão dos dois lados (~45 min).** Mais duas sessões iguais; com a B2, 9 vereditos. **No máximo 1** pode ser `faster` ou `slower`. Dois ou mais: a ferramenta não passa; investigar com superpowers:systematic-debugging.
-- [ ] **B4. Marca contra vídeo (~55 min).** `dart run tool/marca_video.dart` (32 execuções). `ok` → `markValidated = true`, com data e aparelho. Não → fica o aviso, e a landing não usa abertura de `versoes`.
-- [ ] **B5. Saídas (~15 min).** Ctrl+C no meio; cabo solto por 1 min; matar o processo e rodar `medir restaurar`. Em cada um, `pm list packages` sem o prefixo no fim.
-- [ ] **B6. O primeiro número (~22 min).** `medir versoes --a 0.2.4 --b 0.2.5`. Vai para o usuário como saiu, mesmo se a 0.2.5 perder.
-- [ ] **B7. Depois (5 min).** Repetir a leitura da B1: `diff` vazio, fora o que o usuário mudou à mão. Nenhum app do prefixo.
-- [ ] **B8.** Commits no PR 2: `docs: resultado da prova do medidor no A13` ([S], tempos com **[M]**) e, se passou, `feat(medidor): marca validada contra vídeo`. Depois, F1–F7 do PR 2.
+- [ ] **B5. Marca contra vídeo (~55 min).** `dart run tool/marca_video.dart` (32 execuções, `a` e `b`; até ~80 min se precisar repetir). `ok` → `markValidated = true`, com data e aparelho. Não → fica o aviso, e a landing não usa abertura de `versoes`.
+- [ ] **B6. O primeiro número (~22 min).** `medir versoes --a 0.2.4 --b 0.2.5 --instalados a,b --sim`. Sem sorteio de slot, porque os apps já estão instalados; fica anotado no resultado. Só é divulgado depois da B7, e vai como saiu, mesmo se a 0.2.5 perder.
+- [ ] **B7. Mais duas sessões da mesma versão (~45 min).** Iguais à B4; com ela, 9 vereditos. **No máximo 1** pode ser `faster` ou `slower`. Dois ou mais: a ferramenta não passa e o número da B6 não vale; investigar com superpowers:systematic-debugging.
+- [ ] **B8. Fim (~5 min).** `medir restaurar`; repetir as leituras da B1: `diff` das chaves vazio, fora o que o usuário mudou à mão, e nenhum app `a`, `b` ou `c`.
+
+Se a tela travar ou o cabo cair sem ninguém, o script espera 10 min e para; o que já foi medido fica.
+
+- [ ] **B9.** Commits no PR 2: `docs: resultado da prova do medidor no A13` ([S], tempos com **[M]**) e, se passou, `feat(medidor): marca validada contra vídeo`. Depois, F1–F7 do PR 2.
 
 ---
 
@@ -587,4 +648,7 @@ Pré-requisitos: sessão A concluída; PR 2 e V revisados; celular ≥ 80%, no c
 
 ### Sessão C — no celular
 
-Uma noite, com os PRs 3, 5 e 6 prontos: calibração (~20 min), perfil completo de `versoes` com os APKs prontos (~1 h 25), `leitores` da landing (~1 h 45 a 2 h 30), limpeza e conferência como na B7.
+Com os PRs 3, 5 e 6 prontos.
+
+- **Com o usuário acordado (~50 min):** leitura como na B1; instalar todos os hosts de uma vez, com os avisos (~15 min); calibração (~20 min); uma execução de cada leitor, aceita pela análise (~10 min). Falhou aqui, a noite não começa.
+- **Sozinho, à noite (3 h 15 a 4 h):** `leitores` da landing primeiro (~1 h 45, até ~2 h 30); depois, perfil completo de `versoes` (~1 h 25), que pode ser refeito em qualquer dia; limpeza e conferência como na B8.

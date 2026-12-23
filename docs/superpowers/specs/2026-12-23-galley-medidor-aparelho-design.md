@@ -106,7 +106,6 @@ Pacote em `benchmark/device/`, fora do pacote publicado:
 
 ```sh
 cd benchmark/device
-dart run medir            # pergunta o que medir
 dart run medir versoes    # ex.: --a 0.2.4 --b 0.2.5
 dart run medir leitores
 dart run medir restaurar  # remove o que a ferramenta deixou no celular
@@ -158,7 +157,8 @@ importam. Cada pasta nasce no PR que precisa dela.
 
 `versoes` faz **só** isto *(decisão do desenho)*:
 
-- instala e remove os próprios apps, reconhecidos pelo prefixo do pacote;
+- instala e remove os próprios apps, reconhecidos pelo prefixo do pacote, e
+  limpa os dados deles;
 - abre, encerra (`am force-stop`) e lê a memória dos próprios apps;
 - lê temperatura, bateria e estado da tela.
 
@@ -277,7 +277,10 @@ prova o mecanismo em código compilado; **não** prova em Android.
 diferente entre a primeira abertura do processo e a seguinte (ex.: 852 e 835
 caracteres na 0.2.5 **[M]**). O host observa mais 2 s e grava a última troca de
 conteúdo. Se uma versão troca a página depois da marca e a outra não, a saída
-mostra os dois instantes e **não dá veredito** de abertura.
+mostra os dois instantes e **não dá veredito** daquela abertura, com o motivo
+escrito. "Uma versão troca" quer dizer **metade ou mais** das execuções válidas
+daquele lado *(decisão do desenho)*. A observação vale na fria e na primeira
+quente.
 
 **Quando o interno mudar.** Cada versão suportada tem um teste de widget do
 host: nenhuma marca antes da página, uma depois, nenhuma com capítulo quebrado.
@@ -336,6 +339,11 @@ Com a regra anterior (tudo dentro de um quadro, 20 aberturas), a marca perfeita
 passaria em cerca de 1,5% das vezes. Exigir 90% em vez de 75% daria 63%, com
 deslize de 5%.
 
+Cada abertura é um trecho do vídeo, cortado pela página vazia de 500 ms entre
+elas, nunca pela marca, e precisa de 1,5 s de tela parada. Isso só escolhe os
+quadros; o instante comparado e o critério são os mesmos. Abertura em que a
+página muda depois da marca não entra nas 16.
+
 Uma diferença constante é aceitável: ela se cancela na razão. São 32 execuções
 de 97,5 s no driver antigo, ~52 min **[E]**. Não passou: `versoes` segue com o
 aviso e não alimenta a landing até a definição ser revista.
@@ -377,7 +385,12 @@ mínimo das duas versões (3.47.0 hoje **[M]**), **o mesmo nos dois lados** e
 gravado no resultado. O molde usa só o que esse mínimo tem. Resultados com
 Flutter diferente não se juntam.
 
-**Instalação em aparelho restrito:**
+**Instalação** *(decisão do desenho)*. As duas variantes são instaladas **uma
+vez**, no começo da sessão, com a pessoa presente. Nada é reinstalado no meio. O
+`adb install` pode parar num aviso do Play Protect na tela do celular: aos 15 s
+a ferramenta diz "olhe o celular"; aos 3 min sem resposta desiste, remove o que
+instalou e explica como tentar de novo.
+
 
 | erro | orientação |
 |---|---|
@@ -679,9 +692,7 @@ serviço à parte e sem executar nada que venha dele.
 - **`leitores`** pede também `ffmpeg`; o `trace_processor` é baixado e
   conferido. Os hosts dos concorrentes são compilados no PC de quem mede,
   sem APKs publicados *(decidido pelo usuário, 2026-12-23)*.
-- **macOS e Windows:** adiados como plataformas suportadas. No fim da fatia 1,
-  o job do CI com adb falso tenta rodar neles; se passar sem trabalho extra,
-  fica.
+- **macOS e Windows:** adiados, inclusive no CI.
 
 ### 9. Testes
 
@@ -736,7 +747,9 @@ design. Até lá, a página continua em "em andamento".
 | vigia no aparelho | nenhum ajuste global para devolver; sobrevivência não provada | a lista da seção 4.4 deixar de ser vazia |
 | relógio alternativo do vídeo | sem segundo aparelho, não se sabe se é preciso | um aparelho falhar por isso |
 | `enviar` automático | os passos na tela bastam para as primeiras contribuições | houver contribuições frequentes |
-| macOS e Windows como suportados | ninguém para testar com aparelho | alguém completar uma sessão |
+| macOS e Windows, inclusive no CI | ninguém para testar com aparelho | alguém quiser usar num deles |
+| pergunta "o que medir" no comando sem argumentos | até o PR 6 só existe `versoes` | PR 6 |
+| trava de dois `medir` ao mesmo tempo | raro, e o choque dá execução inválida, nunca número errado | acontecer com alguém |
 | `results.json` v2 | depende do design e de resultados reais | PR 7 |
 | viradas e rolagem em `versoes` | dispersão desconhecida | depois da primeira campanha `leitores` |
 | regra sequencial nas viradas | idem | idem |
@@ -819,13 +832,12 @@ A ordem é a da tabela. O PR 4 não depende do 3, e os dois podem andar juntos.
 
 | quando | para quê | tempo |
 |---|---|---|
-| sessão A, antes de tudo | restaurar da campanha antiga, com a ferramenta **antiga** | ~15 min |
-| sessão B, com o PR 2 pronto | ritmo térmico, aceite 4, validação contra o vídeo, saídas, primeiro número | ~3 h 15 |
-| sessão C, com os PRs 3, 5 e 6 prontos | calibração, perfil completo e primeira campanha | ~4 h 30 |
+| sessão B, com o PR 2 pronto | ~30 min com o usuário (conferência, instalação, prova curta, saídas); depois sozinho: ritmo térmico, validação contra o vídeo, primeiro número, aceite 4 | ~3 h 05 |
+| sessão C, com os PRs 3, 5 e 6 prontos | ~50 min com o usuário (instalação, calibração, uma execução de cada leitor); depois sozinho: primeira campanha e perfil completo | ~4 h a 5 h |
 
 A validação usa a gravação e a análise da ferramenta antiga, **sem** os ajustes
-globais dela: tela e brilho são da janela do app novo. As branches locais só
-podem ser apagadas depois da sessão B.
+globais dela: tela e brilho são da janela do app novo. Só o
+código da branch local `cmp-lockcheck` é usado; ela fica até o PR 6.
 
 ## Critérios de aceite
 
@@ -882,6 +894,7 @@ lista de adiados.
 2. `leitores` pode recusar um aparelho, dizendo o motivo.
 3. Os APKs dos **concorrentes não são publicados**: quem quer medir compila, com
    Flutter e o SDK. Os do Galley podem ser publicados.
-4. O celular é emprestado, depois da restauração.
+4. O celular é emprestado. Ele já o restaurou à mão, e a campanha antiga foi
+   apagada.
 
 **Que resta ao usuário:** o design da landing (seção 10), decidido no PR 7.
