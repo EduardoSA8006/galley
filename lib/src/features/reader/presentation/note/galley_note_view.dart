@@ -293,6 +293,7 @@ final class _NoteJob {
       fallbackText: context.fallbackText,
       factory: kit.paintFactory,
       clock: kit.clock,
+      continuous: true,
     );
     if (!builder.done) builder.step(budget);
     if (!builder.done) return true;
