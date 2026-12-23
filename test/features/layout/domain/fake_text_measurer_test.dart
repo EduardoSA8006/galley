@@ -68,6 +68,32 @@ void main() {
       expect(lineTexts(text, p).map((l) => l.length), [50, 50, 20]);
     });
 
+    test('espaço de elemento em linha: sozinho no trecho, avança só o '
+        'letterSpacing; o do texto do livro não muda', () {
+      TextStyleSpec spaced(double v) => TextStyleSpec(
+        fontFamilies: kTestBodyStyle.fontFamilies,
+        fontSize: kTestBodyStyle.fontSize,
+        letterSpacing: v,
+      );
+      double width(List<TextRunSpec> runs) => measurer
+          .layout(
+            ParagraphSpec(
+              text: 'aa\u2060\u2060b',
+              runs: runs,
+              direction: TextDirectionSpec.ltr,
+              baseStyle: kTestBodyStyle,
+            ),
+            double.infinity,
+          )
+          .maxIntrinsicWidth;
+      expect(width(const []), 40);
+      expect(width([TextRunSpec(2, 4, spaced(5))]), 40 + 10);
+      expect(
+        width([TextRunSpec(2, 3, spaced(5)), TextRunSpec(3, 4, spaced(0))]),
+        24 + 5,
+      );
+    });
+
     test('CJK quebra entre ideogramas, nunca antes de 。', () {
       const text = '漢字。漢';
       final p = measurer.layout(plainParagraph(text), 16);

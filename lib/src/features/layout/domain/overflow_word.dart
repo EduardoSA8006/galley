@@ -8,6 +8,8 @@
 library;
 
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart'
+    show kInlineSpace, kInlineSpaceStart;
 
 /// Como partir uma palavra que não cabe na linha: na sílaba, com hífen, se
 /// há [hyphenator]; senão entre dois caracteres.
@@ -234,15 +236,46 @@ bool _strandsAfter(String text, int cut, int to) {
 }
 
 /// Há em `[from, to)` algo que se vê além de caixas embutidas (o recuo da
-/// primeira linha é uma): a linha pode terminar em [to].
+/// primeira linha é uma) e do espaço de um elemento em linha: a linha pode
+/// terminar em [to].
 bool hasTextBefore(String text, int from, int to) {
   for (var i = from; i < to; i++) {
     final c = text.codeUnitAt(i);
-    if (!_isSpace(c) && c != _objectReplacement && c != kSoftHyphen) {
+    if (!_isSpace(c) &&
+        c != _objectReplacement &&
+        c != kSoftHyphen &&
+        c != kInlineSpace &&
+        c != kInlineSpaceStart) {
       return true;
     }
   }
   return false;
+}
+
+/// O motor cortou em [end] no meio ou no fim do espaço de um elemento em
+/// linha ([kInlineSpace]), onde não há quebra possível.
+bool cutsInlineSpace(String text, int end) =>
+    text.codeUnitAt(end) == kInlineSpace ||
+    text.codeUnitAt(end - 1) == kInlineSpace;
+
+/// Fim melhor para a linha `[start, end)`, cortada pelo motor numa palavra
+/// com espaço de elemento em linha; `null` se não há. O espaço do começo vai
+/// com o texto dele para a linha seguinte; o que não cabe fica pendurado no
+/// fim da linha, com os espaços em branco e a quebra que o seguem.
+int? inlineSpaceCut(String text, int start, int end) {
+  for (var i = end - 1; i > start && end - i < _maxReach; i--) {
+    if (text.codeUnitAt(i) == kInlineSpaceStart &&
+        hasTextBefore(text, start, i)) {
+      return i;
+    }
+    if (_opportunity(text, i)) break;
+  }
+  if (text.codeUnitAt(end) != kInlineSpace) return null;
+  var to = end + 1;
+  while (to < text.length && text.codeUnitAt(to) == _space) {
+    to++;
+  }
+  return to < text.length && text.codeUnitAt(to) == 0x0A ? to + 1 : to;
 }
 
 /// [i], o começo de uma palavra, recuado para antes da pontuação que a abre

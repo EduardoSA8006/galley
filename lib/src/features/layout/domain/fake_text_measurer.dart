@@ -5,7 +5,9 @@
 /// - cada unidade UTF-16 avança `0,5 × fontSize + letterSpacing` (o espaço
 ///   U+0020 soma ainda `wordSpacing`); U+00AD, `\n` e as marcas de direção
 ///   U+200E/U+200F avançam 0; U+FFFC
-///   avança a largura do seu placeholder;
+///   avança a largura do seu placeholder; sozinhos num trecho, U+2060 e
+///   U+2061 (o espaço de um elemento em linha, [kInlineSpace]) avançam só o
+///   `letterSpacing`;
 /// - `line-height: normal` = `1,2 × fontSize`; `ascent = 0,8·fs + (lh − fs)/2`
 ///   e `descent = lh − ascent`; numa linha, vale o maior ascent e o maior
 ///   descent dos caracteres dela, e cada placeholder exige
@@ -16,6 +18,7 @@
 ///   junto de ideogramas/kana (U+3040–U+30FF, U+4E00–U+9FFF) ou depois de
 ///   `、。」）！？` — nunca antes de `、。」）！？`; sem oportunidade na linha,
 ///   quebra por caractere; `\n` força a quebra e fica no fim da linha;
+///   U+2060 não abre quebra de nenhum lado, nem depois de espaço;
 /// - alinhamento só desloca `left`; `justify` vale como `start` e a
 ///   largura das linhas é a natural (contrato de [TextMeasurer]); `rtl` só
 ///   espelha `start`/`end`; diferente do real, `boxesFor` e `offsetAt` de
@@ -211,8 +214,10 @@ final class _FakeLayout {
   }
 
   void _resolveCharacters() {
+    var spaced = false;
     for (final run in spec.runs) {
       final end = math.min(run.end, n);
+      if (end - run.start == 1) spaced = true;
       for (var k = math.max(run.start, 0); k < end; k++) {
         styleAt[k] = run.style;
       }
@@ -242,6 +247,20 @@ final class _FakeLayout {
             (c == _space ? s.wordSpacing : 0);
       }
     }
+    if (spaced) _resolveInlineSpaces();
+  }
+
+  /// O espaço de um elemento em linha (sempre sozinho num trecho) não tem
+  /// glifo: avança só o `letterSpacing`.
+  void _resolveInlineSpaces() {
+    for (final run in spec.runs) {
+      final k = run.start;
+      if (run.end - k != 1 || k >= n) continue;
+      final c = text.codeUnitAt(k);
+      if (c == kInlineSpace || c == kInlineSpaceStart) {
+        advance[k] = run.style.letterSpacing;
+      }
+    }
   }
 
   /// Há oportunidade de quebra entre `p − 1` e `p` (`0 < p < n`)?
@@ -249,10 +268,12 @@ final class _FakeLayout {
     final prev = text.codeUnitAt(p - 1);
     final next = text.codeUnitAt(p);
     if (next == _space || next == _newline || prev == _newline) return false;
-    if (prev == _space || prev == _softHyphen) return true;
+    if (prev == _space || prev == _softHyphen) return next != kInlineSpace;
     if (_noBreakBefore(next)) return false;
     if (prev == _objectReplacement || next == _objectReplacement) return true;
-    return _isCjk(prev) || _isCjk(next) || _noBreakBefore(prev);
+    return (_isCjk(prev) || _isCjk(next) || _noBreakBefore(prev)) &&
+        prev != kInlineSpace &&
+        next != kInlineSpace;
   }
 
   /// Largura visível de `[start, end)`: sem espaços nem `\n` finais.

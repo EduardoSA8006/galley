@@ -2,6 +2,8 @@
 // um teste por categoria, com o caso mínimo reduzido do fuzz. Cada um
 // confere a conservação de elementos (nada visível some) e o princípio da
 // categoria (nenhum avanço negativo, nada acima do topo da página…).
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -65,6 +67,63 @@ void main() {
       );
       expect(_negativeLines(x.r), isEmpty);
       expect(_limited(x.r), isTrue);
+    });
+  });
+
+  group('padding e margin laterais de elemento em linha', () {
+    test('enormes: limitados, com o texto inteiro dentro da página', () {
+      for (final body in [
+        '<p>aa <i style="padding:0 1e9px">bb</i> cc</p>',
+        '<p dir="rtl">aa <i style="padding:0 1e9px;direction:rtl">bb</i> cc'
+            '</p>',
+        '<p>aa ${'<i style="margin:0 900%">' * 60}bb${'</i>' * 60} cc</p>',
+        '<table><tr><td><i style="padding:0 99em">bb</i></td><td>c</td></tr>'
+            '</table>',
+      ]) {
+        final x = _check(body, w: 250, h: 100);
+        expect(_limited(x.r), isTrue, reason: body);
+        expect(x.r.pages.length, lessThan(6), reason: body);
+      }
+    });
+
+    test('letra quase nula com espaço no fim: a linha tem a altura do que '
+        'desenha', () {
+      _check(
+        '<p>aa <i style="font-size:1e-9px;padding:0 1e9px">bb</i> cc</p>',
+        w: 250,
+        h: 100,
+      );
+    });
+
+    test('valores ao acaso conservam o conteúdo', () {
+      final random = math.Random(46711);
+      T pick<T>(List<T> l) => l[random.nextInt(l.length)];
+      const texts = ['aa', ' ', 'b b', 'inconstitucional', '漢字。', 'سلام', '-'];
+      const sizes = ['3px', '1em', '20%', '300px', '-4px', '1e7px', '0'];
+      String inline(int depth) {
+        if (depth == 0 || random.nextInt(3) == 0) return pick(texts);
+        final tag = pick(['span', 'a', 'sup', 'code', 'b', 'ruby']);
+        final style =
+            'padding:0 ${pick(sizes)} 0 ${pick(sizes)};'
+            'margin:0 ${pick(sizes)}';
+        final block = random.nextInt(8) == 0 ? '<div>dd</div>' : '';
+        final inner = [
+          for (var i = random.nextInt(4); i > 0; i--) inline(depth - 1),
+        ].join();
+        return '<$tag style="$style">$inner$block</$tag>'
+            '${random.nextInt(6) == 0 ? '<br/>' : ''}';
+      }
+
+      for (var i = 0; i < 300; i++) {
+        final body = [for (var k = 0; k < 5; k++) inline(3)].join(' ');
+        final open = pick([
+          ('<div>', '</div>'),
+          ('<div style="direction:rtl;text-align:justify">', '</div>'),
+          ('<table><tr><td>', '</td><td>x</td></tr></table>'),
+          ('<pre>', '</pre>'),
+        ]);
+        _check('${open.$1}$body${open.$2}<p>fim</p>', w: 120, h: 100);
+      }
     });
   });
 

@@ -65,10 +65,10 @@ final class FontContext {
 
 /// Ligação entre o texto de um [InlineParagraph] e a `DocumentTree`.
 ///
-/// Os U+00AD inseridos pela hifenização, o U+FFFC do recuo e o texto gerado
-/// (`::before`/`::after`) não vêm do documento: valem como o caractere
-/// seguinte que vem. O U+FFFC de ruby, `vertical-align` ou caixa atômica
-/// vale como o elemento (deslocamento 0); a quebra `<br>`, como o `br`
+/// Os U+00AD inseridos pela hifenização, o U+FFFC do recuo, o espaço de um
+/// elemento em linha ([kInlineSpace]) e o texto gerado (`::before`/`::after`)
+/// não vêm do documento: valem como o caractere seguinte que vem. O U+FFFC
+/// de ruby, `vertical-align` ou caixa atômica vale como o elemento (deslocamento 0); a quebra `<br>`, como o `br`
 /// (deslocamento 0, com o fim no nó seguinte, como os outros elementos).
 ///
 /// As posições de origem crescem em ordem de documento ao longo do texto
@@ -358,7 +358,7 @@ typedef AtomicSize = ({double width, double height, double baseline}) Function(
 ///
 /// Cada U+FFFC de [spec] tem um placeholder; o `ref` dele aponta para:
 /// [atomics] (`image`/`inlineBlock`), [rubies] e [rubyTexts] (`ruby`) ou
-/// [shifted] (`verticalAlign`); o do recuo é −1.
+/// [shifted] (`verticalAlign`); o do recuo e o de `space` são −1.
 final class InlineParagraph {
   /// Cria o parágrafo; use [buildInlineParagraph].
   InlineParagraph({
@@ -522,6 +522,8 @@ final class InlineParagraph {
 ///   `ascent + valor` (fs = tamanho da fonte do pai); `top`, `middle`,
 ///   `bottom` e `text-*` valem como `baseline`. Dentro do trecho, outro
 ///   deslocamento vale como `baseline`.
+/// - `padding` e `margin` laterais de elemento em linha: espaço no começo e no
+///   fim do elemento ([kInlineSpace]), nunca em cada linha.
 /// - Ruby: placeholder com `max(base, anotação)` de largura, a soma das
 ///   alturas e a base a `altura da anotação + ascent da base`.
 /// - Caixas atômicas: placeholder com o tamanho de [atomicSize] (0×0 sem
@@ -574,6 +576,7 @@ InlineParagraph buildInlineParagraph(
     sink: sink,
     atomicSize: atomicSize,
     blockNode: box.node,
+    containingWidth: containingWidth,
     viewportWidth: viewportWidth,
     viewportHeight: viewportHeight,
   );
@@ -620,6 +623,7 @@ final class _Context {
     required this.sink,
     required this.atomicSize,
     required this.blockNode,
+    required this.containingWidth,
     required this.viewportWidth,
     required this.viewportHeight,
   }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
@@ -637,6 +641,9 @@ final class _Context {
 
   /// Elemento do bloco.
   final int blockNode;
+
+  /// Largura do bloco que contém o parágrafo (0 ao medir as intrínsecas).
+  final double containingWidth;
 
   /// Base de `vw` (a mesma do SP4: a largura da página do
   /// `StyleEnvironment`).
@@ -657,13 +664,45 @@ final class _Context {
     return px.isFinite ? px : 0;
   }
 
+  /// O maior espaço no começo de um elemento em linha: metade da coluna (da
+  /// página, ao medir as larguras intrínsecas). Um valor absurdo do livro
+  /// não esvazia páginas nem empurra o texto para fora.
+  double get maxInlineSpace =>
+      (_hasColumn ? containingWidth : math.max(0, viewportWidth)) / 2;
+
+  /// O maior no fim: a coluna inteira, que só faz o que vem depois começar
+  /// na linha seguinte.
+  double get maxInlineEndSpace => _hasColumn ? containingWidth : maxInlineSpace;
+
+  bool get _hasColumn => containingWidth > 0 && containingWidth.isFinite;
+
+  /// O parágrafo é da direita para a esquerda.
+  bool get rtl => _direction(styleAt(blockStyleIndex)) == TextDirectionSpec.rtl;
+
+  /// `padding` + `margin` do começo ([end] falso) ou do fim de um elemento em
+  /// linha com o estilo [s], em px: o lado vem da direção do próprio
+  /// elemento. Nunca negativo (a `margin` negativa só desconta do `padding`)
+  /// nem maior que [maxInlineSpace] ou [maxInlineEndSpace].
+  double inlineSpace(ComputedStyle s, {required bool end}) {
+    final left = end == (_direction(s) == TextDirectionSpec.rtl);
+    final padding = s[left ? PropertyId.paddingLeft : PropertyId.paddingRight];
+    final margin = s[left ? PropertyId.marginLeft : PropertyId.marginRight];
+    final space =
+        math.max(0.0, length(padding, containingWidth)) +
+        length(margin, containingWidth);
+    final limit = end ? maxInlineEndSpace : maxInlineSpace;
+    if (space > limit) spacingLimited = true;
+    return math.min(math.max(0, space), limit);
+  }
+
   /// Estilo do bloco ou −1 (vale o estilo inicial).
   final int blockStyleIndex;
 
   final int? _xmlLang;
   final int? _htmlLang;
 
-  /// Algum `letter-spacing`/`word-spacing` negativo foi reduzido.
+  /// Algum `letter-spacing`/`word-spacing` negativo, ou espaço lateral de
+  /// elemento em linha maior que o limite, foi reduzido.
   bool spacingLimited = false;
 
   final List<AtomicSegment> atomics = [];
@@ -820,13 +859,9 @@ final class _Context {
       }
     }
 
-    _Flow(
-      this,
-      sink,
-      blockStyleIndex,
-      blockDeco,
-      box.node,
-    ).run(box.segments, 0, box.segments.length, allowShift: true);
+    _Flow(this, sink, blockStyleIndex, blockDeco, box.node)
+      ..run(box.segments, 0, box.segments.length, allowShift: true)
+      ..finish();
     sink.dropTrailingLineFeed();
 
     final firstLineIndex = box.startsBlock ? box.firstLineStyle : null;
@@ -1018,6 +1053,60 @@ final class _TextSink {
     units.add(u);
   }
 
+  /// Acrescenta [width] px de espaço de um elemento em linha
+  /// ([kInlineSpace]), num trecho próprio com a letra de [style]; com
+  /// [opens], a linha pode quebrar antes dele ([kInlineSpaceStart]). Nada
+  /// disso vem do documento.
+  void space(
+    double width,
+    TextStyleSpec style,
+    int decoration, {
+    required bool opens,
+  }) {
+    TextStyleSpec spaced(double letterSpacing) => TextStyleSpec(
+      fontFamilies: style.fontFamilies,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      italic: style.italic,
+      letterSpacing: letterSpacing,
+      lineHeight: style.lineHeight,
+      decorationLines: decoration,
+      decorationStyle: style.decorationStyle,
+      styleRef: style.styleRef,
+      locale: style.locale,
+    );
+    if (opens) {
+      _closeRun();
+      unit(kInlineSpaceStart, spaced(0));
+      ignore();
+    }
+    _closeRun();
+    unit(kInlineSpace, spaced(width));
+    ignore();
+    _closeRun();
+  }
+
+  /// O mesmo espaço num placeholder ([PlaceholderKind.space]).
+  void spaceBox(double width, TextStyleSpec style) {
+    unit(_objectReplacement, style);
+    ignore();
+    placeholders.add(
+      PlaceholderSpec(
+        width: width,
+        height: 0,
+        baselineOffset: 0,
+        kind: PlaceholderKind.space,
+      ),
+    );
+  }
+
+  void _closeRun() {
+    final style = _runStyle;
+    if (style == null) return;
+    runs.add(TextRunSpec(_runStart, units.length, style));
+    _runStyle = null;
+  }
+
   /// Acrescenta de uma vez as unidades [all], todas com [style] (o estilo é
   /// checado uma vez); em seguida chame [source] ou [ignoreAt] por unidade
   /// (quando [track]).
@@ -1163,6 +1252,20 @@ final class _TextSink {
 /// bloco, antes de quebra nem depois de outro espaço).
 typedef _Pending = ({int unit, TextStyleSpec style, int node, int offset});
 
+/// Espaço lateral de elementos em linha de um [_Flow] que tem algum.
+final class _EdgeSpaces {
+  /// Do começo de elementos ainda sem conteúdo, em px: entra logo antes do
+  /// primeiro caractere, depois do espaço em branco pendente.
+  double start = 0;
+
+  /// Decoração do espaço em [start].
+  int decoration = 0;
+
+  /// Soma dos espaços de fim seguidos que terminam em [closedAt].
+  double closed = 0;
+  int closedAt = -1;
+}
+
 /// Percorre segmentos escrevendo num [_TextSink], com o estado do colapso
 /// de espaço e da pilha de elementos em linha.
 final class _Flow {
@@ -1181,6 +1284,7 @@ final class _Flow {
   final List<int> _decorations;
 
   _Pending? _pending;
+  _EdgeSpaces? _edges;
   bool _atLineStart = true;
   bool _prevWordChar = false;
 
@@ -1221,6 +1325,7 @@ final class _Flow {
           _ruby(s);
         case LineBreakSegment(:final node):
           _pending = null;
+          if (_edges != null) _flushSpace();
           out.unit(_lf, _currentSpec());
           // Como os outros elementos (spec SP7 §8.2a): posição dentro do
           // `br` é `(br, 0)` e o fim dele é o nó seguinte.
@@ -1241,7 +1346,82 @@ final class _Flow {
             _elements.removeLast();
             _decorations.removeLast();
           }
+        case InlineSpace():
+          _edgeSpace(s);
       }
+    }
+  }
+
+  /// O espaço no começo ou no fim de um elemento em linha. O do começo
+  /// espera o primeiro caractere ([_flushSpace]); no do fim, o espaço em
+  /// branco pendente (`<i>a </i>b`) fica do lado de fora, onde a linha pode
+  /// quebrar.
+  void _edgeSpace(InlineSpace s) {
+    final width = ctx.inlineSpace(ctx.styleAt(s.style), end: s.end);
+    if (width <= 0) return;
+    // A decoração do espaço é a de fora do elemento.
+    final decoration = s.pseudo || _decorations.length < 2
+        ? _currentDecoration
+        : _decorations[_decorations.length - 2];
+    final edges = _edges ??= _EdgeSpaces();
+    if (!s.end || edges.start > 0 || out.length == 0) {
+      // Num elemento vazio, um espaço só: o do fim soma com o do começo.
+      if (edges.start == 0) edges.decoration = decoration;
+      edges.start = math.min(edges.start + width, ctx.maxInlineSpace);
+      return;
+    }
+    // Depois de uma quebra forçada, o fim é da linha que ela terminou.
+    if (out.units.last == _lf) return;
+    if (edges.closedAt != out.length) edges.closed = 0;
+    final left = math.min(width, ctx.maxInlineEndSpace - edges.closed);
+    if (left <= 0) return;
+    final spec = ctx.specOf(s.style, 0, ctx.languageOf(s.element));
+    if (ctx.rtl || _rtlBefore()) {
+      out.spaceBox(left, spec);
+    } else {
+      out.space(left, spec, decoration, opens: false);
+    }
+    edges
+      ..closed += left
+      ..closedAt = out.length;
+  }
+
+  /// Emite o espaço de começo guardado em [_edges], antes do texto [next].
+  void _flushSpace([List<int> next = const []]) {
+    final edges = _edges!;
+    if (edges.start == 0) return;
+    final width = edges.start;
+    edges.start = 0;
+    if (ctx.rtl || next.take(_strongReach).any(_isRtl)) {
+      out.spaceBox(width, _currentSpec());
+    } else {
+      out.space(width, _currentSpec(), edges.decoration, opens: true);
+    }
+  }
+
+  /// Quantos caracteres olhar, ao lado de um espaço, por um da direita para a
+  /// esquerda (pontuação e números podem vir antes dele).
+  static const int _strongReach = 16;
+
+  bool _rtlBefore() {
+    final units = out.units;
+    for (var i = units.length - 1; i >= 0; i--) {
+      if (units.length - i > _strongReach) return false;
+      if (_isRtl(units[i])) return true;
+    }
+    return false;
+  }
+
+  /// Unidade dos blocos hebraico, árabe, siríaco, thaana, n'ko e afins.
+  static bool _isRtl(int c) =>
+      (c >= 0x0590 && c <= 0x08FF) ||
+      (c >= 0xFB1D && c <= 0xFDFF) ||
+      (c >= 0xFE70 && c <= 0xFEFE);
+
+  /// Fim do conteúdo: o espaço de elementos vazios no fim da linha.
+  void finish() {
+    if (_edges != null && out.length > 0 && out.units.last != _lf) {
+      _flushSpace();
     }
   }
 
@@ -1287,6 +1467,7 @@ final class _Flow {
   /// Emite um U+FFFC com [placeholder], vindo do elemento [element].
   void _object(PlaceholderSpec placeholder, int element) {
     _flushPending();
+    if (_edges != null) _flushSpace();
     out
       ..unit(_objectReplacement, _currentSpec())
       ..placeholders.add(placeholder);
@@ -1337,6 +1518,7 @@ final class _Flow {
     // Começa a sub-linha numa base inteira (outro deslocamento dentro dela
     // vale como `baseline`).
     flow.run(segments, from, to, allowShift: false);
+    flow.finish();
     final spec = sink.toSpec(
       direction: TextDirectionSpec.ltr,
       align: TextAlignSpec.start,
@@ -1568,6 +1750,7 @@ final class _Flow {
 
     if (units.isNotEmpty) {
       _flushPending();
+      if (_edges != null) _flushSpace(units);
       final base = out.length;
       out.unitsOf(units, spec);
       for (var u = 0; u < units.length; u++) {
@@ -1579,8 +1762,9 @@ final class _Flow {
         }
       }
       _pending = newPending;
-    } else {
-      _pending ??= newPending;
+    } else if (_pending == null && newPending != null) {
+      if (_edges != null) _flushSpace();
+      _pending = newPending;
     }
     _atLineStart = lineStart;
   }

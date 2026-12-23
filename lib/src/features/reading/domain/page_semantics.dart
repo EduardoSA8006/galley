@@ -621,6 +621,10 @@ final class _Pending {
       }
       final fromDocument =
           source != null && source.map.fromDocument(k - source.delta);
+      // O espaço lateral de um elemento em linha não é texto.
+      if (!fromDocument && (u == kInlineSpace || u == kInlineSpaceStart)) {
+        continue;
+      }
       _unit(u, fromDocument);
       if (collect) {
         if (fromDocument) {

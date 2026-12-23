@@ -346,7 +346,17 @@ final class _SpecSource {
       final r = source[k];
       final s = math.max(r.start, start);
       final e = math.min(r.end, end);
-      if (e > s) runs.add(TextRunSpec(s - start, e - start, style(r.style)));
+      if (e <= s) continue;
+      var mapped = style(r.style);
+      if (map != null) {
+        final c = spec.text.codeUnitAt(s);
+        if (c == kInlineSpace || c == kInlineSpaceStart) {
+          // O espaço de um elemento em linha não é o `letter-spacing` do
+          // texto: o `::first-line` não o troca.
+          mapped = _copy(mapped, letterSpacing: r.style.letterSpacing);
+        }
+      }
+      runs.add(TextRunSpec(s - start, e - start, mapped));
     }
     var text = spec.text.substring(start, end);
     if (suffix != null && suffix.isNotEmpty) {
@@ -853,12 +863,15 @@ final class _LineLayouter {
     return start + m.lineAt(usable - 1).end;
   }
 
-  /// O medidor partiu em [end] uma palavra ou um grafema. No caso comum o
+  /// O medidor partiu em [end] uma palavra, um grafema ou o espaço de um
+  /// elemento em linha. No caso comum o
   /// último caractere, um espaço, decide.
   bool _breaksInside(int end) =>
       end < n &&
       text.codeUnitAt(end - 1) != _space &&
-      (cutsWord(text, end) || splitsGrapheme(text, end));
+      (cutsWord(text, end) ||
+          splitsGrapheme(text, end) ||
+          cutsInlineSpace(text, end));
 
   bool _holdsOnlyOpening(int start, int end) =>
       end < n &&
@@ -903,7 +916,7 @@ final class _LineLayouter {
     TextStyleSpec Function(TextStyleSpec)? map, {
     bool opening = false,
   }) {
-    void push(int to, LineInfo info, {double? hyphen}) => _remount(
+    void push(int to, LineInfo info, {double? hyphen, int? shown}) => _remount(
       piece,
       index,
       info,
@@ -912,10 +925,21 @@ final class _LineLayouter {
       left,
       width,
       map,
-      natural: info.width + (hyphen ?? 0),
+      // Com um espaço pendurado, não sobra largura para justificar.
+      natural: shown != null && shown < to ? width : info.width + (hyphen ?? 0),
       hyphenated: hyphen != null,
+      shownEnd: shown,
     );
 
+    if (!opening) {
+      final at = inlineSpaceCut(text, start, end);
+      if (at != null) {
+        // O espaço pendurado não é desenhado: a linha acaba no texto.
+        final shown = math.min(at, end);
+        push(at, _measureLine(start, shown, map), shown: shown);
+        return at;
+      }
+    }
     var cut = opening ? _lastFit(start, end, width, map) : end;
     if (opening && !cutsWord(text, cut)) return null;
     while (splitsGrapheme(text, cut)) {
@@ -1034,7 +1058,8 @@ final class _LineLayouter {
   /// Remonta a linha `[sourceStart, sourceEnd)` da linha [index] do pedaço
   /// [piece] como um pedaço próprio: com `-` no lugar do U+00AD final
   /// ([hyphenated]) e, num bloco `justify`, com o `wordSpacing` que leva a
-  /// largura [natural] até [width].
+  /// largura [natural] até [width]. Com [shownEnd], só o texto até ele é
+  /// desenhado.
   void _remount(
     int piece,
     int index,
@@ -1046,12 +1071,13 @@ final class _LineLayouter {
     TextStyleSpec Function(TextStyleSpec)? map, {
     required double natural,
     required bool hyphenated,
+    int? shownEnd,
   }) {
     // Sem os espaços finais (e sem o U+00AD de uma linha hifenizada; a
     // palavra partida por não caber não tem um, e o `-` leva o estilo da
     // última letra).
     final shy = hyphenated && _endsWithShy(sourceEnd);
-    var contentEnd = shy ? sourceEnd - 1 : sourceEnd;
+    var contentEnd = shownEnd ?? (shy ? sourceEnd - 1 : sourceEnd);
     while (contentEnd > sourceStart &&
         text.codeUnitAt(contentEnd - 1) == _space) {
       contentEnd--;
