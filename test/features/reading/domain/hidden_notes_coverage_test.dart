@@ -5,8 +5,11 @@ import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/notes_fixture.dart';
+import '../../../support/style_fixture.dart';
 
 /// Confere que todo elemento de `hiddenNotes` de [tree] (documento [path])
 /// tem uma chamada no mesmo documento para um alvo dentro dele e que a
@@ -53,6 +56,23 @@ Directory _corpusNotes() {
 }
 
 void main() {
+  test('título jogado para fora da tela fica fora do texto de leitura', () {
+    final matched = matchCss(
+      '<h2 style="position:absolute;left:-999em">Oculto <em>todo</em></h2>'
+      '<p>Visível</p>',
+      defaultSheet: true,
+    );
+    final text = buildReadingText(
+      0,
+      matched.tree,
+      restyleChecked(matched, ReaderPreferences.none),
+      linkPass(matched.tree, path: matched.path),
+    ).text;
+    expect(text, isNot(contains('Oculto')));
+    expect(text, isNot(contains('todo')), reason: 'os filhos somem junto');
+    expect(text, contains('Visível'));
+  });
+
   final fixtures = <String, Future<NotesBook> Function()>{
     '(a) aside semântico': notesSemanticAside,
     '(b) notas de fim em arquivo': notesEndnotesFile,
