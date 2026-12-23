@@ -111,4 +111,33 @@ void main() {
       isFalse,
     );
   });
+
+  group('spineIndexOf (#39)', () {
+    int? at(int i, [String? href, List<String> hrefs = spine]) =>
+        spineIndexOf(DocumentPosition(i, 0, 0, href: href), hrefs);
+
+    test('o href vence o índice, também fora do livro', () {
+      expect(at(0, 'c.xhtml'), 2);
+      expect(at(9, 'b.xhtml'), 1);
+      expect(at(-1, 'a.xhtml'), 0);
+    });
+
+    test('sem href, o índice; fora do livro ou href desconhecido, null', () {
+      expect(at(2), 2);
+      expect(at(3), isNull);
+      expect(at(-1), isNull);
+      expect(at(1, 'x.xhtml'), isNull);
+      expect(at(1, ''), isNull);
+      expect(at(0, null, const []), isNull);
+      expect(at(0, 'a.xhtml', const []), isNull);
+    });
+
+    test('arquivo repetido no spine: o índice da posição, se é dele; senão, '
+        'o primeiro', () {
+      const twice = ['a.xhtml', 'b.xhtml', 'a.xhtml'];
+      expect(at(2, 'a.xhtml', twice), 2);
+      expect(at(0, 'a.xhtml', twice), 0);
+      expect(at(1, 'a.xhtml', twice), 0);
+    });
+  });
 }
