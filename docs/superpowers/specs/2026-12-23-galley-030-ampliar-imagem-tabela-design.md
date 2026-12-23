@@ -237,9 +237,16 @@ link dentro da tabela conta como toque na tabela e espera; hoje ele também não
 **Imagem.** Não é alvo com `alt=""` explícito, nem com o maior lado desenhado abaixo de 48 px **(minha)**. `alt`
 ausente não conta como decorativa. Imagem ilegível também não é alvo: não tem tamanho natural nem o que ampliar. O corte fica no pacote porque um filtro no app só agiria depois da espera.
 
-**Tabela.** É alvo se passa nos três testes **(limiares meus)**:
+**Tabela.** É alvo se passa nos quatro testes **(limiares meus)**:
 
 - *É de dados:* duas linhas e duas colunas, no mínimo, e sem `role="presentation"` nem `role="none"`.
+- *Não é sumário:* menos da metade das linhas tem link **(decisão do usuário, 2026-12-23)**. Sumários e listas de
+  ilustrações já se leem na página, e o toque simples esperaria neles inteiros. Exatamente metade já exclui.
+  - Linha com link: a que tem `<a href>` em qualquer célula e profundidade; vários contam uma vez, `<a>` sem `href`
+    não conta. O link da legenda não é de linha nenhuma.
+  - `rowspan`: o link conta só na linha em que a célula começa.
+  - Cabeçalho e rodapé são linhas como as outras. Linha sem célula não entra na conta.
+  - Tabela aninhada: o link dela conta para a linha de fora que a contém, e ela é julgada à parte pelas próprias linhas.
 - *Foi medida:* não usa `table-layout: fixed`. Ali as células não são medidas, e medir custaria em todo livro, com o
   recurso desligado. No PG, 2 de 300 livros têm a declaração.
 - *Ganha com a vista:* está espremida (`squeezed`, `table_layout.dart:574`), ou a largura natural é ao menos 1,5 vez
@@ -249,7 +256,7 @@ ausente não conta como decorativa. Imagem ilegível também não é alvo: não 
 bordas e os espaços do livro, antes de qualquer redução para caber. O `_colMax` guardado só serve quando nenhuma célula
 nem `<col>` declara largura: um `<td width="50">` com texto longo daria 50. É só conta sobre o que já foi medido.
 
-Em tabela aninhada, vale a mais de fora que passa nos dois. Assim, uma tabela de diagramação de uma célula só não
+Em tabela aninhada, vale a mais de fora que passa em todos. Assim, uma tabela de diagramação de uma célula só não
 esconde a de dados que está dentro dela.
 
 Medição no Project Gutenberg (1.341 tabelas, 167 livros, área de 340 px): 460 cabem sem quebrar, 755 quebram linhas
