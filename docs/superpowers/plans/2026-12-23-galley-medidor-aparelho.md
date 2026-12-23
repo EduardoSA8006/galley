@@ -216,9 +216,9 @@ final class MarkRecorder {
 
 ```json
 {"v":1,"markVersion":1,"run":"p01-a","state":"done",
- "cold":{"ms":1873.2,"openToMarkMs":702.1,"firstFrameMs":612.0,"changedAfterMs":null,"invalid":null},
- "warm":[{"ms":210.4,"changedAfterMs":null,"invalid":null}],
- "refreshRate":60.0,"markMonoUs":0,"bootMinusMonoNs":0}
+ "cold":{"markMonoUs":0,"ms":1873.2,"openToMarkMs":702.1,"firstFrameMs":612.0,"changedAfterMs":null,"invalid":null},
+ "warm":[{"markMonoUs":0,"ms":210.4,"changedAfterMs":null,"invalid":null}],
+ "refreshRate":60.0,"bootMinusMonoNs":0}
 ```
 
 - Sequência: copia o livro dos assets na primeira vez (modo `hold`, no aquecimento); fria: `ms` = marca − `Process.getStartUptimeMillis()`; três quentes, cada uma depois de 500 ms de página vazia, `ms` = marca − instante da chamada; observação de 2 s na fria e na primeira quente; grava `done` com a página ainda aberta, para o PC ler a memória.
@@ -503,9 +503,8 @@ Worktree `.worktrees/marca-video`, branch local `cmp/marca-video` a partir de `c
 **Files:** Create [V] `driver/tool/marca_video.dart`, `driver/test/tool/marca_video_test.dart`
 
 **Interfaces:**
-- Consumes, só do código da branch: `AdbDevice.startScreenrecord/stopScreenrecord`, `summarizeFrames`, `measureOpen` de [V]; o app do PR 1 com os slots `a` (0.2.4) e `b` (0.2.5); `markMonoUs` e `bootMinusMonoNs` do resultado.
-- Produces: `({bool ok, Map<String, Object?> json}) evaluateMark(List<MarkSample> s)`, com `MarkSample = ({String slot, String kind, double markBootMs, double videoBootMs})`.
-
+- Consumes, só do código da branch: `AdbDevice.startScreenrecord/stopScreenrecord`, `summarizeFrames`, `measureOpen` de [V]; o app do PR 1 com os slots `a` (0.2.4) e `b` (0.2.5); `markMonoUs` de cada abertura e `bootMinusMonoNs` do resultado.
+- Produces: `enum MarkOutcome { ok, falhou, inconclusivo }` e `({MarkOutcome outcome, Map<String, Object?> json}) evaluateMark(List<MarkSample> s)`, com `MarkSample = ({String slot, String kind, double markBootMs, double videoBootMs})`.
 - Produces também: `List<Segment> splitOpenings(List<FrameSummary> fs)`: um trecho por abertura.
 
 **Como o vídeo é lido.** `measureOpen` exige hoje 3 s de tela parada e usa o último quadro do trecho; o app novo fica 2 s em cada página e segue, então recusaria tudo. Por isso:
