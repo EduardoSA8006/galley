@@ -673,8 +673,13 @@ final class _Checker {
     }
     // Fundo do `body` propagado para a página quando o `html` não tem.
     final html = container != docElement ? rootStyle : null;
-    final propagated = _background(html) == null;
-    if (!_hidden(s)) _deco(container, s, background: !propagated);
+    // Pelo livro, não pelo tema (como no layout): o fundo que o tema dá à
+    // raiz e ao `body` é o da página, fora dos itens.
+    final paints =
+        html != null &&
+        styled.hasBackground(styled.elementStyles[docElement]) &&
+        styled.hasBackground(styled.elementStyles[container]);
+    if (!_hidden(s)) _deco(container, s, background: paints);
     _pseudo(container);
     final rootFlags = _zeroSized(s) ? _zeroBox : 0;
     var flags = rootFlags;

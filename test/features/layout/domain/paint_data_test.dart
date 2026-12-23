@@ -192,6 +192,60 @@ void main() {
       expectConserved(conservationOf(dark, b.pages, b.diagnostics));
     });
 
+    // O tema dá fundo à raiz e ao `body` e apaga os das caixas: nada disso
+    // pode mudar onde a página quebra (a borda da página cai em margens, e
+    // um bloco com fundo as atravessa; um sem fundo, não).
+    for (final (name, css) in [
+      ('sem fundo', ''),
+      ('fundo no body', 'body{background:#faebd7}'),
+      (
+        'fundo no html e no body',
+        'html{background:#fff} body{background:#eee}',
+      ),
+      ('fundo nas caixas', '.f{background:#dde;padding:20px 0}'),
+      ('fundo na tabela', 'table,tr,td{background:#dde}'),
+    ]) {
+      test('sem tema e com tema: as mesmas páginas ($name)', () {
+        final body = [
+          for (var i = 1; i < 24; i++)
+            '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+                '<p>${wordsForLines(i % 3 + 1)}</p></div>'
+                '<p>${wordsForLines(i % 5 + 1)}</p>'
+                '<table><tr><td>a</td><td>b</td></tr></table>',
+        ].join();
+        final sheet = 'p{margin:0 0 37px} $css';
+        final plain = chapter(body, css: sheet);
+        final a = paginate(plain.document, plain.styled);
+        expect(a.pages.length, greaterThan(5));
+        for (final prefs in [_light, _dark]) {
+          final themed = chapter(body, css: sheet, prefs: prefs);
+          final b = paginate(themed.document, themed.styled);
+          _expectSamePages(a.pages, b.pages, plain, themed);
+          // E de volta: o fundo do livro reaparece sem repaginar.
+          _expectSamePages(b.pages, a.pages, themed, plain);
+          expectConserved(conservationOf(themed, b.pages, b.diagnostics));
+        }
+      });
+    }
+
+    // O fundo que o tema apaga: a margem entre os parágrafos da caixa cai no
+    // pé da página, e a caixa a atravessa. Compara só o começo das páginas,
+    // que é o que quem lê vê mudar.
+    test('caixa com fundo do livro: o tema não muda onde a página começa', () {
+      final body = [
+        for (var i = 1; i < 24; i++)
+          '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+              '<p>${wordsForLines(i % 5 + 1)}</p></div>',
+      ].join();
+      const css = 'p{margin:0 0 61px} .f{background:#dde}';
+      List<Object> tops(TestChapter c) => [
+        for (final page in paginate(c.document, c.styled).pages)
+          (page.start, page.positions.first.rect.top),
+      ];
+      final plain = tops(chapter(body, css: css));
+      expect(tops(chapter(body, css: css, prefs: _dark)), plain);
+    });
+
     test('estilos que só diferem em cor: mesma geometria e linhas', () {
       const cssA =
           'body{margin:0;color:#111} p{margin:0 0 4px} em{color:#a00} '

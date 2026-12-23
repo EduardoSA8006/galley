@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'computed_style.dart';
+import 'css_value.dart';
+import 'properties.dart';
 import 'selector.dart';
 import 'stylesheet.dart';
 
@@ -23,6 +25,7 @@ final class StyledDocument {
     required this.fontFaces,
     required this.pageMargins,
     this.pageBackground,
+    this.publisherBackgrounds,
     this.internalError,
   }) : assert(
          pseudoElements.length == pseudoKinds.length &&
@@ -61,6 +64,20 @@ final class StyledDocument {
   /// Cor ARGB do fundo da página, quando um tema a impõe; `null` = sem
   /// imposição (vale o fundo da editora nos elementos).
   final int? pageBackground;
+
+  /// Com tema, por estilo de [styles], 1 se a editora dá fundo visível (o
+  /// tema o apaga); `null` sem tema. Ver [hasBackground].
+  final Uint8List? publisherBackgrounds;
+
+  /// Se o livro dá fundo visível ao estilo [style] (−1 = nenhum), com ou sem
+  /// tema: é o que o layout olha, para o tema trocar só cores e nunca as
+  /// páginas. A cor que se pinta é a da `ChapterColors`.
+  bool hasBackground(int style) {
+    if (style < 0 || style >= styles.length) return false;
+    final publisher = publisherBackgrounds;
+    if (publisher != null) return publisher[style] != 0;
+    return isVisibleColor(styles[style][PropertyId.backgroundColor]);
+  }
 
   /// Tipo da exceção inesperada no casamento (copiado de
   /// `MatchedDocument.internalError`) ou no próprio `restyle`, que fez o
@@ -110,6 +127,7 @@ final class StyledDocument {
     var bytes =
         64 +
         elementStyles.lengthInBytes +
+        (publisherBackgrounds?.lengthInBytes ?? 0) +
         _pseudoElements.lengthInBytes +
         _pseudoKinds.lengthInBytes +
         _pseudoStyles.lengthInBytes +
@@ -125,3 +143,6 @@ final class StyledDocument {
     return bytes;
   }
 }
+
+/// Se [v] é uma cor com alfa > 0.
+bool isVisibleColor(CssValue v) => v is CssColor && (v.argb >>> 24) != 0;

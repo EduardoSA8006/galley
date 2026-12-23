@@ -891,6 +891,74 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
     });
 
+    // O layout não vê o tema: as páginas postas depois da troca são as do
+    // índice de antes dela. Margens grandes, para a borda da página cair
+    // nelas; o fundo do `body` e o das caixas são os que o tema troca.
+    for (final (name, css) in [
+      ('livro sem fundo', ''),
+      ('fundo no body', 'body{background:#faebd7}'),
+      ('fundo nas caixas', '.f{background:#dde;padding:20px 0}'),
+    ]) {
+      test('sem tema → tema → sem tema com o livro aberto: nenhuma linha '
+          'perdida ou repetida, nenhuma página vazia ($name)', () async {
+        final book = await _book(
+          css: 'body,p,div{margin:0} p{margin-bottom:61px} $css',
+          body: (spine) => [
+            for (var i = 1; i < 24; i++)
+              '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+                  '<p>${wordsForLines(i % 5 + 1)}</p></div>'
+                  '<p>${wordsForLines(i % 11 + 1)}</p>',
+          ].join(),
+        );
+        final h = _harness();
+        await h.openReady(book);
+        await h.drain();
+
+        List<String> shown() {
+          final key = h.currentPage!;
+          return [
+            for (final s in h.engine.pages!.snapshotOf(key)!.content.positions)
+              '${key.spine}/${s.node}:${s.start}-${s.end} ${s.rect}',
+          ];
+        }
+
+        // O livro todo, página a página, como quem lê; volta a [at] no fim.
+        Future<List<List<String>>> read(DocumentPosition at) async {
+          await h.run(() => h.controller.goTo(const DocumentPosition(0, 0, 0)));
+          final pages = [shown()];
+          while (!h.state.isLastPage) {
+            await h.run(h.controller.next);
+            pages.add(shown());
+          }
+          await h.run(() => h.controller.goTo(at));
+          return pages;
+        }
+
+        await h.run(() => h.controller.goToSpine(1));
+        await h.run(h.controller.next);
+        await h.run(h.controller.next);
+        final at = h.state.position!;
+        final page = h.state.page;
+        final before = await read(at);
+        expect(before.length, greaterThan(15));
+
+        for (final prefs in const [
+          ReaderPreferences(theme: Preference(_dark)),
+          ReaderPreferences.none,
+        ]) {
+          h.controller.preferences = prefs;
+          await h.drain();
+          expect(h.state.position, at);
+          expect(h.state.page, page);
+          final after = await read(at);
+          expect(after.where((p) => p.isEmpty), isEmpty);
+          expect(after, before);
+          expect(h.state.position, at);
+          expect(h.state.page, page);
+        }
+      });
+    }
+
     test('restyle que falha sem ser fatal: tenta de novo com recuo e, '
         'depois de 3 tentativas, ReaderFailed', () async {
       final book = await _book();

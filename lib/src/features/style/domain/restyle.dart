@@ -559,6 +559,14 @@ StyledDocument _restyle(
     fontFaces: matched.fontFaces,
     pageMargins: matched.pageMargins,
     pageBackground: pass.theme?.background,
+    publisherBackgrounds: themed
+        ? Uint8List.fromList([
+            for (final p in stylePublisher)
+              isVisibleColor(publisherColors[p].values[_backgroundIndex])
+                  ? 1
+                  : 0,
+          ])
+        : null,
     internalError: matched.internalError,
   );
 }
@@ -661,6 +669,9 @@ const List<int> _themedColorProperties = [
   PropertyId.textDecorationColor,
   PropertyId.textEmphasisColor,
 ];
+
+/// Posição do `background-color` em [_themedColorProperties].
+const int _backgroundIndex = 1;
 
 /// As cores da editora de um elemento (as de [_themedColorProperties], na
 /// ordem), calculadas como o `ValueComputer` faria sem tema: [computed] são
