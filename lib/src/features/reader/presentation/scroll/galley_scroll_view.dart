@@ -1790,6 +1790,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // pedido que o causou (ou, de propósito, não: a fala na mesma faixa, a
     // repaginação), e um relayout sem gesto só refina o topo.
     final moved = !_program && (_userMoved || _scrolling);
+    if (moved) session.noteUserMove(origin);
     // O salto assenta já (não há notificação de rolagem); a rolagem do
     // usuário assenta depois da pausa ([_settleAfterScroll]). Um relayout
     // sem interação nunca assenta por si: `_settleDue` só nasce de uma
@@ -1823,14 +1824,29 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       session.updateScrollWindow(window);
     }
     _demandChapters(session, render, strips, paginator, offset, velocity);
-    if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
     // repouso espera o relatório com a linha exata (o conteúdo chegando
     // refaz o layout), senão a posição assentada recuaria até uma tela.
     if (!exact) return;
-    _settleDue = false;
-    session.viewSettled();
+    if (settled) {
+      _settleDue = false;
+      session.viewSettled();
+    }
+    // Em todo relatório, não só nos de um movimento: repaginar ou completar
+    // o capítulo seguinte também leva ao fim. Depois do `viewSettled`, e só
+    // sem a pausa do repouso por cumprir: passar pelo fim não conta.
+    session.reportRest(
+      atRest: !_scrolling && _settleTimer == null && !_settleHeld,
+      endVisible: _endVisible(render, strips),
+    );
   }
+
+  /// O fim do conteúdo do livro está na tela (os capítulos ainda estimados
+  /// contam na altura: a sessão confere se o fim é exato). A folga cobre a
+  /// física que assenta a uma fração de pixel da borda.
+  bool _endVisible(RenderGalleyScrollSliver render, ScrollStrips strips) =>
+      render.layoutScrollOffset + render.viewportExtent >=
+      strips.model.totalExtent - 1;
 
   /// A faixa do topo visível: a primeira que passa do recuo de cima da
   /// área segura (as de cima dela ficam sob a barra de status, #88), ou

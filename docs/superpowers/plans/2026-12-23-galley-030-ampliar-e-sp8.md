@@ -505,11 +505,12 @@ Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição 
 
 **Files:** Modify `reader_events.dart`, `reader_session.dart` (`_publish`, `:2058`), `galley_paged_view.dart:461`, `scroll/galley_scroll_view.dart:1795-1832`, `lib/galley.dart`; Create `test/features/reader/presentation/book_end_test.dart`; Modify `doc/snippets/reading.dart`, `doc/{en,pt-BR}/reading.md`
 
-**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})` e, em `ReaderSession`, `@internal void reportRest({required bool atRest, required bool endVisible})`.
+**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})` e, em `ReaderSession`, `@internal void reportRest({required bool atRest, required bool endVisible})` e `noteUserMove(origin)`.
 
-**Dois pontos que o código de hoje não dá de graça:**
-- **`restore` na abertura.** `viewSettled` não serve: na abertura, `_moveOrigin` fica `null` e `_lastSettled` já é a âncora (`:2057`), e ele sai cedo. A conferência do fim é um método à parte, sem essas saídas, e a origem é `_moveOrigin ?? _openOrigin`.
-- **Repouso na rolagem.** A vista só chama `viewSettled` com `_settleDue`, que nasce de um movimento: repaginar ou completar o capítulo seguinte não passa por ali. Então a vista chama `reportRest` em **todo** relatório com o topo exato, com ou sem `_settleDue` (`atRest` = `!_scrolling`); a paginada, no mesmo lugar em que chama `viewSettled`, com `endVisible: true`. A sessão guarda os dois valores e confere ali e em `_publish`. Troca de geração zera os dois, até a vista informar de novo.
+**Três pontos que o código de hoje não dá de graça:**
+- **`restore` na abertura.** `viewSettled` não serve: na abertura, `_moveOrigin` fica `null` e `_lastSettled` já é a âncora, e ele sai cedo. A conferência do fim é um método à parte, sem essas saídas, e a origem é a do último movimento do fim (`_endOrigin ?? _openOrigin`), um registro separado: inclui a fala na mesma página e a rolagem que não troca a linha do topo, e não muda o `PositionSettled`.
+- **Repouso nos dois modos.** O evento sai com a vista em repouso, depois do `PositionSettled`. A paginada chama `reportRest` no mesmo lugar em que chama `viewSettled`, com `endVisible: true`; a rolagem, em **todo** relatório com o topo exato, com `atRest` falso enquanto rola ou a pausa do repouso não acabou.
+- **Sem leitor na tela, nada sai.** Só `reportRest` confere o fim (nunca `_publish`): o capítulo que completa muda o estado, e a vista montada informa de novo.
 
 - [ ] **Step 1: Testes que falham**, nos dois modos: chegar por gesto → 1 evento, `origin` `gesture`, depois do `PageChanged`; voltar e chegar de novo → nenhum; capítulo seguinte vazio que só completa depois da virada → sai quando completa; fonte menor que leva à última página → sai; virada desfeita → nenhum; reabrir no fim → `restore`, sem nenhum movimento; rolagem parada que chega ao fim só por fonte menor, ou porque o capítulo seguinte vazio completou → sai, sem gesto; livro vazio → nenhum; livro de uma página → 1; rolagem com o topo na última faixa e o fim fora da tela → nenhum até o fim aparecer; outro livro no mesmo controller → sai de novo.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar com um `bool` por sessão, zerado ao abrir outro livro. **Step 4:** → PASS.

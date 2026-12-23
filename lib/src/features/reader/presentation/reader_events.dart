@@ -97,6 +97,42 @@ final class PositionSettled extends ReaderEvent {
   String toString() => 'PositionSettled(${origin.name}, $position, $progress)';
 }
 
+/// The reader reached the end of the book: at rest on the last page, or in
+/// scroll mode with the end of the content on screen. Emitted once per opened
+/// book, after the [PositionSettled] of the same move. Passing through the end
+/// and leaving it without coming to rest does not count.
+///
+/// The end of the book is the end of the last item of the spine, the items
+/// marked `linear="no"` included.
+///
+/// It is not emitted while the end is not known yet (the last chapters are
+/// still being laid out), and a page turn that is undone before it finishes
+/// does not count. A book with no content never emits it, and going back and
+/// reaching the end again does not repeat it. Without a `GalleyReader` on
+/// screen it is not emitted.
+///
+/// Opening a book that already shows its end (a short book, or a saved
+/// position at the end) emits it too: check [origin] to ignore that case.
+final class BookEndReached extends ReaderEvent {
+  /// Creates the event.
+  const BookEndReached({required this.origin});
+
+  /// Where the last move before the end was reached came from, speech on the
+  /// same page included; without a move since the book was opened, the origin
+  /// of the opening.
+  final PageChangeOrigin origin;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BookEndReached && other.origin == origin;
+
+  @override
+  int get hashCode => origin.hashCode;
+
+  @override
+  String toString() => 'BookEndReached(${origin.name})';
+}
+
 /// A reading activity signal: a user interaction (tap, drag, scroll,
 /// accessibility, selection, key) or speech. An app can use it to mark session
 /// activity, and can report its own with [GalleyController.reportInteraction].

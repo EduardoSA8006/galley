@@ -47,7 +47,7 @@ import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/reading/presentation/selection_model.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show internal, visibleForTesting;
 
 /// Quantos fragmentos de nota a sessão guarda (spec §8.5).
 const int kNoteFragmentCache = 8;
@@ -413,6 +413,15 @@ final class ReaderSession {
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
 
+  /// A origem do último movimento, para [BookEndReached] (`null` antes de
+  /// qualquer um). Separada de [_moveOrigin]: conta também a fala na mesma
+  /// página e a rolagem que não troca a linha do topo, sem mudar o
+  /// `PositionSettled`.
+  PageChangeOrigin? _endOrigin;
+
+  /// [BookEndReached] já saiu (uma vez por livro: a sessão é dele).
+  bool _bookEndReached = false;
+
   /// O leitor já ficou pronto alguma vez (uma falha depois não o desfaz).
   bool _opened = false;
 
@@ -644,6 +653,46 @@ final class ReaderSession {
         progress: _state.progress,
       ),
     );
+  }
+
+  /// O usuário moveu a vista com [origin] (a rolagem, mesmo sem trocar a
+  /// linha do topo, que [focusScroll] não vê): a origem do fim do livro.
+  @internal
+  void noteUserMove(PageChangeOrigin origin) => _endOrigin = origin;
+
+  /// A vista informa se está parada ([atRest]: sem arraste, virada nem
+  /// rolagem, e sem a pausa do repouso por cumprir) e se o fim do que ela
+  /// mostra está na tela ([endVisible]: na paginada, sempre; na rolagem, o
+  /// fim do conteúdo, não só o começo da última faixa). Com os dois e o fim
+  /// exato do livro, emite [BookEndReached]. Vem depois de [viewSettled] e,
+  /// diferente dele, vale sem movimento (abertura, repaginação, o capítulo
+  /// seguinte que completa): só a vista chama, então sem leitor na tela nada
+  /// sai.
+  @internal
+  void reportRest({required bool atRest, required bool endVisible}) {
+    if (_disposed || !atRest || !endVisible) return;
+    _checkBookEnd();
+  }
+
+  /// A vista na tela inclui a última página do livro, com tudo depois dela
+  /// conhecido (nunca por estimativa: um capítulo incompleto não é o fim).
+  bool get _showsExactEnd {
+    final current = _current;
+    if (current == null || current.generation != _generation) return false;
+    final last = _view.isEmpty ? current : _view.last;
+    return _move(last, 1).$1 == _Move.edge;
+  }
+
+  void _checkBookEnd() {
+    if (_bookEndReached ||
+        _paused ||
+        _request != null ||
+        _status is! ReaderReady ||
+        !_showsExactEnd) {
+      return;
+    }
+    _bookEndReached = true;
+    _events.add(BookEndReached(origin: _endOrigin ?? _openOrigin));
   }
 
   /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
@@ -1990,6 +2039,7 @@ final class ReaderSession {
         // `goTo` para outra posição na mesma página: a âncora muda sem
         // troca de página (a repaginação, sem origem, não conta).
         if (request.origin != null && anchor != _anchor) {
+          _endOrigin = request.origin;
           if (request.origin == PageChangeOrigin.speech) {
             // A fala na mesma página (uma frase adiante) não emite: só o fim
             // de uma virada conta, senão sairia um evento por frase. Com
@@ -2094,6 +2144,7 @@ final class ReaderSession {
       _emitPageChanged(_openOrigin);
     } else if (changed && request.origin != null) {
       _moveOrigin = request.origin;
+      _endOrigin = request.origin;
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);

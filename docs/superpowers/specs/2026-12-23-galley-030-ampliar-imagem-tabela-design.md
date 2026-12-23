@@ -424,11 +424,15 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. Decisão do usuário:
   }
   ```
 
-  - **Gatilho:** `isLastPage` verdadeiro com o leitor em repouso (o mesmo momento do `PositionSettled`), e não o
-    `PageChanged`. O fim pode só ser conhecido depois da virada, quando os capítulos seguintes entram no índice; uma
-    mudança de fonte também pode levar à última página sem `PageChanged`. Nos dois casos sai quando o valor muda.
-  - **`origin`:** a do último movimento. Reabrir o livro já no fim dá `restore`, e o app ignora se quiser.
-  - Virada começada e desfeita não conta. Livro sem conteúdo não emite.
+  - **Gatilho:** `isLastPage` verdadeiro com a vista em repouso, nos dois modos, depois do `PositionSettled` do mesmo
+    movimento, e não o `PageChanged`. Repouso é sem arraste, virada nem rolagem e, na rolagem, depois da pausa do
+    `PositionSettled`. Passar pelo fim e voltar sem parar não emite. O fim pode só ser conhecido depois da virada,
+    quando os capítulos seguintes entram no índice; uma mudança de fonte também pode levar à última página sem
+    `PageChanged`. Nos dois casos sai quando a vista, parada, volta a informar.
+  - **`origin`:** a do último movimento, incluída a fala na mesma página e a rolagem de poucos px. É um registro
+    próprio: o `PositionSettled` não muda. Reabrir o livro já no fim dá `restore`, e o app ignora se quiser.
+  - Virada começada e desfeita não conta. Livro sem conteúdo não emite. Sem leitor na tela não sai.
+  - O fim é o do último item do spine, os `linear="no"` incluídos. Nunca sai por estimativa.
   - **Repouso na rolagem:** a vista informa que está parada também depois de repaginar, sem movimento do usuário.
   - **Rolagem:** além do `isLastPage`, o fim do conteúdo tem de estar visível, não só o começo da última faixa.
   - Uma vez por livro aberto; voltar e chegar de novo ao fim não repete.
