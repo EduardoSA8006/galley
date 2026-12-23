@@ -2694,6 +2694,13 @@ renderizar não pode sentir nada:
 - Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
   com `position.spine` basta (provável: basta; só documentar o padrão).
 
+**Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
+mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
+própria. Falta um teste do fim que só é conhecido depois que a vista parou
+(capítulo vazio completando por último, sem novo relato da vista): o
+capítulo preso no worker falso trava a fila de fatias antes de a última
+página montar.
+
 ## Ideias do ReadEra 26.11 (0.3.0)
 
 Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
