@@ -1054,7 +1054,16 @@ final class _BoxBuilder {
       columnStyles: t.columnStyles.length > columns
           ? t.columnStyles.sublist(0, columns)
           : t.columnStyles,
+      presentational: t.style >= 0 && _presentational(t.node),
     );
+  }
+
+  /// O `role` de [element] diz que ele é só diagramação.
+  bool _presentational(int element) {
+    final role = tree.attribute(element, Namespaces.none, 'role');
+    if (role == null) return false;
+    final name = role.trim().toLowerCase();
+    return name == 'presentation' || name == 'none';
   }
 
   /// Ajusta a grade de [rows] e devolve o número de colunas: `rowspan`
