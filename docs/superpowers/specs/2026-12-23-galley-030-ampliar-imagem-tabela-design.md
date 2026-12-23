@@ -1,7 +1,8 @@
 # Ampliar imagem e tabela na 0.3.0
 
-Data: 2026-12-23. Estado: **as oito decisões de base foram aprovadas pelo usuário em 2026-12-23**; o desenho
-completo, aqui, ainda espera a aprovação dele. Nenhum código antes disso.
+Data: 2026-12-23. Estado: **aprovado pelo usuário em 2026-12-23** (as oito decisões de base, o desenho e as
+três pendências). Corrigida no mesmo dia depois da revisão. Plano:
+`docs/superpowers/plans/2026-12-23-galley-030-ampliar-e-sp8.md`.
 
 Base: `origin/main` em 5b8187b5 (0.2.5). Linhas citadas dessa revisão, relativas a `lib/src/features/`.
 Números medidos em sondas descartáveis, em JIT e com a máquina carregada: valem como ordem de grandeza. Nada foi
@@ -27,7 +28,8 @@ o fechar são do app.
 
 - Tela cheia, zoom, arraste e botão de fechar no pacote. O exemplo e o guia trazem uma versão pronta.
 - Seleção, busca e destaques dentro da vista (decisão 4; vai para "Fora da 0.3.0").
-- `inline-block` alto dentro da célula (decisão 8; issue própria).
+- `inline-block` alto dentro da célula (decisão 8; issue #133).
+- Imagem ou tabela como alvo dentro do `GalleyNoteView` e da própria `GalleyTableView`.
 - Toque longo como gesto de ampliar.
 
 ## Decisões do usuário (2026-12-23)
@@ -36,7 +38,12 @@ o fechar são do app.
 2. Só respondem as tabelas que ganham com a vista.
 3. A borda de virar vence na hora sobre a imagem que a cobre.
 4. Primeira versão da vista sem seleção, busca nem destaques.
-8. A #127 entra antes da vista; o `inline-block` alto na célula é issue própria.
+8. A #127 entra antes da vista; o `inline-block` alto na célula é a issue #133.
+
+Decididas depois, junto da aprovação do desenho:
+
+- A borda de virar vence também sobre a tabela. Com `edgeTaps` no padrão, ela abre pelos 44% do centro da tela.
+- `BookEndReached` entra nesta spec, em PR próprio. `LinkLongPressed` vai para spec própria, ainda na 0.3.0.
 
 Já valiam: gesto por alvo, desligado por padrão; o link vence; o toque simples só espera em cima do alvo; a vista
 abre já legível. A numeração é a da lista aprovada; as decisões 5 a 7 estão na spec irmã.
@@ -75,7 +82,8 @@ class GalleyReader extends StatefulWidget {
   /// [TableActivated]. Empty by default.
   ///
   /// A single tap on such content waits for a possible second tap (about
-  /// 300 ms) before it reaches [onTap]. Taps elsewhere never wait.
+  /// 300 ms) before it reaches [onTap]. Taps elsewhere never wait. If the
+  /// page changes during the wait, the tap is dropped.
   final Set<ActivationTarget> doubleTapTargets;
 
   /// Name read by the screen reader for a table without a caption.
@@ -92,8 +100,8 @@ final class ImageActivated extends ReaderEvent {
   /// The activated image.
   final ReaderImage image;
 
-  /// Rectangle of the image on the page, in the local coordinates of the
-  /// `GalleyReader`.
+  /// Rectangle of the visible part of the image, in the local coordinates of
+  /// the `GalleyReader`.
   final Rect anchorRect;
 }
 
@@ -108,11 +116,14 @@ final class TableActivated extends ReaderEvent {
   final ReaderTable table;
 
   /// Rectangle of the visible part of the table, in the local coordinates of
-  /// the `GalleyReader`.
+  /// the `GalleyReader`. When pages are shown, only the part on the tapped
+  /// page.
   final Rect anchorRect;
 }
 
 /// An image of the book.
+///
+/// Two values are equal when they are the same place of the same book.
 @immutable
 final class ReaderImage {
   const ReaderImage({
@@ -143,6 +154,9 @@ final class ReaderImage {
 }
 
 /// A table of the book.
+///
+/// Two values are equal when they are the same table of the same book, even if
+/// the font or the page size changed in between.
 @immutable
 final class ReaderTable {
   const ReaderTable({
@@ -154,10 +168,12 @@ final class ReaderTable {
   /// Start of the table in the book.
   final DocumentPosition position;
 
-  /// Width at which no cell of the table wraps, in logical pixels.
+  /// Width at which no cell of the table wraps, in logical pixels, when the
+  /// table was activated.
   final double naturalWidth;
 
-  /// Whether a word is broken because the table does not fit the page.
+  /// Whether words could break because the table did not fit the page when it
+  /// was activated.
   final bool isSqueezed;
 }
 
@@ -165,7 +181,11 @@ final class ReaderTable {
 /// width.
 ///
 /// It does not zoom, pan or close: put it in an `InteractiveViewer` with
-/// `constrained: false`, inside your own route.
+/// `constrained: false`, inside your own route. The width comes from the table
+/// and from the page of the reader, not from the space around this widget; a
+/// finite maximum width limits it.
+///
+/// Only taps on links are handled here; any other gesture is left to the app.
 class GalleyTableView extends StatefulWidget {
   const GalleyTableView({
     super.key,
@@ -187,7 +207,12 @@ class GalleyTableView extends StatefulWidget {
 
 - Os nomes não citam o gesto: o leitor de tela também ativa, e outro gesto pode vir depois. Seguem o padrão dos
   eventos atuais (substantivo + particípio, `final class`, `==`, `hashCode`, `toString`).
-- `==` de `ReaderImage` ignora `load`.
+- **Identidade.** Os objetos que o leitor emite levam por dentro o `EpubBook.contentFingerprint`, por um parâmetro
+  `@internal` do construtor. É a impressão do conteúdo, então fechar e reabrir o livro mantém o objeto válido.
+  - `ReaderTable`: `==` e `hashCode` por impressão e `position`. Largura e `isSqueezed` ficam fora, para a mesma tabela
+    reativada depois de trocar a fonte não recarregar a vista.
+  - `ReaderImage`: `==` e `hashCode` por impressão, `href` e `position`. Os demais campos, `load` inclusive, ficam fora.
+  - Os eventos comparam o objeto e o `anchorRect`.
 - `ReaderEvent` é `sealed`: evento novo só em versão menor, com linha no CHANGELOG. `ActivationTarget` entra na
   lista de enums que podem crescer em `stability.md`.
 - `lib/galley.dart` e `tool/api_surface` mudam junto.
@@ -199,29 +224,39 @@ Um ponto só tem alvo se o app o pediu em `doubleTapTargets`. A ordem, da mais f
 1. Seleção ativa: o toque limpa a seleção, na hora.
 2. Link ou nota: segue o link, na hora, também dentro da célula. `tapLink` (`reader_session.dart:1236`) é separado
    em "achar" e "ativar".
-3. Borda de virar, com `edgeTaps` ligado: vira na hora. Vale também para a tabela, que quase sempre ocupa a
-   largura toda **(minha: a decisão 3 falava só de imagem)**.
+3. Borda de virar, com `edgeTaps` ligado: vira na hora, sobre imagem e sobre tabela.
 4. Imagem.
 5. Tabela.
 6. O resto do toque de hoje: destaque e `onTap`.
 
 Também não há alvo durante a virada, durante o arraste e no toque que só parou a rolagem.
 
-**Imagem.** Não é alvo com `alt=""` explícito, nem com o maior lado desenhado abaixo de 48 px **(minha)**. `alt`
-ausente não conta como decorativa. O corte fica no pacote porque um filtro no app só agiria depois da espera.
+Os links do capítulo podem ainda não ter chegado do worker quando a página aparece. Nesse intervalo, o toque num
+link dentro da tabela conta como toque na tabela e espera; hoje ele também não abre o link. Limite aceito.
 
-**Tabela.** É alvo se passa nos dois testes **(limiares meus)**:
+**Imagem.** Não é alvo com `alt=""` explícito, nem com o maior lado desenhado abaixo de 48 px **(minha)**. `alt`
+ausente não conta como decorativa. Imagem ilegível também não é alvo: não tem tamanho natural nem o que ampliar. O corte fica no pacote porque um filtro no app só agiria depois da espera.
+
+**Tabela.** É alvo se passa nos três testes **(limiares meus)**:
 
 - *É de dados:* duas linhas e duas colunas, no mínimo, e sem `role="presentation"` nem `role="none"`.
-- *Ganha com a vista:* está espremida (`squeezed`, `table_layout.dart:574`), ou a largura sem quebra é ao menos
-  1,5 vez a largura dada.
+- *Foi medida:* não usa `table-layout: fixed`. Ali as células não são medidas, e medir custaria em todo livro, com o
+  recurso desligado. No PG, 2 de 300 livros têm a declaração.
+- *Ganha com a vista:* está espremida (`squeezed`, `table_layout.dart:574`), ou a largura natural é ao menos 1,5 vez
+  a largura que a tabela recebeu.
+
+**Largura natural:** a soma dos máximos de `_bounds(declared: false)` (`table_layout.dart:1495`) mais as bordas e os
+espaços da tabela. Não serve o `_colMax` guardado: ele inclui o `width` do livro, e um `<td width="50">` com texto longo
+daria 50. É só conta sobre o que já foi medido.
 
 Em tabela aninhada, vale a mais de fora que passa nos dois. Assim, uma tabela de diagramação de uma célula só não
 esconde a de dados que está dentro dela.
 
 Medição no Project Gutenberg (1.341 tabelas, 167 livros, área de 340 px): 460 cabem sem quebrar, 755 quebram linhas
 e 126, em 41 livros, estão espremidas. Entre as que não cabem, a razão mediana é 1,5: perto de metade delas vira
-alvo. O filtro de duas linhas por duas colunas não foi medido; o PR 3 refaz a conta e mostra a lista das excluídas.
+alvo. Essa conta usou o máximo com `width` declarado e não
+tinha o filtro de duas linhas por duas colunas. O PR 3 a refaz com a regra final e mostra as excluídas; ela é
+**refeita depois do PR 10**, porque os PRs 9b e 10 mudam as larguras.
 
 ## Comportamento
 
@@ -230,28 +265,61 @@ alvo. O filtro de duas linhas por duas colunas não foi medido; o PR 3 refaz a c
 | Recurso desligado | Igual a hoje; o reconhecedor nem entra na árvore |
 | Toque simples fora do alvo | `onTap` na hora |
 | Toque simples no alvo | `onTap` depois de 300 ms |
+| A página mostrada muda durante a espera | O toque é descartado: sem `onTap` e sem virada **(minha)** |
 | Toque duplo no alvo | Um evento; nenhum `onTap`, nenhuma virada |
 | Toque duplo fora do alvo | Dois `onTap`, como hoje |
 | Um toque no alvo e outro fora, ou em dois alvos | Dois toques simples, nenhum perdido |
+| Dois toques no mesmo alvo, a mais de 100 px (`kDoubleTapSlop`) | Dois toques simples, nenhum perdido |
 | Imagem de página inteira | O centro abre; as bordas viram na hora |
 | Destaque dentro da tabela | O toque simples nele espera 300 ms |
-| Tabela partida entre páginas | O retângulo é o da parte tocada; a vista mostra a tabela inteira |
+| Tabela partida entre páginas | O retângulo é o da parte na página tocada, também em página dupla; a vista mostra a tabela inteira |
+| Alvo cortado na rolagem | O retângulo é a união das faixas visíveis do alvo, recortada na área do leitor |
+| Os dois toques em faixas diferentes do mesmo alvo | É toque duplo: o alvo se compara pelo nó, não pelo item pintado |
 | Página dupla e livro da direita para a esquerda | Sem regra especial |
 | SVG que só embrulha uma imagem | `href` e bytes da imagem de dentro |
 
 O toque duplo e a ação do leitor de tela emitem um `ReaderInteraction` antes do evento (`tap` e `accessibility`).
 
 **Armadilha do reconhecedor.** Recusar o segundo toque com `rejectGesture` estoura uma asserção da arena do Flutter
-e perde o primeiro. A recusa vai pelo `allowedButtonsFilter`, que devolve o primeiro toque na hora. Isso depende de um
-detalhe do Flutter: um teste próprio tem de falhar se ele mudar.
+e perde o primeiro. A recusa vai pelo `allowedButtonsFilter`: `isPointerAllowed` então zera o estado e devolve o
+primeiro toque na hora.
+
+O mesmo filtro recusa o segundo toque **longe demais**. Sem isso, `addAllowedPointer` ignora o ponteiro a mais de
+`kDoubleTapSlop` sem soltar o primeiro, que se perde; numa tabela larga isso é fácil de acontecer. A subclasse guarda o
+ponto do primeiro toque e compara antes de aceitar o segundo.
+
+As duas recusas dependem de detalhes do Flutter: testes próprios têm de falhar se eles mudarem.
 
 ## Região da tabela
 
 `_tableFragment` e `_tableFragmentOut` (`block_layout.dart:5937`, `:6218`) gravam na página um `PaintItem` novo, que
 não pinta: nó, retângulo, largura natural e se está espremida. Ele acompanha os mesmos deslocamentos e recortes dos
-outros itens. O tipo é `sealed`, então o compilador aponta cada `switch`.
+outros itens. A legenda faz parte da região, porque a vista a mostra **(minha)**; a largura natural não a conta. Só a
+tabela que é alvo grava região.
 
-`ImageItem` ganha o nó da imagem. Custo: um objeto por tabela por página, e nada em página sem tabela.
+O tipo é `sealed`, mas **o compilador não aponta todos os pontos**: vários `switch` têm `default` e descartariam o item
+em silêncio. Os pontos, em `layout/domain/` salvo indicação, e o que cada um tem de fazer:
+
+| Ponto | O que faz com a região | Teste |
+|---|---|---|
+| `block_layout.dart:2654`, `_sliceEntry` | recorta na faixa, como a caixa de fundo | tabela aninhada em célula partida; float alto |
+| `:7533`, `_CellSlicer._extent` | dá topo e pé; hoje o `default` a tira de todas as páginas | a mesma célula, em três páginas |
+| `:2624`, `_blank` | não conta: hoje qualquer entrada torna o fragmento "não vazio" | tabela sem conteúdo: mesmas páginas de antes |
+| `:1290` e `:2577`, extensão dos itens | ignora; a caixa e o texto já contam | mesma extensão com e sem região |
+| `:2746`, `_rawItems` | ignora; não é ponto de corte | mesmos cortes com e sem região |
+| `:5053`, `_flowTallLine` | leva junto da parte certa | tabela em `inline-block` partido no fluxo |
+| `book_paginator.dart:2141`, faixas da rolagem | recorta por faixa; o `ImageItem` refeito ali mantém o nó | tabela e imagem que cruzam duas faixas |
+| `conservation.dart` | ignora | fuzz de conservação |
+| `reader/…/scroll/strip_skeleton.dart:181` | ignora | esqueleto igual |
+| `reader/…/page_store.dart:656` | página só com região não pede paleta | contador de pedidos |
+
+O construtor refaz a busca por `default` e `case _` sobre itens antes de fechar o PR 3: a lista é de 5b8187b5, e o PR 2
+mexe nos mesmos pontos.
+
+`ImageItem` ganha o nó da imagem, como parâmetro **obrigatório**, para o compilador apontar quem o recria.
+
+**Custo:** um objeto por tabela-alvo por página, mais uma passada de aritmética por célula para a largura natural, em
+toda tabela não `fixed`, mesmo com o recurso desligado. Página sem tabela não paga nada.
 
 ## `GalleyTableView`
 
@@ -265,20 +333,27 @@ contrato.
 
 **Largura.** `L = max(tela, min(máximo, max(mínimo, 2,5 × tela)))` **(2,5 é meu)**.
 
-- `mínimo` e `máximo` são as larguras intrínsecas da tabela. Nenhuma palavra parte, e um parágrafo longo quebra em
-  linhas em vez de pedir milhares de pixels (na sonda, 8.010).
-- `tela` é a largura mínima que o contêiner impõe; sem ela, a da área da página.
+- `mínimo` e `máximo` são as larguras do conteúdo da tabela, sem as declaradas (`_bounds(declared: false)`), mais as
+  bordas e os espaços. Nenhuma palavra parte, e um parágrafo longo quebra em linhas em vez de pedir milhares de pixels
+  (na sonda, 8.010).
+- `tela` é sempre a largura da área da página do leitor. O `InteractiveViewer(constrained: false)` não informa largura
+  nenhuma: impõe mínimo zero.
 - Contêiner com largura máxima finita limita `L`.
-- `width` em px do livro não vale aqui: prenderia a tabela na largura que se quer superar. `table-layout: fixed` é
-  tratado como `auto`. Os `%` das colunas repartem `L`.
+- **Quem mede:** a vista, numa passada própria antes do layout, uma célula por unidade de trabalho no agendador. O
+  `naturalWidth` do evento não serve: vale para o momento do toque e não traz o mínimo. A passada se repete quando
+  mudam estilo, fonte ou área da página, e o layout reaproveita as medidas.
+- **Depois de escolhida `L`:** as larguras em px do livro continuam ignoradas, porque prenderiam a tabela no tamanho que
+  se quer superar; os `%` das colunas repartem `L`, pelas regras da spec irmã. O layout da tabela precisa, portanto, de
+  um modo "ignora px, respeita `%`".
 - A letra tem o tamanho escolhido no leitor: a vista abre legível.
 
 **Estados.** `placeholder` até ficar pronta, sem livro aberto ou com o controller descartado. Mudança de tema, estilo
 ou fonte mantém o conteúdo antigo até o novo ficar pronto.
 
-**Toques.** Links emitem os mesmos eventos, com `fromTable: true`; o Galley não navega. Fora de link, a vista
-**não** consome o toque, ao contrário da nota: o app precisa dele para mostrar o botão de fechar ou ampliar
-**(minha)**.
+**Toques.** Links emitem os mesmos eventos, com `fromTable: true`; o Galley não navega. A vista usa um
+reconhecedor que **só aceita o ponteiro sobre um link**; todo o resto fica para o app. Um `GestureDetector` comum, como
+o da nota, ganharia sempre do `onTap` do app em volta. Se o app põe `onDoubleTap` em volta, como no exemplo, o link
+dentro da vista espera os 300 ms dele; o guia avisa.
 
 **Exemplo.** O app de exemplo ganha a tela cheia de imagem e a de tabela, com `InteractiveViewer`, botão de fechar e
 toque duplo para ampliar. O guia `reading.md` (en e pt-BR) ganha a seção "Enlarging images and tables", com trechos
@@ -290,7 +365,9 @@ testados.
   entregues continuam válidos. A leitura não entra na fila dos capítulos.
 - Formato que o Flutter não lê: os bytes vêm assim mesmo; o app decide.
 - Falha ao preparar a tabela: fica o `placeholder` e sai um diagnóstico, como na nota. O widget não lança.
-- Tabela de outro livro, ou de um livro já trocado: `placeholder`.
+- Tabela de outro livro, ou de um livro já trocado: `placeholder`. A vista compara a impressão do livro.
+- `ReaderTable` criado pelo app, sem impressão: vale se o `href` existe no livro e o nó é uma tabela; senão,
+  `placeholder`.
 
 ## Leitor de tela
 
@@ -322,7 +399,7 @@ páginas de 200/600 px). A vista usa o mesmo motor e perderia o mesmo texto.
 
 ## `BookEndReached` e `LinkLongPressed`
 
-Os dois estão na mesma seção de `docs/PENDENCIAS.md`. **Proposta (minha); o usuário decide:**
+Os dois estão na mesma seção de `docs/PENDENCIAS.md`. Decisão do usuário:
 
 - **`BookEndReached`: entra nesta spec, em PR próprio.** Só informa, não toma gesto e é pequeno: o
   `ReaderState.isLastPage` já existe.
@@ -332,14 +409,18 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. **Proposta (minha); o u
   final class BookEndReached extends ReaderEvent {
     const BookEndReached({required this.origin});
 
-    /// What brought the reader to the end.
+    /// The last page change before the end was reached.
     final PageChangeOrigin origin;
   }
   ```
 
-  Sai depois do `PageChanged` da última página, quando não há vista seguinte. Reabrir o livro já no fim emite com
-  `origin` `restore`, para o app ignorar se quiser. Livro sem conteúdo não emite. Na rolagem, vale o fim da rolagem,
-  não a primeira linha da última faixa.
+  - **Gatilho:** `isLastPage` verdadeiro com o leitor em repouso (o mesmo momento do `PositionSettled`), e não o
+    `PageChanged`. O fim pode só ser conhecido depois da virada, quando os capítulos seguintes entram no índice; uma
+    mudança de fonte também pode levar à última página sem `PageChanged`. Nos dois casos sai quando o valor muda.
+  - **`origin`:** a do último movimento. Reabrir o livro já no fim dá `restore`, e o app ignora se quiser.
+  - Virada começada e desfeita não conta. Livro sem conteúdo não emite.
+  - **Rolagem:** além do `isLastPage`, o fim do conteúdo tem de estar visível, não só o começo da última faixa.
+  - Uma vez por livro aberto; voltar e chegar de novo ao fim não repete.
 - **`LinkLongPressed`: fica na 0.3.0, em spec própria.** Toma o toque longo, que hoje inicia seleção, e a prévia
   pede o fragmento de um destino qualquer, não só de nota ou tabela. A base comum criada aqui serve a ela.
 - **`ChapterChanged`:** não entra; o guia mostra a receita com `PageChanged` e `position`.
@@ -347,15 +428,22 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. **Proposta (minha); o u
 ## Testes
 
 - **Gesto,** em páginas e rolagem: cada linha da tabela de comportamento, com tempo; asserção da arena; borda com
-  `edgeTaps` ligado e desligado; página dupla da direita para a esquerda; toque durante virada e arremesso; `onTap`
-  adiado não lê estado velho.
+  `edgeTaps` ligado e desligado; página dupla da direita para a esquerda; toque durante virada e arremesso; página que
+  muda nos 300 ms; dois toques a 99 e a 101 px; dois toques em faixas diferentes da rolagem.
 - **Desligado:** o reconhecedor não está na árvore; os testes de toque atuais passam sem mudança.
-- **Região:** tabela sem borda, com margem, em float, aninhada, partida, com legenda; nos dois modos.
-- **Critério:** tabela 1×N, N×1, `role`, espremida, razão logo abaixo e logo acima de 1,5.
+- **Região:** um teste por linha da tabela de pontos; tabela sem borda, com margem, em float, aninhada, partida, com
+  legenda; nos dois modos. Páginas idênticas às de antes no corpus.
+- **`anchorRect`:** página dupla, tabela partida, alvo cortado na rolagem.
+- **Critério:** tabela 1×N, N×1, `role`, `fixed`, espremida, `<td width>` estreito com texto longo, razão logo abaixo e
+  logo acima de 1,5.
+- **Identidade:** `==` depois de trocar a fonte e de reabrir o livro; dois livros com o mesmo `href` e nó.
 - **Imagem:** em linha, em bloco, em célula, com moldura, SVG embrulho, `alt` vazio e ausente, 47 e 48 px.
 - **`load()`:** livro fechado antes e durante; nenhuma leitura sem a chamada.
-- **Vista:** largura nos quatro ramos da fórmula; célula de um parágrafo longo; troca de tema; troca de tabela
-  devolve o fragmento; links com `fromTable`; nenhuma palavra perdida em relação ao capítulo.
+- **Vista:** largura nos quatro ramos da fórmula, e de novo depois de trocar a fonte; célula de um parágrafo longo;
+  `width` em px ignorado e `%` respeitado; troca de tema; troca de tabela devolve o fragmento; links com `fromTable`;
+  toque fora de link chega ao `onTap` do app, com `InteractiveViewer`; nenhuma palavra perdida em relação ao capítulo.
+- **`BookEndReached`:** fim conhecido só depois da virada; repaginação que leva ao fim; virada desfeita; reabertura;
+  uma vez só.
 - **Nota:** os testes atuais do `GalleyNoteView` passam sem edição depois da extração.
 - **Semântica:** rótulo nos três casos, ação, nada novo com o recurso desligado.
 - `public_usage_test`, trechos do guia e teste do exemplo.
@@ -363,7 +451,11 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. **Proposta (minha); o u
 ## Medição
 
 - `bench-pr`: no máximo +0,5% de instruções por caso. Capítulo sem tabela: nenhuma diferença além do ruído.
+- **Caso novo de bench, dominado por tabelas**, criado no PR 3 e medido antes e depois dele, com o recurso desligado e
+  o mesmo limite de +0,5%. O custo da largura natural não foi medido até aqui.
 - Memória da página em capítulo com muitas tabelas, antes e depois.
+- Memória com a vista aberta. No molde da nota, o fragmento leva ao isolate principal o documento e os estilos do
+  capítulo inteiro. Se pesar, o fragmento passa a levar só a subárvore da tabela.
 - Tempo até a vista, em AOT, com 180×10, 600×3, 1.800×1 e 20×7. Em JIT, no celular de 340 px, a maior levou 965 ms,
   e 451 ms na largura máxima; a pior unidade ficou entre 4 e 77 ms.
 - **Portão:** se em AOT alguma unidade passar de um quadro (16 ms) ou a tabela de 1.800 linhas pesar demais em
@@ -381,14 +473,15 @@ Ordem das duas specs juntas. "Irmã" indica o PR descrito na outra.
 | 4 | Gesto, `doubleTapTargets` e `ImageActivated` | 3; #39 integrada |
 | 5 | Base comum extraída do `GalleyNoteView`, sem mudança de comportamento | #39 integrada |
 | 6 | `TableActivated`, `GalleyTableView`, exemplo e guia | 2, 4, 5; #40 integrada |
-| 7 | `BookEndReached`, se aprovado | #39 integrada |
+| 7 | `BookEndReached` | #39 integrada |
 | 8 | Irmã: contadores | — |
-| 9 | Irmã: atributos de apresentação | — |
-| 10 | Irmã: `%` em célula e coluna | 3, 9 |
+| 9a | Irmã: atributos de alinhamento e letra | — |
+| 9b | Irmã: atributos de borda e tamanho | 9a |
+| 10 | Irmã: `%` em célula e coluna; recontagem dos alvos | 3, 9b |
 
 - A #39 mexe em `galley_controller.dart` e `reader_session.dart`; a #40, no supervisor e na fonte de capítulos.
 - `ActivationTarget.table` só entra no PR 6: o PR 4 não publica valor que nada faz.
-- Os PRs 1, 2, 5, 8 e 9 podem andar em paralelo; 2 e 3 tocam o mesmo arquivo e vão em sequência.
+- Os PRs 1, 2, 5, 8 e 9a podem andar em paralelo; 2 e 3 tocam o mesmo arquivo e vão em sequência.
 - Cada PR: teste que falha antes, regressão nos vizinhos, guias en e pt-BR, CHANGELOG, `tool/api_surface`, format,
   analyze e instruções.
 
@@ -399,3 +492,4 @@ Ordem das duas specs juntas. "Irmã" indica o PR descrito na outra.
 - Como a base comum se divide em arquivos, dentro das regras de `layering_test.dart`.
 - O visual das telas do exemplo.
 - O limite exato do rótulo tirado do texto da tabela.
+- Como o modo "ignora px, respeita `%`" chega ao layout da tabela.
