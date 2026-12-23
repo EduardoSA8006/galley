@@ -29,7 +29,7 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 | 4 gesto e imagem | `feat/030-toque-duplo` | 4 | depois do 3, do 5 e do 7 | `reader/presentation/{galley_reader,galley_controller,galley_paged_view,reader_session,content_taps,reader_events}.dart`, `scroll/galley_scroll_view.dart`, `page/galley_page.dart`, novo `activation/`, `reading/domain/page_semantics.dart` | opus |
 | 10 `%` de coluna | `feat/030-porcentagem-tabela` | 4 | depois do 9b | `layout/domain/table_layout.dart` | opus |
 | #133 `inline-block` alto | `fix/133-inline-block-celula` | própria | depois do 3 e do 9b | `layout/domain/block_layout.dart` | opus |
-| 6a vista da tabela | `feat/030-vista-tabela` | 5 | depois do 5, 10, #133 e da **#40** | `reader/domain/chapter_source.dart`, `reader/data/*`, `reader/presentation/{fragment,table}/`, `layout/domain/{table_layout,block_layout,layout_config}.dart` | opus |
+| 6a vista da tabela | `feat/030-vista-tabela` | 5 | depois do 5, 10, #133 e da **#40** | `reader/domain/chapter_source.dart`, `reader/data/*`, `reader/presentation/{galley_controller.dart,fragment/,table/}`, `layout/domain/{table_layout,block_layout,layout_config}.dart` | opus |
 | 6b evento da tabela | `feat/030-evento-tabela` | 6 | depois do 4 e do 6a | os do 4, `reader/presentation/table/`, exemplo, guias | opus |
 
 - **Dentro da mesma onda, nenhum par toca o mesmo arquivo de produção.** CHANGELOG, PENDENCIAS, `lib/galley.dart` e `tool/api_surface/test/public_surface_test.dart` conflitam sempre: são linhas acrescentadas, resolver no rebase.
@@ -394,12 +394,12 @@ abstract interface class FragmentSource {
 /// Monta, pinta e dá semântica ao fragmento; tamanho = o do conteúdo.
 class FragmentView extends StatefulWidget {
   const FragmentView({super.key, required this.controller, required this.source,
-      required this.placeholder, required this.consumeTaps});
+      required this.placeholder});
 }
 ```
 
 - [ ] **Step 1: Guarda.** `galley_note_view_test.dart` verde antes, e o número de testes anotado.
-- [ ] **Step 2: Mover** em commits pequenos: (a) `_NoteLayout`, `_NoteJob` e `_NoteShown` para `fragment_job.dart`; (b) o estado para `fragment_view.dart`; (c) `GalleyNoteView` vira um `FragmentSource` com `consumeTaps: true`. Depois de cada um: vizinhos → PASS **sem editar teste**.
+- [ ] **Step 2: Mover** em commits pequenos: (a) `_NoteLayout`, `_NoteJob` e `_NoteShown` para `fragment_job.dart`; (b) o estado para `fragment_view.dart`; (c) `GalleyNoteView` vira um `FragmentSource`. Depois de cada um: vizinhos → PASS **sem editar teste**.
 - [ ] **Step 3:** `git diff origin/main -- test` → só acréscimos. O `tool/api_surface` não muda.
 - [ ] **Step 4: Commit** `refactor(reader): base comum para mostrar um fragmento do livro`. Depois, F1–F7.
 
@@ -412,6 +412,12 @@ class FragmentView extends StatefulWidget {
 Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição pode mudar a vista por dentro.
 
 **Vizinhos:** `test/features/layout`, `test/features/reader/data` e os do PR 5.
+
+**Encaixe na base comum** (conclusão da revisão do PR 5, provada em protótipo):
+
+- A `FragmentSource` não muda. A fonte da tabela pede o fragmento e mede as células dentro de `load`, em fatias (`kit.scheduler.addUrgentWork`), guarda mínimo e máximo e só então devolve o fragmento. `configFor` só calcula a largura com o que está guardado: mudar a largura não mede de novo.
+- Ela guarda o próprio fragmento, então confere em `cached` que ele veio do mesmo `kit` e devolve o que chegar depois de `release`.
+- No `NoteLayoutKit` (`galley_controller.dart`) entram três coisas: medir as células e passar as medidas ao layout; um sinal de estilo novo (hoje só o cache de notas sabe que o fragmento venceu); e o texto do diagnóstico de falha, que hoje diz "note".
 
 ### Task 6a.1: O fragmento da tabela no worker
 
@@ -436,14 +442,14 @@ Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição 
 - Produces: `double tableViewWidth({required double page, required double min, required double max, double maxConstraint = double.infinity})` = `min(maxConstraint, max(page, min(max, max(min, 2.5 * page))))`; `TableLayouter(..., bool enlarged = false)`, que vale só para a tabela raiz do fragmento. Com `enlarged`, contam apenas os `%` de coluna e célula; são ignorados as larguras em px delas, `width`, `min-width` e `max-width` da própria tabela (px e `%`), as margens dela e o `table-layout: fixed`, tratado como `auto` (as células são medidas).
 
 - [ ] **Step 1: Testes que falham.** Com `page` 340: `(min 100, max 200)` → 340; `(100, 600)` → 600; `(100, 8010)` → 850; `(1000, 8010)` → 1000; `maxConstraint: 500` com `(100, 600)` → 500. `enlarged`, um teste para cada: `table{width:50%}`, `table{width:200px}`, `table{max-width:50%}` e `table{margin:0 25%}` dão as mesmas colunas que sem a declaração; `table-layout:fixed` com `width:100px` dá as mesmas de `auto`, com as células medidas; coluna `width:50px` ignorada; coluna `40%` numa vista de 600 dá 240 (menos bordas e espaços); tabela aninhada mantém o próprio px.
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar; a medida das células é um passo do `fragment_job`, uma célula por unidade, e o layout reaproveita os valores. **Step 4:** → PASS.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar; a medida das células corre dentro do `load` da fonte (ver "Encaixe na base comum"), uma célula por unidade, e o layout reaproveita os valores. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(layout): largura natural para a tabela ampliada`.
 
 ### Task 6a.3: O widget
 
 **Files:**
 - Create: `reader/presentation/table/{galley_table_view,reader_table}.dart`; `test/features/reader/presentation/galley_table_view_test.dart`
-- Modify: `fragment/fragment_view.dart` (reconhecedor só de link quando `consumeTaps` é `false`)
+- Modify: `fragment/fragment_view.dart` (entra `consumeTaps`: `true` na nota; com `false`, reconhecedor só de link)
 
 **Interfaces:**
 - Consumes: `FragmentSource`, `tableFragment`, `tableViewWidth`. O pedido vai por `NoteLayoutKit.source`, sem mudar `reader_session.dart`.
