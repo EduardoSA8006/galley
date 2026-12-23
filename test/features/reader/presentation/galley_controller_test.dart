@@ -5,7 +5,8 @@
 // `FakeClock`, `InProcessChapterSource`).
 import 'dart:async';
 
-import 'package:flutter/widgets.dart' show AppLifecycleState;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, Directionality, SizedBox, TextDirection;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -21,6 +22,7 @@ import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
@@ -740,6 +742,84 @@ void main() {
         );
       },
     );
+  });
+
+  group('conteúdo jogado para fora da tela', () {
+    const css =
+        '$kRigCss h2{position:absolute;left:-999em;'
+        'page-break-before:always;page-break-after:always}';
+    Future<EpubBook> book() => _book(
+      chapters: 1,
+      css: css,
+      body: (_) => '<p>Antes</p><h2 id="t">Oculto</h2><p>Visível</p>',
+    );
+
+    test('a busca não acha; o resto do capítulo sim', () async {
+      final h = _harness();
+      await h.openReady(await book());
+      Future<int> count(String query) async {
+        final search = h.controller.search(query);
+        final hits = search.results.toList();
+        await h.run(() => search.done);
+        return (await hits).length;
+      }
+
+      expect(await count('Oculto'), 0);
+      expect(await count('Visível'), 1);
+    });
+
+    test('a âncora e a posição salva no nó escondido caem na página do '
+        'texto seguinte', () async {
+      final h = _harness();
+      await h.openReady(await book());
+      final node = (await h.source.nodeOfId(0, 't'))!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      // O `h2` pede uma página só dele: visível, ela teria "Oculto".
+      expect(paginator.index.pageCountOf(0), 1);
+      await h.run(
+        () => h.controller.goToTocEntry(
+          NavPoint(label: '', path: readerChapterPath(0), fragment: 't'),
+        ),
+      );
+      expect(h.globalPage, 0);
+
+      // O nó de texto de "Oculto" vem logo depois do `h2`.
+      final saved = DocumentPosition(
+        0,
+        node + 1,
+        2,
+        href: readerChapterPath(0),
+      );
+      final other = _harness();
+      await other.openReady(await book(), at: saved);
+      expect(other.state.status, isA<ReaderReady>());
+      expect(other.globalPage, 0);
+    });
+
+    testWidgets('a semântica da página não tem o texto escondido', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final epub = (await tester.runAsync(book))!;
+      final h = _harness()..settler = tester.pump;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: h.controller),
+        ),
+      );
+      await h.openReady(epub, width: 800, height: 600);
+      await h.drain();
+      await tester.pumpAndSettle();
+      final label = tester.getSemantics(find.byType(GalleyPage)).label;
+      expect(label, contains('Antes'));
+      expect(label, contains('Visível'));
+      expect(label, isNot(contains('Oculto')));
+      await tester.pumpWidget(const SizedBox());
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+      handle.dispose();
+    });
   });
 
   group('preferências e layout', () {
