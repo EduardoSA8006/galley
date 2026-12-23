@@ -75,9 +75,9 @@ final class StyledDocument {
     return i < 0 ? null : _pseudoStyles[i];
   }
 
-  /// Texto gerado de `::before`/`::after` de [element] (strings, `attr()` e
-  /// aspas; contadores ficam vazios até o SP8); `null` para os demais
-  /// pseudo-elementos ou se ele não existe.
+  /// Texto gerado de `::before`/`::after` de [element] (strings, `attr()`,
+  /// aspas e contadores); `null` para os demais pseudo-elementos ou se ele
+  /// não existe.
   String? generatedTextOf(int element, PseudoElement kind) {
     final i = _entryOf(element, kind);
     return i < 0 ? null : _generatedTexts[i];

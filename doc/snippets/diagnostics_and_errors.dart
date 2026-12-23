@@ -10,6 +10,7 @@ Future<EpubBook?> openOrExplain(
     return await EpubBook.open(path);
   } on GalleyException catch (error) {
     showError(switch (error) {
+      BookFileUnavailableException() => 'The file could not be read.',
       NotAnEpubException() => 'This file is not an EPUB.',
       DrmProtectedException() => 'This book is DRM-protected.',
       _ => 'This book could not be opened.',

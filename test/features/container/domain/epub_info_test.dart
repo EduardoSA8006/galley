@@ -145,10 +145,35 @@ void main() {
       );
     });
 
-    test('arquivo inexistente → NotAnEpubException', () async {
+    final missing = throwsA(
+      isA<BookFileUnavailableException>()
+          .having((e) => e.path, 'path', '/inexistente.epub')
+          .having((e) => e.cause, 'cause', isA<PathNotFoundException>()),
+    );
+
+    test('arquivo inexistente → BookFileUnavailableException', () async {
+      await expectLater(EpubBook.readInfo('/inexistente.epub'), missing);
+    });
+
+    test('arquivo inexistente num isolate: a causa atravessa', () async {
       await expectLater(
-        EpubBook.readInfo('/inexistente.epub'),
-        throwsA(isA<NotAnEpubException>()),
+        Isolate.run(() => EpubBook.readInfo('/inexistente.epub')),
+        missing,
+      );
+    });
+
+    test('pasta → BookFileUnavailableException', () async {
+      final dir = Directory.systemTemp.createTempSync();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      await expectLater(
+        EpubBook.readInfo(dir.path),
+        throwsA(
+          isA<BookFileUnavailableException>().having(
+            (e) => e.path,
+            'path',
+            dir.path,
+          ),
+        ),
       );
     });
 

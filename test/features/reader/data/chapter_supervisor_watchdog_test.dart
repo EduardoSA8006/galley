@@ -766,6 +766,7 @@ void main() {
       expect(r.search.matches, isEmpty);
       expect(r.quote.spine, 3);
       expect(r.quote.matches, [null]);
+      expect((r.search.failed, r.quote.failed), (true, true));
       expect(r.stats, same(const ChapterStats([])));
       expect(sent.where((r) => requestSpine(r) == 3), isEmpty);
       // Controle positivo: os mesmos pedidos do capítulo 2 vão ao worker.

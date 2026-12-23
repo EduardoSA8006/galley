@@ -77,6 +77,8 @@ Widget pageNumber(GalleyController controller) {
 }
 ```
 
+For the chapter and the progress of a position that is not on screen (a bookmark, a highlight), see [Chapter and progress of any position](reading-position.md#chapter-and-progress-of-any-position).
+
 When a page or a repagination takes longer than about 300 ms, `isRepaginating` turns `true`, which is a good moment to show a progress hint.
 
 ## Transitions and edge taps

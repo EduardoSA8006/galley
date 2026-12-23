@@ -88,8 +88,11 @@ Future<void> restoreHighlights(
   await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
     final start = result.start;
     final end = result.end;
-    // notFound: keep the saved anchor and ask the user what to do.
+    // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
+    // ask the user what to do; if not, try again the next time the book opens.
     if (start == null || end == null) continue;
+    // With a non-empty `result.skippedChapters` this may be another copy of
+    // the text: show it, but do not call `saveAnchor` for it.
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
         Highlight(id: id, start: start, end: end, style: styleById[id]!),
@@ -101,7 +104,20 @@ Future<void> restoreHighlights(
 // #enddocregion reanchor
 
 // #docregion migrate
-Future<TextAnchor?> migrateOffsetHighlight(
+enum Migration {
+  /// Save the new anchor in place of the old highlight.
+  found,
+
+  /// Not found in any chapter: keep the old highlight and ask the user.
+  notFound,
+
+  /// Some chapters could not be read, so there is no answer yet: keep the old
+  /// highlight and migrate it the next time the book opens.
+  unknown,
+}
+
+/// The anchor is null unless the result is [Migration.found].
+Future<(Migration, TextAnchor?)> migrateOffsetHighlight(
   GalleyController controller, {
   required String savedText,
   String before = '',
@@ -114,12 +130,14 @@ Future<TextAnchor?> migrateOffsetHighlight(
       spineIndex: spineIndex,
     ),
   );
+  // First of all: even a place that was found may be the wrong one.
+  if (found.skippedChapters.isNotEmpty) return (Migration.unknown, null);
   final start = found.start;
-  if (start == null) return null; // notFound
+  if (start == null) return (Migration.notFound, null);
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.
   final end = await controller.positionAfter(start, savedText.length);
-  return controller.anchorBetween(start, end);
+  return (Migration.found, await controller.anchorBetween(start, end));
 }
 // #enddocregion migrate
 

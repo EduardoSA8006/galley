@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
@@ -130,6 +131,30 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
+
+    test(
+      'arquivo apagado antes do worker: o motivo atravessa o isolate',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('galley_worker');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/livro.epub');
+        await file.writeAsBytes(await (await contractBook()).readAllBytes());
+        final book = await EpubBook.open(file.path);
+        addTearDown(book.close);
+        await file.rename('${dir.path}/outro.epub');
+        await expectLater(
+          _spawn(book),
+          throwsA(
+            isA<BookFileUnavailableException>()
+                .having((e) => e.path, 'path', file.path)
+                .having((e) => e.cause, 'cause', isA<PathNotFoundException>()),
+          ),
+        );
+      },
+      skip: Platform.isWindows
+          ? 'O Windows não renomeia arquivo aberto.'
+          : null,
+    );
 
     test(
       'laço síncrono no worker: kill derruba, pedido seguinte atendido',

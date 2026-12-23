@@ -113,6 +113,17 @@ final class _Rig {
       p.snapshot!,
   ];
 
+  /// As páginas pintadas do leitor.
+  List<PageSnapshot> get pages => [
+    for (final p in tester.widgetList<GalleyPage>(
+      find.descendant(
+        of: find.byType(GalleyReader),
+        matching: find.byType(GalleyPage),
+      ),
+    ))
+      p.snapshot!,
+  ];
+
   Future<void> close() async {
     shown.value = null;
     await tester.pumpWidget(const SizedBox());
@@ -200,6 +211,28 @@ Future<EpubBook> _publisherHidden() => readerBook(
       '<aside epub:type="footnote" id="n1"><p>1. O rio foi desviado '
       'no século XIX. <a href="#r1">Voltar</a></p></aside>',
 );
+
+/// Notas numeradas por contador no CSS: `#n1` e `#n2` fora do fluxo (têm
+/// chamada) e `#n3`, sem chamada, na página.
+Future<EpubBook> _counterNotes() => readerBook(
+  chapters: 1,
+  css:
+      'aside{counter-increment:nota} '
+      'aside p::before{content:"[" counter(nota) "] "}',
+  body: (_) =>
+      '<p>O rio<a epub:type="noteref" href="#n1" id="r1">x</a> e o '
+      'mar<a epub:type="noteref" href="#n2" id="r2">y</a>.</p>'
+      '<aside epub:type="footnote" id="n1"><p>Sobre o rio.</p></aside>'
+      '<aside epub:type="footnote" id="n2"><p>Sobre o mar.</p></aside>'
+      '<aside epub:type="footnote" id="n3"><p>Sem chamada.</p></aside>',
+);
+
+/// O texto dos parágrafos pintados em [strips], na ordem.
+List<String> _paintedText(List<PageSnapshot> strips) => [
+  for (final s in strips)
+    for (final item in s.content.items.whereType<TextLinesItem>())
+      s.content.paragraphs[item.paragraph].spec.text,
+];
 
 /// Soma das alturas das linhas pintadas em [strips].
 double _lineHeights(List<PageSnapshot> strips) {
@@ -516,6 +549,25 @@ void main() {
     expect(after.paintContext!.fallbackBackground, 0xFF101010);
     expect(after.paintContext!.fallbackText, 0xFFEEEEEE);
     expect(identical(after.content, before.content), isTrue, reason: 'só cor');
+    await r.close();
+  });
+
+  testWidgets('nota numerada por contador: o número do livro, também depois '
+      'de trocar tema e fonte', (tester) async {
+    final r = await _open(tester, _counterNotes);
+    expect(_paintedText(r.pages), contains('[3] Sem chamada.'));
+    final note = await r.tapNote('r2');
+    await r.show(note);
+    expect(_paintedText(r.strips), ['[2] Sobre o mar.']);
+    r.h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.5),
+      theme: Preference(
+        ReaderTheme(background: 0xFF101010, text: 0xFFEEEEEE, link: 0xFF88AAFF),
+      ),
+    );
+    await r.settle();
+    await r.settle();
+    expect(_paintedText(r.strips), ['[2] Sobre o mar.']);
     await r.close();
   });
 

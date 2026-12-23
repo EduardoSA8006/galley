@@ -11,7 +11,8 @@ abstract interface class ByteSource {
 
   /// Lê [length] bytes a partir de [offset].
   ///
-  /// Lança [CorruptArchiveException] se a faixa ultrapassar o fim da fonte.
+  /// Lança [CorruptArchiveException] se a faixa ultrapassar o fim da fonte e
+  /// [BookFileUnavailableException] se o arquivo dela não puder ser lido.
   Future<Uint8List> read(int offset, int length);
 
   /// Libera os recursos da fonte.
@@ -50,20 +51,31 @@ final class MemoryByteSource implements ByteSource {
 }
 
 /// [ByteSource] sobre um arquivo, lido sob demanda via [RandomAccessFile].
+///
+/// Falha do sistema de arquivos, ao abrir ou ao ler, sai como
+/// [BookFileUnavailableException]: não diz nada sobre o conteúdo.
 final class FileByteSource implements ByteSource {
-  FileByteSource._(this._file, this.length);
+  FileByteSource._(this._path, this._file, this.length);
 
   /// Abre o arquivo em [path] para leitura.
+  ///
+  /// Lança [BookFileUnavailableException] se ele não puder ser aberto.
   static Future<FileByteSource> open(String path) async {
-    final file = await File(path).open();
+    RandomAccessFile? file;
     try {
-      return FileByteSource._(file, await file.length());
-    } catch (_) {
-      await file.close();
-      rethrow;
+      file = await File(path).open();
+      return FileByteSource._(path, file, await file.length());
+    } catch (e) {
+      try {
+        await file?.close();
+      } catch (_) {
+        // A falha original é a que interessa.
+      }
+      throw BookFileUnavailableException(path, e);
     }
   }
 
+  final String _path;
   final RandomAccessFile _file;
 
   // `RandomAccessFile` não aceita operações simultâneas: as leituras são
@@ -79,8 +91,13 @@ final class FileByteSource implements ByteSource {
       return Future<Uint8List>.error(_outOfRange(offset, length, this.length));
     }
     final result = _queue.then((_) async {
-      await _file.setPosition(offset);
-      final data = await _file.read(length);
+      final Uint8List data;
+      try {
+        await _file.setPosition(offset);
+        data = await _file.read(length);
+      } on FileSystemException catch (e) {
+        throw BookFileUnavailableException(_path, e);
+      }
       if (data.length != length) {
         throw _outOfRange(offset, length, this.length);
       }
