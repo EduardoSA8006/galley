@@ -487,4 +487,25 @@ void main() {
     expect(h.settles.single.origin, PageChangeOrigin.program);
     await _close(tester, h);
   });
+
+  testWidgets('rolagem: dedo parado no fim não emite; voltar com ele, também '
+      'não; soltar no fim emite', (tester) async {
+    final h = _harness(ReadingMode.scroll);
+    await _open(tester, h, await _book(tester, [30]));
+    final p = _scroll(tester);
+    final drag = await tester.startGesture(const Offset(160, 440));
+    await drag.moveBy(const Offset(0, -20));
+    await drag.moveBy(const Offset(0, -390));
+    await _frames(tester, h);
+    expect(p.pixels, closeTo(p.maxScrollExtent, 0.5), reason: 'o cenário');
+    expect(_ends(h), isEmpty, reason: 'o dedo ainda está na tela');
+    await drag.moveBy(const Offset(0, 300));
+    await _frames(tester, h);
+    await drag.up();
+    await _frames(tester, h);
+    expect(_ends(h), isEmpty);
+    await _toEnd(tester, h);
+    expect(_ends(h), hasLength(1));
+    await _close(tester, h);
+  });
 }
