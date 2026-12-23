@@ -129,6 +129,28 @@ StreamSubscription<ReaderEvent> listenToPages(
   return subscription;
 }
 
+StreamSubscription<ReaderEvent> listenToProgress(
+  GalleyController controller,
+  void Function(int spine) onChapter,
+  VoidCallback onBookEnd,
+) {
+  // #docregion book-end
+  var chapter = -1;
+  final subscription = controller.events.listen((event) {
+    switch (event) {
+      case PageChanged(:final position) when position.spineIndex != chapter:
+        chapter = position.spineIndex;
+        onChapter(chapter);
+      case BookEndReached(:final origin)
+          when origin != PageChangeOrigin.restore:
+        onBookEnd();
+      case _:
+    }
+  });
+  // #enddocregion book-end
+  return subscription;
+}
+
 Future<void> onNextKey(GalleyController controller) async {
   // #docregion key-turn
   controller.reportInteraction(InteractionKind.key);

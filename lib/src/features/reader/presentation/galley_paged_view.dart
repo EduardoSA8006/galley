@@ -458,7 +458,10 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _settleQueued = true;
     scheduleMicrotask(() {
       _settleQueued = false;
-      if (mounted && _atRest) _session?.viewSettled();
+      if (!mounted || !_atRest) return;
+      _session
+        ?..viewSettled()
+        ..reportRest(atRest: true, endVisible: true);
     });
   }
 
