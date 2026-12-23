@@ -2459,6 +2459,10 @@ final class FlowLayouter {
           stack.add(
             _Flatten(fragment, top.dx + dx, top.dy + dy, base)..here = here,
           );
+        case TableRegionItem():
+          // Não pinta: não segura a página. Só a parte que ela mostra.
+          final part = _regionOnPage(entry, top.dx, top.dy, height);
+          if (part != null) items.add(part);
         case PaintItem():
           final moved = _moved(entry, top.dx, top.dy, top.base);
           // Uma fatia de caixa com pintura visível na página (fundo ou
@@ -2493,6 +2497,23 @@ final class FlowLayouter {
             DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
+  }
+
+  /// A parte de [region], deslocada de ([dx], [dy]), na área de conteúdo da
+  /// página de [height] px; `null` se não aparece nela.
+  TableRegionItem? _regionOnPage(
+    TableRegionItem region,
+    double dx,
+    double dy,
+    double height,
+  ) {
+    final r = region.rect;
+    final left = math.max(r.left + dx, originLeft);
+    final right = math.min(r.right + dx, originLeft + contentWidth);
+    final top = math.max(r.top + dy, originTop);
+    final bottom = math.min(r.bottom + dy, originTop + height);
+    if (right - left <= _epsilon || bottom - top <= _epsilon) return null;
+    return region.withRect(LayoutRect(left, top, right - left, bottom - top));
   }
 
   /// [positions] com o parágrafo medido de cada trecho que ainda o leva
@@ -2620,18 +2641,18 @@ final class FlowLayouter {
   }
 
   /// [out] não tem nada a pintar nem posição (nenhuma entrada, só
-  /// lugares reservados vazios).
+  /// lugares reservados vazios e regiões de tabela).
   static bool _blank(_Out out) =>
       out.paragraphs.isEmpty &&
       out.positions.isEmpty &&
-      out.entries.every((e) => e == null);
+      out.entries.every((e) => e == null || e is TableRegionItem);
 
   /// O que [src] (só o nível de cima; os fragmentos embutidos não são
   /// copiados) tem em `[lo, hi)`: linhas pelo centro (um item de várias
   /// linhas é partido), fragmentos embutidos pela âncora, marcadores pela
-  /// linha de base, imagens e posições pelo centro; fundos e bordas
-  /// recortados, sem a borda do lado cortado. Lugares reservados vazios
-  /// ficam de fora.
+  /// linha de base, imagens e posições pelo centro; fundos, bordas e
+  /// regiões de tabela recortados, sem a borda do lado cortado. Lugares
+  /// reservados vazios ficam de fora.
   static _Out _slice(_Out src, double lo, double hi) {
     final out = _Out();
     for (final e in src.entries) {
@@ -2726,9 +2747,29 @@ final class FlowLayouter {
         if (inside(_anchorY(e.rect.top, e.rect.height))) out.entries.add(e);
       case ListMarkerItem():
         if (inside(e.baseline - 2 * _epsilon)) out.entries.add(e);
+      case TableRegionItem():
+        final part = _regionBetween(e, lo, hi);
+        if (part != null) out.entries.add(part);
       default:
         return;
     }
+  }
+
+  /// A parte de [region], deslocada de ([dx], [dy]), entre [top] e [bottom];
+  /// `null` se não há nenhuma.
+  static TableRegionItem? _regionBetween(
+    TableRegionItem region,
+    double top,
+    double bottom, {
+    double dx = 0,
+    double dy = 0,
+  }) {
+    final r = region.rect;
+    final a = math.max(r.top + dy, top);
+    final b = math.min(r.bottom + dy, bottom);
+    if (b - a <= _epsilon) return null;
+    if (dx == 0 && dy == 0 && a == r.top && b == r.bottom) return region;
+    return region.withRect(LayoutRect(r.left + dx, a, r.width, b - a));
   }
 
   /// Itens indivisíveis do nível de cima de [out] (linhas e fragmentos
@@ -2868,8 +2909,10 @@ final class FlowLayouter {
           item.path,
           item.rect.translate(dx, dy),
           item.objectFit,
+          node: item.node,
           alt: item.alt,
         ),
+        TableRegionItem() => item.withRect(item.rect.translate(dx, dy)),
         BoxDecorationItem() => BoxDecorationItem(
           item.rect.translate(dx, dy),
           item.hasBackground,
@@ -3124,6 +3167,7 @@ final class FlowLayouter {
           box.path,
           LayoutRect(e.bl + e.pl, e.bt + e.pt, w, h),
           fit,
+          node: box.node,
           alt: box.alt,
         ),
       );
@@ -5183,7 +5227,7 @@ final class FlowLayouter {
       for (var i = 0; i < atoms.length; i++) {
         final a = atoms[i];
         final part = slicers[i].slice(lo - a.dy, hi - a.dy);
-        if (part.entries.isEmpty && part.positions.isEmpty) continue;
+        if (_blank(part)) continue;
         placed = true;
         ctx.out.entries.add(
           _Embed(part, a.dx, a.dy, height: a.height, anchor: anchor),
@@ -5977,6 +6021,7 @@ final class FlowLayouter {
       if (item != null) out.entries.add(item);
     }
 
+    _tableRegion(out, table, g, g.height);
     add(
       _decoration(
         table.style,
@@ -6042,6 +6087,26 @@ final class FlowLayouter {
       );
     }
     return _Fragment(out, g.width, g.height, double.nan, f.e);
+  }
+
+  /// Põe em [out], antes de tudo da tabela [table], a região dela com
+  /// [height] px (a tabela inteira ou um fragmento), se vale ampliá-la.
+  static void _tableRegion(
+    _Out out,
+    TableBox table,
+    TableGeometry g,
+    double height,
+  ) {
+    final natural = g.enlargeableWidth;
+    if (natural == null) return;
+    out.entries.add(
+      TableRegionItem(
+        node: table.node,
+        rect: LayoutRect(0, 0, g.width, height),
+        naturalWidth: natural,
+        squeezed: g.squeezed,
+      ),
+    );
   }
 
   /// Põe no fluxo principal, a partir da borda esquerda [left], o
@@ -6302,6 +6367,7 @@ final class FlowLayouter {
       out.entries.add(item);
     }
 
+    _tableRegion(out, table, g, frag.height);
     final gridVisible = st.gridOpen || frag.tableTop != null;
     if (gridVisible) {
       final t = frag.tableTop ?? 0.0;
@@ -7632,6 +7698,8 @@ final class _CellSlicer {
         );
       case BoxDecorationItem():
         return (e.rect.top, e.rect.bottom);
+      case TableRegionItem():
+        return (e.rect.top, e.rect.bottom);
       case ImageItem():
         final c = _anchorY(e.rect.top, e.rect.height);
         return (c, c);
@@ -7710,7 +7778,12 @@ final class _CellFlow {
   final List<_OpenOut> _outs = [];
   final List<_FlowEntry> _entries = [];
   final List<_FlowUnit> _units = [];
+
+  /// As caixas decoradas e as regiões de tabela.
   final List<_FlowBox> _boxes = [];
+
+  /// Índices das regiões em [_entries].
+  final List<int> _regions = [];
 
   /// Caixas em ordem de começo; as já começadas saem para [_active].
   int _nextBox = 0;
@@ -7822,6 +7895,7 @@ final class _CellFlow {
         continue;
       }
       o.entries.add(_entries.length);
+      if (e is TableRegionItem) _regions.add(_entries.length);
       _entries.add(_FlowEntry(o, e));
     }
   }
@@ -8026,7 +8100,47 @@ final class _CellFlow {
       _units[k].rank = k;
     }
     items = [for (var k = 0; k < n; k++) (tops[k], _units[k].bottom)];
+    if (_regions.isNotEmpty) _placeRegions();
     _boxes.sort((a, b) => a.start.rank.compareTo(b.start.rank));
+  }
+
+  /// As regiões vão da página da primeira à da última unidade da tabela
+  /// delas, em qualquer nível; não criam unidades. A de uma tabela sem
+  /// nenhuma fica de fora.
+  void _placeRegions() {
+    final first = List<int>.filled(_outs.length, _units.length);
+    final last = List<int>.filled(_outs.length, -1);
+    void cover(int out, int from, int to) {
+      if (from < first[out]) first[out] = from;
+      if (to > last[out]) last[out] = to;
+    }
+
+    for (final u in _units) {
+      for (final (i, _) in u.parts) {
+        cover(_entries[i].of.index, u.rank, u.rank);
+      }
+    }
+    for (final b in _boxes) {
+      cover(_entries[b.entry].of.index, b.start.rank, b.end.rank);
+    }
+    // Os de dentro vêm depois do que os contém.
+    for (var i = _outs.length - 1; i > 0; i--) {
+      cover(_outs[i].parent!.index, first[i], last[i]);
+    }
+    for (final i in _regions) {
+      final _FlowEntry(:of, :entry) = _entries[i];
+      if (last[of.index] < 0) continue;
+      final r = (entry as TableRegionItem).rect;
+      _boxes.add(
+        _FlowBox(
+          i,
+          of.dy + r.top,
+          of.dy + r.bottom,
+          _units[first[of.index]],
+          _units[last[of.index]],
+        ),
+      );
+    }
   }
 
   /// O conteúdo de uma página: as unidades `[from, to)` e as caixas que
@@ -8076,14 +8190,25 @@ final class _CellFlow {
       final ends = b.end.rank < to;
       if (!ends) keep.add(b);
       final entry = _entries[b.entry];
-      entry.part = _boxPart(
-        entry.entry as BoxDecorationItem,
-        entry.of.dx,
-        starts ? b.top : top,
-        ends ? b.bottom : foot,
-        starts: starts,
-        ends: ends,
-      );
+      final partTop = starts ? b.top : top;
+      final partBottom = ends ? b.bottom : foot;
+      entry.part = switch (entry.entry) {
+        final TableRegionItem region => FlowLayouter._regionBetween(
+          region,
+          partTop,
+          partBottom,
+          dx: entry.of.dx,
+          dy: entry.of.dy,
+        ),
+        final box => _boxPart(
+          box as BoxDecorationItem,
+          entry.of.dx,
+          partTop,
+          partBottom,
+          starts: starts,
+          ends: ends,
+        ),
+      };
       if (entry.part != null) shown.add(b.entry);
     }
     _active = keep;
@@ -8117,7 +8242,7 @@ final class _CellFlow {
               owner: e.owner,
             ),
           );
-        case BoxDecorationItem():
+        case BoxDecorationItem() || TableRegionItem():
           out.entries.add(entry.part);
         case final PaintItem e:
           out.entries.add(FlowLayouter._moved(e, o.dx, o.dy, 0));
@@ -8214,7 +8339,7 @@ final class _FlowEntry {
   bool shown = false;
   int first = 0;
   int last = 0;
-  BoxDecorationItem? part;
+  PaintItem? part;
 }
 
 /// Unidade indivisível de um [_CellFlow] (coordenadas da célula).
@@ -8236,7 +8361,8 @@ final class _FlowUnit {
   final List<(_OpenOut, int)> positions = [];
 }
 
-/// Caixa decorada de um [_CellFlow]: vai da página de [start] à de [end].
+/// Caixa decorada ou região de tabela de um [_CellFlow]: vai da página de
+/// [start] à de [end].
 final class _FlowBox {
   _FlowBox(this.entry, this.top, this.bottom, this.start, this.end);
 

@@ -30,6 +30,8 @@ List<String> nonFinite(PageContent page) {
             !radii.every(_finite)) {
           out.add('decoração $rect');
         }
+      case TableRegionItem(:final rect, :final naturalWidth):
+        if (!_rectOk(rect) || !_finite(naturalWidth)) out.add('região $rect');
       case ListMarkerItem(:final x, :final baseline):
         if (!_finite(x) || !_finite(baseline)) out.add('marcador $x $baseline');
     }

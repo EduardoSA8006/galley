@@ -56,10 +56,20 @@ final class TextLinesItem extends PaintItem {
 /// Imagem do recurso [path] (caminho no EPUB) na caixa de conteúdo [rect],
 /// ajustada por [objectFit] (id de `CssKeywords`: `fill`, `contain`,
 /// `cover`, `none`, `scaleDown`); [alt] é o texto alternativo do elemento
-/// (para a semântica), ou `null`.
+/// (para a semântica), ou `null`. [node] é o elemento da imagem na
+/// `DocumentTree`.
 final class ImageItem extends PaintItem {
   /// Cria o item.
-  const ImageItem(this.path, this.rect, this.objectFit, {this.alt});
+  const ImageItem(
+    this.path,
+    this.rect,
+    this.objectFit, {
+    required this.node,
+    this.alt,
+  });
+
+  /// Elemento da imagem (`<img>`, `<svg>`).
+  final int node;
 
   /// Caminho do recurso.
   final String path;
@@ -196,6 +206,47 @@ final class ListMarkerItem extends PaintItem {
 
   @override
   String toString() => 'ListMarkerItem("$text", $x, $baseline)';
+}
+
+/// Região de uma tabela que vale a pena ampliar; não pinta nada.
+///
+/// Vem antes dos itens da tabela [node] e das regiões das tabelas dentro
+/// dela. Uma tabela partida tem uma por página (ou faixa da rolagem), com a
+/// parte que aparece ali; a que não vale ampliar não tem nenhuma.
+final class TableRegionItem extends PaintItem {
+  /// Cria o item.
+  const TableRegionItem({
+    required this.node,
+    required this.rect,
+    required this.naturalWidth,
+    required this.squeezed,
+  });
+
+  /// Elemento da tabela na `DocumentTree`.
+  final int node;
+
+  /// A caixa da tabela com a legenda, recortada na página ou na faixa.
+  final LayoutRect rect;
+
+  /// Largura em que nenhuma célula quebra linha, sem as larguras que o livro
+  /// declara nem a legenda.
+  final double naturalWidth;
+
+  /// As palavras podem ter sido partidas para a tabela caber.
+  final bool squeezed;
+
+  /// A mesma região em outro retângulo.
+  TableRegionItem withRect(LayoutRect rect) => TableRegionItem(
+    node: node,
+    rect: rect,
+    naturalWidth: naturalWidth,
+    squeezed: squeezed,
+  );
+
+  @override
+  String toString() =>
+      'TableRegionItem(nó $node, $rect, natural $naturalWidth'
+      '${squeezed ? ', espremida' : ''})';
 }
 
 /// Caixa [rect] na página que mostra o trecho `[start, end)` (UTF-16) do nó
