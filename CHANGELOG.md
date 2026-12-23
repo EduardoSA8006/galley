@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+* Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
+
 ## 0.2.5
 
 ### Changed
