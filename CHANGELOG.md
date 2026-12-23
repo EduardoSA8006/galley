@@ -7,6 +7,7 @@
 
 ### Changed
 
+* The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers. The alignment of `<center>` and of the `align` attribute of the elements around a table no longer applies to the text inside the table, also as in browsers.
 * **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
 * Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
 

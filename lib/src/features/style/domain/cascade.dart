@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../core/errors/galley_exception.dart';
 import '../../document/domain/document_tree.dart';
+import '../../document/domain/names.dart';
 import 'css_value.dart';
 import 'matched_document.dart';
 import 'properties.dart';
@@ -16,15 +17,27 @@ import 'value_computer.dart';
 /// Declarações de `style=` do [element]; `null` se não houver.
 typedef InlineStyleOf = List<Declaration>? Function(int element);
 
+/// Declarações que os atributos de apresentação do HTML (`align`, `valign`,
+/// `font size`) dão ao [element]; `null` se não houver.
+///
+/// A cascata interna os conjuntos pela identidade das declarações: o mesmo
+/// par atributo-valor tem de dar sempre os mesmos objetos.
+typedef HintsOf = List<Declaration>? Function(int element);
+
 /// Casa as regras de [index] em todos os elementos de [tree] e monta a
 /// cascata da editora (spec §8.3, §8.5, §8.6).
 ///
 /// A árvore é percorrida em ordem de documento **sem recursão** (os nós já
 /// estão em pré-ordem; uma pilha guarda os ancestrais abertos), mantendo o
 /// filtro de ancestrais do [matcher]. Ordem da cascata, crescente: agente
-/// normal < editora normal (folhas, depois `style=`) < editora `!important`
-/// (folhas, depois `style=`) < agente `!important`; dentro do nível,
-/// especificidade e depois a posição no índice.
+/// normal < [hints] < editora normal (folhas, depois `style=`) < editora
+/// `!important` (folhas, depois `style=`) < agente `!important`; dentro do
+/// nível, especificidade e depois a posição no índice.
+///
+/// Duas regras do HTML para o alinhamento da editora (a preferência do
+/// leitor vem depois, no `restyle`) são resolvidas aqui, por [_AlignRules]:
+/// o `th` só é centralizado se o pai está no valor inicial, e a `table` não
+/// herda o alinhamento que veio de atributo ou de `<center>`.
 ///
 /// [media] já traz as condições avaliadas por quem montou o [index]; os
 /// conjuntos são internados pela identidade das declarações vencedoras.
@@ -41,6 +54,7 @@ MatchedDocument cascadeDocument({
   required List<FontFaceRule> fontFaces,
   required PageMargins? pageMargins,
   required MediaChecks media,
+  HintsOf? hints,
   String? internalError,
   Int32List? hiddenNodes,
 }) {
@@ -53,6 +67,7 @@ MatchedDocument cascadeDocument({
   final open = <int>[];
   final candidates = <int>[];
   final matched = <int>[];
+  final align = _AlignRules.of(tree, hints);
   const pseudoCount = 4; // PseudoElement.values.length
   for (var n = 0; n < nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.element) continue;
@@ -77,13 +92,23 @@ MatchedDocument cascadeDocument({
     }
     if (matched.length > 1) matched.sort(cascade.compare);
 
-    elementSets[n] = cascade.run(matched, null, inlineStyle(n));
+    final hint = hints == null ? null : hints(n);
+    if (align == null) {
+      elementSets[n] = cascade.run(matched, null, inlineStyle(n), hint);
+    } else {
+      final kind = align.kindOf(n, parent);
+      final set = cascade.run(matched, null, inlineStyle(n), hint, kind);
+      elementSets[n] = set;
+      align.close(n, parent, kind, cascade, hint);
+    }
     if (pseudoMask != 0) {
       for (var k = 0; k < pseudoCount; k++) {
         if (pseudoMask & (1 << k) == 0) continue;
         pseudoElements.add(n);
         pseudoKinds.add(k);
-        pseudoSets.add(cascade.run(matched, PseudoElement.values[k], null));
+        pseudoSets.add(
+          cascade.run(matched, PseudoElement.values[k], null, null),
+        );
       }
     }
 
@@ -132,6 +157,126 @@ MatchedDocument cascadeDocument({
     mediaResults: List.unmodifiable(media.results),
     hiddenNodes: hiddenNodes,
   );
+}
+
+/// O que a cascata faz com o `text-align` de um elemento, além do comum.
+enum _AlignKind {
+  /// Nada: só registra o vencedor, para os filhos.
+  plain,
+
+  /// `<center>`: o alinhamento da folha padrão conta como o de um atributo.
+  center,
+
+  /// `th` com pai fora do valor inicial: herda, sem o centro da folha padrão.
+  inheritingHeader,
+
+  /// `table` que herdaria o alinhamento de um atributo: volta a `start`.
+  resetTable,
+}
+
+/// As regras do HTML para `th` e `table`, com o estado por nó de que elas
+/// dependem.
+///
+/// - `th` (§15.3.8): o centro da folha padrão só vale se o `text-align` do
+///   pai é o inicial.
+/// - `table`: o alinhamento herdado de um atributo (`<div align="right">`,
+///   `<td align="center">`) ou de `<center>` não entra nela. A norma não
+///   descreve, mas Blink, WebKit e Gecko fazem assim. O alinhamento vindo
+///   do CSS do livro, ou declarado na própria tabela, continua valendo.
+final class _AlignRules {
+  _AlignRules._(this._tree, this._header, this._table, this._center)
+    : _nodes = Uint8List(_tree.nodeCount)..[_tree.documentNode] = _initial;
+
+  /// `null` se nenhuma regra pode agir em [tree].
+  static _AlignRules? of(DocumentTree tree, HintsOf? hints) {
+    final names = tree.names;
+    var header = const <int>[];
+    var table = const <int>[];
+    var center = const <int>[];
+    for (var id = 0; id < names.length; id++) {
+      // O comprimento descarta quase todos os nomes sem tocar no texto.
+      final local = names.localNameOf(id);
+      final length = local.length;
+      if (length != 2 && length != 5 && length != 6) continue;
+      if (names.namespaceOf(id) != Namespaces.xhtml) continue;
+      if (length == 2) {
+        if (asciiLower(local) == 'th') header = [...header, id];
+      } else if (length == 5) {
+        if (asciiLower(local) == 'table') table = [...table, id];
+      } else if (asciiLower(local) == 'center') {
+        center = [...center, id];
+      }
+    }
+    if (hints == null && center.isEmpty) table = const [];
+    if (header.isEmpty && table.isEmpty) return null;
+    return _AlignRules._(tree, header, table, center);
+  }
+
+  /// O `text-align` calculado é o inicial (`start`).
+  static const int _initial = 1;
+
+  /// O `text-align` calculado veio de um atributo ou de `<center>`.
+  static const int _legacy = 2;
+
+  final DocumentTree _tree;
+  final List<int> _header;
+  final List<int> _table;
+  final List<int> _center;
+
+  /// Por nó já fechado: [_initial] e [_legacy].
+  final Uint8List _nodes;
+
+  _AlignKind kindOf(int element, int parent) {
+    final name = _tree.nameOf(element);
+    final above = _nodes[parent];
+    if (above & _initial == 0 && _header.contains(name)) {
+      return _AlignKind.inheritingHeader;
+    }
+    if (above & _legacy != 0 && _table.contains(name)) {
+      return _AlignKind.resetTable;
+    }
+    return _center.contains(name) ? _AlignKind.center : _AlignKind.plain;
+  }
+
+  /// Registra o alinhamento do [element], logo depois do `run` dele em
+  /// [cascade].
+  void close(
+    int element,
+    int parent,
+    _AlignKind kind,
+    _Cascade cascade,
+    List<Declaration>? hints,
+  ) {
+    final winner = cascade.alignWinner;
+    if (winner == null || _inherits(winner)) {
+      _nodes[element] = _nodes[parent];
+      return;
+    }
+    final value = winner.value;
+    if (value is! CssKeyword) return;
+    switch (value.id) {
+      case CssKeywords.start || CssKeywords.initial:
+        _nodes[element] = _initial;
+      case CssKeywords.left || CssKeywords.right || CssKeywords.center:
+        // As declarações dos atributos são reconhecidas pela identidade,
+        // como no internamento.
+        if (kind == _AlignKind.center &&
+            identical(winner, cascade.agentAlign)) {
+          _nodes[element] = _legacy;
+        } else if (hints != null) {
+          for (final d in hints) {
+            if (identical(d, winner)) _nodes[element] = _legacy;
+          }
+        }
+    }
+  }
+}
+
+/// Se [declaration] só repete o valor herdado (numa propriedade herdada).
+bool _inherits(Declaration declaration) {
+  final value = declaration.value;
+  return value is CssKeyword &&
+      (value.id == CssKeywords.inherit || value.id == CssKeywords.unset);
 }
 
 /// Casamento de reserva só com a folha padrão [userAgentSheet] (sem folhas
@@ -247,6 +392,21 @@ final class _Cascade {
   );
   final List<int> _touched = [];
 
+  /// Se alguma passada do [run] atual pulou uma declaração da outra
+  /// importância (nas normais, um `!important`).
+  bool _skipped = false;
+
+  /// `text-align` que vence no último [run] com `align`.
+  Declaration? alignWinner;
+
+  /// O da folha padrão (normal) no mesmo [run].
+  Declaration? agentAlign;
+
+  static const Declaration _startAlign = Declaration(
+    PropertyId.textAlign,
+    CssKeyword(CssKeywords.start),
+  );
+
   final Map<_WinnerKey, int> _interned = {};
   final List<CascadedValues> sets = [];
 
@@ -280,7 +440,11 @@ final class _Cascade {
         continue;
       }
       for (final d in r.rule.declarations) {
-        if (d.important == important) _apply(d);
+        if (d.important == important) {
+          _apply(d);
+        } else {
+          _skipped = true;
+        }
       }
     }
   }
@@ -288,20 +452,54 @@ final class _Cascade {
   void _inline(List<Declaration>? inline, {required bool important}) {
     if (inline == null) return;
     for (final d in inline) {
-      if (d.important == important) _apply(d);
+      if (d.important == important) {
+        _apply(d);
+      } else {
+        _skipped = true;
+      }
     }
   }
 
   /// Cascata das regras [sorted] (já em ordem crescente de prioridade) que
-  /// têm o pseudo-elemento [pseudo], mais [inline]; devolve o índice do
-  /// conjunto internado.
-  int run(List<int> sorted, PseudoElement? pseudo, List<Declaration>? inline) {
+  /// têm o pseudo-elemento [pseudo], mais [hints] e [inline]; devolve o
+  /// índice do conjunto internado.
+  ///
+  /// Com [align], aplica a regra dele ao `text-align` e deixa o vencedor em
+  /// [alignWinner] e o da folha padrão em [agentAlign].
+  int run(
+    List<int> sorted,
+    PseudoElement? pseudo,
+    List<Declaration>? inline,
+    List<Declaration>? hints, [
+    _AlignKind? align,
+  ]) {
+    _skipped = false;
     _pass(sorted, pseudo, userAgent: true, important: false);
+    if (align != null) {
+      agentAlign = _slots[PropertyId.textAlign];
+      if (align == _AlignKind.inheritingHeader && agentAlign != null) {
+        _slots[PropertyId.textAlign] = null;
+        _touched.remove(PropertyId.textAlign);
+      }
+    }
+    // Atributos do HTML: nunca são `!important`.
+    if (hints != null) _inline(hints, important: false);
     _pass(sorted, pseudo, userAgent: false, important: false);
     _inline(inline, important: false);
-    _pass(sorted, pseudo, userAgent: false, important: true);
-    _inline(inline, important: true);
-    _pass(sorted, pseudo, userAgent: true, important: true);
+    // Sem nenhum `!important` nas passadas acima, não há o que repetir.
+    if (_skipped) {
+      _pass(sorted, pseudo, userAgent: false, important: true);
+      _inline(inline, important: true);
+      _pass(sorted, pseudo, userAgent: true, important: true);
+    }
+    if (align != null) {
+      final winner = _slots[PropertyId.textAlign];
+      if (align == _AlignKind.resetTable &&
+          (winner == null || _inherits(winner))) {
+        _apply(_startAlign);
+      }
+      alignWinner = _slots[PropertyId.textAlign];
+    }
 
     final touched = _touched..sort();
     final winners = List<Declaration>.generate(
