@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
 
+import '../../../../support/faulty_file.dart';
 import '../../../../support/zip_builder.dart';
 
 void main() {
@@ -33,6 +34,70 @@ void main() {
       throwsA(isA<CorruptArchiveException>()),
     );
     await s.close();
+  });
+
+  group('FileByteSource: falha do sistema de arquivos', () {
+    const failure = FileSystemException('disco removido');
+    late Directory dir;
+    late FaultyFile file;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync();
+      file = FaultyFile('${dir.path}/b.bin');
+      File(file.path).writeAsBytesSync(List.generate(64, (i) => i));
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    Matcher unavailable(Object cause) => throwsA(
+      isA<BookFileUnavailableException>()
+          .having((e) => e.path, 'path', file.path)
+          .having((e) => e.cause, 'cause', cause),
+    );
+
+    test('open de arquivo inexistente', () async {
+      File(file.path).deleteSync();
+      await expectLater(
+        FileByteSource.open(file.path),
+        unavailable(isA<PathNotFoundException>()),
+      );
+    });
+
+    test('length() que falha na abertura fecha o arquivo', () async {
+      file.lengthError = failure;
+      await expectLater(
+        file.run(() => FileByteSource.open(file.path)),
+        unavailable(same(failure)),
+      );
+      expect(file.closes, 1);
+    });
+
+    test('length() e close() que falham: a causa é a do length()', () async {
+      file
+        ..lengthError = failure
+        ..closeError = const FileSystemException('falha no close');
+      await expectLater(
+        file.run(() => FileByteSource.open(file.path)),
+        unavailable(same(failure)),
+      );
+      expect(file.closes, 1);
+    });
+
+    test('leitura que falha não trava a fila das seguintes', () async {
+      final s = await file.run(() => FileByteSource.open(file.path));
+      file.readError = failure;
+      await expectLater(s.read(0, 4), unavailable(same(failure)));
+      file.readError = null;
+      expect(await s.read(2, 3), [2, 3, 4]);
+      await s.close();
+    });
+
+    test('arquivo encurtado depois de aberto → CorruptArchiveException '
+        '(faixa além do fim)', () async {
+      final s = await FileByteSource.open(file.path);
+      File(file.path).writeAsBytesSync([1, 2]);
+      await expectLater(s.read(0, 4), throwsA(isA<CorruptArchiveException>()));
+      await s.close();
+    });
   });
 
   group('ZipBuilder', () {

@@ -38,7 +38,7 @@ Future<void> _open() async {
 }
 ```
 
-`EpubBook.open` lança uma `GalleyException` quando o arquivo não é um EPUB legível (`NotAnEpubException`, `DrmProtectedException`, ...); a tela guarda o erro em `_error` e o mostra no lugar do leitor. Para bytes que já estão na memória, use `EpubBook.fromBytes`. Depois que o livro está no controller, as falhas não lançam mais: chegam pelo estado, como explica o guia de [Leitura](reading.md).
+`EpubBook.open` lança uma `GalleyException` quando o arquivo não é um EPUB legível (`BookFileUnavailableException`, `NotAnEpubException`, `DrmProtectedException`, ...); a tela guarda o erro em `_error` e o mostra no lugar do leitor. Para bytes que já estão na memória, use `EpubBook.fromBytes`. Depois que o livro está no controller, as falhas não lançam mais: chegam pelo estado, como explica o guia de [Leitura](reading.md).
 
 ## Mostrar
 

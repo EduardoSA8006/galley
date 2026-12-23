@@ -12,6 +12,7 @@ export 'src/core/errors/galley_exception.dart'
     show
         ArchiveLimitExceededException,
         BookClosedException,
+        BookFileUnavailableException,
         CorruptArchiveException,
         DrmProtectedException,
         GalleyException,

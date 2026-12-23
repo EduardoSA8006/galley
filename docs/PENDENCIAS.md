@@ -2565,6 +2565,28 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   não fazia falta. Retomar só com medida num Android fraco, onde montar as
   faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
 
+## Arquivo inacessível (#35, 0.3.0)
+
+- **Worker recriado sem o arquivo:** se o arquivo some com o leitor aberto e
+  o worker cai, cada recriação falha com `BookFileUnavailableException`, mas
+  a supervisão ignora o erro do spawn (`chapter_supervisor.dart`,
+  `_respawn`). Gasto o orçamento, o `ReaderFailed` traz uma
+  `WorkerFailedException` genérica, sem o motivo. Para resolver, guardar o
+  último erro do spawn e entregá-lo na falha fatal.
+- **Falhas de disco contornadas:** estes trechos contornam qualquer
+  `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
+  já era antes:
+  - o `mimetype`, na abertura (`container.mimetypeInvalid`);
+  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
+    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
+  - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
+    `alt`, e a fonte fica inutilizável;
+  - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
+    `_sniffedDocument`): sai vazio, e `_sniffedXhtml` guarda a resposta no
+    worker mesmo que o disco volte.
+- **`EpubBook.close()` que falha** continua `CorruptArchiveException`, embora
+  o conteúdo não tenha problema.
+
 ## Eventos novos do leitor (0.3.0)
 
 Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o
