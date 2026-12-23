@@ -2,6 +2,7 @@
 
 ### Fixed
 
+* Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 
 ## 0.2.5
