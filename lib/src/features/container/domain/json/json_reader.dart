@@ -33,7 +33,7 @@ final class JsonReader {
   }) {
     if (json is! Map) {
       throw FormatException(
-        '$label: $path deve ser um objeto, veio ${_kind(json)}',
+        '$label: $path must be an object, got ${_kind(json)}',
       );
     }
     return JsonReader._(json, path, label);
@@ -52,32 +52,32 @@ final class JsonReader {
   /// Exige `v` inteiro entre 1 e [kMetadataJsonVersion].
   void checkVersion() {
     final v = optInt('v');
-    if (v == null) throw error('v', 'obrigatório ausente');
+    if (v == null) throw error('v', 'required but missing');
     if (v < 1 || v > kMetadataJsonVersion) {
       throw error(
         'v',
-        'versão $v não suportada (máximo $kMetadataJsonVersion)',
+        'version $v not supported (maximum $kMetadataJsonVersion)',
       );
     }
   }
 
   /// Texto obrigatório.
   String string(String key) =>
-      optString(key) ?? (throw error(key, 'obrigatório ausente'));
+      optString(key) ?? (throw error(key, 'required but missing'));
 
   /// Texto opcional.
   String? optString(String key) {
     final v = _map[key];
     if (v == null || v is String) return v as String?;
-    throw error(key, 'deve ser texto, veio ${_kind(v)}');
+    throw error(key, 'must be a string, got ${_kind(v)}');
   }
 
   /// Booleano obrigatório.
   bool boolean(String key) {
     final v = _map[key];
-    if (v == null) throw error(key, 'obrigatório ausente');
+    if (v == null) throw error(key, 'required but missing');
     if (v is bool) return v;
-    throw error(key, 'deve ser booleano, veio ${_kind(v)} ($v)');
+    throw error(key, 'must be a boolean, got ${_kind(v)} ($v)');
   }
 
   /// Inteiro opcional; aceita `double` finito sem parte fracionária.
@@ -86,7 +86,7 @@ final class JsonReader {
     if (v == null) return null;
     final n = _integral(v);
     if (n != null) return n;
-    throw error(key, 'deve ser inteiro, veio ${_kind(v)} ($v)');
+    throw error(key, 'must be an integer, got ${_kind(v)} ($v)');
   }
 
   /// Número finito opcional.
@@ -94,7 +94,7 @@ final class JsonReader {
     final v = _map[key];
     if (v == null) return null;
     if (v is num && v.isFinite) return v.toDouble();
-    throw error(key, 'deve ser número finito, veio ${_kind(v)} ($v)');
+    throw error(key, 'must be a finite number, got ${_kind(v)} ($v)');
   }
 
   /// Objeto aninhado opcional.
@@ -105,7 +105,7 @@ final class JsonReader {
 
   /// Objeto aninhado obrigatório.
   JsonReader obj(String key) =>
-      optObj(key) ?? (throw error(key, 'obrigatório ausente'));
+      optObj(key) ?? (throw error(key, 'required but missing'));
 
   /// Valor de enum pelo nome de fio; desconhecido lança [FormatException].
   T? enumValue<T extends Enum>(
@@ -115,14 +115,14 @@ final class JsonReader {
   }) {
     final wire = required ? string(key) : optString(key);
     if (wire == null) return null;
-    return parse(wire) ?? (throw error(key, 'valor desconhecido "$wire"'));
+    return parse(wire) ?? (throw error(key, 'unknown value "$wire"'));
   }
 
   List<Object?> _rawList(String key) {
     final v = _map[key];
     if (v == null) return const [];
     if (v is List) return v;
-    throw error(key, 'deve ser lista, veio ${_kind(v)}');
+    throw error(key, 'must be a list, got ${_kind(v)}');
   }
 
   /// Lista de textos; ausente vale vazia.
@@ -133,7 +133,7 @@ final class JsonReader {
         if (raw[i] case final String s)
           s
         else
-          throw error('$key[$i]', 'deve ser texto, veio ${_kind(raw[i])}'),
+          throw error('$key[$i]', 'must be a string, got ${_kind(raw[i])}'),
     ];
   }
 
@@ -150,14 +150,14 @@ final class JsonReader {
   Map<String, String> stringMap(String key) {
     final v = _map[key];
     if (v == null) return const {};
-    if (v is! Map) throw error(key, 'deve ser objeto, veio ${_kind(v)}');
+    if (v is! Map) throw error(key, 'must be an object, got ${_kind(v)}');
     final out = <String, String>{};
     for (final MapEntry(key: k, value: s) in v.entries) {
       if (k is! String) {
-        throw error(key, 'deve ter chaves de texto, veio ${_kind(k)}');
+        throw error(key, 'must have string keys, got ${_kind(k)}');
       }
       if (s is! String) {
-        throw error('$key.$k', 'deve ser texto, veio ${_kind(s)}');
+        throw error('$key.$k', 'must be a string, got ${_kind(s)}');
       }
       out[k] = s;
     }
@@ -175,10 +175,10 @@ int? _integral(Object v) {
 /// Tipo JSON de [v] para as mensagens (nunca o `runtimeType`).
 String _kind(Object? v) => switch (v) {
   null => 'null',
-  String() => 'texto',
-  bool() => 'booleano',
-  num() => 'número',
-  List() => 'lista',
-  Map() => 'objeto',
-  _ => 'valor não JSON',
+  String() => 'string',
+  bool() => 'boolean',
+  num() => 'number',
+  List() => 'list',
+  Map() => 'object',
+  _ => 'non-JSON value',
 };

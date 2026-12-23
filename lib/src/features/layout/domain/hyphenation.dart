@@ -60,14 +60,21 @@ final class HyphenationContext {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutHyphenationUnavailable,
             message:
-                'sem padrões de hifenização para "$languageTag"; '
-                'hyphens: auto vale como manual',
+                'no hyphenation patterns for "$languageTag"; '
+                'hyphens: auto behaves as manual',
             location: location,
           ),
         );
       }
     }
     return h;
+  }
+
+  /// Hifenizador de [languageTag], ou `null` sem padrões, sem diagnóstico:
+  /// para a palavra que não cabe na linha, onde ninguém pediu `hyphens: auto`.
+  Hyphenator? peek(String languageTag) {
+    final tag = languageTag.toLowerCase();
+    return _byTag.containsKey(tag) ? _byTag[tag] : _lookup(languageTag);
   }
 }
 

@@ -30,15 +30,15 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.readerPositionMismatch,
       message:
-          'A posição salva não casa com o livro ($detalhe); '
-          'voltando ao início do capítulo mais próximo.',
+          'The saved position does not match the book ($detalhe); '
+          'going back to the start of the nearest chapter.',
     ),
   );
 
   if (spineHrefs.isEmpty) {
     const origem = DocumentPosition(0, 0, 0);
     final exact = saved == origem;
-    if (!exact) mismatch('o livro não tem capítulos');
+    if (!exact) mismatch('the book has no chapters');
     return (position: origem, exact: exact);
   }
 
@@ -49,12 +49,12 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
     if (found >= 0) {
       index = found;
     } else {
-      mismatch('item "$href" ausente');
+      mismatch('missing item "$href"');
     }
   } else if (saved.spineIndex >= 0 && saved.spineIndex < spineHrefs.length) {
     index = saved.spineIndex;
   } else {
-    mismatch('índice ${saved.spineIndex} fora do spine');
+    mismatch('index ${saved.spineIndex} outside the spine');
   }
   if (index != null) {
     if (saved.node >= 0 && saved.offset >= 0) {
@@ -68,7 +68,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
         exact: true,
       );
     }
-    mismatch('nó ${saved.node} ou deslocamento ${saved.offset} negativo');
+    mismatch('node ${saved.node} or offset ${saved.offset} is negative');
     return (
       position: DocumentPosition(index, 0, 0, href: spineHrefs[index]),
       exact: false,

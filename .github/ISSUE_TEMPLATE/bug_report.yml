@@ -6,7 +6,7 @@ body:
     id: galley_version
     attributes:
       label: Galley version
-      placeholder: e.g. 0.2.3
+      placeholder: e.g. 0.2.5
     validations:
       required: true
   - type: input

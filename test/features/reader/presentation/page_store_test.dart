@@ -70,6 +70,9 @@ final class _ClockedFactory implements PaintParagraphFactory {
   int calls = 0;
   final Set<int> fallbackTexts = {};
 
+  /// Parágrafos montados com linhas escondidas (as de outra página).
+  int withHidden = 0;
+
   @override
   ui.Paragraph build(
     ParagraphSpec spec,
@@ -80,6 +83,7 @@ final class _ClockedFactory implements PaintParagraphFactory {
   }) {
     calls++;
     fallbackTexts.add(fallbackText);
+    if (spec.runs.any((r) => r.style.styleRef == kHiddenStyleRef)) withHidden++;
     clock.advance(microsPerChar * spec.text.length);
     return const FlutterPaintParagraphFactory().build(
       spec,
@@ -187,6 +191,24 @@ void main() {
     s.store.mount(_current, [_neighbors.first]);
     await s.rig.driver.drain();
     expect(s.store.debugBuiltKeys, {..._current, _neighbors.first});
+  });
+
+  test('páginas escondem as linhas de outra página do parágrafo partido; '
+      'as faixas da rolagem não', () async {
+    String body(int _) => '<p>${wordsForLines(120)}</p>';
+    for (final (config, hides) in [
+      (const LayoutConfig(viewportWidth: 448, viewportHeight: 624), true),
+      (_spread, true),
+      (_scroll, false),
+    ]) {
+      final s = await _open(config: config, body: body);
+      addTearDown(s.close);
+      _want(s.rig, [_k(0, 0), _k(0, 1)]);
+      s.store.mount([_k(0, 0), _k(0, 1)], const []);
+      await s.rig.driver.drain();
+      expect(s.store.snapshotOf(_k(0, 1)), isNotNull);
+      expect(s.factory.withHidden > 0, hides, reason: '${config.mode}');
+    }
   });
 
   test('debugBuildCount: uma chave remontada conta 2', () async {

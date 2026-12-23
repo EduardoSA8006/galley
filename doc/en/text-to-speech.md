@@ -54,7 +54,8 @@ Tapping a note while speech is playing still opens the note.
 
 - `sentencesFrom` throws `BookClosedException` without an open book (or after `dispose` of the controller) and `InvalidPositionException` for a position outside the spine.
 - `next` throws `BookClosedException` if the book closes during reading.
-- If a chapter fails to load, the error is thrown by `sentencesFrom` (for the starting chapter) or by `next`. `next` stays on the chapter, and calling it again retries; to skip the chapter, create a new reader from a position after it.
+- A chapter that became unavailable in this session (it brought the layout worker down repeatedly, or exceeds the `ZipLimits` caps, see [Diagnostics and errors](diagnostics-and-errors.md)) is skipped: `next` goes on to the next chapter, and `sentencesFrom` with a position in it starts at the next chapter.
+- If any other chapter fails to load, the error is thrown by `sentencesFrom` (for the starting chapter) or by `next`. `next` stays on the chapter, and calling it again retries; to skip the chapter, create a new reader from a position after it.
 
 ## What is read
 

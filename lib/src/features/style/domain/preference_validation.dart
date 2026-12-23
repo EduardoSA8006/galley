@@ -25,7 +25,7 @@ ReaderPreferences sanitizePreferences(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.readerInvalidPreference,
-          message: 'Preferência ${field.name} ignorada: valor inválido ($v).',
+          message: 'Preference ${field.name} ignored: invalid value ($v).',
         ),
       );
     }

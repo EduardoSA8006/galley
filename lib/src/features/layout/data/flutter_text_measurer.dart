@@ -83,7 +83,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
       throw ArgumentError.value(
         previous,
         'previous',
-        'não foi medido por um FlutterTextMeasurer',
+        'was not measured by a FlutterTextMeasurer',
       );
     }
     if (!previous._valid || previous._disposed) {

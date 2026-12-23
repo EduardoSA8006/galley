@@ -21,6 +21,7 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:meta/meta.dart';
@@ -36,14 +37,25 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     required super.spineLength,
     required super.preferences,
     required super.environment,
+    required super.chapterBytes,
+    required super.clock,
+    required super.deadlines,
+    required super.debugBuild,
+    required super.respawnWaits,
   }) : _last = channel;
 
   /// Cria o worker de [book] com [preferences] e [environment] e espera
   /// ele ficar pronto. Lança a `GalleyException` da reabertura, se houver.
+  /// O relógio, os prazos e o modo de depuração do vigia ([clock],
+  /// [deadlines], [debugBuild]) só mudam nos testes.
   static Future<IsolateChapterSource> spawn(
     EpubBook book, {
     required ReaderPreferences preferences,
     required StyleEnvironment environment,
+    @visibleForTesting SupervisorClock clock = const SystemSupervisorClock(),
+    @visibleForTesting WatchdogDeadlines deadlines = const WatchdogDeadlines(),
+    @visibleForTesting bool? debugBuild,
+    @visibleForTesting List<Duration> respawnWaits = kRespawnWaits,
   }) async {
     late IsolateChapterSource source;
     Future<WorkerChannel> respawn(
@@ -55,6 +67,8 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       return channel;
     }
 
+    // Antes do isolate: o livro do chamador está aberto agora.
+    final chapterBytes = spineContentSizes(book);
     final first = await _IsolateChannel.spawn(book, preferences, environment);
     return source = IsolateChapterSource._(
       first,
@@ -62,6 +76,11 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       spineLength: book.spine.items.length,
       preferences: preferences,
       environment: environment,
+      chapterBytes: chapterBytes,
+      clock: clock,
+      deadlines: deadlines,
+      debugBuild: debugBuild,
+      respawnWaits: respawnWaits,
     );
   }
 
@@ -116,13 +135,16 @@ final class _InitFailed {
 
 /// Um pedido numerado.
 final class _Call {
-  const _Call(this.id, this.request, {required this.crash});
+  const _Call(this.id, this.request, {required this.crash, required this.hang});
 
   final int id;
   final WorkerRequest request;
 
   /// Morrer ao receber (teste).
   final bool crash;
+
+  /// Travar num laço síncrono ao receber (teste).
+  final bool hang;
 }
 
 /// A resposta a [id]; os bytes de recurso vão em [bytes], sem cópia.
@@ -234,7 +256,7 @@ final class _IsolateChannel implements WorkerChannel {
       replies.close();
       exit.close();
       if (e is GalleyException) rethrow;
-      throw WorkerFailedException('O worker de capítulos não iniciou ($e).');
+      throw WorkerFailedException('The chapter worker failed to start ($e).');
     }
   }
 
@@ -274,17 +296,32 @@ final class _IsolateChannel implements WorkerChannel {
   set onDeath(void Function() callback) => _onDeath = callback;
 
   @override
-  Future<WorkerReply> execute(WorkerRequest request, {bool crash = false}) {
+  Future<WorkerReply> execute(
+    WorkerRequest request, {
+    bool crash = false,
+    bool hang = false,
+  }) {
     if (_dead || _closed) return Future.error(const WorkerDied());
     final id = _nextId++;
     final completer = Completer<WorkerReply>();
     _pending[id] = completer;
-    _send.send(_Call(id, request, crash: crash));
+    _send.send(_Call(id, request, crash: crash, hang: hang));
     return completer.future;
   }
 
   @override
   void crash() => _isolate.kill(priority: Isolate.immediate);
+
+  @override
+  void kill() {
+    if (_dead || _closed) return;
+    // Morto sem `onDeath` (quem mata trata a queda). O aviso de saída
+    // ainda chega e completa `_exited`; o `_die` dele não faz nada.
+    _dead = true;
+    _isolate.kill(priority: Isolate.immediate);
+    _replies.close();
+    _failPending();
+  }
 
   @override
   Future<void> close() async {
@@ -357,6 +394,7 @@ Future<void> _workerMain(_Init init) async {
     final call = inbox.current;
     if (call is! _Call) continue;
     if (call.crash) Isolate.exit();
+    if (call.hang) _spin();
     final reply = await core.execute(call.request);
     final value = reply.value;
     if (value is Uint8List) {
@@ -371,4 +409,10 @@ Future<void> _workerMain(_Init init) async {
       init.replies.send(_Answer(call.id, reply, null));
     }
   }
+}
+
+/// Laço síncrono sem fim (teste): o isolate não volta ao laço de eventos,
+/// e só o `Isolate.kill` do vigia o interrompe.
+Never _spin() {
+  while (true) {}
 }

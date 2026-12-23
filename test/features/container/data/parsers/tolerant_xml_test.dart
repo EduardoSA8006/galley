@@ -321,7 +321,7 @@ void main() {
         expect(d.code, DiagnosticCodes.recovered);
         expect(d.severity, DiagnosticSeverity.warning);
         expect(d.location, 'OEBPS/x.opf:3');
-        expect(d.message, contains('modo tolerante'));
+        expect(d.message, contains('lenient mode'));
       }
     });
 

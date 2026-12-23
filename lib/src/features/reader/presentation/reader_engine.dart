@@ -4,6 +4,8 @@
 /// da API pública (`readerEngineOf`).
 library;
 
+import 'dart:ui' show Locale;
+
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -13,6 +15,7 @@ import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/painting/unavailable_block.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart'
@@ -34,6 +37,7 @@ final class ReaderEngineParts {
     required this.paginator,
     this.scheduler,
     this.configOf,
+    this.titleOf,
     this.layoutChanges = const Stream.empty(),
   });
 
@@ -58,6 +62,9 @@ final class ReaderEngineParts {
   /// A configuração com que a geração de layout dada foi paginada (`null`
   /// se não é conhecida).
   final LayoutConfig? Function(int generation)? configOf;
+
+  /// O título do item do spine dado pelo sumário (`null` sem entrada).
+  final String? Function(int spine)? titleOf;
 
   /// Direção de progressão do livro.
   final PageProgressionDirection direction;
@@ -157,6 +164,33 @@ final class ReaderEngine extends ChangeNotifier {
   /// o tema).
   PagePaintContext get paintContext => _paintContext;
 
+  /// O [paintContext] com os textos do bloco de aviso (capítulo
+  /// indisponível): o título pelo sumário do livro aberto e a mensagem no
+  /// idioma [locale] do app. O mesmo objeto enquanto nada disso muda (os
+  /// widgets comparam por identidade).
+  @internal
+  PagePaintContext paintContextFor(Locale? locale) {
+    final message = unavailableChapterMessage(locale);
+    final known = _noticeContext;
+    if (known != null &&
+        identical(_noticeBase, _paintContext) &&
+        identical(_noticeParts, _parts) &&
+        known.unavailableMessage == message) {
+      return known;
+    }
+    _noticeBase = _paintContext;
+    _noticeParts = _parts;
+    return _noticeContext = _paintContext.copyWith(
+      unavailableTitle: _parts?.titleOf,
+      unavailableMessage: message,
+    );
+  }
+
+  /// O último [paintContextFor] e aquilo de que ele veio.
+  PagePaintContext? _noticeContext;
+  PagePaintContext? _noticeBase;
+  ReaderEngineParts? _noticeParts;
+
   /// Direção de progressão do livro (`rtl` inverte gestos, transições e o
   /// par do lado a lado).
   PageProgressionDirection get direction =>
@@ -178,6 +212,8 @@ final class ReaderEngine extends ChangeNotifier {
   void install(ReaderEngineParts? parts) {
     if (_disposed || identical(parts, _parts)) return;
     _parts = parts;
+    _noticeContext = null;
+    _noticeParts = null;
     parts?.session.marks.selectionColor = _selectionColor;
     notifyListeners();
   }
@@ -202,6 +238,8 @@ final class ReaderEngine extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _parts = null;
+    _noticeContext = null;
+    _noticeParts = null;
     super.dispose();
   }
 }

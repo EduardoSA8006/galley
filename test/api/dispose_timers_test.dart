@@ -53,4 +53,48 @@ void main() {
       controller.dispose();
     });
   }
+
+  // Não depende de quando o flutter_test confere os timers: conta os vivos
+  // logo depois do dispose, sem `await`, com o worker de verdade.
+  testWidgets('dispose com a troca de preferências no worker desarma o prazo '
+      'na hora', (tester) async {
+    // Só os do vigia do worker: os outros timers do leitor são curtos.
+    final deadlines = <Timer>[];
+    int live() => deadlines.where((t) => t.isActive).length;
+    await runZoned(
+      () async {
+        final book = (await tester.runAsync(() => readerBook(chapters: 2)))!;
+        final controller = GalleyController();
+        addTearDown(() async {
+          controller.dispose();
+          await tester.runAsync(book.close);
+        });
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: GalleyReader(controller: controller),
+          ),
+        );
+        unawaited(controller.open(book));
+        await _pumpUntil(tester, () => controller.value.layoutComplete);
+        await _pumpUntil(tester, () => live() == 0);
+        controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.5),
+        );
+        // Só as microtarefas: a resposta do isolate não chega sem runAsync.
+        await tester.pump();
+        expect(live(), 1);
+        controller.dispose();
+        expect(live(), 0);
+        await tester.pumpWidget(const SizedBox());
+      },
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createTimer(zone, duration, callback);
+          if (duration >= const Duration(seconds: 15)) deadlines.add(timer);
+          return timer;
+        },
+      ),
+    );
+  });
 }

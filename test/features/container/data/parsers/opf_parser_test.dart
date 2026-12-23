@@ -440,7 +440,7 @@ void main() {
       final d = recovered().single;
       // O estrito acusa o fechamento </manifest> que não casa com <item>.
       expect(d.location, 'OEBPS/content.opf:7');
-      expect(d.message, contains('modo tolerante'));
+      expect(d.message, contains('lenient mode'));
     });
 
     test('recuperado sem manifest ou sem spine → exceção', () {

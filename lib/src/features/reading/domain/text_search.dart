@@ -5,6 +5,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../../../core/text/windows_1252.dart';
 import '../../layout/domain/document_position.dart';
 import 'reading_text.dart';
 import 'text_fold.dart';
@@ -148,7 +149,12 @@ bool isCombiningMark(int c) {
 ///   ([isBlockBreak] dá o deslocamento no [text]; só é consultado em
 ///   `\n`, como em `ReadingText.isBlockBreak`) vira só U+0000, que
 ///   nenhuma consulta contém;
-/// - U+FFFC fica como está; pares substitutos passam inteiros.
+/// - U+FFFC fica como está; pares substitutos passam inteiros;
+/// - aspas e apóstrofos de qualquer tipo viram os retos
+///   ([foldSearchQuote]), e os invisíveis de largura zero
+///   ([isSearchIgnorable]) não emitem nada nem encerram uma sequência de
+///   brancos, com qualquer opção. Só aqui: [normalizeForQuote] os
+///   distingue, para as citações salvas acharem o mesmo lugar.
 ///
 /// - as faixas de [skip] (`[início, fim)` em pares, crescentes e sem
 ///   sobreposição, como as de `searchSkipRanges`) não emitem nada: o texto
@@ -221,7 +227,12 @@ NormalizedText normalizeForSearch(
 /// - U+FFFC (imagem em linha) é descartado sem emitir nada e sem encerrar
 ///   uma sequência de brancos;
 /// - um branco não é emitido se a última unidade emitida já é `' '`;
-/// - controles e U+00AD são descartados, como em [normalizeQuote].
+/// - um controle U+0080–U+009F vale o caractere windows-1252 do mesmo byte
+///   (U+0093 → `“`; U+0085 → `…`, não branco), porque as citações salvas
+///   até a 0.2.3 em livros iso-8859-1 e windows-1252 os guardam no lugar
+///   dele;
+/// - os outros controles (com os cinco daquela faixa sem caractere) e
+///   U+00AD são descartados, como em [normalizeQuote].
 ///
 /// O mapa [NormalizedText.toOriginal] continua não decrescente e exato
 /// para as unidades descartadas.
@@ -307,10 +318,11 @@ NormalizedText _normalize(
   final single = table.singleUnitFolds(
     foldCase: foldCase,
     foldDiacritics: foldDiacritics,
+    quote: quote,
   );
   var i = 0;
   while (i < n) {
-    final c = text.codeUnitAt(i);
+    var c = text.codeUnitAt(i);
     // O caso comum primeiro, com uma consulta só e sem olhar as opções (a
     // tabela já as resolve e marca com 0xFFFF tudo o que vem abaixo).
     if (c < 0x2000) {
@@ -327,6 +339,9 @@ NormalizedText _normalize(
       while (i < n) {
         final s = text.codeUnitAt(i);
         if (!isFoldSpace(s)) break;
+        // Na citação, U+0085 é `…` (ver [normalizeForQuote]). No começo ele
+        // sai pela tabela; `i > start` garante que o laço sempre avança.
+        if (quote && s == 0x85 && i > start) break;
         // Só o `\n` é quebra de bloco (ver `ReadingText.isBlockBreak`).
         if (!block && s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
           block = true;
@@ -340,13 +355,43 @@ NormalizedText _normalize(
       }
       continue;
     }
-    if (quote && c == 0xFFFC) {
+    if (quote) {
+      if (c == 0xFFFC) {
+        i++;
+        continue;
+      }
+    } else if (isSearchIgnorable(c)) {
       i++;
+      // Logo depois de um branco, a sequência dele continua: os seguintes
+      // não emitem outro `' '`, e uma quebra de bloco entre eles ainda vale.
+      // Tratado aqui para o laço dos brancos não pagar por isso.
+      if (i < 2 || !isFoldSpace(text.codeUnitAt(i - 2))) continue;
+      while (i < n) {
+        final s = text.codeUnitAt(i);
+        if (!isFoldSpace(s) && !isSearchIgnorable(s)) break;
+        if (s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
+          out.lastUnit = _blockSentinel;
+        }
+        i++;
+      }
       continue;
+    } else {
+      final q = foldSearchQuote(c);
+      if (q != c) {
+        out.add(q, i);
+        i++;
+        continue;
+      }
     }
     if (dropControls && isFoldControl(c)) {
-      i++;
-      continue;
+      // Na citação, os que valem uma letra que a dobra expande (`Š`, `Ž`,
+      // `Ÿ`); os de uma unidade já saíram pela tabela.
+      final letter = quote ? windows1252OfControl(c) : c;
+      if (letter == c) {
+        i++;
+        continue;
+      }
+      c = letter;
     }
     if (foldDiacritics &&
         (c == kCyrillicI || c == kCyrillicCapitalI) &&
@@ -368,7 +413,9 @@ NormalizedText _normalize(
       out.add(c, i);
     } else {
       for (var k = 0; k < folded.length; k++) {
-        out.add(folded.codeUnitAt(k), i);
+        final u = folded.codeUnitAt(k);
+        // `ŉ` expande para `ʼn`: o apóstrofo dele também fica reto.
+        out.add(quote ? u : foldSearchQuote(u), i);
       }
     }
     i++;
@@ -388,6 +435,9 @@ final class _UnitBuffer {
 
   /// A última unidade emitida, ou -1 se não há nenhuma.
   int get lastUnit => _length == 0 ? -1 : _units[_length - 1];
+
+  /// Troca a última unidade emitida, sem mudar a origem dela.
+  set lastUnit(int unit) => _units[_length - 1] = unit;
 
   /// Emite [unit], vinda de [origin]. Em linha no laço da normalização (uma
   /// chamada por unidade do capítulo); o crescimento fica fora.
@@ -568,7 +618,11 @@ ChapterSearchResult searchChapter(
         more = true;
         break;
       }
-      final end = normalized.originalEnd(from);
+      var end = normalized.originalEnd(from);
+      // Os invisíveis ignorados logo depois do termo não são dele.
+      while (isSearchIgnorable(text.text.codeUnitAt(end - 1))) {
+        end--;
+      }
       previousEnd = end;
       final excerpt = buildExcerpt(text.text, start, end);
       matches.add(
