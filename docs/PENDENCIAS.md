@@ -249,6 +249,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   marcador de lista tem contagem própria, no `box_builder`); `@counter-style`
   e os estilos sem desenho próprio, como `lower-greek` e
   `decimal-leading-zero` (saem em decimal).
+  - `counter(x)` sem contador vale 0 e não o cria. A CSS Lists 3 (§4.7) manda
+    criar; os navegadores divergem (`<div>` com `::before{content:counter(x)}`
+    e dois `<p><b>` que incrementam: Firefox `1 2`, Chromium e Galley
+    `1 1`). Rever se convergirem.
+  - Texto literal longo em `content`, aplicado a muitos elementos, ainda gera
+    texto na proporção CSS × elementos (74 KB → 160 M caracteres). O teto de
+    1.000 vale para contadores e `attr()` repetido, não para o literal.
 - Aspas iguais para todos os idiomas.
 - `@page :first/:left/:right` ignorados.
 - Aninhamento CSS sem suporte (0 % dos livros).
