@@ -1100,6 +1100,96 @@ void main() {
       );
     });
 
+    group('tabela com link em metade das linhas ou mais não é alvo', () {
+      final wide = text(99);
+      const link = '<a href="c1.xhtml">z</a>';
+      String row(String a, [String b = 'b']) =>
+          '<tr><td>$a</td><td>$b</td></tr>';
+      bool target(String rows) =>
+          layouter('<p>$link</p><table>$rows</table><p>$link</p>')
+              .finish()
+              .enlargeableWidth !=
+          null;
+
+      test('sumário, com o link em qualquer célula e profundidade', () {
+        expect(target(row(wide) * 4), isTrue, reason: 'controle');
+        expect(target(row('$link $wide') * 4), isFalse);
+        expect(target(row(wide, link) * 4), isFalse);
+        // Os links dela são os únicos do capítulo.
+        expect(
+          layouter('<table>${row(link) + row(wide)}</table>')
+              .finish()
+              .enlargeableWidth,
+          isNull,
+        );
+        expect(target(row(wide, '<p><b>$link</b></p>') * 4), isFalse);
+      });
+
+      test('espremida também', () {
+        String squeezed(String b) => row('a' * 15, b) * 3;
+        expect(target(squeezed('b' * 15)), isTrue, reason: 'controle');
+        expect(target(squeezed('<a href="#n">${'b' * 15}</a>')), isFalse);
+      });
+
+      test('de dados com um ou outro link continua alvo', () {
+        final ref = row('$wide <a href="#n1">1</a>');
+        expect(target('$ref${row(wide) * 4}'), isTrue);
+        expect(target('$ref${row(wide)}$ref${row(wide) * 2}'), isTrue);
+        // Vários links na mesma linha contam uma vez.
+        expect(target('${row(link * 9)}${row(wide) * 2}'), isTrue);
+        expect(
+          target('${row('a' * 15, 'b' * 15) * 3}${row(link)}'),
+          isTrue,
+          reason: 'espremida',
+        );
+      });
+
+      test('exatamente metade já não é', () {
+        expect(target(row(link) * 2 + row(wide) * 2), isFalse);
+        expect(target(row(link) * 2 + row(wide) * 3), isTrue);
+        expect(target(row(link) + row(wide)), isFalse);
+      });
+
+      test('uma linha nunca é alvo, com ou sem link', () {
+        expect(target(row(wide)), isFalse);
+        expect(target(row(wide, link)), isFalse);
+      });
+
+      test('a linha do cabeçalho conta; a sem célula não', () {
+        final head = '<thead>${row('t', 'u')}</thead>';
+        final foot = '<tfoot>${row('v', 'x')}</tfoot>';
+        String body(String rows) => '<tbody>$rows</tbody>';
+        expect(target('$head${body(row(wide, link))}'), isFalse);
+        expect(target('$head$foot${body(row(wide, link))}'), isTrue);
+        expect(target('$head$foot${body(row(wide, link) * 2)}'), isFalse);
+        expect(target('${row(link) * 2}${row(wide) * 2}<tr></tr>'), isFalse);
+      });
+
+      test('a célula com rowspan conta só na linha em que começa', () {
+        String spanned(int n) =>
+            '<tr><td rowspan="$n">$link</td><td>$wide</td></tr>'
+            '${'<tr><td>$wide</td></tr>' * (n - 1)}';
+        expect(target(spanned(3)), isTrue);
+        expect(target(spanned(2)), isFalse);
+      });
+
+      test('o link da tabela de dentro conta para a linha de fora', () {
+        final inner = '<table>${row(link) * 2}</table>';
+        expect(target(row(inner, wide) + row(wide)), isFalse);
+        expect(target(row(inner, wide) + row(wide) * 2), isTrue);
+      });
+
+      test('só <a> com href é link; o da legenda não é de linha', () {
+        expect(target(row('<a id="p1">z</a> $wide') * 4), isTrue);
+        expect(
+          target('<caption>$link</caption>${row('<a id="q"/>$wide') * 2}'),
+          isTrue,
+        );
+        // A âncora sem href antes do link, na mesma linha.
+        expect(target(row('<a id="p"/>$link $wide') * 4), isFalse);
+      });
+    });
+
     test('caixas sem elemento de tabela não são alvo', () {
       final wide = text(99);
       const row = 'display:table-row';

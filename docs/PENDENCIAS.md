@@ -663,12 +663,7 @@ Robustez (Task 17):
   - a tabela anônima (células soltas, sem elemento de tabela) não tem região:
     o nó dela é o do bloco em volta;
   - os alvos dependem das larguras: recontar depois das larguras em `%`
-    (`.superpowers/release-0.3.0/alvos-tabela.md`);
-  - **decisão do usuário, antes do PR 6b:** sumários e listas de ilustrações
-    em tabela viram alvo, mesmo legíveis (no Gutenberg, 93 dos 422 alvos têm
-    link em pelo menos metade das linhas). Com o toque duplo ligado, o toque
-    simples fora do link espera 300 ms no sumário inteiro. Opção: excluir a
-    tabela com links na maioria das linhas.
+    (`.superpowers/release-0.3.0/alvos-tabela.md`).
 - **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
   antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
   do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
