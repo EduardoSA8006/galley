@@ -60,9 +60,7 @@ final class VariantBuilder {
     if (!variantSlots.contains(slot)) {
       throw ArgumentError.value(slot, 'slot', 'esperado a, b ou c');
     }
-    final app = Directory(p.join(_runs.path, 'variantes', slot));
-    if (app.existsSync()) await app.delete(recursive: true);
-    await app.parent.create(recursive: true);
+    final app = await _cleared('variantes', slot);
     await run('flutter', [
       'create',
       // Sem o contador de exemplo nem o teste dele, que usa `MyApp`.
@@ -98,6 +96,25 @@ final class VariantBuilder {
     return app;
   }
 
+  /// A pasta de [slot] em [kind], apagada. Recusa um link no caminho: apagar
+  /// por ele sairia da pasta de trabalho.
+  Future<Directory> _cleared(String kind, String slot) async {
+    final parent = Directory(p.join(_runs.path, kind));
+    for (final path in [_runs.path, parent.path]) {
+      if (FileSystemEntity.isLinkSync(path)) {
+        throw VariantFailure('não apago nada por dentro de um link: $path');
+      }
+    }
+    await parent.create(recursive: true);
+    final dir = Directory(p.join(parent.path, slot));
+    if (FileSystemEntity.isLinkSync(dir.path)) {
+      await Link(dir.path).delete();
+    } else if (dir.existsSync()) {
+      await dir.delete(recursive: true);
+    }
+    return dir;
+  }
+
   /// Compila o app de [slot] em release para a [abi]. Com a mesma origem,
   /// molde, Flutter e ABI, devolve o que já existe; pasta local com mudança
   /// não commitada compila sempre.
@@ -113,15 +130,7 @@ final class VariantBuilder {
       '--machine',
     ], what: 'ler a versão do Flutter');
     final key =
-        '${sha256.convert(utf8.encode(jsonEncode([
-          _pubspec(slot, s),
-          s.id,
-          dirty,
-          [for (final b in meterBooks) b.sha256],
-          templateSha256(),
-          flutter,
-          abi,
-        ])))}';
+        '${sha256.convert(utf8.encode(jsonEncode([_pubspec(slot, s), s.id, dirty, templateSha256(), flutter, abi])))}';
     final out = Directory(p.join(_runs.path, 'apks', slot));
     final apk = File(p.join(out.path, 'app.apk'));
     final record = File(p.join(out.path, 'variante.json'));
@@ -138,8 +147,7 @@ final class VariantBuilder {
         what: 'compilar o app de teste',
         inDir: app,
       );
-      if (out.existsSync()) await out.delete(recursive: true);
-      await out.create(recursive: true);
+      await (await _cleared('apks', slot)).create();
       await File(
         p.join(app.path, 'build/app/outputs/flutter-apk/app-release.apk'),
       ).copy(apk.path);
@@ -314,6 +322,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  crypto: ^3.0.6
 ${s.dependency}
 
 dev_dependencies:

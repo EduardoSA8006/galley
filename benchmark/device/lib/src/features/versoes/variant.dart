@@ -9,12 +9,8 @@ import 'package:path/path.dart' as p;
 /// Prefixo dos apps do medidor, sem o ponto final.
 const String appOrg = 'online.eduardoalves.galleybench';
 
-/// Nomes de variante que o gerador aceita. O `c` serve só para pôr a mesma
-/// versão dos dois lados; o [comparedSlots] não o inclui.
+/// As variantes. O `c` serve só para pôr a mesma versão dos dois lados.
 const Set<String> variantSlots = {'a', 'b', 'c'};
-
-/// As variantes de uma comparação.
-const Set<String> comparedSlots = {'a', 'b'};
 
 /// Pacote Android da variante [slot].
 String packageOf(String slot) => '$appOrg.$slot';

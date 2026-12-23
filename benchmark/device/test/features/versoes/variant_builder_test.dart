@@ -115,36 +115,46 @@ void main() {
       expect(read(app, 'lib/config.g.dart'), contains('Frankenst'));
     });
 
-    test('não sobra o teste do modelo do Flutter', () async {
+    test('recomeça do zero, com pasta local e sem o teste do modelo', () async {
       final app = await builder.generate('a', const PublishedGalley('0.2.4'));
-      expect(
-        File(p.join(app.path, 'test', 'widget_test.dart')).existsSync(),
-        isFalse,
-      );
-      expect(
-        Directory(p.join(app.path, 'test')).listSync(),
-        isNotEmpty,
-        reason: 'controle: os testes do molde estão lá',
-      );
-    });
-
-    test('pasta local entra pelo caminho', () async {
-      final app = await builder.generate(
+      final old = File(p.join(app.path, 'lib', 'velho.dart'))
+        ..writeAsStringSync('');
+      await builder.generate(
         'a',
         LocalGalley(Directory('/um/galley'), commit: 'abc', dirty: false),
       );
+      expect(old.existsSync(), isFalse);
       expect(
         read(app, 'pubspec.yaml'),
         contains('  galley:\n    path: "/um/galley"\n'),
       );
+      final tests = Directory(p.join(app.path, 'test')).listSync();
+      expect(tests, isNotEmpty);
+      expect([
+        for (final t in tests) p.basename(t.path),
+      ], isNot(contains('widget_test.dart')));
     });
 
-    test('recomeça do zero', () async {
+    test('nunca apaga por dentro de um link', () async {
+      final outside = Directory(p.join(tmp.path, 'fora', 'a'))
+        ..createSync(recursive: true);
+      final kept = File(p.join(outside.path, 'x'))..createSync();
+      final runs = Directory(p.join(tmp.path, 'runs'))..createSync();
+      final link = Link(p.join(runs.path, 'variantes'))
+        ..createSync(outside.parent.path);
+      await expectLater(
+        builder.generate('a', const PublishedGalley('0.2.4')),
+        throwsA(isA<VariantFailure>()),
+      );
+      expect(kept.existsSync(), isTrue);
+
+      // A própria pasta da variante como link: sai o link, fica o alvo.
+      link.deleteSync();
+      Directory(link.path).createSync();
+      Link(p.join(link.path, 'a')).createSync(outside.path);
       final app = await builder.generate('a', const PublishedGalley('0.2.4'));
-      final old = File(p.join(app.path, 'lib', 'velho.dart'))
-        ..writeAsStringSync('');
-      await builder.generate('a', const PublishedGalley('0.2.5'));
-      expect(old.existsSync(), isFalse);
+      expect(FileSystemEntity.isLinkSync(app.path), isFalse);
+      expect(outside.listSync().map((f) => f.path), [kept.path]);
     });
 
     test('slot desconhecido é recusado antes de qualquer comando', () async {
@@ -253,6 +263,39 @@ void main() {
         abi: 'arm64-v8a',
       );
       expect(flutter.builds, 4);
+    });
+
+    test('outro commit da pasta local ou outro molde recompila', () async {
+      final template = Directory(p.join(tmp.path, 'molde'));
+      for (final f in Directory(
+        'hosts/galley',
+      ).listSync(recursive: true).whereType<File>()) {
+        final path = p.join(
+          template.path,
+          p.relative(f.path, from: 'hosts/galley'),
+        );
+        Directory(p.dirname(path)).createSync(recursive: true);
+        f.copySync(path);
+      }
+      builder = VariantBuilder(
+        runsDir: Directory(p.join(tmp.path, 'runs')),
+        run: flutter.run,
+        template: template,
+        fetch: (b) async =>
+            File(p.join(tmp.path, '${b.id}.fonte'))..writeAsStringSync(b.id),
+      );
+      Future<void> build(String commit) => builder.build(
+        'a',
+        LocalGalley(Directory('/um/galley'), commit: commit, dirty: false),
+        abi: 'arm64-v8a',
+      );
+      await build('abc');
+      await build('def');
+      expect(flutter.builds, 2);
+      File(p.join(template.path, 'lib', 'main.dart'))
+          .writeAsStringSync('// outro', mode: FileMode.append);
+      await build('def');
+      expect(flutter.builds, 3);
     });
 
     test('pasta local: com mudança compila sempre; limpa, uma vez, '
