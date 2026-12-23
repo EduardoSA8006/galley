@@ -2526,10 +2526,29 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   para o capítulo indisponível; o app só o percebe pelos diagnósticos
   (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
   aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
-  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
-  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
-  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
-  pulou). Junto, o vigia por tiques acima.
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }` e o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco).
+  Junto, o vigia por tiques acima. O `SearchSummary.chaptersSkipped`
+  previsto aqui saiu na #40 como `skippedChapters`, uma lista dos capítulos
+  em vez da contagem, também em `AnchorResolution`.
+- **`skippedChapters` (#40), o que ficou de fora:**
+  - Capítulo que falhou na etapa B da re-ancoragem e foi lido na C por causa
+    de outra âncora: o acerto dele é descartado para a âncora com dica, que
+    sai com o capítulo na lista. Aproveitá-lo não custaria pedido, mas só
+    funcionaria quando outra âncora pedisse aquele capítulo.
+  - Item do spine com tipo errado cujos bytes não puderam ser lidos na
+    sondagem (`chapter_pipeline.dart`): é entregue vazio, sem erro, e não
+    entra na lista.
+  - Capítulo danificado que ainda abre conta como lido. O CRC divergente é
+    só diagnóstico (`zip_archive.dart`) e o documento irrecuperável vira
+    capítulo vazio (`parse_document.dart`), sem falha. Reprodução: EPUB de 3
+    capítulos sem compressão, com os bytes do capítulo 1 zerados (setor
+    ruim); `resolveAnchor` com dica 1 dá `notFound` e a busca dá `total: 0`,
+    os dois com `skippedChapters: []`. Trocar um só byte dentro do trecho dá
+    o mesmo. Os guias e o dartdoc avisam. Para resolver sem mudar o leitor
+    tolerante: marcar o resultado quando o documento é irrecuperável, o CRC
+    diverge ou há `ParsedDocument.internalError` (este último, por leitura;
+    não reproduzido).
 - **Falta de memória segue derrubando o app:** o worker resiliente cobre
   travamento e queda do isolate; um capítulo que esgota a memória do
   processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os

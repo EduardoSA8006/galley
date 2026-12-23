@@ -90,8 +90,27 @@ void main() {
       SearchSummary(total: 2, truncated: false, cancelled: false),
       SearchSummary(total: 1, truncated: true, cancelled: false),
       SearchSummary(total: 1, truncated: false, cancelled: true),
+      SearchSummary(
+        total: 1,
+        truncated: false,
+        cancelled: false,
+        skippedChapters: [2],
+      ),
     ]);
     expect(b.toString(), contains('total: 1'));
+    expect(b.skippedChapters, isEmpty);
+    // Por conteúdo, não por identidade.
+    SearchSummary skipped(List<int> chapters) => SearchSummary(
+      total: 1,
+      truncated: false,
+      cancelled: false,
+      skippedChapters: chapters,
+    );
+    expect(skipped([2, 5]), skipped([2, 5]));
+    expect(skipped([2, 5]).hashCode, skipped([2, 5]).hashCode);
+    expect(skipped([2, 5]), isNot(skipped([2, 6])));
+    expect(skipped([2, 5]), isNot(skipped([2])));
+    expect(skipped([2, 5]).toString(), contains('skippedChapters: [2, 5]'));
   });
 
   test('SpeechOptions', () {
