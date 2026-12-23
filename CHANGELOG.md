@@ -1,15 +1,33 @@
-## Unreleased
+## 0.2.5
+
+### Changed
+
+* The text of exception messages (`GalleyException`, `FormatException` from the `fromJson` constructors, `ArgumentError`, `RangeError` and `StateError`) and of diagnostic messages changed from Portuguese to English. Message text is meant for people and is not a stable API: do not match on it, use the exception types, their fields and the diagnostic `code`s, which are unchanged.
 
 ### Fixed
 
+* Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
+* Fixed anchors saved with 0.2.3 or earlier in books declared `iso-8859-1`, `latin1` or `windows-1252` not being found by `resolveAnchors`, or resolving to the wrong occurrence, since 0.2.4 when the saved text has curly quotes, dashes, ellipses or `€` (#116).
+* Fixed books declared `us-ascii` or `ascii` that actually contain UTF-8 showing garbled text (`â€œ` instead of `“`) since 0.2.4. Each file is read as UTF-8 if it is valid UTF-8, and as windows-1252 otherwise (so a file cut in the middle of a character still shows garbled text). In these books, a reading position saved with 0.2.4 may land slightly off, and an anchor saved with 0.2.4 is not found if its quote has garbled text.
+* Fixed invisible zero-width characters (U+200B, U+2060, U+FEFF) in the book or in the query preventing a search match.
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
 * Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.
 * Fixed speech merging sentences after `"No."` (it is now an abbreviation only before a number, as in `No. 5` or `No. IV`) and after a note reference that follows a number (`1990.¹`), and splitting full-width compound numbering (`１．２．`) from its heading.
 * Fixed screen readers reading superscript and subscript text after the paragraph instead of in place (`H<sub>2</sub>O` is now read as "H2O", and a note reference stays next to its word).
 * Fixed screen readers splitting into separate readings a long paragraph, or one next to a float, in text without spaces (such as Chinese or Japanese).
 * Fixed a chapter disappearing (0 pages) when its fonts or image sizes could not be loaded: the request is retried once, and the chapter is shown with its text, using the fallback font or the `alt` text for what still cannot be read.
-* Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some sound fonts or images may be left out too, until the book is reopened.
-* Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
+* Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some valid fonts or images may be left out too, until the book is reopened.
+* Fixed a chapter showing the unavailable notice after a temporary failure while it was being loaded ahead: it is now requested again when it is needed.
+* Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
+* Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
+* Fixed the tips of the letters of a page's last line (as in `g` or `p`) appearing at the top of the next page, and being cut off at the bottom of their own, in books with tight line spacing. This fix does not move page breaks.
+* Fixed a word wider than its line being cut mid-word with no hyphen, sometimes leaving a single letter on the next line ("Corrente / s"), as in large headings. Such a word now breaks at a syllable, with a hyphen, even where the book says `hyphens: none` or hyphenation is turned off. Without patterns for the language, and in web and e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text for selection, copy, search, speech or screen readers (#112).
+* Fixed screen readers reading one paragraph as several when a line was hyphenated or split, for example after "super-" in "super-desenvolvimento" (#112).
+* Fixed long-pressing the last word of a paragraph also selecting the first word of the next one, in books with no white space between the paragraphs (#112).
+* Fixed the placeholder bars of scroll mode making every frame much more expensive to draw with a software renderer while the text is being prepared: they are now drawn in a solid color, with the same appearance (#117).
+* Fixed the first page of a long chapter waiting for the whole chapter to be measured whenever the `body`, or a block around the text, had a horizontal margin, border or padding (the default style sheet already gives the `body` one). Opening such a chapter now costs the same as one without margins: with 1,600 paragraphs, 7 text measurements up to the first page instead of 1,607. Opening in the middle of a chapter still lays out the text before it (#111).
+* Fixed the horizontal margin of the `body` disappearing from a whole chapter because of one word, table or image wider than the text column. Behavior change: text always stays inside the margins of the book, and a word that does not fit is broken in its column. A table whose words do not fit between the margins keeps them whole and extends over the margins, up to the edges of the page area, first on the side where lines end. It stays between the margins, with narrower columns, when it is wider than the page area, when it is a float or sits next to one, or when a block around it has a border, a background or a list marker. A declared `width` that does not fit is reduced to the column instead of splitting words or extending the table. Margins only shrink where they would leave a column narrower than 4 em. The `body` margin adds to the margins set by the app. Chapters where the margin used to disappear can take more pages (#109).
+* Fixed an image wider than the text column removing the margins, borders and padding of the blocks around it: the image now shrinks to the column. Behavior change: an image that a negative margin pulls to the left edge of the page can now extend to the right edge; this also enlarges some images that already fit on the page, and one that shared a line with text may move to its own line (#109).
 
 ## 0.2.4
 

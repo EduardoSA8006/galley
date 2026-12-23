@@ -553,7 +553,7 @@ void main() {
       ) async {
         final r = await _Rig.open(
           tester,
-          paragraphs: const [40, 340, 200, 200],
+          paragraphs: const [40, 680, 200, 200],
           idle: false,
         );
         final index = readerEngineOf(r.controller).paginator!.index;
