@@ -2652,3 +2652,10 @@ elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
 - **Destaque salvo** no trecho escondido deixa de aparecer.
 - **Não são pegos:** `position: fixed`, `right` ou `bottom`,
   `text-indent: -9999px`, `left: -100%` e `left: -100vw`.
+- **`font-size` em `vw` com deslocamento em `em`:** o `em` segue a largura da
+  tela, então o texto some ou aparece ao girar (`font-size: 5vw;
+  left: -30em`). A regra só ignora o `vw` escrito no próprio deslocamento.
+- **Caixa que o navegador mostraria:** a regra olha só o deslocamento. Uma
+  caixa larga (`left: -1000px; width: 3000px`), ou dentro de ancestral
+  posicionado ou sob `transform`, some mesmo que um navegador a mostrasse.
+  Nenhum caso nos 320 livros públicos; reavaliar com o layout fixo.
