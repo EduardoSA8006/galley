@@ -47,7 +47,7 @@ void main() {
     );
   }
 
-  const cold = OpenMark.at(1702100);
+  const cold = OpenMark.at(1702100, focusedSinceUs: 1602100);
   const warm = [
     OpenMark.at(2210400, changedAtUs: 2510400),
     OpenMark.at(3200000),
@@ -74,6 +74,7 @@ void main() {
       'ms': 1302.1,
       'openToMarkMs': 702.1,
       'firstFrameMs': 500.0,
+      'focusAfterMarkMs': -100.0,
       'changedAfterMs': null,
       'invalid': null,
     });

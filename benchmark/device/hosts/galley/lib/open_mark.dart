@@ -15,20 +15,33 @@ const int markVersion = 1;
 /// (`DateTime`, `Stopwatch`) tem outra origem e daria tempos errados.
 int monotonicUs() => Timeline.now;
 
+/// Quanto se espera o foco depois da marca numa abertura sem observação, ou
+/// com uma mais curta. No Android ele só vem depois do primeiro desenho da
+/// janela, e recusar na hora descartaria as aberturas mais rápidas. O prazo é
+/// o mesmo em toda versão e não entra no tempo medido.
+const Duration focusGrace = Duration(milliseconds: 500);
+
 /// O resultado de uma abertura: um instante ou o motivo de não haver um.
 final class OpenMark {
-  const OpenMark.at(int this.rasterFinishUs, {this.changedAtUs})
-    : invalid = null;
+  const OpenMark.at(
+    int this.rasterFinishUs, {
+    this.changedAtUs,
+    this.focusedSinceUs,
+  }) : invalid = null;
 
   const OpenMark.invalid(String this.invalid)
     : rasterFinishUs = null,
-      changedAtUs = null;
+      changedAtUs = null,
+      focusedSinceUs = null;
 
   /// Fim da rasterização do primeiro quadro com a página, em [monotonicUs].
   final int? rasterFinishUs;
 
   /// Última troca de conteúdo vista depois da marca.
   final int? changedAtUs;
+
+  /// Desde quando a janela tem o foco.
+  final int? focusedSinceUs;
 
   /// `marca-ausente`, `pagina-errada`, `capitulo-indisponivel`,
   /// `falha-de-pintura`, `sem-foco`, `nunca-teve-foco` ou
@@ -67,6 +80,7 @@ final class MarkRecorder {
   int? _markUs;
   int? _changedAtUs;
   int? _focusedSinceUs;
+  bool _waitingFocus = false;
 
   /// A marca, depois da observação, ou o motivo de não haver uma.
   Future<OpenMark> get result => _result.future;
@@ -147,19 +161,26 @@ final class MarkRecorder {
   void onFocus(int? sinceUs) {
     if (sinceUs == null) return _invalid('sem-foco');
     _focusedSinceUs = sinceUs;
+    if (_waitingFocus && !_result.isCompleted) _finish();
   }
 
   /// A abertura falhou: não haverá página.
   void onOpenFailed() => _invalid('marca-ausente');
 
-  /// Sem foco até a marca, a página pode ter sido desenhada por baixo de um
-  /// diálogo do sistema.
+  /// Uma janela que nunca ganha foco pode estar por baixo de um diálogo do
+  /// sistema.
   void _finish() {
+    final mark = _markUs!;
     final focused = _focusedSinceUs;
-    if (focused == null || focused > _markUs!) {
-      return _invalid('nunca-teve-foco');
+    if (focused != null) {
+      return _complete(
+        OpenMark.at(mark, changedAtUs: _changedAtUs, focusedSinceUs: focused),
+      );
     }
-    _complete(OpenMark.at(_markUs!, changedAtUs: _changedAtUs));
+    final left = mark + focusGrace.inMicroseconds - _nowUs();
+    if (left <= 0) return _invalid('nunca-teve-foco');
+    _waitingFocus = true;
+    _timer = Timer(Duration(microseconds: left), _finish);
   }
 
   void _invalid(String reason) => _complete(OpenMark.invalid(reason));

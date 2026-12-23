@@ -216,12 +216,12 @@ final class MarkRecorder {
 
 ```json
 {"v":1,"markVersion":1,"run":"p01-a","state":"done",
- "cold":{"markMonoUs":0,"ms":1873.2,"openToMarkMs":702.1,"firstFrameMs":612.0,"changedAfterMs":null,"invalid":null},
+ "cold":{"markMonoUs":0,"ms":1873.2,"openToMarkMs":702.1,"firstFrameMs":612.0,"focusAfterMarkMs":-90.0,"changedAfterMs":null,"invalid":null},
  "warm":[{"markMonoUs":0,"ms":210.4,"changedAfterMs":null,"invalid":null}],
  "processToActivityMs":210.0,"refreshRate":60.0,"bootMinusMonoNs":0}
 ```
 
-- Motivos de execução inválida além dos da marca: `nunca-teve-foco` (sem foco ganho até a marca), `relogios-diferentes`, `processo-antigo` (tela já aberta, ou processo criado mais de 2 s antes dela), `livro-ausente` e `livro-diferente` (`sha256`, conferido depois de medir). Página que vira outra ou aviso durante a observação também invalida.
+- Motivos de execução inválida além dos da marca: `nunca-teve-foco` (sem foco ganho até o fim da observação ou, sem ela, até 500 ms depois da marca), `relogios-diferentes`, `processo-antigo` (tela já aberta, ou processo criado mais de 2 s antes dela), `livro-ausente` e `livro-diferente` (`sha256`, conferido depois de medir). Página que vira outra ou aviso durante a observação também invalida.
 - **No PR 2:** antes de cada execução, `force-stop` e `pidof` vazio.
 - Sequência: copia o livro dos assets na primeira vez (modo `hold`, no aquecimento); fria: `ms` = marca − `Process.getStartUptimeMillis()`; três quentes, cada uma depois de 500 ms de página vazia, `ms` = marca − instante da chamada; observação de 2 s na fria e na primeira quente; grava `done` com a página ainda aberta, para o PC ler a memória.
 
@@ -549,7 +549,7 @@ adb shell dumpsys deviceidle whitelist | grep galleybench
 
   Guardar em `.superpowers/medicao-aparelho/sessao-b/antes.txt`. As duas últimas chaves de `global` deveriam estar ausentes (`null`): valor `0` é resto da campanha. **Sobrou algo: mostrar a lista e perguntar ao usuário antes de remover**, item por item, pelo nome exato. Sem resposta, fica como está; só app antigo, traço e pasta ocupam espaço, nenhum atrapalha a sessão. Nunca mudar a verificação de instalação por adb; se ele quiser, faz pela tela.
 - [ ] **B2. Instalar e provar (12 min).** O usuário liga o Não perturbe. `medir preparar --slots a=0.2.4,b=0.2.5,c=0.2.5` instala os três **uma vez**; ele responde aos avisos. Depois, `dart run tool/marca_video.dart --prova`: uma execução de `a` e uma de `b`, com vídeo, analisadas na hora. Passa com marca nas duas, na fria e na primeira quente, vídeo aceito por `measureOpen` e diferença marca–vídeo entre 0 e 150 ms. **Não passou: a sessão para aqui**, com o usuário ainda ao lado.
-  - Conferir também o que o PR 1 só leu, sem provar: o foco chega antes da marca numa abertura normal, e um diálogo do sistema por cima dá `nunca-teve-foco` ou `sem-foco`; `processToActivityMs` de cada fria, contra o teto de 2 s; `getStartUptimeMillis`, `nanoTime` e `Timeline.now` no mesmo relógio (`firstFrameMs` positivo e menor que `ms`); taxa e brilho da janela; livro copiado no `hold`; resultado legível pelo adb.
+  - Conferir também o que o PR 1 só leu, sem provar: quanto tempo depois da marca o foco chega (`focusAfterMarkMs` de cada fria, nos dois livros; tem de ficar bem abaixo dos 2 s da observação); um diálogo do sistema por cima dá `nunca-teve-foco` ou `sem-foco`; `processToActivityMs` de cada fria, contra o teto de 2 s; `getStartUptimeMillis`, `nanoTime` e `Timeline.now` no mesmo relógio (`firstFrameMs` positivo e menor que `ms`); taxa e brilho da janela; livro copiado no `hold`; resultado legível pelo adb.
 - [ ] **B3. Saídas (13 min).** Com `--instalados`: Ctrl+C no meio; cabo solto por 1 min, que tem de continuar; processo morto e `medir` de novo. Ao fim de cada um: os apps continuam instalados e a página vazia segura a tela.
 
 ### Sozinho (~2 h 35), encadeado por um script, sem intervalo e sem reinstalar

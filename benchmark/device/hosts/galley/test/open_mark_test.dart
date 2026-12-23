@@ -178,20 +178,52 @@ void main() {
     }
   });
 
-  testWidgets('sem foco ganho até a marca: nunca-teve-foco', (tester) async {
-    for (final (since, reason) in [
-      (null, 'nunca-teve-foco'),
-      (8001, 'nunca-teve-foco'),
-      (8000, null),
-    ]) {
-      mark = null;
-      start(focusedSinceUs: since);
-      shown = hitOf(attachedPage('p'));
-      endFrame(1, at: 0);
-      recorder.onTimings([frameTiming(1, at: 0)]);
-      await advance(tester, const Duration(milliseconds: 2100));
-      expect(mark!.invalid, reason, reason: '$since');
-    }
+  /// Abre com a marca em 8 ms, sem a janela ter ganho o foco ainda.
+  void markWithoutFocus({required Duration observe}) {
+    mark = null;
+    start(observe: observe, focusedSinceUs: null);
+    shown = hitOf(attachedPage('p'));
+    endFrame(1, at: 0);
+    now = 9000;
+    recorder.onTimings([frameTiming(1, at: 0)]);
+  }
+
+  testWidgets('foco: vale até o fim da observação', (tester) async {
+    const observe = Duration(seconds: 2);
+    markWithoutFocus(observe: observe);
+    await advance(tester, const Duration(milliseconds: 1900));
+    recorder.onFocus(now);
+    await advance(tester, const Duration(milliseconds: 200));
+    expect(mark!.rasterFinishUs, 8000);
+
+    markWithoutFocus(observe: observe);
+    await advance(tester, const Duration(milliseconds: 2100));
+    expect(mark!.invalid, 'nunca-teve-foco');
+
+    markWithoutFocus(observe: observe);
+    recorder.onFocus(now);
+    await advance(tester, const Duration(milliseconds: 100));
+    recorder.onFocus(null);
+    await tester.pump();
+    expect(mark!.invalid, 'sem-foco');
+  });
+
+  testWidgets('foco sem observação: espera até o prazo fixo', (tester) async {
+    markWithoutFocus(observe: Duration.zero);
+    await advance(tester, const Duration(milliseconds: 400));
+    expect(mark, isNull);
+    recorder.onFocus(now);
+    await tester.pump();
+    expect(mark!.rasterFinishUs, 8000);
+
+    markWithoutFocus(observe: Duration.zero);
+    await advance(tester, const Duration(milliseconds: 600));
+    expect(mark!.invalid, 'nunca-teve-foco');
+
+    markWithoutFocus(observe: Duration.zero);
+    recorder.onFocus(null);
+    await tester.pump();
+    expect(mark!.invalid, 'sem-foco');
   });
 
   testWidgets('falha de pintura na observação invalida; outro aviso não', (

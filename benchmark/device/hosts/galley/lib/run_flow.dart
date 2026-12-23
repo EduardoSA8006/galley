@@ -54,9 +54,9 @@ typedef Launch = ({
 /// Teto entre o início do processo e a criação da tela.
 ///
 /// O sistema pode criar o processo antes, sem tela (o `ProfileInstallReceiver`
-/// do app, por exemplo), e a conta da fria somaria essa espera. Num Galaxy A13
-/// o `am start` inteiro levou ~0,6 s; 2 s dão folga a aparelhos três vezes
-/// mais lentos. O valor medido vai no resultado (`processToActivityMs`).
+/// do app, por exemplo), e a conta da fria somaria essa espera. Num aparelho
+/// de entrada, o `am start` inteiro levou ~0,6 s; 2 s dão folga a outros três
+/// vezes mais lentos. O valor medido vai no resultado (`processToActivityMs`).
 const int maxActivityDelayUs = 2000000;
 
 /// Por que [launch] não serve para medir uma abertura fria, ou `null`.
@@ -142,6 +142,8 @@ Map<String, Object?> _entry(
     if (calledUs != null) ...{
       'openToMarkMs': ms(at, calledUs),
       'firstFrameMs': ms(firstFrameUs, since),
+      // Negativo: o foco veio antes da marca.
+      'focusAfterMarkMs': ms(mark.focusedSinceUs, at ?? 0),
     },
     'changedAfterMs': ms(mark.changedAtUs, at ?? 0),
     'invalid': incoherent ? 'marca-ausente' : mark.invalid,
