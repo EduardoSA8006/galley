@@ -312,6 +312,72 @@ void main() {
     });
   });
 
+  group('atributos do HTML', () {
+    const css = 'body{margin:0} p{margin:0}';
+
+    test('border, cellpadding e cellspacing somam à moldura', () {
+      TableGeometry of(String attributes) => _layout(
+        '<table $attributes><tr><td>aa</td><td>aaaa</td></tr></table>',
+        css: css,
+      );
+      // Folha padrão: espaço de 2 px entre as células, padding de 1 px.
+      expect(of('').width, 58);
+      expect(of('border="0"').width, 58);
+      expect(of('cellspacing="0" cellpadding="0"').width, 48);
+      // 3 + 3 da tabela e 1 + 1 de cada célula.
+      expect(of('border="3"').width, 68);
+      expect(of('cellpadding="4"').width, 70);
+      expect(of('cellspacing="5"').width, 67);
+    });
+
+    test('width da tabela em px e em %, sempre dentro da página', () {
+      double of(String value) => _layout(
+        '<table width="$value"><tr><td>aa</td><td>aaaa</td></tr></table>',
+        css: css,
+      ).width;
+      expect(of('200'), 200);
+      expect(of('50%'), closeTo(200, 1e-6));
+      expect(of('600px'), closeTo(400, 1e-6));
+      expect(of('99999999999'), closeTo(400, 1e-6));
+      expect(of('0'), 58);
+      expect(of('-5'), 58);
+    });
+
+    test('width em px de célula e de col vale; em %, só no layout fixo', () {
+      List<double> of(String table, String col, String cell) => _layout(
+        '<table $table><col $col/><col/><tr><td $cell>aa</td><td>aaaa</td>'
+        '</tr></table>',
+      ).columnWidths;
+      expect(of('', '', 'width="100"'), [100, 32]);
+      expect(of('', 'width="100"', ''), [100, 32]);
+      expect(of('', 'width="20%"', ''), [16, 32]);
+      const fixed = 'width="400" style="table-layout:fixed"';
+      expect(of(fixed, 'width="20%"', ''), [80, 320]);
+      expect(of(fixed, '', 'width="40%"'), [160, 240]);
+    });
+
+    test('valores enormes não tiram a tabela da página', () {
+      for (final attributes in [
+        'border="99999999"',
+        'cellpadding="99999999"',
+        'cellspacing="99999999"',
+        'border="99999999" cellpadding="99999999" cellspacing="99999999" '
+            'width="99999999999"',
+      ]) {
+        final g = _layout(
+          '<table $attributes><tr><td width="99999999999">aa</td>'
+          '<td>aaaa</td></tr></table>',
+          css: css,
+        );
+        expect(g.width, lessThanOrEqualTo(400 + 1e-6), reason: attributes);
+        expect(g.height.isFinite, isTrue, reason: attributes);
+        for (final w in g.columnWidths) {
+          expect(w, greaterThan(0), reason: attributes);
+        }
+      }
+    });
+  });
+
   group('colspan e rowspan', () {
     test('colspan 2 ocupa a tabela inteira', () {
       final g = _layout(
