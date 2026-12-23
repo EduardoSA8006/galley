@@ -87,6 +87,8 @@ report(summary.total, summary.truncated);
 
 Nobody has to listen to `done`; its error is never reported as unhandled.
 
+A chapter that cannot be read does not stop the search. `summary.skippedChapters` lists those chapters (spine indices), among the ones the search reached before it ended. If it is not empty, `total` may be lower than what the book contains: say so instead of "no results". An empty list means that none of them failed to be read; a damaged file that can still be opened counts as read, even if part of its text is missing.
+
 ## Showing a result
 
 `showSearchHit` highlights the result and goes to its page if it is not in view; it completes when the page is on screen:

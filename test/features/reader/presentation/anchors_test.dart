@@ -9,9 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/core/text/windows_1252.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
@@ -465,34 +467,48 @@ String _para150(int i) {
 /// O livro de 6 capítulos. [edition] 1: o original; 2: um parágrafo
 /// inserido no começo do capítulo 2; 3: o parágrafo de [_unique] oculto
 /// (`display: none`) no lugar de antes, e uma cópia visível depois dele.
-Future<EpubBook> _sixBook({int edition = 1}) => readerBook(
-  chapters: 6,
-  body: (spine) => switch (spine) {
-    0 =>
-      '<p>No telhado mora um gato preto e calmo.</p>'
-          '<p>Zero termina aqui.</p>',
-    1 => [for (var i = 0; i < 5; i++) '<p>${_para150(i)}</p>'].join(),
-    2 => switch (edition) {
-      2 =>
-        '<p>Parágrafo novo inserido na segunda edição.</p>'
-            '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
-            '<p>A $_moon.</p>',
-      3 =>
-        '<p>Abertura do capítulo dois.</p>'
-            '<p style="display: none">$_unique</p><p>$_unique</p>'
-            '<p>A $_moon.</p>',
-      _ =>
-        '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
-            '<p>A $_moon.</p>',
-    },
-    3 => '<p>Pelo quintal passeia outro gato curioso.</p>',
-    4 => '<p>$_song</p>',
-    _ => '<p>Também aqui: a $_moon.</p><p>Fim do livro.</p>',
-  },
-);
+///
+/// Os capítulos de [unreadable] passam do teto de tamanho do livro: o texto
+/// continua no arquivo, mas não abre.
+Future<EpubBook> _sixBook({int edition = 1, Set<int> unreadable = const {}}) =>
+    readerBook(
+      chapters: 6,
+      limits: unreadable.isEmpty
+          ? const ZipLimits()
+          : const ZipLimits(maxContentDocumentSize: 8 << 10),
+      body: (spine) =>
+          _sixBody(spine, edition) +
+          (unreadable.contains(spine) ? '<p>${wordsForLines(320)}</p>' : ''),
+    );
 
-Future<ControllerHarness> _openSix({int edition = 1}) async {
-  final book = await _sixBook(edition: edition);
+String _sixBody(int spine, int edition) => switch (spine) {
+  0 =>
+    '<p>No telhado mora um gato preto e calmo.</p>'
+        '<p>Zero termina aqui.</p>',
+  1 => [for (var i = 0; i < 5; i++) '<p>${_para150(i)}</p>'].join(),
+  2 => switch (edition) {
+    2 =>
+      '<p>Parágrafo novo inserido na segunda edição.</p>'
+          '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
+          '<p>A $_moon.</p>',
+    3 =>
+      '<p>Abertura do capítulo dois.</p>'
+          '<p style="display: none">$_unique</p><p>$_unique</p>'
+          '<p>A $_moon.</p>',
+    _ =>
+      '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
+          '<p>A $_moon.</p>',
+  },
+  3 => '<p>Pelo quintal passeia outro gato curioso.</p>',
+  4 => '<p>$_song</p>',
+  _ => '<p>Também aqui: a $_moon.</p><p>Fim do livro.</p>',
+};
+
+Future<ControllerHarness> _openSix({
+  int edition = 1,
+  Set<int> unreadable = const {},
+}) async {
+  final book = await _sixBook(edition: edition, unreadable: unreadable);
   _book = book;
   final h = ControllerHarness();
   addTearDown(h.close);
@@ -936,6 +952,38 @@ void _resolverTests() {
           2 => AnchorStatus.ambiguous,
           _ => AnchorStatus.notFound,
         }, reason: '$i');
+        expect(r.skippedChapters, isEmpty, reason: '$i');
+      }
+    });
+
+    test('capítulo ilegível: notFound e relocated com ele na lista; de '
+        'novo, sem pedido dele ao worker (#40)', () async {
+      final healthy = await _openSix();
+      final lost = await _anchorOf(healthy, 2, _unique);
+      final moved = await _anchorOf(healthy, 2, _moon);
+      final exact = await _anchorOf(healthy, 4, _song);
+      final h = await _openSix(unreadable: {2});
+      for (var round = 0; round < 2; round++) {
+        final sent = <int>[];
+        h.inners.last.onSendForTest = (request) {
+          if (request is QuoteRequest) sent.add(request.spine);
+        };
+        final results = await _collect(
+          h,
+          h.controller.resolveAnchors([lost, moved, exact]),
+        );
+        final by = {for (final r in results) r.anchor: r};
+        expect(by[lost]!.status, AnchorStatus.notFound);
+        expect(by[lost]!.skippedChapters, [2]);
+        // A cópia do capítulo 5: o lugar sai, com o aviso.
+        expect(by[moved]!.status, AnchorStatus.relocated);
+        expect(by[moved]!.start!.spineIndex, 5);
+        expect(by[moved]!.start!.href, _href(5));
+        expect(by[moved]!.skippedChapters, [2]);
+        expect(by[exact]!.status, AnchorStatus.exact);
+        expect(by[exact]!.skippedChapters, isEmpty);
+        if (round == 1) expect(sent, isNot(contains(2)));
+        expect(sent, contains(4));
       }
     });
 

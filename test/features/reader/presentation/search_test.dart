@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -326,6 +327,74 @@ void main() {
         expect(h.source.searchCalls, isEmpty);
       },
     );
+
+    group('skippedChapters (#40)', () {
+      /// "palavra" 3 vezes por capítulo; os de [unreadable] não abrem.
+      Future<ControllerHarness> open(
+        Set<int> unreadable, {
+        int chapters = 5,
+      }) async => _openPlain(
+        await readerBook(
+          chapters: chapters,
+          limits: const ZipLimits(maxContentDocumentSize: 8 << 10),
+          body: (i) =>
+              _repeat('palavra', 3) +
+              (unreadable.contains(i) ? '<p>${wordsForLines(320)}</p>' : ''),
+        ),
+      );
+
+      test('os resultados dos outros capítulos e os ilegíveis no resumo, em '
+          'ordem e imutáveis', () async {
+        final h = await open({1, 3});
+        final (hits, summary) = await _all(h.controller.search('palavra'));
+        expect(
+          [for (final x in hits) x.spineIndex],
+          [
+            for (final i in [0, 2, 4]) ...[i, i, i],
+          ],
+        );
+        expect(
+          summary,
+          const SearchSummary(
+            total: 9,
+            truncated: false,
+            cancelled: false,
+            skippedChapters: [1, 3],
+          ),
+        );
+        expect(() => summary.skippedChapters.add(9), throwsUnsupportedError);
+      });
+
+      test('no teto: só os ilegíveis até onde a busca chegou', () async {
+        final h = await open({1, 3});
+        final (_, summary) = await _all(
+          h.controller.search(
+            'palavra',
+            options: const SearchOptions(maxResults: 4),
+          ),
+        );
+        expect(summary.truncated, isTrue);
+        expect(summary.skippedChapters, [1]);
+      });
+
+      test('cancelada: só os ilegíveis até onde a busca chegou', () async {
+        final h = await open({1, 3});
+        final s = h.controller.search('palavra');
+        s.progress.addListener(() {
+          if (s.progress.value.chaptersDone == 3) s.cancel();
+        });
+        final summary = await s.done;
+        expect(summary.cancelled, isTrue);
+        expect(summary.skippedChapters, [1]);
+      });
+
+      test('livro sadio: lista vazia', () async {
+        final h = await open({});
+        final (_, summary) = await _all(h.controller.search('palavra'));
+        expect(summary.total, 15);
+        expect(summary.skippedChapters, isEmpty);
+      });
+    });
 
     test('busca nova cancela a anterior; nada de s1 depois de s2', () async {
       final h = await _openPlain(

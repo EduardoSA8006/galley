@@ -87,6 +87,8 @@ report(summary.total, summary.truncated);
 
 Ninguém precisa ouvir o `done`; o erro dele nunca aparece como não tratado.
 
+Um capítulo que não pode ser lido não para a busca. `summary.skippedChapters` traz esses capítulos (índices do spine), entre os que a busca alcançou antes de terminar. Se não estiver vazia, `total` pode ser menor que o que o livro tem: avise isso em vez de "nenhum resultado". Lista vazia quer dizer que nenhum deles falhou ao ser lido; um arquivo danificado que ainda abre conta como lido, mesmo que falte parte do texto.
+
 ## Mostrar um resultado
 
 `showSearchHit` destaca o resultado e vai até a página dele, se não estiver à vista; completa quando a página está na tela:
