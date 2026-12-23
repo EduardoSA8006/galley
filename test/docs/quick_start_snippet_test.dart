@@ -84,7 +84,7 @@ void main() {
     await settleOpening(tester);
     expect(tester.takeException(), isNull);
     expect(find.byType(GalleyReader), findsNothing);
-    expect(find.textContaining('NotAnEpubException'), findsOneWidget);
+    expect(find.textContaining('BookFileUnavailableException'), findsOneWidget);
   });
 
   testWidgets('descartado antes de abrir: nada lança', (tester) async {

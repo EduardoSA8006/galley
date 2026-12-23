@@ -30,6 +30,30 @@ final class NotAnEpubException extends GalleyException {
   final String message;
 }
 
+/// The book's file could not be read: it does not exist, access to it was
+/// denied, the path is a directory, or the disk failed while the book was
+/// open.
+///
+/// It says nothing about the content: the file may well be a valid EPUB. A
+/// file that was read and is not an EPUB is a [NotAnEpubException] or a
+/// [CorruptArchiveException].
+final class BookFileUnavailableException extends GalleyException {
+  /// Creates the exception for the file at [path], with the original error in
+  /// [cause].
+  const BookFileUnavailableException(this.path, this.cause);
+
+  /// The path given when the book was opened.
+  final String path;
+
+  /// The original error, usually a `FileSystemException` from `dart:io`: a
+  /// `PathNotFoundException` when the file does not exist, a
+  /// `PathAccessException` when access was denied.
+  final Object cause;
+
+  @override
+  String get message => 'Failed to read the file "$path": $cause';
+}
+
 /// The ZIP archive is corrupt or malformed.
 final class CorruptArchiveException extends GalleyException {
   /// Creates the exception with the given [message].

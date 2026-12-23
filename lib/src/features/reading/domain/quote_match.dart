@@ -153,6 +153,7 @@ final class ChapterQuoteResult {
     required this.spine,
     required this.token,
     required this.matches,
+    this.failed = false,
   });
 
   /// O item do spine.
@@ -163,6 +164,11 @@ final class ChapterQuoteResult {
 
   /// Um por consulta, na ordem do pedido; `null` sem candidato.
   final List<QuoteMatch?> matches;
+
+  /// `true` se o capítulo não pôde ser lido: os `null` de [matches] não
+  /// querem dizer que ele não tem os trechos. Posto pela supervisão, nunca
+  /// pelo worker.
+  final bool failed;
 }
 
 /// Casa cada consulta de [queries] no capítulo [text]; um resultado por
