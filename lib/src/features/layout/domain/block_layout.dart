@@ -6020,8 +6020,10 @@ final class FlowLayouter {
     for (final i in t.limitedCells) {
       _reportLimited(
         t.cellAt(i).node,
-        'cell padding/border larger than the column: reduced to keep the '
-        'content on the page',
+        t.paddingYielded
+            ? 'table wider than the area: side padding of the cell reduced'
+            : 'cell padding/border larger than the column: reduced to keep the '
+                  'content on the page',
       );
     }
     if (t.overflowing) {
