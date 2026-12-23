@@ -640,6 +640,7 @@ final class PageStore {
       factory: _factory,
       clock: _clock,
       onJustifyFallback: reportJustifyFallback,
+      continuous: _paginator.config.mode == ReadingMode.scroll,
     );
     slot
       ..builder = builder

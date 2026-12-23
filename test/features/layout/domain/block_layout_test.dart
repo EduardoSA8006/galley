@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,8 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -16,6 +19,7 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
+import '../../../support/counting_measurer.dart';
 import '../../../support/layout_fixture.dart';
 import '../../../support/time_guard.dart';
 
@@ -140,6 +144,60 @@ final class _CountingMeasurer implements TextMeasurer {
       _inner.relayout(previous, width);
 }
 
+/// Leituras de filhos das caixas ([_counted]).
+final class _Reads {
+  int count = 0;
+}
+
+/// Lista de filhos que conta cada leitura em [reads].
+final class _CountedList extends ListBase<LayoutBox> {
+  _CountedList(this._inner, this.reads);
+
+  final List<LayoutBox> _inner;
+  final _Reads reads;
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('fixa');
+
+  @override
+  LayoutBox operator [](int index) {
+    reads.count++;
+    return _inner[index];
+  }
+
+  @override
+  void operator []=(int index, LayoutBox value) =>
+      throw UnsupportedError('fixa');
+}
+
+/// A árvore de blocos [root] com as listas de filhos contadas (iterativo).
+LayoutBox _counted(LayoutBox root, _Reads reads) {
+  final order = <BlockBox>[];
+  final stack = <LayoutBox>[root];
+  while (stack.isNotEmpty) {
+    final b = stack.removeLast();
+    if (b is! BlockBox) continue;
+    order.add(b);
+    stack.addAll(b.children);
+  }
+  final copies = Map<LayoutBox, LayoutBox>.identity();
+  for (final b in order.reversed) {
+    copies[b] = BlockBox(
+      node: b.node,
+      style: b.style,
+      kind: b.kind,
+      children: _CountedList([
+        for (final c in b.children) copies[c] ?? c,
+      ], reads),
+      markerText: b.markerText,
+    );
+  }
+  return copies[root] ?? root;
+}
+
 void main() {
   // A imagem encolhe até a coluna: a largura natural dela não é uma largura
   // mínima que o bloco tenha de abrir (as margens ficam).
@@ -182,13 +240,13 @@ void main() {
       }
     }
 
-    // Regressão: o r7 continua valendo para o que não encolhe.
-    test('palavra mais larga que a coluna ainda tira a margem', () {
+    // A palavra larga quebra na coluna dela (#109): a margem fica.
+    test('palavra mais larga que a coluna não tira a margem', () {
       final r = _layout(
         '<p>${'a' * 60}</p>',
         css: 'body{margin:0 10%} p{margin:0}',
       );
-      expect(_textLeft(r.page, 0), lessThan(40));
+      expect(_geometry(r), ['T 40 0 2', 'limitados 0']);
     });
 
     // Vizinhos: a geometria anotada em f86999fb, antes do conserto.
@@ -202,49 +260,6 @@ void main() {
     _Run run(String body, String css) =>
         _layout(body, css: 'body{margin:0} p{margin:0} $css', sizes: all);
     for (final (name, css, body, geometry) in [
-      (
-        'tabela com imagem larga numa célula',
-        'body{margin:0 10%} td{border:1px solid;padding:0}',
-        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p>depois</p>',
-        [
-          'B 2 2 376 193.8',
-          'B 380 2 18 193.8',
-          'T 3 3 1',
-          'I 3 3 374 187',
-          'T 381 89.3 1',
-          'T 0 197.8 1',
-          'limitados 1',
-        ],
-      ),
-      (
-        'tabela com imagem larga dentro de blockquote',
-        'blockquote{margin:0 40px} td{border:1px solid;padding:0}',
-        '<blockquote><p>antes</p><table><tr><td><img src="a.png"/></td><td>bb</td></tr></table></blockquote>',
-        [
-          'T 0 0 1',
-          'B 2 21.2 376 193.8',
-          'B 380 21.2 18 193.8',
-          'T 3 22.2 1',
-          'I 3 22.2 374 187',
-          'T 381 108.5 1',
-          'limitados 1',
-        ],
-      ),
-      (
-        'tabela com imagem larga ao lado de parágrafo com imagem larga',
-        'body{margin:0 10%} td{border:1px solid;padding:0}',
-        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p><img src="a.png"/></p>',
-        [
-          'B 2 2 376 193.8',
-          'B 380 2 18 193.8',
-          'T 3 3 1',
-          'I 3 3 374 187',
-          'T 381 89.3 1',
-          'T 0 197.8 1',
-          'I 0 197.8 400 200',
-          'limitados 1',
-        ],
-      ),
       (
         'float com imagem larga',
         '.f{float:left;background:#eee}',
@@ -312,18 +327,6 @@ void main() {
         ['T 40 0 1', 'I 328 0 32 32', 'T 40 36.8 1', 'limitados 0'],
       ),
       (
-        'palavra larga da direita para a esquerda',
-        'body{margin:0 10%;direction:rtl}',
-        '<p>${'a' * 60}</p>',
-        ['T 0 0 2', 'limitados 1'],
-      ),
-      (
-        'palavra um pouco maior que a coluna, com imagem pequena',
-        'body{margin:0 10%}',
-        '<p><img src="i.png"/> ${'a' * 45}</p>',
-        ['T 0 0 2', 'I 0 0 32 32', 'limitados 1'],
-      ),
-      (
         'imagens pequenas numa linha sem quebra',
         'body{margin:0 10%} p{white-space:nowrap}',
         '<p>${'<img src="i.png"/>' * 11}</p>',
@@ -355,12 +358,6 @@ void main() {
         '<p>a <img src="nada.png" alt="alt"/></p><img style="display:block" src="nada.png" alt="alt"/>',
         ['T 40 0 1', 'T 40 19.2 1', 'limitados 0'],
       ),
-      (
-        'imagem larga e palavra mais larga que a coluna',
-        'body{margin:0 10%}',
-        '<p><img src="a.png"/> ${'a' * 60}</p>',
-        ['T 0 0 3', 'I 0 0 400 200', 'limitados 1'],
-      ),
     ]) {
       test(
         'não muda: $name',
@@ -368,8 +365,69 @@ void main() {
       );
     }
 
-    // Mudam com o conserto: a margem fica, a imagem encolhe.
+    // A margem fica: a imagem encolhe e a palavra quebra na coluna.
     for (final (name, css, body, geometry) in [
+      (
+        'tabela com imagem larga numa célula',
+        'body{margin:0 10%} td{border:1px solid;padding:0}',
+        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p>depois</p>',
+        [
+          'B 42 2 296 153.8',
+          'B 340 2 18 153.8',
+          'T 43 3 1',
+          'I 43 3 294 147',
+          'T 341 69.3 1',
+          'T 40 157.8 1',
+          'limitados 1',
+        ],
+      ),
+      (
+        'tabela com imagem larga dentro de blockquote',
+        'blockquote{margin:0 40px} td{border:1px solid;padding:0}',
+        '<blockquote><p>antes</p><table><tr><td><img src="a.png"/></td><td>bb</td></tr></table></blockquote>',
+        [
+          'T 40 0 1',
+          'B 42 21.2 296 153.8',
+          'B 340 21.2 18 153.8',
+          'T 43 22.2 1',
+          'I 43 22.2 294 147',
+          'T 341 88.5 1',
+          'limitados 1',
+        ],
+      ),
+      (
+        'tabela com imagem larga ao lado de parágrafo com imagem larga',
+        'body{margin:0 10%} td{border:1px solid;padding:0}',
+        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p><img src="a.png"/></p>',
+        [
+          'B 42 2 296 153.8',
+          'B 340 2 18 153.8',
+          'T 43 3 1',
+          'I 43 3 294 147',
+          'T 341 69.3 1',
+          'T 40 157.8 1',
+          'I 40 157.8 320 160',
+          'limitados 1',
+        ],
+      ),
+      (
+        'palavra larga da direita para a esquerda',
+        'body{margin:0 10%;direction:rtl}',
+        '<p>${'a' * 60}</p>',
+        ['T 40 0 2', 'limitados 0'],
+      ),
+      (
+        'palavra um pouco maior que a coluna, com imagem pequena',
+        'body{margin:0 10%}',
+        '<p><img src="i.png"/> ${'a' * 45}</p>',
+        ['T 40 0 3', 'I 40 0 32 32', 'limitados 0'],
+      ),
+      (
+        'imagem larga e palavra mais larga que a coluna',
+        'body{margin:0 10%}',
+        '<p><img src="a.png"/> ${'a' * 60}</p>',
+        ['T 40 0 3', 'I 40 0 320 160', 'limitados 0'],
+      ),
       (
         'bloco com width e imagem larga, em body com margem',
         'body{margin:0 10%} div{width:200px;background:#eee}',
@@ -392,7 +450,7 @@ void main() {
         'imagem larga e palavra um pouco maior que a coluna',
         'body{margin:0 10%}',
         '<p><img src="a.png"/> ${'a' * 45}</p>',
-        ['T 0 0 2', 'I 0 0 360 180', 'limitados 1'],
+        ['T 40 0 3', 'I 40 0 320 160', 'limitados 0'],
       ),
       (
         'imagem larga com margem, borda e padding',
@@ -516,19 +574,19 @@ void main() {
         'padding da imagem mais largo que a coluna',
         'body{margin:0 10%} img{padding:0 170px}',
         '<p>a</p><p><img src="a.png"/></p>',
-        ['T 20 0 1'],
+        ['T 40 0 1'],
       ),
       (
         'margens do bloco mais largas que a coluna',
         'body{margin:0 10%} div{margin:0 170px}',
         '<p>a</p><div><img src="a.png"/></div>',
-        ['T 20 0 1'],
+        ['T 40 0 1'],
       ),
       (
         'bloco com width, padding e imagem ao lado de imagem larga',
         'body{margin:0 10%} div{width:340px;padding:0 5px}',
         '<p>a</p><div><img src="a.png"/></div><p><img src="a.png"/></p>',
-        ['T 10 0 1'],
+        ['T 40 0 1'],
       ),
       (
         'a área nunca fica menor que 1em',
@@ -638,8 +696,8 @@ void main() {
       });
     }
 
-    // Quantos parágrafos foram medidos (o caminho quente: a medida com a
-    // imagem encolhida só quando uma imagem é que tiraria a margem).
+    // Quantos parágrafos foram medidos (o caminho quente: a margem de um
+    // bloco não mede o conteúdo dele antes de o abrir, #111).
     int layouts(String body, String css) {
       final m = _CountingMeasurer();
       _layout(
@@ -672,11 +730,10 @@ void main() {
       return worst;
     }
 
-    test('parágrafo que não alarga o bloco não é medido de novo', () {
+    test('com imagem larga e margem, cada parágrafo é medido uma vez', () {
       final body =
           '$_wide${'<p>a <img src="i.png"/> b</p>' * 10}<p>palavra</p>';
-      // 3 por parágrafo com imagem e 2 pelo de texto; a imagem larga, 1 a mais.
-      expect(layouts(body, 'body{margin:0 10%}'), 3 * 11 + 2 + 1);
+      expect(layouts(body, 'body{margin:0 10%}'), 12);
     });
 
     for (final (name, body) in [
@@ -701,20 +758,595 @@ void main() {
     test('sem imagem mais larga que a coluna, nada é medido a mais', () {
       const css = 'body{margin:0 10%}';
       const small = '<p>a <img src="i.png"/> b</p>';
-      // Anotados em f86999fb.
-      expect(layouts(small * 5, css), 15);
-      expect(layouts('${small * 5}<p>${'a' * 60}</p>', css), 17);
-      // A palavra é que não cabe, e não a imagem ao lado dela.
-      expect(layouts('<p><img src="i.png"/> ${'a' * 45}</p>', css), 3);
+      expect(layouts(small * 5, css), 5);
+      expect(layouts('${small * 5}<p>${'a' * 60}</p>', css), 6);
+      expect(layouts('<p><img src="i.png"/> ${'a' * 45}</p>', css), 1);
     });
 
-    test('com imagem larga, só os parágrafos com imagem são medidos de novo, '
-        'uma vez cada', () {
+    test('numa coluna de menos de 4em, só é medido de novo o que decide se a '
+        'margem cede', () {
+      const css = 'div{margin:0 180px}';
       const wide = '<p><img src="a.png"/></p>';
+      // Cada parágrafo uma vez, mais o primeiro: a palavra dele já basta.
+      expect(layouts('<div>${'<p>aaaaaaaaaa</p>' * 10}</div>', css), 11);
+      // A imagem encolhida não pede largura; a palavra seguinte sim.
+      expect(layouts('<div>$wide<p>aaaaaaaaaa</p></div>', css), 4);
       final nested = '<blockquote>' * 30 + wide + '</blockquote>' * 30;
-      // 3 por parágrafo com imagem e 2 por parágrafo de texto em f86999fb.
-      expect(layouts('<p>a</p>' * 10 + wide, 'body{margin:0 10%}'), 24);
-      expect(layouts(nested, 'blockquote{margin:0 2px}'), 4);
+      expect(layouts(nested, 'blockquote{margin:0 2px}'), 1);
+    });
+  });
+
+  // Mais largo que a coluna: o texto quebra nela; só a tabela avança sobre as
+  // margens, até a página (#109). A página tem 400 px e a coluna, 320.
+  group('conteúdo mais largo que a coluna', () {
+    const sizes = {
+      'OEBPS/text/a.png': ImageSize(1200, 600),
+      'OEBPS/text/i.png': ImageSize(32, 32),
+    };
+    _Run run(String body, String css) => _layout(
+      body,
+      css:
+          'body{margin:0 40px} p{margin:0} td{padding:0} '
+          'table{border-spacing:0} $css',
+      sizes: sizes,
+    );
+
+    // Linhas de texto da página: borda esquerda e direita.
+    List<(double, double)> lines(_Run r) => [
+      for (final item in r.items<TextLinesItem>())
+        for (var l = 0; l < item.lineCount; l++)
+          () {
+            final line = r.page.paragraphs[item.paragraph].lineAt(
+              item.firstLine + l,
+            );
+            final x = item.dx + line.left;
+            return (x, x + line.width);
+          }(),
+    ];
+
+    String table(int a, int b, [String attributes = '']) =>
+        '<table $attributes><tr><td>${'a' * a}</td><td>${'b' * b}</td></tr>'
+        '</table>';
+
+    final word = 'a' * 45;
+    for (final (name, body) in [
+      ('parágrafo', '<p>a</p><p>$word</p><p>a</p>'),
+      ('título', '<h2>${'b' * 30}</h2><p>a</p>'),
+      ('texto solto no body', '$word<p>a</p>'),
+      ('item de lista', '<ul><li>$word</li></ul><p>a</p>'),
+      ('legenda', '<figure><figcaption>$word</figcaption></figure><p>a</p>'),
+      ('float', '<div style="float:left">$word</div><p>a</p>'),
+      ('inline-block', '<p><b style="display:inline-block">$word</b> a</p>'),
+    ]) {
+      for (final (side, css) in [
+        ('margem', ''),
+        ('padding', 'body{margin:0;padding:0 40px}'),
+        ('html com margem', 'html{margin:0 30px;padding:0 10px}'),
+        ('direita para a esquerda', 'body{direction:rtl}'),
+      ]) {
+        test('palavra larga não sai da coluna: $name, $side', () {
+          final r = run(body, css);
+          for (final (left, right) in lines(r)) {
+            expect(left, greaterThanOrEqualTo(40 - 1e-6));
+            expect(right, lessThanOrEqualTo(360 + 1e-6));
+          }
+          expect(r.count(DiagnosticCodes.layoutContentLimited), 0);
+        });
+      }
+    }
+
+    // As células da tabela (borda esquerda da 1ª, direita da 2ª) e quantas
+    // linhas; os vizinhos ficam na coluna.
+    for (final (name, css, a, b, left, right, count) in [
+      ('avança no fim da linha', '', 21, 21, 40, 376, 2),
+      ('depois também no começo', '', 24, 24, 16, 400, 2),
+      ('maior que a página: na coluna', '', 26, 26, 40, 360, 4),
+      ('direita para a esquerda', 'body{direction:rtl}', 21, 21, 24, 360, 2),
+      (
+        'direita para a esquerda, também no fim',
+        'body{direction:rtl}',
+        24,
+        24,
+        0,
+        384,
+        2,
+      ),
+      (
+        'as margens dela cedem antes',
+        'table{margin:0 30px}',
+        18,
+        18,
+        70,
+        358,
+        2,
+      ),
+      ('margens dela e as de fora', 'table{margin:0 30px}', 21, 21, 40, 376, 2),
+      ('centralizada', 'table{margin:0 auto}', 21, 21, 40, 376, 2),
+      (
+        'centralizada, dos dois lados',
+        'table{margin:0 auto}',
+        24,
+        24,
+        16,
+        400,
+        2,
+      ),
+      ('float: na coluna', 'table{float:left}', 21, 21, 40, 352, 4),
+      ('com margem negativa', 'table{margin:0 -20px}', 24, 24, 16, 400, 2),
+      ('width:100%', 'table{width:100%}', 21, 21, 40, 376, 2),
+    ]) {
+      test('tabela: $name', () {
+        final r = run('<p>c</p>${table(a, b)}<p>c</p>', css);
+        final cells = [
+          for (final (x0, x1) in lines(r))
+            if (x1 - x0 > 8 + 1e-6) (x0, x1),
+        ];
+        expect(cells, hasLength(count));
+        expect(
+          cells.map((c) => c.$1).reduce(math.min),
+          closeTo(left.toDouble(), 1e-6),
+        );
+        expect(
+          cells.map((c) => c.$2).reduce(math.max),
+          closeTo(right.toDouble(), 1e-6),
+        );
+        final rtl = css.contains('rtl');
+        for (final (x0, x1) in lines(r)) {
+          if (x1 - x0 > 8 + 1e-6) continue;
+          expect(rtl ? x1 : x0, closeTo(rtl ? 360 : 40, 1e-6));
+        }
+      });
+    }
+
+    // Avançar cobriria o vizinho ou atravessaria a moldura: a tabela fica
+    // no espaço dela, com as colunas reduzidas.
+    for (final (name, css, body, left, right) in [
+      (
+        'float, com texto depois do bloco dele',
+        'body{margin:0} div{margin:0 80px} table{float:left}',
+        '<div>${table(22, 22)}</div><p>${'cc ' * 40}</p>',
+        80.0,
+        320.0,
+      ),
+      (
+        'float de fora do bloco dela',
+        'body{margin:0} .f{float:right;width:60px} '
+            'div{margin:0 100px 0 40px}',
+        '<p class="f">ff</p><div>${table(20, 20)}</div>',
+        40.0,
+        300.0,
+      ),
+      (
+        'float ao lado do bloco de contexto próprio',
+        'body{margin:0} .f{float:left;width:100px} '
+            'div{overflow:hidden;width:200px}',
+        '<p class="f">${'ffff ' * 5}</p><div>${table(21, 21)}</div>',
+        100.0,
+        300.0,
+      ),
+      (
+        'marcador da lista',
+        'body{margin:0} ul{margin:0;padding:0 0 0 40px}',
+        '<ul><li>${table(24, 24)}</li></ul>',
+        40.0,
+        400.0,
+      ),
+      (
+        'borda da citação',
+        'body{margin:0} blockquote{margin:0 40px;padding-left:10px;'
+            'border-left:3px solid}',
+        '<blockquote>${table(22, 22)}</blockquote>',
+        53.0,
+        360.0,
+      ),
+      (
+        'fundo do bloco',
+        'div{background:#eee}',
+        '<div>${table(21, 21)}</div>',
+        40.0,
+        360.0,
+      ),
+      (
+        'as margens dela ainda cedem',
+        'div{background:#eee} table{margin:0 30px}',
+        '<div>${table(18, 18)}</div>',
+        40.0,
+        360.0,
+      ),
+    ]) {
+      test('tabela larga não avança: $name', () {
+        for (final (clock, budget, chunk) in [
+          (null, null, 6000),
+          (FakeClock(), 0, 200),
+        ]) {
+          final r = _layout(
+            body,
+            css:
+                'body{margin:0 40px} p{margin:0} td{padding:0} '
+                'table{border-spacing:0} $css',
+            clock: clock,
+            budget: budget,
+            chunkChars: chunk,
+          );
+          var cells = 0;
+          for (final item in r.items<TextLinesItem>()) {
+            final m = r.page.paragraphs[item.paragraph];
+            if (!RegExp(r'^[ab]+$').hasMatch(m.spec.text)) continue;
+            for (var l = 0; l < item.lineCount; l++) {
+              final line = m.lineAt(item.firstLine + l);
+              final x = item.dx + line.left;
+              expect(x, greaterThanOrEqualTo(left - 1e-6));
+              expect(x + line.width, lessThanOrEqualTo(right + 1e-6));
+              cells++;
+            }
+          }
+          expect(cells, greaterThanOrEqualTo(2));
+        }
+      });
+    }
+
+    test('o fundo do body, que é o da página, não segura a tabela', () {
+      final r = run(table(21, 21), 'body{background:#eee}');
+      expect(lines(r).last.$2, closeTo(376, 1e-6));
+    });
+
+    test('depois do fim do float a tabela avança', () {
+      final r = run(
+        '<p class="f">ff</p><p>c<br/>c</p>${table(21, 21)}',
+        '.f{float:right;width:60px}',
+      );
+      expect(lines(r).last.$2, closeTo(376, 1e-6));
+    });
+
+    // A largura declarada não é conteúdo: cede antes de a tabela avançar ou
+    // de uma palavra se partir.
+    for (final (name, body) in [
+      (
+        'da tabela',
+        '<table style="width:380px"><tr><td>aa</td><td>bb</td></tr></table>',
+      ),
+      (
+        'da tabela, centralizada',
+        '<table style="width:380px;margin:0 auto"><tr><td>aa</td><td>bb</td>'
+            '</tr></table>',
+      ),
+      (
+        'das células',
+        '<table><tr><td style="width:190px">aa</td>'
+            '<td style="width:190px">bb</td></tr></table>',
+      ),
+      (
+        'de uma célula, com palavra grande na outra',
+        '<table><tr><td style="width:300px">aa</td>'
+            '<td>${'b' * 25}</td></tr></table>',
+      ),
+      (
+        'das colunas',
+        '<table><col style="width:190px"/><col style="width:190px"/>'
+            '<tr><td>aa</td><td>bb</td></tr></table>',
+      ),
+    ]) {
+      test('tabela com largura declarada maior que a coluna: $name', () {
+        final r = run(body, 'table{background:#eee}');
+        final box = r.items<BoxDecorationItem>().first.rect;
+        expect(box.left, closeTo(40, 1e-6));
+        expect(box.right, closeTo(360, 1e-6));
+        expect(lines(r), hasLength(2));
+      });
+    }
+
+    // A largura mínima do conteúdo é pedida ao abrir a caixa: medida em
+    // unidades, um parágrafo por vez.
+    final rows = '<tr><td>aaa bbb</td><td>ccc ddd</td></tr>' * 100;
+    final ps = '<p>aaa bbb ccc</p>' * 100;
+    final pics = '<p>aaa bbb <img src="i.png"/> ccc</p>' * 100;
+    for (final body in ['', 'body{margin:0} ']) {
+      for (final (name, html, css) in [
+        ('tabela com borda', '<table>$rows</table>', 'table{border:1px solid}'),
+        ('tabela com padding', '<table>$rows</table>', 'table{padding:4px}'),
+        ('div float', '<div>$ps</div><p>x</p>', 'div{float:left}'),
+        (
+          'overflow ao lado de float',
+          '<p class="f">x</p><div>$ps</div>',
+          '.f{float:left} div{overflow:hidden}',
+        ),
+        (
+          'inline-block',
+          '<section>x <div>$ps</div></section>',
+          'div{display:inline-block}',
+        ),
+        (
+          'inline-block com margem e imagem larga',
+          '<section>x <div>$pics</div></section>',
+          'div{display:inline-block;margin:0 8px}',
+        ),
+        (
+          'inline-block com imagem ilegível',
+          '<section>x <div>${pics.replaceAll('i.png', 'x.png')}</div>'
+              '</section>',
+          'div{display:inline-block}',
+        ),
+        ('célula grande', '<table><tr><td>$ps</td></tr></table>', ''),
+        (
+          'inline-table com borda',
+          '<section>x <table>$rows</table></section>',
+          'table{display:inline-table;border:1px solid}',
+        ),
+      ]) {
+        test('largura mínima medida em unidades: $name, "$body"', () {
+          final m = CountingMeasurer();
+          final c = chapter(html, css: '$body$css');
+          final flow = FlowLayouter(
+            c.boxes(),
+            c.document,
+            c.styled,
+            LayoutContext(
+              measurer: m,
+              fonts: const FontContext(),
+              imageSizes: const {'OEBPS/text/i.png': ImageSize(1200, 600)},
+              viewportWidth: 448,
+              viewportHeight: 624,
+              sink: CollectingDiagnosticSink(),
+            ),
+            spineIndex: 0,
+            contentWidth: kTestContentWidth,
+            fragmentainerHeight: kTestContentHeight,
+          );
+          var most = 0;
+          while (!flow.done) {
+            final before = m.calls;
+            flow.unit();
+            most = math.max(most, m.calls - before);
+          }
+          expect(most, lessThanOrEqualTo(3));
+        });
+      }
+    }
+
+    test('float com margens maiores que a coluna não sai letra a letra', () {
+      for (final side in ['left', 'right']) {
+        final r = run(
+          '<div><section>aaaaa bbbbb</section></div>',
+          'body{margin:0} div{margin-left:300px} '
+              'section{float:$side;margin:0 40px 0 150px}',
+        );
+        expect(lines(r), hasLength(2));
+        for (final (left, right) in lines(r)) {
+          expect(right - left, closeTo(40, 1e-6));
+          expect(right, lessThanOrEqualTo(400 + 1e-6));
+        }
+      }
+    });
+
+    test('coluna estreita: o piso conta a fonte do título de dentro', () {
+      final r = run(
+        '<div><h1>${'b' * 7} ${'b' * 8}</h1><p>aa</p></div>',
+        'body{margin:0} div{margin:0 160px} h1{font-size:48px;margin:0}',
+      );
+      // 4em do título: 192 px, em que cada palavra cabe em duas linhas.
+      expect(r.items<TextLinesItem>().first.lineCount, lessThanOrEqualTo(4));
+      expect(lines(r).first.$2 - lines(r).first.$1, greaterThan(80));
+    });
+
+    test('tabela dentro de célula não avança sobre a célula vizinha', () {
+      final r = run(
+        '<table><tr><td>${table(16, 16)}</td><td>${table(16, 16)}</td></tr>'
+            '</table>',
+        '',
+      );
+      final all = lines(r);
+      for (final (left, right) in all) {
+        expect(left, greaterThanOrEqualTo(40 - 1e-6));
+        expect(right, lessThanOrEqualTo(360 + 1e-6));
+      }
+      final middle = all.where((l) => l.$1 < 200 - 1e-6);
+      for (final (_, right) in middle) {
+        expect(right, lessThanOrEqualTo(200 + 1e-6));
+      }
+    });
+
+    // Uma coluna de menos de 4em (64 px) sairia letra a letra: as margens
+    // cedem até a palavra caber ou a coluna chegar a isso.
+    for (final (name, css, body, width) in [
+      (
+        'bloco em volta',
+        'div{margin:0 180px}',
+        '<div><p>${'a' * 12}</p></div>',
+        64.0,
+      ),
+      ('o próprio bloco', 'p{margin:0 180px}', '<p>${'a' * 12}</p>', 64.0),
+      (
+        'aninhados',
+        'div{margin:0 100px}',
+        '<div><div><p>${'a' * 12}</p></div></div>',
+        64.0,
+      ),
+      ('palavra de 48 px', 'p{margin:0 180px}', '<p>${'a' * 6}</p>', 48.0),
+      ('palavra que cabe', 'p{margin:0 180px}', '<p>${'a' * 4}</p>', 32.0),
+      (
+        'direita para a esquerda',
+        'p{margin:0 180px;direction:rtl}',
+        '<p>${'a' * 12}</p>',
+        64.0,
+      ),
+    ]) {
+      test('coluna estreita: $name', () {
+        final r = run(body, 'body{margin:0} $css');
+        expect(
+          lines(r).map((l) => l.$2 - l.$1).reduce(math.max),
+          closeTo(width, 1e-6),
+        );
+      });
+    }
+
+    test(
+      'coluna estreita só com imagem ou enfeite fica onde o livro a pôs',
+      () {
+        final r = run(
+          '<div><p>***</p><p><img src="i.png"/></p><p><img src="a.png"/></p>'
+              '<hr/></div>',
+          'body{margin:0} div{margin:0 180px}',
+        );
+        for (final item in r.items<TextLinesItem>()) {
+          expect(item.dx, closeTo(180, 1e-6));
+        }
+        expect(r.items<ImageItem>()[1].rect.width, closeTo(40, 1e-6));
+        expect(r.count(DiagnosticCodes.layoutContentLimited), 0);
+      },
+    );
+
+    // O piso da coluna é em em; com a fonte do bloco quase a zero ele
+    // também seria zero, e o conteúdo de dentro, de outro tamanho, sumiria.
+    for (final font in ['1e-9px', '0', '1px', '4px']) {
+      test('coluna sem largura, bloco com fonte $font: o conteúdo de dentro '
+          'aparece', () {
+        final r = run(
+          '<div><p>${'a' * 12}</p><p><img src="i.png"/></p></div>',
+          'body{margin:0} div{font-size:$font;padding-left:120%} '
+              'p{font-size:16px}',
+        );
+        final texts = lines(r);
+        expect(texts.map((l) => l.$2 - l.$1).reduce(math.max), closeTo(64, 1));
+        final image = r.items<ImageItem>().single.rect;
+        expect(image.width, closeTo(32, 1e-6));
+        for (final (left, right) in [...texts, (image.left, image.right)]) {
+          expect(left, greaterThanOrEqualTo(-1e-6));
+          expect(right, lessThanOrEqualTo(400 + 1e-6));
+        }
+      });
+    }
+
+    test('coluna sem largura só com imagem, bloco com fonte 1e-9px: a imagem '
+        'aparece', () {
+      final r = run(
+        '<div><p><img src="a.png"/></p></div>',
+        'body{margin:0} div{font-size:1e-9px;border-left:5000px solid}',
+      );
+      expect(r.items<ImageItem>().single.rect.width, greaterThanOrEqualTo(16));
+    });
+
+    // Decidir se a coluna estreita cede olha um começo limitado do bloco: o
+    // capítulo inteiro numa unidade só não deixaria o paginador pausar.
+    for (final (name, body) in [
+      ('muitos parágrafos', '<p>aa bb</p>' * 1000),
+      ('um parágrafo longo', '<p>${'aa bb ' * 2000}</p>'),
+      ('tabela', '<table>${'<tr><td>aa</td></tr>' * 500}</table>'),
+      (
+        'inline-block',
+        '<p><b style="display:inline-block">${'<i>aa</i><br/>' * 500}</b></p>',
+      ),
+    ]) {
+      test('coluna estreita, custo de abrir o bloco: $name', () {
+        final m = CountingMeasurer();
+        final c = chapter(
+          '<div>$body</div>',
+          css: 'body{margin:0} p{margin:0} div{margin:0 180px}',
+        );
+        final flow = FlowLayouter(
+          c.boxes(),
+          c.document,
+          c.styled,
+          LayoutContext(
+            measurer: m,
+            fonts: const FontContext(),
+            imageSizes: const {},
+            viewportWidth: 448,
+            viewportHeight: 624,
+            sink: CollectingDiagnosticSink(),
+          ),
+          spineIndex: 0,
+          contentWidth: kTestContentWidth,
+          fragmentainerHeight: kTestContentHeight,
+        );
+        // A raiz já está aberta; as unidades seguintes abrem o div.
+        flow.unit();
+        expect(m.chars, lessThanOrEqualTo(kMinChunkChars));
+      });
+    }
+
+    test(
+      'coluna estreita e tabela larga: a mesma página em qualquer fatia',
+      () {
+        final body =
+            '<div>${'<p>aa bb</p>' * 10}<p>${'aa bb ' * 100}</p>'
+            '<p>${'a' * 30}</p></div>${table(24, 24)}<p>c</p>';
+        _Run at({FakeClock? clock, int? budget, int chunk = 6000}) => _layout(
+          body,
+          css:
+              'body{margin:0 40px} p{margin:0} td{padding:0} '
+              'table{border-spacing:0} div{margin:0 140px}',
+          clock: clock,
+          budget: budget,
+          chunkChars: chunk,
+        );
+        // Por linha: um parágrafo em pedaços sai em mais de um item.
+        List<double> tops(_Run r) => [
+          for (final item in r.items<TextLinesItem>())
+            for (var l = 0; l < item.lineCount; l++)
+              item.dy +
+                  r.page.paragraphs[item.paragraph]
+                      .lineAt(item.firstLine + l)
+                      .top,
+        ];
+        final whole = at();
+        final sliced = at(clock: FakeClock(), budget: 0, chunk: 200);
+        expect(lines(sliced), lines(whole));
+        expect(tops(sliced), [for (final y in tops(whole)) closeTo(y, 1e-6)]);
+      },
+    );
+
+    test('coluna estreita: o trabalho não multiplica pelo aninhamento', () {
+      // Nenhuma palavra larga: cada div, ao abrir, pergunta ao conteúdo.
+      int reads(int depth) {
+        final c = chapter(
+          '<div>${'<div>' * depth}<p>aa</p>${'</div>' * depth}</div>',
+          css: 'body{margin:0 175px} p{margin:0} div{padding-left:.02px}',
+        );
+        final boxes = c.boxes();
+        final counter = _Reads();
+        final flow = FlowLayouter(
+          BoxTree(
+            root: _counted(boxes.root, counter),
+            boxCount: boxes.boxCount,
+            imagePaths: boxes.imagePaths,
+          ),
+          c.document,
+          c.styled,
+          LayoutContext(
+            measurer: FakeTextMeasurer(),
+            fonts: const FontContext(),
+            imageSizes: const {},
+            viewportWidth: 448,
+            viewportHeight: 624,
+            sink: CollectingDiagnosticSink(),
+          ),
+          spineIndex: 0,
+          contentWidth: kTestContentWidth,
+          fragmentainerHeight: double.infinity,
+        );
+        while (flow.step() is! FlowEnd) {}
+        return counter.count;
+      }
+
+      final small = reads(300);
+      expect(reads(1200), lessThanOrEqualTo(5 * small), reason: '300: $small');
+    });
+
+    // A largura mínima com as imagens encolhidas é pedida pelo inline-block:
+    // o aninhamento vem do livro e não pode estourar a pilha.
+    test('100.000 blocos aninhados em volta de uma imagem larga', () {
+      const n = 100000;
+      for (final css in [
+        '.f{display:inline-block;margin:0 20px}',
+        '.f{margin:0 185px}',
+      ]) {
+        final r = run(
+          '<div class="f">${'<div>' * n}<p><img src="a.png"/></p>'
+          '${'</div>' * n}</div>',
+          css,
+        );
+        expect(r.items<ImageItem>(), hasLength(1));
+      }
     });
   });
 

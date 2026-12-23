@@ -30,19 +30,22 @@ const int kPaintText = 0xFF000000;
 
 /// Páginas de [c] pelo `BookPaginator` real (medidor real, hifenização do
 /// catálogo, reservas árabe e CJK), na página 448 × 624 com margens 24;
-/// [resources] dá os bytes de recursos (imagens) por caminho no EPUB.
+/// [resources] dá os bytes de recursos (imagens) por caminho no EPUB. Com
+/// [mode] `scroll`, as faixas da rolagem.
 Future<List<PageContent>> realPages(
   TestChapter c, {
   Map<String, Uint8List> resources = const {},
+  ReadingMode mode = ReadingMode.singlePage,
 }) async {
   final p = BookPaginator(
     chapterCount: 1,
     provider: (_) async => ChapterInput(document: c.document, styled: c.styled),
     measurer: const FlutterTextMeasurer(),
-    config: const LayoutConfig(
+    config: LayoutConfig(
       viewportWidth: 448,
       viewportHeight: 624,
-      fonts: FontContext(fallbackFamilies: [kArabic, kCjk]),
+      mode: mode,
+      fonts: const FontContext(fallbackFamilies: [kArabic, kCjk]),
     ),
     resources: (path) async => resources[path],
     imageSizes: resolveImageSizes,
@@ -66,13 +69,15 @@ Future<List<PageContent>> realPages(
 ChapterColors colorsOf(TestChapter c) =>
     ChapterColors.of(c.styled, tree: c.document.tree);
 
-/// Parágrafos de pintura de [page], montados sem limite de orçamento.
+/// Parágrafos de pintura de [page], montados sem limite de orçamento;
+/// [continuous] para uma faixa da rolagem.
 PagePaintParagraphs buildAll(
   PageContent page,
   ChapterColors colors, {
   PaintParagraphFactory factory = const FlutterPaintParagraphFactory(),
   void Function(int spine)? onJustifyFallback,
   int fallbackText = kPaintText,
+  bool continuous = false,
 }) {
   final b = PagePaintParagraphsBuilder(
     page,
@@ -80,6 +85,7 @@ PagePaintParagraphs buildAll(
     fallbackText: fallbackText,
     factory: factory,
     onJustifyFallback: onJustifyFallback,
+    continuous: continuous,
   );
   while (!b.step(1 << 30)) {}
   return b.result;
@@ -118,8 +124,9 @@ Future<ui.Image> renderPage(
   PageContent page,
   ChapterColors colors, {
   ui.Image? Function(ImageItem item)? imageOf,
+  bool continuous = false,
 }) async {
-  final paragraphs = buildAll(page, colors);
+  final paragraphs = buildAll(page, colors, continuous: continuous);
   try {
     return await paintToImage(page, paragraphs, colors, imageOf: imageOf);
   } finally {

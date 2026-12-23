@@ -9,6 +9,8 @@ library;
 
 import 'dart:typed_data';
 
+import '../../../core/text/windows_1252.dart';
+
 /// `и` e `И`: com a breve combinante seguinte (NFD) são `й`/`Й`.
 const int kCyrillicI = 0x0438;
 
@@ -126,16 +128,18 @@ final class FoldTable {
   /// expandida, branco ([isFoldSpace]), controle ([isFoldControl]) e, com
   /// [foldDiacritics], `и`/`И` (que podem juntar com a breve seguinte).
   ///
-  /// Com [searchQuotes], uma segunda tabela, em que as aspas e o apóstrofo
-  /// abaixo de U+2000 já saem retos ([foldSearchQuote]).
+  /// Há uma tabela por modo. Na da busca, as aspas e o apóstrofo abaixo de
+  /// U+2000 já saem retos ([foldSearchQuote]). Na das citações ([quote]), os
+  /// controles U+0080–U+009F já saem como a dobra do caractere windows-1252
+  /// deles ([windows1252OfControl]), se ela tem uma unidade.
   Uint16List singleUnitFolds({
     required bool foldCase,
     required bool foldDiacritics,
-    required bool searchQuotes,
+    required bool quote,
   }) {
     final index = (foldCase ? 1 : 0) | (foldDiacritics ? 2 : 0);
     final resolved = _resolved[index] ??= _resolve(foldCase, foldDiacritics);
-    return searchQuotes ? resolved.searchSingle : resolved.single;
+    return quote ? resolved.quoteSingle : resolved.searchSingle;
   }
 
   _Resolved _resolve(bool foldCase, bool foldDiacritics) {
@@ -202,6 +206,19 @@ final class _Resolved {
     final out = Uint16List.fromList(single);
     for (final u in const [0xAB, 0xBB, kModifierApostrophe]) {
       out[u] = foldSearchQuote(u);
+    }
+    return out;
+  }();
+
+  /// [single] com os controles U+0080–U+009F lidos como windows-1252, para
+  /// as citações.
+  late final Uint16List quoteSingle = () {
+    final out = Uint16List.fromList(single);
+    for (var u = 0x80; u <= 0x9F; u++) {
+      final c = windows1252OfControl(u);
+      if (c == u) continue;
+      final f = c < direct.length ? direct[c] : null;
+      out[u] = f == null ? c : (f.length == 1 ? f.codeUnitAt(0) : 0xFFFF);
     }
     return out;
   }();
