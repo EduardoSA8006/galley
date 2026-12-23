@@ -114,7 +114,7 @@ Hoje `counter-reset`, `counter-increment` e `counter()` são lidos e guardados, 
 - `counter(x, none)` gera texto vazio **(minha)**. A CSS Counter Styles 3 não aceita mais `none` como nome de estilo; o
   Galley já aceita, e invalidar apagaria o resto do `content`.
 - `counter(list-item)`: fora. O marcador de lista tem contagem própria (`box_builder.dart:1170`). Continua gerando
-  texto vazio, como hoje.
+  texto vazio, como hoje, também em `counters(list-item, …)`.
 - O texto gerado segue o tratamento das aspas geradas (`content: open-quote`) em leitura, busca e posição.
 
 **Custo para quem não usa:** nenhum. A folha padrão põe `counter-reset` em toda lista, então o gatilho é existir algum
@@ -215,8 +215,8 @@ São os mais usados do corpus.
 | `cellspacing` | 60 | 154 | 20 livros, 28 capítulos |
 
 - Entram no PR 9b (HTML §15.3.8). `cellpadding` vira `padding`, dos quatro lados, das células da própria tabela;
-  `cellspacing` vira o `border-spacing` dela. O `0` também muda o aspecto: deixa a tabela mais junta. Só comprimento em
-  px; `%` é ignorado.
+  `cellspacing` vira o `border-spacing` dela. O `0` também muda o aspecto: deixa a tabela mais junta. Só número em
+  px, lido como inteiro não negativo; `%` é ignorado, desvio da norma, que leria `50%` como 50 **(minha)**.
 - **Custo para o leitor:** mais tabelas mudam de aspecto e de páginas do que com todos os outros atributos juntos. Não
   medi em quantas o CSS do livro já define o espaço.
 
@@ -298,7 +298,7 @@ A numeração é a da spec irmã, que tem a ordem completa.
 | 1 | Conteúdo fora da tela | — |
 | 8 | Contadores | — |
 | 9a | Atributos de alinhamento e letra: `align`, `valign`, `font size`, e a regra do `th` | — |
-| 9b | Atributos de borda e tamanho: `border`, `width`, `height`, `table align`, imagem ilegível; `cellpadding`, `cellspacing` | 9a (a camada na cascata) |
+| 9b | Atributos de borda e tamanho: `border`, `width`, `height`, `table align`, imagem ilegível; `cellpadding`, `cellspacing` | 9a (a camada na cascata) e 3 da irmã (mesmo arquivo) |
 | 10 | `%` em célula e coluna | 9b (a `<col width>`) e 3 da irmã (mesmo arquivo) |
 
 O 9a cria a camada e quase não mexe em larguras (só o `font size`, ausente do corpus); o 9b mexe. Os PRs 9a, 9b e 10 saem

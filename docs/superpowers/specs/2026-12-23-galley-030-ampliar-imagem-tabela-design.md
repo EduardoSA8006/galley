@@ -28,7 +28,7 @@ o fechar são do app.
 
 - Tela cheia, zoom, arraste e botão de fechar no pacote. O exemplo e o guia trazem uma versão pronta.
 - Seleção, busca e destaques dentro da vista (decisão 4; vai para "Fora da 0.3.0").
-- `inline-block` alto dentro da célula (decisão 8; issue #133).
+- `inline-block` alto dentro da célula: sai da #127 (decisão 8) e vai em PR próprio, pela issue #133.
 - Imagem ou tabela como alvo dentro do `GalleyNoteView` e da própria `GalleyTableView`.
 - Toque longo como gesto de ampliar.
 
@@ -245,9 +245,9 @@ ausente não conta como decorativa. Imagem ilegível também não é alvo: não 
 - *Ganha com a vista:* está espremida (`squeezed`, `table_layout.dart:574`), ou a largura natural é ao menos 1,5 vez
   a largura que a tabela recebeu.
 
-**Largura natural:** a soma dos máximos de `_bounds(declared: false)` (`table_layout.dart:1495`) mais as bordas e os
-espaços da tabela. Não serve o `_colMax` guardado: ele inclui o `width` do livro, e um `<td width="50">` com texto longo
-daria 50. É só conta sobre o que já foi medido.
+**Largura natural:** a soma dos máximos das colunas, sem as larguras declaradas (`table_layout.dart:1495`), mais as
+bordas e os espaços do livro, antes de qualquer redução para caber. O `_colMax` guardado só serve quando nenhuma célula
+nem `<col>` declara largura: um `<td width="50">` com texto longo daria 50. É só conta sobre o que já foi medido.
 
 Em tabela aninhada, vale a mais de fora que passa nos dois. Assim, uma tabela de diagramação de uma célula só não
 esconde a de dados que está dentro dela.
@@ -262,7 +262,7 @@ tinha o filtro de duas linhas por duas colunas. O PR 3 a refaz com a regra final
 
 | Caso | Resultado |
 |---|---|
-| Recurso desligado | Igual a hoje; o reconhecedor nem entra na árvore |
+| Recurso desligado | Igual a hoje: nenhum reconhecedor registrado e nenhuma espera. Ligar ou desligar com o livro aberto não muda a posição |
 | Toque simples fora do alvo | `onTap` na hora |
 | Toque simples no alvo | `onTap` depois de 300 ms |
 | A página mostrada muda durante a espera | O toque é descartado: sem `onTap` e sem virada **(minha)** |
@@ -318,8 +318,9 @@ mexe nos mesmos pontos.
 
 `ImageItem` ganha o nó da imagem, como parâmetro **obrigatório**, para o compilador apontar quem o recria.
 
-**Custo:** um objeto por tabela-alvo por página, mais uma passada de aritmética por célula para a largura natural, em
-toda tabela não `fixed`, mesmo com o recurso desligado. Página sem tabela não paga nada.
+**Custo:** um objeto por tabela-alvo por página. A largura natural reaproveita os máximos já calculados; só a tabela de
+dados que declara largura em célula ou `<col>` paga mais uma passada de aritmética por célula, mesmo com o recurso
+desligado. Página sem tabela não paga nada.
 
 ## `GalleyTableView`
 
@@ -345,6 +346,8 @@ contrato.
 - **Depois de escolhida `L`:** as larguras em px do livro continuam ignoradas, porque prenderiam a tabela no tamanho que
   se quer superar; os `%` das colunas repartem `L`, pelas regras da spec irmã. O layout da tabela precisa, portanto, de
   um modo "ignora px, respeita `%`".
+- **Da própria tabela** nada disso conta: `width`, `min-width` e `max-width` (px e `%`) e margens são ignorados, senão
+  `width: 50%` a espremeria de novo. `table-layout: fixed` (só chega por um `ReaderTable` criado pelo app) vale como `auto`.
 - A letra tem o tamanho escolhido no leitor: a vista abre legível.
 
 **Estados.** `placeholder` até ficar pronta, sem livro aberto ou com o controller descartado. Mudança de tema, estilo
@@ -419,6 +422,7 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. Decisão do usuário:
     mudança de fonte também pode levar à última página sem `PageChanged`. Nos dois casos sai quando o valor muda.
   - **`origin`:** a do último movimento. Reabrir o livro já no fim dá `restore`, e o app ignora se quiser.
   - Virada começada e desfeita não conta. Livro sem conteúdo não emite.
+  - **Repouso na rolagem:** a vista informa que está parada também depois de repaginar, sem movimento do usuário.
   - **Rolagem:** além do `isLastPage`, o fim do conteúdo tem de estar visível, não só o começo da última faixa.
   - Uma vez por livro aberto; voltar e chegar de novo ao fim não repete.
 - **`LinkLongPressed`: fica na 0.3.0, em spec própria.** Toma o toque longo, que hoje inicia seleção, e a prévia
@@ -430,7 +434,7 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. Decisão do usuário:
 - **Gesto,** em páginas e rolagem: cada linha da tabela de comportamento, com tempo; asserção da arena; borda com
   `edgeTaps` ligado e desligado; página dupla da direita para a esquerda; toque durante virada e arremesso; página que
   muda nos 300 ms; dois toques a 99 e a 101 px; dois toques em faixas diferentes da rolagem.
-- **Desligado:** o reconhecedor não está na árvore; os testes de toque atuais passam sem mudança.
+- **Desligado:** nenhum reconhecedor de toque duplo registrado; ligar e desligar no meio do capítulo mantém a posição; os testes de toque atuais passam sem mudança.
 - **Região:** um teste por linha da tabela de pontos; tabela sem borda, com margem, em float, aninhada, partida, com
   legenda; nos dois modos. Páginas idênticas às de antes no corpus.
 - **`anchorRect`:** página dupla, tabela partida, alvo cortado na rolagem.
@@ -440,7 +444,7 @@ Os dois estão na mesma seção de `docs/PENDENCIAS.md`. Decisão do usuário:
 - **Imagem:** em linha, em bloco, em célula, com moldura, SVG embrulho, `alt` vazio e ausente, 47 e 48 px.
 - **`load()`:** livro fechado antes e durante; nenhuma leitura sem a chamada.
 - **Vista:** largura nos quatro ramos da fórmula, e de novo depois de trocar a fonte; célula de um parágrafo longo;
-  `width` em px ignorado e `%` respeitado; troca de tema; troca de tabela devolve o fragmento; links com `fromTable`;
+  `width` em px ignorado e `%` de coluna respeitado; `width`, `max-width`, margens e `fixed` da própria tabela ignorados; troca de tema; troca de tabela devolve o fragmento; links com `fromTable`;
   toque fora de link chega ao `onTap` do app, com `InteractiveViewer`; nenhuma palavra perdida em relação ao capítulo.
 - **`BookEndReached`:** fim conhecido só depois da virada; repaginação que leva ao fim; virada desfeita; reabertura;
   uma vez só.
@@ -469,20 +473,22 @@ Ordem das duas specs juntas. "Irmã" indica o PR descrito na outra.
 |---|---|---|
 | 1 | Irmã: conteúdo fora da tela | — |
 | 2 | #127 | — |
-| 3 | Região da tabela e nó da imagem na página, sem API | 2 |
-| 4 | Gesto, `doubleTapTargets` e `ImageActivated` | 3; #39 integrada |
-| 5 | Base comum extraída do `GalleyNoteView`, sem mudança de comportamento | #39 integrada |
-| 6 | `TableActivated`, `GalleyTableView`, exemplo e guia | 2, 4, 5; #40 integrada |
+| 3 | Região da tabela e nó da imagem na página, sem API | 2, 8 |
+| 4 | Gesto, `doubleTapTargets` e `ImageActivated` | 3, 5, 7; #39 integrada |
+| 5 | Base comum extraída do `GalleyNoteView`, sem mudança de comportamento | 3; #39 integrada |
+| 6a | Fragmento, largura, `GalleyTableView` sem publicar, medição em AOT com o portão | 2, 5, 10, #133; #40 integrada |
+| 6b | `TableActivated`, `fromTable`, exemplo e guia | 4, 6a |
 | 7 | `BookEndReached` | #39 integrada |
 | 8 | Irmã: contadores | — |
 | 9a | Irmã: atributos de alinhamento e letra | — |
-| 9b | Irmã: atributos de borda e tamanho | 9a |
+| 9b | Irmã: atributos de borda e tamanho | 3, 9a |
 | 10 | Irmã: `%` em célula e coluna; recontagem dos alvos | 3, 9b |
+| #133 | `inline-block` alto dentro da célula | 3, 9b |
 
 - A #39 mexe em `galley_controller.dart` e `reader_session.dart`; a #40, no supervisor e na fonte de capítulos.
-- Na execução, o PR 6 vem por último, depois do 10: os dois mexem em `table_layout.dart`. As ondas estão no plano.
-- `ActivationTarget.table` só entra no PR 6: o PR 4 não publica valor que nada faz.
-- Os PRs 1, 2, 5, 8 e 9a podem andar em paralelo; 2 e 3 tocam o mesmo arquivo e vão em sequência.
+- Os números não são a ordem: o 5 e o 7 vêm antes do 4, e o 6 por último. As ondas estão no plano.
+- `ActivationTarget.table` só entra no PR 6b: o PR 4 não publica valor que nada faz.
+- Os PRs 1, 2, 8 e 9a podem andar em paralelo; 2, 3, 9b, #133 e 6a tocam `block_layout.dart` e vão em sequência.
 - Cada PR: teste que falha antes, regressão nos vizinhos, guias en e pt-BR, CHANGELOG, `tool/api_surface`, format,
   analyze e instruções.
 

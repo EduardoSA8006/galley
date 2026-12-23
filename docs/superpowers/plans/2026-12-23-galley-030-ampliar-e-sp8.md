@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Abrir imagem e tabela por toque duplo, com a tabela pronta para ampliar, e mostrar como a editora fez quatro casos hoje errados (conteúdo fora da tela, contadores, atributos do HTML e `%` de coluna), em 11 PRs da 0.3.0.
+**Goal:** Abrir imagem e tabela por toque duplo, com a tabela pronta para ampliar, e mostrar como a editora fez quatro casos hoje errados (conteúdo fora da tela, contadores, atributos do HTML e `%` de coluna), em 13 PRs da 0.3.0.
 
 **Architecture:** O layout grava na página a região das tabelas que vale a pena ampliar; um reconhecedor próprio espera o segundo toque só sobre o alvo e a sessão emite o evento. `GalleyTableView` divide com o `GalleyNoteView` a base de layout em fatias. O SP8 entra no estilo (cascata, cálculo, texto gerado) e na resolução de larguras da tabela.
 
@@ -22,22 +22,26 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 | 2 #127 | `fix/127-celula-alta` | 1 | **hoje** | `layout/domain/block_layout.dart` | opus |
 | 8 contadores | `feat/030-contadores` | 1 | **hoje** | `style/domain/{restyle,css_value,counters,counter_text}.dart`, `style/data/property_parser.dart`, `layout/domain/box_builder.dart` | opus |
 | 9a alinhamento e letra | `feat/030-atributos-alinhamento` | 1 | **hoje** | `style/domain/cascade.dart`, `style/data/{style_document,presentational_hints}.dart` | opus |
-| 3 região da tabela | `feat/030-regiao-tabela` | 2 | depois do 2 e do 8 | `layout/domain/{paint_items,table_layout,block_layout,box_builder,book_paginator}.dart`, consumidores de `PaintItem` (inclusive `note/galley_note_view.dart`) | opus |
+| 3 região da tabela | `feat/030-regiao-tabela` | 2 | depois do 2 e do 8 | `layout/domain/{paint_items,table_layout,block_layout,box_builder,box_tree,book_paginator,conservation}.dart`, `reading/domain/page_semantics.dart`, `reader/presentation/{page_store,painting/page_painter,scroll/strip_skeleton,note/galley_note_view}.dart` | opus |
+| 7 fim do livro | `feat/030-fim-do-livro` | 2 | depois da **#39** | `reader/presentation/{reader_session,reader_events,galley_paged_view}.dart`, `scroll/galley_scroll_view.dart` | sonnet; revisão opus |
+| 5 base comum da nota | `refactor/030-base-fragmento` | 3 | depois do 3 e da **#39** | `reader/presentation/{galley_controller,note/galley_note_view}.dart`, novo `fragment/` | opus |
 | 9b borda e tamanho | `feat/030-atributos-tamanho` | 3 | depois do 3 e do 9a | `style/…` do 9a, `layout/domain/block_layout.dart` (imagem) | opus |
-| 4 gesto e imagem | `feat/030-toque-duplo` | 3 | depois do 3 e da **#39** | `reader/presentation/{galley_reader,galley_paged_view,reader_session,content_taps,reader_events}.dart`, `scroll/galley_scroll_view.dart`, `page/galley_page.dart` | opus |
-| 5 base comum da nota | `refactor/030-base-fragmento` | 3 | depois do 3 e da **#39** | `reader/presentation/note/`, novo `reader/presentation/fragment/` | opus |
-| 10 `%` de coluna | `feat/030-porcentagem-tabela` | 4 | depois do 3 e do 9b | `layout/domain/table_layout.dart` | opus |
-| 7 fim do livro | `feat/030-fim-do-livro` | 4 | depois do 4 | `reader/presentation/{reader_session,reader_events}.dart`, `scroll/galley_scroll_view.dart` | sonnet; revisão opus |
-| 6 tabela e vista | `feat/030-vista-tabela` | 5 | depois do 4, 5, 7, 10 e da **#40** | `reader/data/*`, `reader/presentation/fragment/`, `table/`, `table_layout.dart`, exemplo | opus |
+| 4 gesto e imagem | `feat/030-toque-duplo` | 4 | depois do 3, do 5 e do 7 | `reader/presentation/{galley_reader,galley_controller,galley_paged_view,reader_session,content_taps,reader_events}.dart`, `scroll/galley_scroll_view.dart`, `page/galley_page.dart`, novo `activation/`, `reading/domain/page_semantics.dart` | opus |
+| 10 `%` de coluna | `feat/030-porcentagem-tabela` | 4 | depois do 9b | `layout/domain/table_layout.dart` | opus |
+| #133 `inline-block` alto | `fix/133-inline-block-celula` | própria | depois do 3 e do 9b | `layout/domain/block_layout.dart` | opus |
+| 6a vista da tabela | `feat/030-vista-tabela` | 5 | depois do 5, 10, #133 e da **#40** | `reader/domain/chapter_source.dart`, `reader/data/*`, `reader/presentation/{fragment,table}/`, `layout/domain/{table_layout,block_layout,layout_config}.dart` | opus |
+| 6b evento da tabela | `feat/030-evento-tabela` | 6 | depois do 4 e do 6a | os do 4, `reader/presentation/table/`, exemplo, guias | opus |
 
 - **Dentro da mesma onda, nenhum par toca o mesmo arquivo de produção.** CHANGELOG, PENDENCIAS, `lib/galley.dart` e `tool/api_surface/test/public_surface_test.dart` conflitam sempre: são linhas acrescentadas, resolver no rebase.
+- **A #133 é uma onda própria,** pela mesma regra: nunca junto de quem toca `block_layout.dart` (2, 3, 9b, 6a). Pode correr ao lado do 4 e do 10.
+- O 5 vem antes do 4: os dois mudam `galley_controller.dart`. O 7 subiu para a onda 2: só depende da #39, e assim o 4 parte dele em `reader_session.dart`.
 - O PR 3 e a #39 mexem em trechos diferentes de `book_paginator.dart`: quem entrar depois resolve no rebase.
-- **Mudança de ordem em relação à spec:** o 6 vem por último, depois do 10. Os dois mexem em `table_layout.dart`, e a vista já nasce repartindo os `%`. A numeração continua a das specs; os capítulos abaixo também.
+- **A numeração é a das specs, não a ordem.** O 6 vem por último, depois do 10: os dois mexem em `table_layout.dart`, e a vista já nasce repartindo os `%`.
 - Merge só com OK do usuário, um por vez. Worktree por PR, da raiz do repo: `git fetch origin && git worktree add .worktrees/<nome> -b <branch> origin/main`.
 
 ## Global Constraints
 
-- **Desligado por padrão, custo zero:** sem `doubleTapTargets`, o reconhecedor não entra na árvore e nenhum toque espera.
+- **Desligado por padrão, custo zero:** sem `doubleTapTargets`, nenhum reconhecedor é registrado e nenhum toque espera.
 - **Instruções:** no máximo **+0,5%** por caso. Capítulo sem o recurso: nada além do ruído.
 - **Valores fixos:** 48 px (menor imagem-alvo); 1,5 (razão da tabela-alvo); 2,5 (teto da vista, em telas); −900 px (fora da tela); 1.000 caracteres (texto de `counters()`); tabela-alvo com ≥ 2 linhas e ≥ 2 colunas.
 - **Sem recursão** sobre conteúdo do livro (layout, estilo): pilha explícita.
@@ -53,7 +57,7 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 
 - [ ] **F1.** `git fetch origin && git rebase origin/main`.
 - [ ] **F2.** `flutter analyze` → `No issues found!`; `dart format --set-exit-if-changed lib test` → 0; os **Vizinhos** do capítulo → PASS; `flutter test --exclude-tags heavy,golden,timing` → PASS; `cd tool/api_surface && dart test` → PASS.
-- [ ] **F3. (só PRs 1, 2, 3, 8, 9a, 9b e 10)** Corpus antes e depois: páginas por capítulo dos 320 livros de `.corpus-cache/{dl,pg-wide}` em 340 × 600. Todo capítulo que muda está na lista esperada do capítulo; outro qualquer é defeito. Script em `.superpowers/release-0.3.0/corpus_paginas.dart`, criado na Task 1.2.
+- [ ] **F3. (só PRs 1, 2, 3, 8, 9a, 9b, 10 e #133)** Corpus antes e depois, em 340 × 600: páginas por capítulo **e posição do texto na página** (hash dos retângulos) dos 320 livros de `/home/eduardo8006/Documentos/projetos/galley/.corpus-cache/{dl,pg-wide}` (fica na raiz do repo, não na worktree). Todo capítulo que muda, em qualquer das duas colunas, está na lista esperada do capítulo; outro qualquer é defeito. Script: `/home/eduardo8006/Documentos/projetos/galley/.superpowers/release-0.3.0/corpus_paginas.dart`, entregue pelo autor do PR 1 (Task 1.2); os demais esperam por ele só neste passo.
 - [ ] **F4. (controlador, um PR por vez)** de `benchmark/`: `dart run tool/bench.dart instructions --base $(git merge-base origin/main HEAD) --head HEAD --counter perf --out <pr>/instr.json --report <pr>/instr.md` → nenhuma regressão > 0,5%. Acima disso, só com aceite do usuário.
 - [ ] **F5.** CHANGELOG (inglês, `## Unreleased`, texto dado no capítulo) e `docs/PENDENCIAS.md`. Commit `docs: CHANGELOG e pendências de <tema>`.
 - [ ] **F6.** Relatório ao controlador, até 12 linhas: commits, teste que falhava, medição, dúvidas.
@@ -64,9 +68,9 @@ Medições e sondas: `.superpowers/release-0.3.0/viabilidade-eventos-sp8.md`. Li
 ## Review Focus
 
 1. **Seleção começada por toque longo sobre a tabela-alvo:** o reconhecedor não pode roubar o toque longo → Task 4.2.
-2. **`doubleTapTargets` trocado com o livro aberto, no meio da espera:** nenhum toque perdido nem evento do alvo removido → Task 4.2.
-3. **`GalleyTableView` aberta e o app troca de livro ou descarta o controller:** `placeholder`, sem exceção, fragmento devolvido → Task 6.3.
-4. **Duas vistas da mesma tabela ao mesmo tempo** (transição de rota): fechar uma não apaga a outra → Task 6.3.
+2. **`doubleTapTargets` trocado com o livro aberto, no meio da espera ou do capítulo:** nenhum toque perdido, nenhum evento do alvo removido, mesma posição de leitura → Task 4.2.
+3. **`GalleyTableView` aberta e o app troca de livro ou descarta o controller:** `placeholder`, sem exceção, fragmento devolvido → Task 6a.3.
+4. **Duas vistas da mesma tabela ao mesmo tempo** (transição de rota): fechar uma não apaga a outra → Task 6a.3.
 5. **Livro hostil:** `colspan="1000"` com `%`, `counter-increment: a 2147483647`, `border="99999999"`, `width="99999999999"` → Tasks 8.2, 9b.1, 10.1.
 
 ---
@@ -116,7 +120,7 @@ E a escala do leitor, com `ValueComputer.compute(..., fontScale: s)` para `s` em
   - `goTo` para `ch0.xhtml#t` pousa na página de `Visível`, sem erro.
   - `DocumentPosition` salva no nó de `Oculto` abre o livro na mesma página.
   - A semântica da página não tem `Oculto`.
-- [ ] **Step 2: Script.** `dart` com entrada `<pasta> <saída.tsv>`: uma linha `livro<TAB>capítulo<TAB>páginas<TAB>hash das posições`, com índice no lugar do título. Livro ilegível é pulado. Comparar com `diff`.
+- [ ] **Step 2: Script.** `dart` com entrada `<pasta> <saída.tsv>`: uma linha `livro<TAB>capítulo<TAB>páginas<TAB>hash das posições<TAB>hash da geometria` (retângulos do texto, das caixas e das imagens, arredondados a 0,01 px), com índice no lugar do título. Livro ilegível é pulado. Comparar com `diff`.
 - [ ] **Step 3:** F3: só mudam capítulos dos 3 livros do Standard Ebooks. Conferir à mão os três.
 - [ ] **Step 4: Commit** `test(reader): conteúdo escondido some da busca, da fala e da semântica`. Depois, F1–F7.
 
@@ -187,17 +191,19 @@ Set<String> missingWords(TestChapter c, PaginatedChapter r) {
 ### Task 3.1: Largura natural e critério
 
 **Files:**
-- Modify: `layout/domain/table_layout.dart:645` (perto de `intrinsicWidths`), `:1495`
+- Modify: `layout/domain/table_layout.dart:645` (perto de `intrinsicWidths`), `:691`, `:1495`; `layout/domain/box_tree.dart:176` (`TableBox.presentational`); `layout/domain/box_builder.dart`
 - Test: `test/features/layout/domain/table_layout_test.dart`
 
 **Interfaces:**
-- Produces, em `TableLayouter`: `double get naturalWidth` (soma dos máximos de `_bounds(declared: false)` + `_overheadH`); `double get minContentWidth` (já existe). Em `TableGeometry`: `double? enlargeableWidth`, a largura natural se a tabela é alvo, senão `null`; `bool squeezed`.
+- Produces, em `TableLayouter`: `double get naturalWidth` (soma dos máximos sem larguras declaradas + bordas, padding e espaços **declarados**, não os que `resolveWidths` e `_limitInsets` já reduziram); `double get minContentWidth` (já existe). Em `TableGeometry`: `double? enlargeableWidth`, a largura natural se a tabela é alvo, senão `null`; `bool squeezed`.
 
 - [ ] **Step 1: Testes que falham** (medidor falso, 8 px por caractere, folha `_css`):
   - `<td width>` por CSS `td{width:50px}` com 40 caracteres em uma linha possível: `naturalWidth` ≥ 320, não 50.
   - Alvo: 2×2 com razão 1,51 → sim; 1,49 → `null`; espremida com razão 1,2 → sim.
   - Não alvo: 1×3, 3×1, `role="presentation"`, `role="none"`, `table-layout:fixed` com `width:100px`.
-- [ ] **Step 2:** rodar → FAIL. **Step 3:** implementar; `role` vem da árvore em `box_builder.dart` como `TableBox.presentational`. **Step 4:** → PASS.
+  - `border-spacing:60px` em área de 200 px: `naturalWidth` conta os 60 px inteiros, embora o layout os reduza; o mesmo com `padding` de célula reduzido.
+  - Custo, com contador `@visibleForTesting` de passadas de `_bounds`: tabela sem nenhuma largura declarada → **uma**, a de hoje; com `td{width:50px}` → no máximo uma a mais; 1×3 e `presentational` → nenhuma a mais.
+- [ ] **Step 2:** rodar → FAIL. **Step 3:** implementar. `role` vem da árvore, em `box_builder.dart`. Sair cedo se há menos de 2×2, se é `presentational` ou `fixed`. Se `_bounds(declared: true)` não achou largura em célula nem em `<col>`, somar o `_colMax` guardado: é o mesmo valor. Só nas outras chamar `_bounds(declared: false)`, com os recuos declarados. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(layout): largura natural da tabela e critério de tabela que ganha ao ampliar`.
 
 ### Task 3.2: A região na página
@@ -237,7 +243,7 @@ final class TableRegionItem extends PaintItem {
 **Files:** Modify `benchmark/lib/src/suites/layout_suites.dart` (perto de `:333` e `:436`)
 
 - [ ] **Step 1:** caso novo `layout/tables-many`: 200 tabelas de 8 × 5, sem `width`, texto de 12 a 40 caracteres por célula. O `layout/table-large` atual tem uma tabela só, com `width:100%`. Commit **separado e primeiro** da branch, para a base também ter o caso.
-- [ ] **Step 2:** F4 com atenção a `tables-many` e `table-large`: ≤ +0,5%. Se passar, calcular a largura natural só quando a tabela tem ≥ 2×2 e não coube sem quebrar; medir de novo.
+- [ ] **Step 2: F4 deste PR, duas medições.** A base do F4 comum não tem o caso novo e não o compararia. Então, além dele: `--base <commit do caso> --head HEAD --bench layout/tables-many --bench layout/table-large` → ≤ +0,5% nos dois. Depois do rebase do F1, usar o SHA novo do commit do caso.
 - [ ] **Step 3:** contar alvos no corpus em 340 px, com as excluídas por motivo, em `.superpowers/release-0.3.0/alvos-tabela.md`. Depois, F1–F7.
 
 **CHANGELOG:** nada (sem efeito visível). **Pronto:** F3 vazio, F4 no limite, contagem entregue ao usuário.
@@ -258,7 +264,7 @@ final class TableRegionItem extends PaintItem {
 - Produces:
 
 ```dart
-enum ActivationTarget { image }               // `table` entra no PR 6
+enum ActivationTarget { image }               // `table` entra no PR 6b
 
 /// O alvo sob um ponto: o nó decide se dois toques são no mesmo.
 @internal
@@ -296,11 +302,15 @@ final class TargetDoubleTapRecognizer extends DoubleTapGestureRecognizer {
   /// O alvo no ponto global; `null` recusa o ponteiro. Chamado uma vez por
   /// `down`.
   ActivationHit? Function(ui.Offset globalPosition) hitAt;
+  /// Chamado de `onDoubleTap`, que o construtor define: sem nenhum callback,
+  /// `isPointerAllowed` do Flutter recusa tudo.
   void Function(ActivationHit hit)? onActivate;
 }
 ```
 
-  A recusa sai do `allowedButtonsFilter` do `super`, preparado em `isPointerAllowed`; recusa também quando há primeiro toque e o alvo é outro nó ou a distância passa de `kDoubleTapSlop`. Fica por dentro do `GestureDetector` da vista.
+  A recusa sai do `allowedButtonsFilter` do `super`, preparado em `isPointerAllowed`; recusa também quando há primeiro toque e o alvo é outro nó ou a distância passa de `kDoubleTapSlop`. 
+  - **Primeiro toque guardado:** alvo, ponto e ponteiro são da subclasse, porque `_firstTap` é privado. Limpar em `rejectGesture` do ponteiro guardado (por ali passam o fim dos 300 ms, a recusa e o `dispose`) e depois de ativar: no duplo aceito, a arena não chama `rejectGesture`.
+  - **Lugar na árvore:** um `RawGestureDetector` **sempre presente**, com `gestures: {}` quando desligado. Pôr e tirar o widget mudaria a profundidade do `Scrollable`, que seria recriado e perderia a rolagem. Na paginada, por dentro do `GestureDetector` de `:1113`. Na rolagem, entre o `GestureDetector` e o `Listener` de `:2028`: o `Listener`, mais fundo, já atualizou `_stoppedFling` quando `hitAt` roda.
 
 - [ ] **Step 1: Testes que falham.** `double_tap_test.dart`, nos dois modos, com relógio (`tester.pump(Duration)`), um teste por linha da tabela "Comportamento" de [A]. Modelo:
 
@@ -320,22 +330,24 @@ testWidgets('dois toques no mesmo alvo a mais de 100 px: dois onTap', (t) async 
 });
 ```
 
-  Mais: 99 px → 1 evento; alvo e depois texto → 2 toques, na ordem, sem asserção; borda com `edgeTaps` → `PageChanged` no mesmo quadro; sem `edgeTaps`, a borda da imagem abre; página que muda durante a espera (chamar `controller.next()`) → 0 `onTap`; seleção por toque longo sobre a imagem funciona; `doubleTapTargets` trocado para `{}` durante a espera → o toque chega e não há evento; dois toques em faixas diferentes da mesma imagem → 1 evento; toque que para o arremesso não é o primeiro de um duplo; RTL em página dupla.
-- [ ] **Step 2: Guarda.** Com `{}`: `find.byWidgetPredicate` não acha o `RawGestureDetector` novo; o `onTap` sobre a imagem vem sem `pump` de tempo.
-- [ ] **Step 3:** rodar → FAIL. **Step 4:** implementar; o valor de `_swallowTap` e `_stoppedFling` é lido no `down` e guardado com o toque. **Step 5:** → PASS; vizinhos → PASS sem edição.
+  Mais: 99 px → 1 evento; alvo e depois texto → 2 toques, na ordem, sem asserção; borda com `edgeTaps` → `PageChanged` no mesmo quadro; sem `edgeTaps`, a borda da imagem abre; página que muda durante a espera (chamar `controller.next()`) → 0 `onTap`; seleção por toque longo sobre a imagem funciona; `doubleTapTargets` trocado para `{}` durante a espera → o toque chega e não há evento; toque em A, `pump` de 301 ms, duplo em B → 1 `onTap` e 1 evento, de B; o mesmo com B sendo A, a mais de 100 px do primeiro toque; dois duplos seguidos no mesmo alvo → 2 eventos; dois toques em faixas diferentes da mesma imagem → 1 evento; toque que para o arremesso não é o primeiro de um duplo; RTL em página dupla.
+- [ ] **Step 2: Guardas.**
+  - Com `{}`: nenhum `RawGestureDetector` da árvore registra `TargetDoubleTapRecognizer`; o `onTap` sobre a imagem vem sem `pump` de tempo.
+  - Ligar e desligar no meio do capítulo, nos dois modos: mesma posição de leitura, mesmo `ScrollPosition` (identidade) na rolagem, nenhum `PageChanged` nem `PositionSettled`.
+- [ ] **Step 3:** rodar → FAIL. **Step 4:** implementar. O toque que espera guarda os dois valores dele: `_stoppedFling` no `down` e `_swallowTap` no `up`, onde nasce (`_onPointerUp`, `:571`). Lidos só no `_onTapUp`, 300 ms depois, seriam os de outro ponteiro. **Step 5:** → PASS; vizinhos → PASS sem edição.
 - [ ] **Step 6: Commit** `feat(reader): toque duplo sobre alvos, sem atraso fora deles`.
 
 ### Task 4.3: Evento, bytes e leitor de tela
 
 **Files:**
 - Create: `reader/presentation/activation/reader_image.dart`
-- Modify: `reader_events.dart`, `reader_session.dart`, `galley_controller.dart` (o `EpubBook` da sessão), `page/galley_page.dart:639`, `lib/galley.dart`
+- Modify: `reader_events.dart`, `reader_session.dart`, `galley_controller.dart` (o `EpubBook` da sessão), `page/galley_page.dart:639`, `scroll/galley_scroll_view.dart:641-690` (a rolagem monta os nós de imagem por conta própria), `reading/domain/page_semantics.dart:105` (`ImagePart` ganha o nó), `lib/galley.dart`
 - Test: `reader_events_test.dart`, `semantics_test.dart`, `double_tap_test.dart`
 
 **Interfaces:**
-- Produces: `ImageActivated`, `ReaderImage` ([A]); `ReaderImage` tem `@internal final String? bookFingerprint` (de `EpubBook.contentFingerprint`).
+- Produces: `ImageActivated`, `ReaderImage` ([A]); `ReaderImage` tem `@internal final String? bookFingerprint` (de `EpubBook.contentFingerprint`). A impressão é `late final`: lê-la só ao criar o objeto do evento, nunca ao abrir o livro.
 
-- [ ] **Step 1: Testes que falham.** Ordem `ReaderInteraction(tap)` → `ImageActivated`; campos (`href`, `alt`, `naturalSize`, `position` com `href`); `load()` devolve os bytes exatos do arquivo; 0 leituras antes da chamada (`CountingByteSource`); livro fechado antes e durante → `BookClosedException`; `==` igual com outro `load`, diferente com outra impressão. Semântica: imagem com `alt` ganha `SemanticsAction.tap`, que emite `ReaderInteraction(accessibility)` e o evento sem espera; com `{}`, sem ação; sem `alt`, sem nó.
+- [ ] **Step 1: Testes que falham.** Ordem `ReaderInteraction(tap)` → `ImageActivated`; campos (`href`, `alt`, `naturalSize`, `position` com `href`); `load()` devolve os bytes exatos do arquivo; 0 leituras antes da chamada (`CountingByteSource`); livro fechado antes e durante → `BookClosedException`; `==` igual com outro `load`, diferente com outra impressão. Semântica: imagem com `alt` ganha `SemanticsAction.tap`, que emite `ReaderInteraction(accessibility)` e o evento sem espera; com `{}`, sem ação; sem `alt`, sem nó. Tudo isso nos dois modos.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(reader): evento ImageActivated com os bytes da imagem sob pedido`.
 
@@ -360,15 +372,17 @@ testWidgets('dois toques no mesmo alvo a mais de 100 px: dois onTap', (t) async 
 
 **Files:**
 - Create: `reader/presentation/fragment/fragment_view.dart`, `fragment/fragment_job.dart`
-- Modify: `reader/presentation/note/galley_note_view.dart:93-770`
+- Modify: `reader/presentation/note/galley_note_view.dart:93-770`, `reader/presentation/galley_controller.dart:180` (`NoteLayoutKit`)
 
 **Interfaces:**
-- Produces, para o PR 6 (tudo `@internal`):
+- Muda: `NoteLayoutKit.paginatorFor(ChapterInput input, int spine, LayoutConfig config)`, no lugar do que recebe `NoteFragment`.
+- Produces, para o PR 6a (tudo `@internal`):
 
 ```dart
 /// De onde vem o fragmento e com que largura é montado.
 abstract interface class FragmentSource {
   Object get identity;                                  // muda → recarrega
+  int get spine;                                        // paleta, links, PageKey, hifenização
   ChapterInput? cached(NoteLayoutKit kit);
   Future<ChapterInput?> load(NoteLayoutKit kit);
   void release(NoteLayoutKit kit);
@@ -392,11 +406,13 @@ class FragmentView extends StatefulWidget {
 
 ---
 
-## PR 6 — `TableActivated` e `GalleyTableView` ([A])
+## PR 6a — Vista da tabela, sem publicar ([A] "`GalleyTableView`", "Medição")
 
-**Vizinhos:** os dos PRs 4 e 5 e `test/features/reader/data`.
+Nada sai em `lib/galley.dart` nem em `tool/api_surface`: o portão de medição pode mudar a vista por dentro.
 
-### Task 6.1: O fragmento da tabela no worker
+**Vizinhos:** `test/features/layout`, `test/features/reader/data` e os do PR 5.
+
+### Task 6a.1: O fragmento da tabela no worker
 
 **Files:**
 - Modify: `reader/domain/chapter_source.dart:157`, `reader/data/{chapter_pipeline.dart:460, chapter_worker_protocol.dart:82 e :397, chapter_supervisor.dart:428, in_process_chapter_source.dart}`, `test/support/reader_fixture.dart` (`ProbeChapterSource`)
@@ -409,33 +425,33 @@ class FragmentView extends StatefulWidget {
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar no molde de `noteFragment`. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(reader): fragmento de tabela no worker`.
 
-### Task 6.2: Largura da vista
+### Task 6a.2: Largura da vista
 
 **Files:**
 - Create: `reader/presentation/table/table_width.dart`; `test/features/reader/presentation/table_width_test.dart`
 - Modify: `layout/domain/table_layout.dart`, `block_layout.dart` (repassa o modo), `layout_config.dart`
 
 **Interfaces:**
-- Produces: `double tableViewWidth({required double page, required double min, required double max, double maxConstraint = double.infinity})` = `min(maxConstraint, max(page, min(max, max(min, 2.5 * page))))`; `TableLayouter(..., bool ignoreDeclaredPx = false)`, que vale só para a tabela raiz do fragmento.
+- Produces: `double tableViewWidth({required double page, required double min, required double max, double maxConstraint = double.infinity})` = `min(maxConstraint, max(page, min(max, max(min, 2.5 * page))))`; `TableLayouter(..., bool enlarged = false)`, que vale só para a tabela raiz do fragmento. Com `enlarged`, contam apenas os `%` de coluna e célula; são ignorados as larguras em px delas, `width`, `min-width` e `max-width` da própria tabela (px e `%`), as margens dela e o `table-layout: fixed`, tratado como `auto` (as células são medidas).
 
-- [ ] **Step 1: Testes que falham.** Com `page` 340: `(min 100, max 200)` → 340; `(100, 600)` → 600; `(100, 8010)` → 850; `(1000, 8010)` → 1000; `maxConstraint: 500` com `(100, 600)` → 500. `ignoreDeclaredPx`: coluna `width:50px` ignorada; coluna `40%` numa vista de 600 dá 240 (menos bordas e espaços); tabela aninhada mantém o próprio px.
+- [ ] **Step 1: Testes que falham.** Com `page` 340: `(min 100, max 200)` → 340; `(100, 600)` → 600; `(100, 8010)` → 850; `(1000, 8010)` → 1000; `maxConstraint: 500` com `(100, 600)` → 500. `enlarged`, um teste para cada: `table{width:50%}`, `table{width:200px}`, `table{max-width:50%}` e `table{margin:0 25%}` dão as mesmas colunas que sem a declaração; `table-layout:fixed` com `width:100px` dá as mesmas de `auto`, com as células medidas; coluna `width:50px` ignorada; coluna `40%` numa vista de 600 dá 240 (menos bordas e espaços); tabela aninhada mantém o próprio px.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar; a medida das células é um passo do `fragment_job`, uma célula por unidade, e o layout reaproveita os valores. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(layout): largura natural para a tabela ampliada`.
 
-### Task 6.3: O widget
+### Task 6a.3: O widget
 
 **Files:**
 - Create: `reader/presentation/table/{galley_table_view,reader_table}.dart`; `test/features/reader/presentation/galley_table_view_test.dart`
-- Modify: `fragment/fragment_view.dart` (reconhecedor só de link quando `consumeTaps` é `false`), `lib/galley.dart`
+- Modify: `fragment/fragment_view.dart` (reconhecedor só de link quando `consumeTaps` é `false`)
 
 **Interfaces:**
-- Consumes: `FragmentSource`, `tableFragment`, `tableViewWidth`.
+- Consumes: `FragmentSource`, `tableFragment`, `tableViewWidth`. O pedido vai por `NoteLayoutKit.source`, sem mudar `reader_session.dart`.
 - Produces: `GalleyTableView`, `ReaderTable` ([A]), com `@internal final String? bookFingerprint`.
 
 - [ ] **Step 1: Testes que falham.**
   - Todas as palavras da tabela aparecem, inclusive na de célula alta com float (#127).
-  - Largura conforme a Task 6.2, dentro de `InteractiveViewer(constrained: false)`; muda depois de trocar a fonte.
-  - `GestureDetector(onTap:)` do app em volta recebe o toque fora de link; no link, sai `InternalLinkTapped(fromTable: true)` e o `onTap` do app não.
+  - Largura conforme a Task 6a.2, dentro de `InteractiveViewer(constrained: false)`; muda depois de trocar a fonte.
+  - `GestureDetector(onTap:)` do app em volta recebe o toque fora de link; no link, sai `InternalLinkTapped` e o `onTap` do app não (`fromTable` entra no 6b).
   - `placeholder`: antes de pronta, sem livro, controller descartado, livro trocado com a mesma `position`, `ReaderTable` do app com `href` inexistente ou nó que não é tabela; nunca uma exceção.
   - Trocar o tema mantém o conteúdo até o novo ficar pronto.
   - Duas vistas da mesma tabela: fechar uma não devolve o fragmento da outra; fechar as duas devolve (contar `releaseStyleEpoch`).
@@ -443,25 +459,40 @@ class FragmentView extends StatefulWidget {
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(reader): GalleyTableView mostra a tabela na largura natural`.
 
-### Task 6.4: Evento, origem dos links e leitor de tela
+### Task 6a.4: Medição, com portão
 
-**Files:** Modify `activation/activation_target.dart` (`table`), `reader_events.dart` (`TableActivated`; `fromTable` em `NoteTapped`, `InternalLinkTapped`, `ExternalLinkTapped`), `reader_session.dart`, `galley_reader.dart` (`tableSemanticLabel`), `page/galley_page.dart`, `reading/domain/page_semantics.dart`
+**Files:** Modify `benchmark/flutter_layout/lib/` (caso `table_view`)
 
-- [ ] **Step 1: Testes que falham.** `activationAt` com tabela: link em célula → `null`; imagem em célula → a imagem, se pedida, senão a tabela; aninhada → a de fora que é alvo; de diagramação por fora → a de dentro; partida em página dupla → o retângulo da página tocada. `fromTable` padrão `false` e em `==`. `ReaderTable`: `==` depois de trocar a fonte e de reabrir o mesmo livro; diferente com outro livro de mesmo `href` e nó. Semântica: rótulo pela legenda, por `tableSemanticLabel`, pelo começo do texto; ação sem espera; com o alvo desligado, nenhum nó.
+- [ ] **Step 1:** em AOT (`flutter build linux --profile`), com 180×10, 600×3, 1.800×1 e 20×7: tempo até pronta, pior unidade e memória com a vista aberta. Números em `.superpowers/release-0.3.0/vista-tabela.md`.
+- [ ] **Step 2: Portão de [A].** Unidade acima de 16 ms, ou memória demais na tabela de 1.800 linhas → montar só as faixas visíveis (Task 6a.3) antes do merge. Fragmento do capítulo inteiro mais pesado que a própria vista → mandar só a subárvore (Task 6a.1). O 6b só começa com o portão respondido.
+- [ ] **Step 3: Commit** `test(bench): vista da tabela em AOT`. Depois, F1–F7.
+
+**CHANGELOG:** nada (interno). **Pronto:** portão respondido com números; a vista de 3 livros conferida a olho, em imagem.
+
+---
+
+## PR 6b — `TableActivated`, links e guias ([A])
+
+**Vizinhos:** os dos PRs 4 e 6a.
+
+### Task 6b.1: Evento, origem dos links e leitor de tela
+
+**Files:** Modify `activation/activation_target.dart` (`table`), `reader_events.dart` (`TableActivated`; `fromTable` em `NoteTapped`, `InternalLinkTapped`, `ExternalLinkTapped`), `reader_session.dart`, `galley_reader.dart` (`tableSemanticLabel`), `page/galley_page.dart`, `scroll/galley_scroll_view.dart`, `reading/domain/page_semantics.dart`, `table/galley_table_view.dart` (passa `fromTable: true`), `lib/galley.dart`
+
+- [ ] **Step 1: Testes que falham.** `activationAt` com tabela: link em célula → `null`; imagem em célula → a imagem, se pedida, senão a tabela; aninhada → a de fora que é alvo; de diagramação por fora → a de dentro; partida em página dupla → o retângulo da página tocada. `fromTable` padrão `false` e em `==`; `true` nos três eventos de link saídos da vista. `ReaderTable`: `==` depois de trocar a fonte e de reabrir o mesmo livro; diferente com outro livro de mesmo `href` e nó. Semântica: rótulo pela legenda, por `tableSemanticLabel`, pelo começo do texto; ação sem espera; com o alvo desligado, nenhum nó.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS; vizinhos → PASS.
 - [ ] **Step 5: Commit** `feat(reader): evento TableActivated`.
 
-### Task 6.5: Exemplo, guias e medição
+### Task 6b.2: Exemplo e guias
 
-**Files:** Create `example/lib/features/reader/presentation/table_viewer_page.dart`; Modify os arquivos de documentação da Task 4.4, `doc/{en,pt-BR}/performance.md`, `benchmark/flutter_layout/lib/` (caso `table_view`)
+**Files:** Create `example/lib/features/reader/presentation/table_viewer_page.dart`; Modify os arquivos de documentação da Task 4.4, `doc/{en,pt-BR}/performance.md` (os números da Task 6a.4)
 
 - [ ] **Step 1:** exemplo e teste como na 4.4, com toque duplo para ampliar dentro da página. Guia: tabela, `fromTable`, o que não há na vista (seleção, busca, destaques), o link que espera se o app usa `onDoubleTap`.
-- [ ] **Step 2: Medição** em AOT (`flutter build linux --profile`): 180×10, 600×3, 1.800×1 e 20×7; tempo até pronta, pior unidade, memória com a vista aberta. **Portão de [A]:** unidade > 16 ms → montar só as faixas visíveis antes do merge. Memória: se o fragmento do capítulo inteiro pesar mais que a própria vista, mandar só a subárvore.
-- [ ] **Step 3: Commit** `docs: ampliar tabelas no exemplo e nos guias`. Depois, F1–F7.
+- [ ] **Step 2: Commit** `docs: ampliar tabelas no exemplo e nos guias`. Depois, F1–F7.
 
 **CHANGELOG** (`### Added`): `Added TableActivated and GalleyTableView: a double tap on a table that is squeezed or wraps on the page can open it at its natural width, with the book's formatting and links. The app provides the screen around it, zoom and the close button.` e `Added fromTable to NoteTapped, InternalLinkTapped and ExternalLinkTapped.`
 **PENDENCIAS** ("Fora da 0.3.0"): seleção, busca e destaques na vista; tabela `fixed` não é alvo.
-**Pronto:** portão respondido com números; páginas renderizadas da vista conferidas a olho em 3 livros.
+**Pronto:** toque duplo, vista, links e fechar funcionando no exemplo, nos dois modos.
 
 ---
 
@@ -471,12 +502,16 @@ class FragmentView extends StatefulWidget {
 
 ### Task 7.1: O evento
 
-**Files:** Modify `reader_events.dart`, `reader_session.dart:619` (`viewSettled`) e `:2560` (`_computeState`), `scroll/galley_scroll_view.dart` (informa se o fim do conteúdo está visível), `lib/galley.dart`; Create `test/features/reader/presentation/book_end_test.dart`; Modify `doc/snippets/reading.dart`, `doc/{en,pt-BR}/reading.md`
+**Files:** Modify `reader_events.dart`, `reader_session.dart` (`_publish`, `:2058`), `galley_paged_view.dart:461`, `scroll/galley_scroll_view.dart:1795-1832`, `lib/galley.dart`; Create `test/features/reader/presentation/book_end_test.dart`; Modify `doc/snippets/reading.dart`, `doc/{en,pt-BR}/reading.md`
 
-**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})`.
+**Interfaces:** Produces `BookEndReached({required PageChangeOrigin origin})` e, em `ReaderSession`, `@internal void reportRest({required bool atRest, required bool endVisible})`.
 
-- [ ] **Step 1: Testes que falham**, nos dois modos: chegar por gesto → 1 evento, `origin` `gesture`, depois do `PageChanged`; voltar e chegar de novo → nenhum; capítulo seguinte vazio que só completa depois da virada → sai quando completa; fonte menor que leva à última página → sai; virada desfeita → nenhum; reabrir no fim → `restore`; livro vazio → nenhum; livro de uma página → 1; rolagem com o topo na última faixa e o fim fora da tela → nenhum até o fim aparecer; outro livro no mesmo controller → sai de novo.
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar com um `bool` por sessão; conferir em `viewSettled` e quando `isLastPage` muda com a vista em repouso. **Step 4:** → PASS.
+**Dois pontos que o código de hoje não dá de graça:**
+- **`restore` na abertura.** `viewSettled` não serve: na abertura, `_moveOrigin` fica `null` e `_lastSettled` já é a âncora (`:2057`), e ele sai cedo. A conferência do fim é um método à parte, sem essas saídas, e a origem é `_moveOrigin ?? _openOrigin`.
+- **Repouso na rolagem.** A vista só chama `viewSettled` com `_settleDue`, que nasce de um movimento: repaginar ou completar o capítulo seguinte não passa por ali. Então a vista chama `reportRest` em **todo** relatório com o topo exato, com ou sem `_settleDue` (`atRest` = `!_scrolling`); a paginada, no mesmo lugar em que chama `viewSettled`, com `endVisible: true`. A sessão guarda os dois valores e confere ali e em `_publish`. Troca de geração zera os dois, até a vista informar de novo.
+
+- [ ] **Step 1: Testes que falham**, nos dois modos: chegar por gesto → 1 evento, `origin` `gesture`, depois do `PageChanged`; voltar e chegar de novo → nenhum; capítulo seguinte vazio que só completa depois da virada → sai quando completa; fonte menor que leva à última página → sai; virada desfeita → nenhum; reabrir no fim → `restore`, sem nenhum movimento; rolagem parada que chega ao fim só por fonte menor, ou porque o capítulo seguinte vazio completou → sai, sem gesto; livro vazio → nenhum; livro de uma página → 1; rolagem com o topo na última faixa e o fim fora da tela → nenhum até o fim aparecer; outro livro no mesmo controller → sai de novo.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar com um `bool` por sessão, zerado ao abrir outro livro. **Step 4:** → PASS.
 - [ ] **Step 5:** guia: o evento, e a receita de mudança de capítulo com `PageChanged` e `position`.
 - [ ] **Step 6: Commit** `feat(reader): evento BookEndReached`. Depois, F1–F7.
 
@@ -497,9 +532,9 @@ class FragmentView extends StatefulWidget {
 - Test: `property_parser_test.dart`, `box_builder_test.dart`, Create `test/features/style/domain/counter_text_test.dart`
 
 **Interfaces:**
-- Produces: `String counterText(int style, int n)` (sem ponto; `none` → `''`); `ContentCounter(String name, int style, {String? separator})`, em que `separator` não nulo é `counters()`. `listMarker` passa a usar `counterText` e não muda de resultado.
+- Produces: `String counterText(int style, int n)` (sem ponto; `none` → `''`); `ContentCounter(String name, int style, {String? separator})`, em que `separator` não nulo é `counters()`; `separator` entra em `==`, `hashCode` e `toString`, porque os estilos são internados por valor. `listMarker` passa a usar `counterText` e não muda de resultado.
 
-- [ ] **Step 1: Testes que falham.** `counter(n, xyz)` e `counter(n, thai)` → decimal; `counter(n, 3)` → inválido; `counters(n, ".")`, `counters(n, ".", upper-roman)`; `counters(n)` → inválido. `counterText`: 1 → `1`, `a`, `I`; 27 em `lower-alpha` → `aa`; 0 e −3 em romano e alfabético → decimal; 4000 em romano → `4000`.
+- [ ] **Step 1: Testes que falham.** `counter(n, xyz)` e `counter(n, thai)` → decimal; `counter(n, 3)` → inválido; `counters(n, ".")`, `counters(n, ".", upper-roman)`; `counters(n)` → inválido. Duas regras que só diferem no separador (`"."` e `"-"`) → valores diferentes, e os dois elementos geram textos diferentes. `counterText`: 1 → `1`, `a`, `I`; 27 em `lower-alpha` → `aa`; 0 e −3 em romano e alfabético → decimal; 4000 em romano → `4000`.
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS; os testes de `listMarker` sem edição.
 - [ ] **Step 5: Commit** `feat(style): lê counters() e estilos de contador desconhecidos`.
 
@@ -526,7 +561,7 @@ test('increment sem reset: o irmão continua, a lista seguinte recomeça', () {
 });
 ```
 
-  Mais: `reset` no pai, no irmão e no próprio elemento; aninhado com `counters(n, ".")` → `1`, `1.1`, `1.2`, `2`; `display:none` do livro (com filhos) não conta; nó de `hiddenNodes` conta; `hiddenNodes` que também é `display:none` no livro não conta; `position:absolute;left:-999em` conta (o PR 1 pode não estar na base: então o teste entra no rebase); `::before` com `content:none` não conta; `::after` conta no fechamento; `counter(x)` sem contador → `0`; `counter(n, none)` → vazio, com o resto do `content`; incremento de 2147483647 duas vezes não estoura; 600 níveis de `counters()` → 1.000 caracteres.
+  Mais: `reset` no pai, no irmão e no próprio elemento; aninhado com `counters(n, ".")` → `1`, `1.1`, `1.2`, `2`; `display:none` do livro (com filhos) não conta; nó de `hiddenNodes` conta; `hiddenNodes` que também é `display:none` no livro não conta; `position:absolute;left:-999em` conta (o PR 1 pode não estar na base: então o teste entra no rebase); `::before` com `content:none` não conta; `::after` conta no fechamento; `counter(x)` sem contador → `0`; `counter(list-item)` e `counters(list-item, ".")` → texto vazio, dentro e fora de lista, com o resto do `content` (a folha padrão tem `counter-reset: list-item`: sem exceção pelo nome, sairia `0`); `counter(n, none)` → vazio, com o resto do `content`; incremento de 2147483647 duas vezes não estoura; 600 níveis de `counters()` → 1.000 caracteres.
 - [ ] **Step 2: Guarda de custo.** Capítulo com 200 `ol` e nenhum `counter`: `CounterState` não é criado (contador `@visibleForTesting`).
 - [ ] **Step 3:** → FAIL. **Step 4:** implementar na passada que já existe, com a pilha dela. O estado do livro (`display:none` da editora) sai do conjunto antes da variante de `_withHiddenVariants`. **Step 5:** → PASS.
 - [ ] **Step 6:** nota numerada por contador no `GalleyNoteView`: mesmo número do livro. Reestilizar por tema e fonte: mesmo texto.
@@ -566,7 +601,7 @@ Resolvida na cascata, não no `restyle`: ali só existe o valor da editora, e a 
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar com uma pilha paralela à de `open`: "o `text-align` calculado é o inicial"; quando não é e o vencedor do `th` é o da folha padrão, a declaração sai. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `fix(style): cabeçalho de tabela segue o alinhamento do pai, como na norma`. Depois, F1–F7.
 
-**F3:** mudam só alinhamentos: comparar também o `x` das posições. Esperado: cerca de 43 livros pelo `align` e 10 pelo `th`; as páginas por capítulo não mudam.
+**F3:** a posição do texto só muda em capítulo com `align`, `valign`, `font size` ou `th` com pai alinhado: cerca de 43 livros pelo `align`, até 27 pelo `valign` e até 10 pelo `th`. O número de páginas só pode mudar em capítulo com `valign` ou `font size`.
 **CHANGELOG** (`### Changed`): `The HTML attributes align, valign and font size are now applied, with less weight than any CSS of the book: columns of numbers aligned with align="right" are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers.`
 **Pronto:** 5 livros antes e depois, em imagem, para o usuário.
 
@@ -580,8 +615,8 @@ Resolvida na cascata, não no `restyle`: ali só existe o valor da editora, e a 
 
 **Files:** Modify `style/data/presentational_hints.dart`; Test `presentational_hints_test.dart`, `table_layout_test.dart`
 
-- [ ] **Step 1: Testes que falham.** `border="1"`: tabela 1 px `outset`, células 1 px `inset`; `"3"` → 3 e 1; `"0"` → nada; `""` e `"abc"` → 1 px; tabela aninhada sem `border` → nada nela; `td{border:none}` do livro vence. `width="50%"`, `"200"`, `"600px"`, `"0"`, `"-5"`, `"99999999999"` (não estoura; a tabela cabe na página). `<col width="20%">`. `align="center"` → margens `auto`; `right` → `float`. `cellpadding="4"` → 4 px nos quatro lados das células da própria tabela; `"0"` tira o 1 px padrão; `td{padding:2px}` vence. `cellspacing="0"` → `border-spacing: 0`; `border-collapse: collapse` do livro continua valendo.
-- [ ] **Step 2:** → FAIL. **Step 3:** implementar; a célula acha a sua tabela pela pilha de ancestrais da cascata. **Step 4:** → PASS.
+- [ ] **Step 1: Testes que falham.** `border="1"`: tabela 1 px `outset`, células 1 px `inset`; `"3"` → 3 e 1; `"0"` → nada; `""` e `"abc"` → 1 px; `"3.5"` → 3 px; `"-5"` → 1 px; tabela aninhada sem `border` → nada nela; `td{border:none}` do livro vence. `width="50%"`, `"200"`, `"600px"`, `"0"`, `"-5"`, `"99999999999"` (não estoura; a tabela cabe na página). `<col width="20%">`. `align="center"` → margens `auto`; `right` → `float`. `cellpadding="4"` → 4 px nos quatro lados das células da própria tabela; `"0"` tira o 1 px padrão; `"3.5"` → 3 px; `"-5"` e `"abc"` → nada; `"50%"` → nada (a norma leria 50; desvio de [B]); `td{padding:2px}` vence. `cellspacing="0"` → `border-spacing: 0`; `border-collapse: collapse` do livro continua valendo.
+- [ ] **Step 2:** → FAIL. **Step 3:** implementar; `border`, `cellpadding` e `cellspacing` usam a regra de inteiro não negativo da norma, não a de comprimento; a célula acha a sua tabela pela pilha de ancestrais da cascata. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** `feat(style): border, width, cellpadding e cellspacing do HTML`.
 
 ### Task 9b.2: Imagem
@@ -592,7 +627,7 @@ Resolvida na cascata, não no `restyle`: ali só existe o valor da editora, e a 
 - [ ] **Step 2:** → FAIL. **Step 3:** implementar. **Step 4:** → PASS; vizinhos → PASS.
 - [ ] **Step 5: Commit** `feat(layout): width e height da imagem no HTML`. Depois, F1–F7.
 
-**F3:** esperado: livros da tabela de [B] com `border` > 0, `cellpadding`, `cellspacing` e `img`; o resto não muda.
+**F3:** esperado: livros da tabela de [B] com `border` > 0, `cellpadding`, `cellspacing` e `img`; também `<col width>` em px (4 dos 115 casos) e `%` em tabela `fixed`, que já o respeita. O resto não muda.
 **CHANGELOG** (`### Changed`): `The HTML attributes border, width, cellpadding, cellspacing and align of tables, and width and height of images, are now applied, with less weight than any CSS of the book. Books that use them can change in appearance and number of pages.`
 **PENDENCIAS:** fechar o item do SP5 e a linha I1 das ideias; blocos dentro de `div align` não centralizam.
 **Pronto:** as dez maiores mudanças, em imagem, para o usuário.
@@ -611,16 +646,16 @@ Resolvida na cascata, não no `restyle`: ali só existe o valor da editora, e a 
 
 - [ ] **Step 1: Testes que falham.** Medidor falso, `border-spacing:0`, `padding:0`, tabela `width:400px`:
 
-| Regra | Tabela | Colunas |
+| Regra | Tabela (8 px por caractere) | Colunas |
 |---|---|---|
-| 1, 4, 5 | `25%`, `75%` | 100, 300 |
-| 2 | `colspan=2` `50%` sobre máximos 80 e 240, terceira livre | 50, 150, 200 |
+| 1, 4, 5 | `25%`, `75%`; `a` em cada | 100, 300 |
+| 2 | `colspan=2` `50%` com `a`; abaixo, `aaaa aaaaa` (máximo 80) e `aaaa aaaa aaaa aaaa aaaa aaaaa` (30 caracteres, máximo 240); terceira livre com `a` | 50, 150, 200 |
 | 3 e 6 | `60%`, `60%`, sem `%`; todas com `aaaa` (mínimo 32) | 220,2; 147,8; 32 |
-| 6 | `50%`, `50%` com mínimos 40 e 280 | 120, 280 |
-| 7 | `20%`, `30%` | 160, 240 |
-| 8 | sem `width`, área 400: `50%` com máximo 80, outra com 40 | 80, 80 (tabela 160) |
-| 8 | sem `width`: `100%` e outra com texto | tabela 400 |
-| 9 | a da linha anterior dentro de célula `auto` | a célula de fora pede só a soma dos máximos |
+| 6 | `50%` com uma palavra de 5 letras, `50%` com uma de 35 (mínimos 40 e 280) | 120, 280 |
+| 7 | `20%`, `30%`; `a` em cada | 160, 240 |
+| 8 | sem `width`, área 400: `50%` com `aaaa aaaaa` (máximo 80), outra com `aaaaa` (40) | 80, 80 (tabela 160) |
+| 8 | sem `width`: `100%` com `a` e outra com `aaaa` | tabela 400 |
+| 9 | a penúltima (160) dentro de célula `auto` | a célula de fora pede só a soma dos máximos (120) |
 
   A linha "3 e 6" fecha assim: a segunda coluna cai para 40%; 240 + 160 + 32 passa de 400; dos 304 px acima dos mínimos, as duas recebem na proporção de 208 e 128. **Conferir cada linha à mão pela norma e no Chromium e no Firefox antes de fixar os números;** divergência vai ao controlador, não se ajusta o teste ao código.
   Mais: `<col width="30%">` contra célula `40%` → 40%; `max-width` em `%`; `border-spacing:10px` e `padding` (regra 4); RTL; `fixed` sem mudança; espremida sem mudança; `colspan="1000"` com `%`; nenhum `%` → `_percents` `null` e larguras bit a bit iguais.
@@ -631,10 +666,31 @@ Resolvida na cascata, não no `restyle`: ali só existe o valor da editora, e a 
 ### Task 10.2: Portão visual e recontagem
 
 - [ ] **Step 1:** imagens antes e depois dos capítulos que mudam, em 340 e 600 px. **Nenhuma tabela passa a `squeezed`.** As dez maiores mudanças vão ao usuário.
-- [ ] **Step 2:** refazer `alvos-tabela.md` (Task 3.3) e comparar. Se o número de alvos mudar muito, levar ao usuário antes do PR 6. Depois, F1–F7.
+- [ ] **Step 2:** refazer `alvos-tabela.md` (Task 3.3) e comparar. Se o número de alvos mudar muito, levar ao usuário antes do PR 6b. Depois, F1–F7.
 
 **CHANGELOG** (`### Changed`): `Percentage widths of table cells and columns are now respected in every table, as in browsers; before, they only had an effect with table-layout: fixed. Tables that use them can change in appearance and number of pages.`
 **Pronto:** portão visual aceito pelo usuário.
+
+---
+
+## #133 — `inline-block` alto dentro da célula ([A] "Não objetivos", decisão 8; texto da issue)
+
+**Vizinhos:** `test/features/layout` inteiro, com `tall_inline_block_test.dart` e `tall_cell_embed_test.dart`, mais `flutter test --tags heavy test/features/layout` uma vez.
+
+### Task 133.1: A linha alta continua
+
+**Files:** Modify `layout/domain/block_layout.dart` (`_rawItems`, `_sliceEntry`, `_CellSlicer`; `_flowTallLine` como referência); Test: `test/features/layout/domain/tall_cell_embed_test.dart`, `chunk_invariance_test.dart`, `fragmentation_fuzz_test.dart`
+
+**Interfaces:** Consumes o embutido que se abre em itens (Task 2.1). Não muda assinaturas.
+
+- [ ] **Step 1: Testes que falham,** com `missingWords` da Task 2.1, em 200 e 600 px: o HTML da issue; `inline-block` com fundo e borda (moldura em todas as páginas); `inline-block` com tabela-alvo dentro (a região aparece em cada página, na parte certa). Em todos, `missingWords` vazio e o mesmo resultado com `chunkChars` 100, 700, 1500 e 6000. Controle: `inline-block` que cabe na página continua inteiro, com as mesmas páginas de antes.
+- [ ] **Step 2:** → FAIL (109 e 88 palavras). **Step 3:** implementar só para a linha feita de `inline-block` altos, a mesma condição do `_flowTallLine`. **Step 4:** → PASS; vizinhos → PASS.
+- [ ] **Step 5:** acrescentar o caso aos geradores dos dois fuzz → PASS.
+- [ ] **Step 6: Commit** `fix(layout): inline-block alto na célula continua na página seguinte (#133)`. Depois, F1–F7.
+
+**F3:** só mudam capítulos com `layout.oversizedContent` antes.
+**CHANGELOG** (`### Fixed`): `Fixed a table cell losing text when it contains an inline-block taller than the page (#133).`
+**PENDENCIAS:** tirar o caso da célula; ficam o `inline-block` em outro `inline-block`, em float, em legenda e em parágrafo com texto ao lado.
 
 ---
 
