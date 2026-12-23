@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
+
 ## 0.2.5
 
 ### Changed

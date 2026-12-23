@@ -243,7 +243,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **`vertical-align` com `%`** é relativo à largura (deveria ser ao
   `line-height`).
 - **`display: contents`** deixa os filhos sem a marca de texto corrido.
-- Contadores (`counter()`, `counter-*`) só guardados; a geração fica no SP8.
+- **Contadores do CSS** (`counter()` e `counters()` são gerados desde a
+  0.3.0; `style/domain/counters.dart`), o que falta: `counter-set` (não é
+  lido); `counter(list-item)` e `counters(list-item, …)` (dão texto vazio: o
+  marcador de lista tem contagem própria, no `box_builder`); `@counter-style`
+  e os estilos sem desenho próprio, como `lower-greek` e
+  `decimal-leading-zero` (saem em decimal).
 - Aspas iguais para todos os idiomas.
 - `@page :first/:left/:right` ignorados.
 - Aninhamento CSS sem suporte (0 % dos livros).
@@ -2634,7 +2639,7 @@ deles do Project Gutenberg, que quase não usam estes recursos):
 - **`position: absolute`**: 1,9% (7 livros; 30% do corpus público).
 - **Texto vertical** (`writing-mode`): 0,8% (3 livros; 15% do corpus público).
   Mexe em layout, posição, seleção e rolagem.
-- **Contadores** (`counter()`): 0,3% (1 livro). Já são guardados; falta gerar.
+- **Contadores** (`counter()`): 0,3% (1 livro). Feitos na 0.3.0.
 - **Layout fixo** (página fixa): outro modo de render. Uso não medido.
 - **Tabelas complexas**: lacunas listadas na seção do SP5.
 - **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
