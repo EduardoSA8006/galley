@@ -2678,14 +2678,32 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
 
 - **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
   `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
-  Standard Ebooks mostram hoje um título que deveria ficar oculto. A decidir na
-  spec: o que o leitor de tela, a busca e a fala fazem com esse texto.
+  Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
 - **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Já são
   guardados; falta gerar.
 - **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
   `TableTapped` dos eventos novos.
 
 O resto está em "Fora da 0.3.0".
+
+### Conteúdo fora da tela (PR 1)
+
+`position: absolute` com `left` ou `top` de −900 px ou menos esconde o
+elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
+
+- **Perda aceita:** o leitor de tela deixa de ouvir o título de colofão e da
+  página de imprint dos livros do Standard Ebooks. O nome da seção continua no
+  sumário.
+- **Destaque salvo** no trecho escondido deixa de aparecer.
+- **Não são pegos:** `position: fixed`, `right` ou `bottom`,
+  `text-indent: -9999px`, `left: -100%` e `left: -100vw`.
+- **`font-size` em `vw` com deslocamento em `em`:** o `em` segue a largura da
+  tela, então o texto some ou aparece ao girar (`font-size: 5vw;
+  left: -30em`). A regra só ignora o `vw` escrito no próprio deslocamento.
+- **Caixa que o navegador mostraria:** a regra olha só o deslocamento. Uma
+  caixa larga (`left: -1000px; width: 3000px`), ou dentro de ancestral
+  posicionado ou sob `transform`, some mesmo que um navegador a mostrasse.
+  Nenhum caso nos 320 livros públicos; reavaliar com o layout fixo.
 
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
