@@ -126,6 +126,14 @@ void main() {
       expect(colorOf(m, 'p'), green);
     });
 
+    test('!important só no style= vence a declaração normal seguinte', () {
+      final m = run(
+        '<p style="color:red!important;color:green">a</p>',
+        css: {'a.css': 'p{color:blue}'},
+      );
+      expect(colorOf(m, 'p'), red);
+    });
+
     test('style= normal > folha normal de qualquer especificidade', () {
       final m = run(
         '<p id="x" style="color:green">a</p>',
