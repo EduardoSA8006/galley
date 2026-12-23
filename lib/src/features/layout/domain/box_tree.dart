@@ -181,6 +181,7 @@ final class TableBox extends LayoutBox {
     this.caption,
     this.columnStyles = const [],
     this.presentational = false,
+    this.mostlyLinks = false,
   });
 
   @override
@@ -206,6 +207,10 @@ final class TableBox extends LayoutBox {
   /// Tabela de diagramação, dito pelo livro: `role="presentation"` ou
   /// `role="none"`.
   final bool presentational;
+
+  /// Ao menos metade das linhas com célula tem um link, como num sumário.
+  /// Só é apurado com duas linhas e duas colunas ou mais.
+  final bool mostlyLinks;
 
   @override
   String toString() =>
