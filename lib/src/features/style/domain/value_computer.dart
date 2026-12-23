@@ -121,10 +121,16 @@ final class ValueComputer {
     // (o `rem` do `font-size` da raiz é que mede sobre 16 px).
     final rem = isRoot ? fontSize : rootFontSize;
 
+    // As declaradas vêm em ordem crescente: um cursor as acompanha.
+    final declared = set.properties;
+    var next = 0;
     for (var p = 0; p < kPropertyCount; p++) {
+      CssValue? specified;
+      if (next < declared.length && declared[next] == p) {
+        specified = set.values[next++];
+      }
       if (p == PropertyId.fontSize) continue;
       final info = propertyInfo(p);
-      final specified = set.valueOf(p);
       CssValue value;
       if (specified == null) {
         value = info.inherited ? inherited[p] : initialValues[p];
