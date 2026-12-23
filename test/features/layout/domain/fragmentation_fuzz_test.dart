@@ -150,6 +150,22 @@ String _generate(math.Random rnd, int depth) {
   return b.toString();
 }
 
+/// Célula mais alta que a página com o conteúdo num float ou numa tabela
+/// aninhada (#127), com texto ao lado ou não. Gerador à parte: os
+/// documentos das sementes de antes não mudam.
+String _tallCell(math.Random rnd) {
+  final size = 9 + rnd.nextInt(12);
+  final text = _words(rnd, 200 + rnd.nextInt(300), atoms: false);
+  final inside = rnd.nextBool()
+      ? '<div style="float:${rnd.nextBool() ? 'left' : 'right'};'
+            'width:${60 + rnd.nextInt(120)}px;margin:${rnd.nextInt(12)}px;'
+            'font-size:${size}px;border:1px solid">$text</div>'
+      : '<table style="border:1px solid"><tr><td style="font-size:${size}px">'
+            '$text</td><td>${_words(rnd, rnd.nextInt(60), atoms: false)}</td></tr></table>';
+  return '<table><tr><td>$inside<p>${_words(rnd, rnd.nextInt(90), atoms: false)}</p></td>'
+      '<td>aaaa</td></tr></table>';
+}
+
 bool _space(int c) => c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0D;
 
 bool _overlap(LayoutRect a, LayoutRect b) =>
@@ -271,7 +287,9 @@ void main() {
       final rnd = math.Random(seed);
       final failures = <String>[];
       for (var round = 0; round < 120; round++) {
-        final src = _generate(rnd, 0);
+        final src =
+            '${_generate(rnd, 0)}'
+            '${_tallCell(math.Random(seed * 1000 + round))}';
         final width = rnd.nextInt(4) == 0 ? 340.0 : 400.0;
         final problems = _check(src, width);
         if (problems.isNotEmpty) {
