@@ -72,8 +72,9 @@ final class ZipArchive {
   ///
   /// Lança [BookClosedException] após [close], [DrmProtectedException] para
   /// entradas cifradas, [ArchiveLimitExceededException] se os limites de
-  /// tamanho ou de razão de compressão forem excedidos e
-  /// [CorruptArchiveException] para qualquer inconsistência ou falha de E/S.
+  /// tamanho ou de razão de compressão forem excedidos,
+  /// [BookFileUnavailableException] se o arquivo da fonte não puder ser lido
+  /// e [CorruptArchiveException] para qualquer inconsistência ou outra falha.
   /// CRC divergente não lança: reporta `zip.crcMismatch` e devolve os bytes.
   Future<Uint8List> read(ZipEntry entry) async {
     if (_closed) throw const BookClosedException();
