@@ -214,7 +214,7 @@ void main() {
         final d = book.diagnostics.firstWhere(
           (d) => d.code == DiagnosticCodes.coverUnreadable,
         );
-        expect(d.message, contains('limite'));
+        expect(d.message, contains('limit'));
       },
     );
 
@@ -282,7 +282,7 @@ void main() {
         (d) => d.code == DiagnosticCodes.coverUnreadable,
       );
       expect(d.location, 'OEBPS/c.jpg');
-      expect(d.message, contains('cifrada'));
+      expect(d.message, contains('Encrypted'));
     });
 
     test('src com outra caixa → achado, com resource.caseMismatch', () async {

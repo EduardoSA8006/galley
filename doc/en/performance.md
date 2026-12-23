@@ -37,6 +37,8 @@ Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops sym
 
 Galley has built-in patterns for Portuguese, English (US patterns, used for every English variant), Spanish, French and German (1996 spelling, also used for `de-1901` and `de-CH`). Text is hyphenated where the CSS says `hyphens: auto`, which the `hyphenation` preference can turn on or off (see [Themes and preferences](themes-and-preferences.md)). The language comes from the element's `lang`, otherwise from the book's language. Text in other languages is not hyphenated, and a `layout.hyphenationUnavailable` diagnostic says so.
 
+A word wider than its line has to be split anyway, so it breaks at a syllable, with a hyphen, whatever `hyphens` and the preference say. Without patterns for the language, and in web addresses, e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text: selection, copy, search, speech and screen readers do not see it.
+
 ## Measurements
 
 The benchmarks, their numbers (opening, page turns, scrolling, theme change, memory) and the size measurement are described in [`benchmark/README.md`](../../benchmark/README.md) (in Portuguese).

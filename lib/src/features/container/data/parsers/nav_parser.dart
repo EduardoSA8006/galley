@@ -70,7 +70,7 @@ EpubNavigation? _recoverNav(
     Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.navInvalid,
-      message: 'Documento de navegação malformado: ${e.message}',
+      message: 'Malformed navigation document: ${e.message}',
       location: navPath,
     ),
   );
@@ -86,7 +86,8 @@ EpubNavigation _readNav(XmlDocument doc, String navPath, DiagnosticSink sink) {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.navTooDeep,
-        message: 'Navegação aninhada além de $maxNavDepth níveis; truncada.',
+        message:
+            'Navigation nested deeper than $maxNavDepth levels; truncated.',
         location: navPath,
       ),
     );

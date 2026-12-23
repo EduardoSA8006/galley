@@ -2,9 +2,13 @@
 // (citação com contexto, corte no capítulo do início), `positionAfter`
 // (contagem sem U+FFFC, fronteira de capítulo valendo 0) e a re-ancoragem
 // por etapas (`resolveAnchor`/`resolveAnchors`).
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/core/text/windows_1252.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -18,6 +22,8 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
+import '../../../support/windows_1252_encode.dart';
+import '../../../support/worker_faults.dart';
 
 const String _first =
     'Alfa beta gama delta, um começo longo o bastante para o contexto.';
@@ -95,10 +101,10 @@ Future<void> _roundTrip(ControllerHarness h, TextAnchor anchor) async {
 /// `reportInteraction`.
 Future<ControllerHarness> _failed() async {
   final h = await _open();
-  h.inners.single.crashForTest();
-  await h.settle();
-  h.inners.single.crashForTest();
-  await h.settle();
+  expect(
+    await crashUntilFailed(h.inners.single, h.settle),
+    kSessionDeathBudget + 1,
+  );
   await h.drain();
   expect(h.state.status, isA<ReaderFailed>());
   return h;
@@ -719,6 +725,152 @@ void _resolverTests() {
       }
     });
 
+    test('âncora salva com aspas curvas volta à ocorrência dela, mesmo '
+        'depois de a busca achar todas', () async {
+      const variants = ['"sim"', '\u00ABsim\u00BB', '\u201Csim\u201D'];
+      _book = await readerBook(
+        chapters: 1,
+        body: (_) => [for (final v in variants) '<p>x $v y</p>'].join(),
+      );
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(_book);
+      // A busca guarda o texto normalizado dela no cache do capítulo.
+      final search = h.controller.search('"sim"');
+      expect((await search.done).total, 3);
+      final t = await _text(h, 0);
+      for (final v in variants) {
+        // Como o app a guarda, com a grafia de uma versão anterior.
+        final saved = TextAnchor.fromJson(
+          jsonDecode(
+            jsonEncode(
+              TextAnchor(
+                start: _at(t, v),
+                end: _after(t, v),
+                quote: TextQuote(v, prefix: 'x ', suffix: ' y'),
+              ).toJson(),
+            ),
+          ),
+        );
+        final byPosition = await _resolve(h, saved);
+        expect(byPosition.status, AnchorStatus.exact);
+        expect((byPosition.start, byPosition.end), (saved.start, saved.end));
+        final byQuote = await _resolve(h, TextAnchor.fromQuote(saved.quote));
+        expect(byQuote.status, AnchorStatus.relocated);
+        expect((byQuote.start, byQuote.end), (saved.start, saved.end));
+      }
+    });
+
+    group('âncora salva até a 0.2.3 (controles U+0080–U+009F)', () {
+      // O capítulo 0 repete a frase com outro contexto: só o prefixo e o
+      // sufixo dizem qual é.
+      const phrase = '“Olá…” — disse o Šimon, ‘já’ por 3 €';
+      const inside = 'antes • $phrase… depois™';
+      String chapter(String label, String body) =>
+          readerChapter(body)
+              .replaceFirst('encoding="UTF-8"', 'encoding="$label"');
+
+      for (final label in ['iso-8859-1', 'windows-1252']) {
+        test('capítulo $label: exact pelas posições, relocated pela '
+            'citação', () async {
+          _book = await readerBook(
+            chapters: 2,
+            extra: {
+              readerChapterPath(0): encodeWindows1252(
+                chapter(
+                  label,
+                  '<p>Começo – um.</p><p>outro ‹ $phrase › lugar</p>'
+                  '<p>$inside</p>',
+                ),
+              ),
+            },
+          );
+          final h = ControllerHarness();
+          addTearDown(h.close);
+          await h.openReady(_book);
+          final t = await _text(h, 0);
+          final at = t.text.lastIndexOf(phrase);
+          final now = await h.controller.anchorBetween(
+            t.positionAt(at),
+            t.endPositionAt(at + phrase.length),
+          );
+          expect(now.quote.exact, phrase);
+
+          // A mesma âncora como a 0.2.3 a gravou, lida do JSON do app.
+          final json = now.toJson()
+            ..['quote'] = {
+              'exact': asReadUntil023(now.quote.exact),
+              'prefix': asReadUntil023(now.quote.prefix),
+              'suffix': asReadUntil023(now.quote.suffix),
+            };
+          final old = TextAnchor.fromJson(jsonDecode(jsonEncode(json)));
+          expect(old.quote.exact, startsWith('\u0093Olá\u0085\u0094 \u0097'));
+          expect(old.quote.exact, hasLength(phrase.length));
+
+          for (final (anchor, status) in [
+            (old, AnchorStatus.exact),
+            (TextAnchor.fromQuote(old.quote), AnchorStatus.relocated),
+            (
+              TextAnchor.fromQuote(old.quote, spineIndex: 1),
+              AnchorStatus.relocated,
+            ),
+            // As âncoras novas não mudam.
+            (now, AnchorStatus.exact),
+            (TextAnchor.fromQuote(now.quote), AnchorStatus.relocated),
+          ]) {
+            final r = await _resolve(h, anchor);
+            expect(r.status, status, reason: '$anchor');
+            expect((r.start, r.end), (now.start, now.end));
+          }
+        });
+      }
+    });
+
+    test('capítulo us-ascii com bytes UTF-8: a âncora da 0.2.3 resolve; a '
+        'da 0.2.4, com o texto trocado, só se a citação for ASCII', () async {
+      const phrase = '“Olá” — disse';
+      final chapter = readerChapter('<p>É aqui: $phrase o Simon calmo.</p>')
+          .replaceFirst('encoding="UTF-8"', 'encoding="us-ascii"');
+      _book = await readerBook(
+        chapters: 1,
+        extra: {readerChapterPath(0): utf8.encode(chapter)},
+      );
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(_book);
+      final t = await _text(h, 0);
+      expect(t.text.trim(), 'É aqui: $phrase o Simon calmo.');
+
+      // Até a 0.2.3 o texto era o de agora.
+      final old = await _anchorOf(h, 0, phrase);
+      expect((await _resolve(h, old)).status, AnchorStatus.exact);
+      final bare = await _resolve(h, TextAnchor.fromQuote(old.quote));
+      expect(bare.status, AnchorStatus.relocated);
+      expect((bare.start, bare.end), (old.start, old.end));
+
+      // Como a 0.2.4 o lia: um caractere por byte.
+      String mojibake(String s) =>
+          decodeWindows1252(Uint8List.fromList(utf8.encode(s)));
+      final swapped = mojibake(t.text);
+      TextAnchor from024(String quote) {
+        final at = swapped.indexOf(quote);
+        expect(at, isNot(-1));
+        final node = t.positionAt(t.text.indexOf('aqui'));
+        final shift = at - t.text.indexOf('aqui') + node.offset;
+        return TextAnchor(
+          start: DocumentPosition(0, node.node, shift),
+          end: DocumentPosition(0, node.node, shift + quote.length),
+          quote: TextQuote(quote),
+        );
+      }
+
+      final plain = await _resolve(h, from024('Simon'));
+      expect(plain.status, AnchorStatus.relocated);
+      expect(plain.start, _at(t, 'Simon'));
+      final lost = await _resolve(h, from024(mojibake(phrase)));
+      expect(lost.status, AnchorStatus.notFound);
+    });
+
     test('Review Focus 1: href renomeado e spineIndex 99 → livro todo, '
         'relocated', () async {
       final h = await _openSix();
@@ -882,12 +1034,10 @@ void _resolverTests() {
         'WorkerFailedException fatal e fecha', () async {
       final h = await _openSix();
       final inner = h.inners.single;
-      // A primeira queda (não fatal) recria o worker; a segunda, armada
-      // para o próximo pedido, é fatal.
-      inner.crashForTest();
-      await h.drain();
+      // As quedas ociosas gastam o orçamento da sessão sem derrubar o
+      // leitor; a próxima sem culpado, armada abaixo, é fatal.
+      await spendBlamelessBudget(inner, h.drain);
       expect(h.state.status, isA<ReaderReady>());
-      inner.crashForTest(duringRequest: true);
       final stream = h.controller.resolveAnchors([
         for (var i = 0; i < 50; i++)
           TextAnchor.fromQuote(TextQuote('inexistente $i')),
@@ -905,6 +1055,8 @@ void _resolverTests() {
       // derruba o worker com o resto ainda na fila.
       expect(h.source.matchQuotesCalls.single.keys, hasLength(6));
       expect(inner.queuedRequests, greaterThan(0));
+      // Um restyle (sem capítulo, à frente da etapa C) cai ao chegar.
+      crashBlamelessNext(inner);
       await h.drain();
       await expectation;
       expect(h.state.status, isA<ReaderFailed>());

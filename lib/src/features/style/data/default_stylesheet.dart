@@ -19,11 +19,11 @@ const String kDefaultStyleSheetCss = r'''
 @namespace svg url(http://www.w3.org/2000/svg);
 @namespace m url(http://www.w3.org/1998/Math/MathML);
 
-/* Ocultos */
+/* Hidden */
 [hidden], area, base, basefont, datalist, head, link, meta, noembed,
 noframes, param, rp, script, style, template, title { display: none; }
 
-/* Blocos */
+/* Blocks */
 html, body { display: block; }
 address, blockquote, center, dialog, div, figure, figcaption, footer, form,
 header, hr, legend, listing, main, p, plaintext, pre, search, xmp,
@@ -41,7 +41,7 @@ dialog:not([open]) { display: none; }
 fieldset { margin-left: 2px; margin-right: 2px; border: 2px groove;
   padding: 0.35em 0.75em 0.625em; }
 
-/* Títulos */
+/* Headings */
 h1 { margin-top: 0.67em; margin-bottom: 0.67em; font-size: 2em; }
 h2 { margin-top: 0.83em; margin-bottom: 0.83em; font-size: 1.5em; }
 h3 { margin-top: 1em; margin-bottom: 1em; font-size: 1.17em; }
@@ -50,7 +50,7 @@ h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; }
 h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; }
 h1, h2, h3, h4, h5, h6 { font-weight: bold; }
 
-/* Listas */
+/* Lists */
 dir, dd, dl, dt, menu, ol, ul { display: block; }
 li { display: list-item; }
 dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
@@ -76,7 +76,7 @@ ol ul dir, ol ul menu, ol ul ul, ul dir dir, ul dir menu, ul dir ul,
 ul menu dir, ul menu menu, ul menu ul, ul ol dir, ul ol menu, ul ol ul,
 ul ul dir, ul ul menu, ul ul ul { list-style-type: square; }
 
-/* Tabelas */
+/* Tables */
 table { display: table; box-sizing: border-box; border-spacing: 2px;
   border-collapse: separate; text-indent: initial; }
 caption { display: table-caption; text-align: center; }
@@ -100,7 +100,7 @@ rtc { display: ruby-text-container; }
 rtc, rt { white-space: nowrap; font-size: 50%; }
 rtc > rt { font-size: unset; }
 
-/* Texto */
+/* Text */
 cite, dfn, em, i, var { font-style: italic; }
 b, strong { font-weight: bolder; }
 code, kbd, samp, tt { font-family: monospace; }
@@ -119,7 +119,7 @@ q::after { content: close-quote; }
 nobr { white-space: nowrap; }
 nobr wbr { white-space: normal; }
 
-/* Direção */
+/* Direction */
 [dir=ltr i], bdi[dir=ltr i] { direction: ltr; }
 [dir=rtl i], bdi[dir=rtl i] { direction: rtl; }
 address, blockquote, center, div, figure, figcaption, footer, form, header,
@@ -130,13 +130,13 @@ output, [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate; }
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
 pre[dir=auto i] { unicode-bidi: plaintext; }
 
-/* Separador e mídia */
+/* Separator and media */
 hr { color: gray; border-style: inset; border-width: 1px;
   margin: 0.5em auto; overflow: hidden; }
 iframe { border: 2px inset; }
 video { object-fit: contain; }
 
-/* SVG e MathML embutidos */
+/* Embedded SVG and MathML */
 svg|svg, m|math { display: inline; }
 svg|svg:not(:root) { overflow: hidden; }
 svg|title, svg|desc, svg|metadata, svg|style, svg|script { display: none; }

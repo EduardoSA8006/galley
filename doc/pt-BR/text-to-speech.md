@@ -54,7 +54,8 @@ Um toque numa nota durante a fala continua abrindo a nota.
 
 - `sentencesFrom` lança `BookClosedException` sem livro aberto (ou depois do `dispose` do controller) e `InvalidPositionException` para uma posição fora do spine.
 - `next` lança `BookClosedException` se o livro fechar durante a leitura.
-- Se um capítulo não carregar, o erro é lançado pelo `sentencesFrom` (no capítulo de partida) ou pelo `next`. O `next` fica no capítulo, e chamar de novo tenta outra vez; para pular o capítulo, crie um leitor novo a partir de uma posição depois dele.
+- Um capítulo que ficou indisponível nesta sessão (derrubou o worker de layout repetidas vezes, ou passa dos tetos do `ZipLimits`, veja [Diagnósticos e erros](diagnostics-and-errors.md)) é pulado: o `next` segue para o capítulo seguinte, e o `sentencesFrom` com uma posição nele começa no capítulo seguinte.
+- Se qualquer outro capítulo não carregar, o erro é lançado pelo `sentencesFrom` (no capítulo de partida) ou pelo `next`. O `next` fica no capítulo, e chamar de novo tenta outra vez; para pular o capítulo, crie um leitor novo a partir de uma posição depois dele.
 
 ## O que é lido
 

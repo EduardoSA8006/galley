@@ -9,7 +9,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show RestyleKind;
@@ -20,6 +24,8 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
+import '../../../support/counting_byte_source.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/notes_fixture.dart';
 import '../../../support/reader_fixture.dart';
@@ -111,6 +117,7 @@ void main() {
 
   _textCacheTests();
   _colorSchemeTests();
+  _contentLimitTests();
 }
 
 /// Coletor de diagnósticos dos testes do cache de texto.
@@ -809,6 +816,110 @@ void _colorSchemeTests() {
         );
         expect(citesColorScheme(enc('p { color: red }', le: le)), isFalse);
       }
+    });
+  });
+}
+
+void _contentLimitTests() {
+  group('tetos de conteúdo (A4)', () {
+    const xhtml = 'http://www.w3.org/1999/xhtml';
+
+    /// Capítulo 0 pequeno; capítulo 1 com ~2 KiB; o 2, com media-type
+    /// errado e conteúdo XHTML de ~2 KiB (lido pelo faro).
+    Future<(EpubBook, CountingByteSource)> open(ZipLimits limits) async {
+      String doc(String body) =>
+          '<html xmlns="$xhtml"><head><title>c</title></head>'
+          '<body>$body</body></html>';
+      final source = CountingByteSource(
+        MemoryByteSource(
+          buildEpub({
+            'OEBPS/content.opf': opf3(
+              manifest:
+                  '<item id="c0" href="c0.xhtml" '
+                  'media-type="application/xhtml+xml"/>'
+                  '<item id="c1" href="c1.xhtml" '
+                  'media-type="application/xhtml+xml"/>'
+                  '<item id="c2" href="c2.txt" media-type="text/plain"/>',
+              spine:
+                  '<itemref idref="c0"/><itemref idref="c1"/>'
+                  '<itemref idref="c2"/>',
+            ),
+            'OEBPS/c0.xhtml': doc('<p>curto</p>'),
+            'OEBPS/c1.xhtml': doc('<p>palavra palavra</p>' * 100),
+            'OEBPS/c2.txt': doc('<p>palavra palavra</p>' * 100),
+          }),
+        ),
+      );
+      final book = await EpubBook.fromSource(source, limits: limits);
+      addTearDown(book.close);
+      return (book, source);
+    }
+
+    Future<ChapterWorkerCore> core(EpubBook book) async {
+      final c = await ChapterWorkerCore.forBook(
+        book,
+        preferences: const ReaderPreferences(),
+        environment: kLayoutTestEnvironment,
+      );
+      addTearDown(c.close);
+      return c;
+    }
+
+    test('XHTML declarado acima de maxContentDocumentSize: o leitor do zip '
+        'não é chamado', () async {
+      final (book, source) = await open(
+        const ZipLimits(maxContentDocumentSize: 1024),
+      );
+      final c = await core(book);
+      final before = source.reads;
+      final reply = await c.execute(const ChapterRequest(1, 1));
+      expect(reply.error, isA<ArchiveLimitExceededException>());
+      final resourceReads = source.reads - before;
+      expect(resourceReads, 0);
+      // Controle: o capítulo pequeno, no mesmo livro, é lido e montado.
+      final small = await c.execute(const ChapterRequest(0, 1));
+      expect(small.error, isNull);
+      expect(source.reads, greaterThan(before));
+    });
+
+    test('no teto exato de tamanho: o capítulo é lido (vizinho)', () async {
+      final (book, _) = await open(const ZipLimits());
+      final size = book.resourceStamp('OEBPS/c1.xhtml')!.size;
+      final (limited, _) = await open(ZipLimits(maxContentDocumentSize: size));
+      final reply = await (await core(limited))
+          .execute(const ChapterRequest(1, 1));
+      expect(reply.error, isNull);
+    });
+
+    test('item com media-type errado e conteúdo XHTML acima do teto: falha '
+        'com o teto, sem ler o recurso inteiro', () async {
+      final (book, source) = await open(
+        const ZipLimits(maxContentDocumentSize: 1024),
+      );
+      final c = await core(book);
+      final before = source.bytesRead;
+      final reply = await c.execute(const ChapterRequest(2, 1));
+      expect(reply.error, isA<ArchiveLimitExceededException>());
+      // Só o prefixo do faro, não o recurso inteiro.
+      final size = book.resourceStamp('OEBPS/c2.txt')!.size;
+      expect(source.bytesRead - before, lessThan(size));
+    });
+
+    test('maxDocumentNodes do ZipLimits chega ao parse do capítulo', () async {
+      final (book, _) = await open(const ZipLimits(maxDocumentNodes: 10));
+      final c = await core(book);
+      final big = await c.execute(const ChapterRequest(1, 1));
+      expect(big.error, isA<ArchiveLimitExceededException>());
+      // O capítulo 0 cabe: documento, html, head, title, texto, body, p,
+      // texto.
+      final small = await c.execute(const ChapterRequest(0, 1));
+      expect(small.error, isNull);
+    });
+
+    test('ZipLimits padrão: 64 MiB e 4.000.000', () {
+      const limits = ZipLimits();
+      expect(limits.maxContentDocumentSize, 64 * 1024 * 1024);
+      expect(limits.maxDocumentNodes, 4000000);
     });
   });
 }

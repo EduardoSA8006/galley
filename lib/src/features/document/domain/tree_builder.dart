@@ -1,7 +1,12 @@
 import 'dart:typed_data';
 
+import '../../../core/errors/galley_exception.dart';
 import 'document_tree.dart';
 import 'names.dart';
+
+/// Teto padrão de nós de um documento: o mesmo de
+/// `ZipLimits.maxDocumentNodes`.
+const int kDefaultMaxDocumentNodes = 4000000;
 
 /// Monta uma [DocumentTree] de forma incremental, em ordem de documento.
 ///
@@ -10,11 +15,17 @@ import 'names.dart';
 /// de programação e lançam `StateError`. Nenhuma operação é recursiva.
 final class TreeBuilder {
   /// Cria um montador com o nó do documento já aberto.
-  TreeBuilder() {
+  ///
+  /// [maxNodes] é o teto de nós, o do documento incluso: o nó seguinte
+  /// lança `ArchiveLimitExceededException`.
+  TreeBuilder({this.maxNodes = kDefaultMaxDocumentNodes}) {
     _addNode(NodeKind.document.index, -1, 0, 0);
     _open.add(0);
     _lastChild.add(-1);
   }
+
+  /// O teto de nós do documento.
+  final int maxNodes;
 
   /// Nomes internados do documento em montagem.
   final NameTable names = NameTable();
@@ -343,6 +354,11 @@ final class TreeBuilder {
 
   int _addNode(int flags, int parent, int data0, int data1) {
     final n = _flags.length;
+    if (n >= maxNodes) {
+      throw ArchiveLimitExceededException(
+        'The document exceeds $maxNodes nodes.',
+      );
+    }
     _flags.add(flags);
     _parents.add(parent);
     _firstChildren.add(-1);

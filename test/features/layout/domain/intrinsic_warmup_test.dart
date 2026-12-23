@@ -8,8 +8,10 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -17,6 +19,7 @@ import '../../../support/layout_fixture.dart';
 typedef _Result = ({
   List<Diagnostic> diagnostics,
   List<(int, int, int, double, double)> lines,
+  List<(int, LayoutRect)> images,
   int pages,
 });
 
@@ -30,7 +33,7 @@ _Result _layout(String body, String css, {required bool warm}) {
     LayoutContext(
       measurer: FakeTextMeasurer(),
       fonts: const FontContext(),
-      imageSizes: const {},
+      imageSizes: const {'OEBPS/text/larga.png': ImageSize(1200, 600)},
       viewportWidth: 448,
       viewportHeight: 624,
       sink: sink,
@@ -56,6 +59,10 @@ _Result _layout(String body, String css, {required bool warm}) {
       for (var i = 0; i < pages.length; i++)
         for (final t in pages[i].items.whereType<TextLinesItem>())
           (i, t.firstLine, t.lineCount, t.dx, t.dy),
+    ],
+    images: [
+      for (var i = 0; i < pages.length; i++)
+        for (final t in pages[i].items.whereType<ImageItem>()) (i, t.rect),
     ],
     pages: pages.length,
   );
@@ -116,6 +123,34 @@ void main() {
         DiagnosticCodes.layoutImageUnreadable,
       },
     ),
+    (
+      'imagem mais larga que a coluna, body e blockquote com margem',
+      'body{margin:0 10%} p{margin:0} blockquote{margin:0 20px}',
+      '<p>${_words(200)}</p><p><img src="larga.png"/></p>'
+          '<blockquote><p>${_words(200)} <img src="larga.png"/></p>'
+          '<img style="display:block" src="larga.png"/></blockquote>'
+          '<p>${_words(200)}</p>',
+      {},
+    ),
+    (
+      // A palavra fica para a medida no lugar, e ainda assim tira a margem.
+      'imagem larga e palavra larga num parágrafo de espaçamento limitado',
+      'body{margin:0 10%} p{margin:0}',
+      '<p><span style="letter-spacing:-5em">xx</span> ${'a' * 45}</p>'
+          '<p><img src="larga.png"/></p>',
+      {DiagnosticCodes.layoutContentLimited},
+    ),
+    (
+      'imagem larga com espaçamento negativo e imagem ilegível',
+      'body{margin:0 10%} p{margin:0}',
+      '<p style="letter-spacing:-5em">${_words(40)} '
+          '<img src="larga.png"/></p>'
+          '<p>${_words(20)} <img src="sumida.png" alt="x"/></p>',
+      {
+        DiagnosticCodes.layoutContentLimited,
+        DiagnosticCodes.layoutImageUnreadable,
+      },
+    ),
   ];
   for (final (name, css, body, codes) in cases) {
     test('$name: a mesma geometria e o mesmo multiconjunto de '
@@ -126,6 +161,7 @@ void main() {
       expect({for (final d in old.diagnostics) d.code}, containsAll(codes));
       expect(now.pages, old.pages);
       expect(now.lines, old.lines);
+      expect(now.images, old.images);
       // Nada perdido nem duplicado: o mesmo multiconjunto.
       expect(_bag(now.diagnostics), _bag(old.diagnostics));
       expect(_fullBag(now.diagnostics), _fullBag(old.diagnostics));

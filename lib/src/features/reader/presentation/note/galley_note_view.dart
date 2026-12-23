@@ -240,7 +240,7 @@ final class _NoteJob {
           Diagnostic(
             severity: DiagnosticSeverity.error,
             code: DiagnosticCodes.readerLayoutFailed,
-            message: 'A nota não pôde ser posta: $e',
+            message: 'Failed to lay out the note: $e',
           ),
         );
       } on Object {
@@ -293,6 +293,7 @@ final class _NoteJob {
       fallbackText: context.fallbackText,
       factory: kit.paintFactory,
       clock: kit.clock,
+      continuous: true,
     );
     if (!builder.done) builder.step(budget);
     if (!builder.done) return true;

@@ -331,13 +331,13 @@ final class _Parser {
     }
     final block = _skipBlock(stop, frame.end);
     if (!block.closed) {
-      _error(_offsetAt(block.contentEnd), 'bloco de @$name sem fechamento');
+      _error(_offsetAt(block.contentEnd), 'unclosed @$name block');
     }
     if (_ruleContainers.contains(name)) {
       if (stack.length - 1 >= _maxAtRuleDepth) {
         _error(
           keyword.start,
-          '@$name aninhada além de $_maxAtRuleDepth níveis; bloco descartado',
+          '@$name nested deeper than $_maxAtRuleDepth levels; block discarded',
         );
         frame.pos = block.next;
         frame.rules.add(AtRule(keyword.start, name: name, prelude: prelude));
@@ -372,13 +372,13 @@ final class _Parser {
     final start = frame.pos;
     final stop = _scanPrelude(start, frame.end, stopAtSemicolon: false);
     if (stop >= frame.end) {
-      _error(first.start, 'regra sem bloco; descartada');
+      _error(first.start, 'rule without a block; discarded');
       frame.pos = frame.end;
       return;
     }
     final block = _skipBlock(stop, frame.end);
     if (!block.closed) {
-      _error(_offsetAt(block.contentEnd), 'bloco de regra sem fechamento');
+      _error(_offsetAt(block.contentEnd), 'unclosed rule block');
     }
     frame.pos = block.next;
     frame.rules.add(
@@ -400,10 +400,7 @@ final class _Parser {
         case CssTokenType.whitespace || CssTokenType.semicolon:
           i++;
         case CssTokenType.atKeyword:
-          _error(
-            token.start,
-            '@${token.value} dentro de declarações; descartada',
-          );
+          _error(token.start, '@${token.value} inside declarations; discarded');
           final stop = _scanPrelude(i + 1, to, stopAtSemicolon: true);
           if (stop < to && _t[stop].type == CssTokenType.leftBrace) {
             i = _skipBlock(stop, to).next;
@@ -418,7 +415,7 @@ final class _Parser {
           if (declaration != null) {
             out.add(declaration);
           } else {
-            _error(token.start, 'declaração inválida; descartada');
+            _error(token.start, 'invalid declaration; discarded');
           }
           i = end < to ? end + 1 : to;
       }

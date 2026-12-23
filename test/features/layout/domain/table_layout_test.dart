@@ -766,7 +766,7 @@ void main() {
       expect(broken, isEmpty, reason: broken.take(3).join('\n'));
       // A salvaguarda de término nunca dispara.
       expect(
-        sink.diagnostics.where((d) => d.message.contains('sem progresso')),
+        sink.diagnostics.where((d) => d.message.contains('without progress')),
         isEmpty,
       );
     });

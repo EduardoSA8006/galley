@@ -39,7 +39,7 @@ void main() {
       expect(doc.recovered, isTrue);
       final error = doc.diagnostics.single;
       expect(error.code, DiagnosticCodes.unparseable);
-      expect(error.message, contains('erro inesperado (StateError)'));
+      expect(error.message, contains('unexpected error (StateError)'));
     });
 
     test('XmlException: irrecuperável sem internalError', () {

@@ -74,7 +74,7 @@ final class _HandleDragRecognizer extends OneSequenceGestureRecognizer {
   }
 
   @override
-  String get debugDescription => 'alça da seleção';
+  String get debugDescription => 'selection handle';
 }
 
 /// Uma alça da seleção: o botão sob a ponta, num alvo de [kHandleTarget] ×

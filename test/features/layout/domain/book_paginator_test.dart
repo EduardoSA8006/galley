@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -57,19 +58,20 @@ final class _Book {
 BookPaginator _paginator(
   _Book book, {
   LayoutConfig config = _config,
-  FakeTextMeasurer? measurer,
+  TextMeasurer? measurer,
   FakeClock? clock,
   CollectingDiagnosticSink? sink,
   bool hyphenate = false,
   String? language,
   FontRegistry? fonts,
+  _Images? images,
 }) => BookPaginator(
   chapterCount: book.chapters.length,
   provider: book.provide,
   measurer: measurer ?? FakeTextMeasurer(clock: clock),
   config: config,
   resources: (_) async => null,
-  imageSizes: resolveImageSizes,
+  imageSizes: images?.resolve ?? resolveImageSizes,
   sink: sink,
   clock: clock,
   hyphenators: hyphenate ? HyphenationCatalog.forLanguage : null,
@@ -92,6 +94,66 @@ Future<int> _finish(
   fail('a paginação não termina');
 }
 
+/// Resposta programada do pedido de tamanhos das imagens: lança os erros de
+/// [errors], em ordem, e depois responde 100×80 para toda imagem.
+final class _Images {
+  _Images([List<Object> errors = const []]) : errors = [...errors];
+
+  final List<Object> errors;
+
+  /// Pedidos com alguma imagem.
+  int calls = 0;
+
+  /// Os caminhos de cada pedido com alguma imagem.
+  final List<List<String>> asked = [];
+
+  /// O erro de todo pedido que inclui o caminho.
+  final Map<String, Object> bad = {};
+
+  /// Os caminhos que respondem sem tamanho.
+  final Set<String> unreadable = {};
+
+  /// Segura o próximo pedido até completar.
+  Completer<void>? hold;
+
+  Future<Map<String, ImageSize?>> resolve(
+    Iterable<String> paths,
+    ResourceBytes _,
+  ) async {
+    if (paths.isEmpty) return const {};
+    calls++;
+    asked.add([...paths]);
+    await hold?.future;
+    for (final p in paths) {
+      if (bad[p] case final e?) throw e;
+    }
+    if (errors.isNotEmpty) throw errors.removeAt(0);
+    return {
+      for (final p in paths)
+        p: unreadable.contains(p) ? null : const ImageSize(100, 80),
+    };
+  }
+}
+
+/// Falha que não é de queda do worker (não gasta o orçamento da sessão).
+const GalleyException _broken = CorruptArchiveException('disco');
+
+List<Object> _always(Object e) => [for (var i = 0; i < 50; i++) e];
+
+/// Texto das linhas mostradas por [page].
+String _textOf(PageContent page) => [
+  for (final i in page.items.whereType<TextLinesItem>())
+    page.paragraphs[i.paragraph].spec.text,
+].join('\n');
+
+/// O que [page] mostra, para comparar com a página do índice.
+String _shape(PageContent page) => [
+  page.start,
+  for (final s in page.positions) '${s.node} ${s.start}-${s.end} ${s.rect}',
+  for (final i in page.items) i is ImageItem ? '${i.path} ${i.rect}' : i,
+  _textOf(page),
+].join('|');
+
 /// Primeiro nó de texto de [t] cujo texto contém [needle].
 int _textNode(DocumentTree t, String needle) {
   for (var n = 0; n < t.nodeCount; n++) {
@@ -106,6 +168,478 @@ int _count(CollectingDiagnosticSink s, String code) =>
     s.diagnostics.where((d) => d.code == code).length;
 
 void main() {
+  group('fontes ou imagens que não chegam: o capítulo segue com o texto', () {
+    const here = DocumentPosition(0, 0, 0);
+    const far = DocumentPosition(3, 0, 0);
+    const small = LayoutConfig(viewportWidth: 448, viewportHeight: 336);
+
+    /// O capítulo 0 abre com uma imagem e segue com 100 linhas.
+    TestChapter illustrated() =>
+        chapter('<img src="a.png" alt="Mapa"/><p>${wordsForLines(100)}</p>');
+    _Book book() =>
+        _Book([illustrated(), _lines(100), _lines(100), _lines(100)]);
+    bool hasImage(PageContent page) =>
+        page.items.whereType<ImageItem>().isNotEmpty;
+
+    test('imagens, falha passageira: pedidas de novo uma vez, sem '
+        'diagnóstico', () async {
+      final sink = CollectingDiagnosticSink();
+      final images = _Images([_broken]);
+      final p = _paginator(book(), images: images, sink: sink);
+      await _finish(p);
+      expect(images.calls, 2);
+      expect(hasImage(await p.page(0)), isTrue);
+      expect(sink.diagnostics, isEmpty);
+    });
+
+    test('imagens, falha que persiste: dois pedidos, o alt no lugar e um '
+        'diagnóstico', () async {
+      final sink = CollectingDiagnosticSink();
+      final images = _Images(_always(_broken));
+      final p = _paginator(book(), images: images, sink: sink);
+      await _finish(p);
+      expect(images.calls, 2);
+      final page = await p.page(0);
+      expect(hasImage(page), isFalse);
+      expect(_textOf(page), startsWith('Mapa'));
+      expect(p.index.pageCountOf(0), greaterThanOrEqualTo(4));
+      expect(sink.diagnostics.map((d) => d.code), [
+        DiagnosticCodes.layoutImageUnreadable,
+      ]);
+    });
+
+    test('várias imagens: a que derruba o worker é achada na repetição, uma a '
+        'uma, e as sãs ficam', () async {
+      final images = _Images()
+        ..bad['OEBPS/text/b.png'] = WorkerFailedException('x', fatal: false);
+      final p = _paginator(
+        _Book([
+          chapter('<img src="a.png"/><img src="b.png"/><img src="c.png"/>'),
+          chapter('<img src="b.png" alt="B"/><img src="d.png"/>'),
+        ]),
+        images: images,
+      );
+      List<String> shown(PageContent page) => [
+        for (final i in page.items.whereType<ImageItem>())
+          i.path.split('/').last,
+      ];
+      await _finish(p);
+      expect(shown(await p.page(0)), ['a.png', 'c.png']);
+      expect(shown(await p.page(1)), ['d.png']);
+      expect(
+        images.asked.where((a) => a.any((x) => x.endsWith('b.png'))),
+        hasLength(2),
+        reason: '2 quedas',
+      );
+    });
+
+    test('muitas imagens que derrubam o worker num capítulo: no máximo 3 '
+        'quedas', () async {
+      final images = _Images(_always(WorkerFailedException('x', fatal: false)));
+      final p = _paginator(
+        _Book([
+          chapter(
+            '<p>texto</p>${[for (var i = 0; i < 9; i++) '<img src="$i.png"/>'].join()}',
+          ),
+        ]),
+        images: images,
+      );
+      await _finish(p);
+      expect(images.calls, 3);
+      expect(p.index.pageCountOf(0), 1);
+    });
+
+    for (final (name, end) in <(String, GalleyException)>[
+      ('livro fechado', const BookClosedException()),
+      ('falha fatal', WorkerFailedException('x')),
+    ]) {
+      for (final retried in [false, true]) {
+        test('$name ${retried ? 'na repetição' : 'no pedido'}: 0 páginas, sem '
+            'fonte reserva nem outro pedido', () async {
+          final sink = CollectingDiagnosticSink();
+          final images = _Images([if (retried) _broken, ..._always(end)]);
+          final p = _paginator(book(), images: images, sink: sink);
+          await _finish(p);
+          expect(images.calls, retried ? 2 : 1);
+          expect(p.index.pageCountOf(0), 0);
+          expect(sink.diagnostics.map((d) => d.code), [
+            DiagnosticCodes.layoutChapterUnavailable,
+          ]);
+        });
+      }
+    }
+
+    test('paginador descartado durante o pedido que falha: sem repetição nem '
+        'diagnóstico', () async {
+      final sink = CollectingDiagnosticSink();
+      final images = _Images(_always(_broken))..hold = Completer();
+      final measurer = FakeTextMeasurer();
+      final p = _paginator(
+        _Book([illustrated()]),
+        images: images,
+        sink: sink,
+        measurer: measurer,
+      );
+      final step = p.step(target: here);
+      await pumpEventQueue();
+      expect(images.calls, 1, reason: 'controle: o pedido está em voo');
+      p.dispose();
+      images.hold!.complete();
+      await step;
+      expect(images.calls, 1);
+      expect(measurer.layoutCalls, 0);
+      expect(sink.diagnostics, isEmpty);
+    });
+
+    test('reconfigure durante o pedido que falha: o layout velho não repete '
+        'nem relata; o novo pede de novo e sai com a imagem', () async {
+      final sink = CollectingDiagnosticSink();
+      final images = _Images([_broken])..hold = Completer();
+      final p = _paginator(_Book([illustrated()]), images: images, sink: sink);
+      final step = p.step(target: here);
+      await pumpEventQueue();
+      expect(images.calls, 1, reason: 'controle: o pedido está em voo');
+      final reconfigured = p.reconfigure(config: small, keep: here);
+      images.hold!.complete();
+      await step;
+      expect(images.calls, 1);
+      await reconfigured;
+      await _finish(p);
+      expect(images.calls, 2);
+      expect(hasImage(await p.page(0)), isTrue);
+      expect(sink.diagnostics, isEmpty);
+    });
+
+    for (final mode in [ReadingMode.singlePage, ReadingMode.scroll]) {
+      test('${mode.name}: a página refeita de um capítulo sem imagens é a do '
+          'índice, sem pedir de novo', () async {
+        final config = LayoutConfig(
+          viewportWidth: 448,
+          viewportHeight: 624,
+          mode: mode,
+        );
+        final images = _Images([_broken, _broken]);
+        final p = _paginator(book(), images: images, config: config);
+        await _finish(p);
+        final total = p.index.pageCountOf(0);
+        final first = [for (var n = 0; n < total; n++) _shape(await p.page(n))];
+        await _finish(p, target: far);
+        await p.step(target: far);
+        expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+        for (var n = 0; n < total; n++) {
+          expect(_shape(await p.page(n)), first[n], reason: 'página $n');
+        }
+        expect(images.calls, 2);
+      });
+    }
+
+    test('depois do reconfigure as imagens são pedidas de novo, também na '
+        'configuração em que faltaram (fora do cache)', () async {
+      final images = _Images([_broken, _broken]);
+      final p = _paginator(book(), images: images);
+      await _finish(p);
+      expect(hasImage(await p.page(0)), isFalse, reason: 'controle');
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      expect(images.calls, 3);
+      expect(hasImage(await p.page(0)), isTrue);
+      await p.reconfigure(config: _config, keep: here);
+      await _finish(p);
+      expect(images.calls, 3, reason: 'o tamanho já se sabe');
+      expect(hasImage(await p.page(0)), isTrue);
+      // O índice é o de quem sempre teve a imagem, não o guardado sem ela.
+      final sound = _paginator(book(), images: _Images());
+      await _finish(sound);
+      List<DocumentPosition> starts(BookPaginator x) => [
+        for (var n = 0; n < x.index.length; n++) x.positionOf(n),
+      ];
+      expect(starts(p), starts(sound));
+      // Controle: a configuração com as imagens volta do cache.
+      final before = images.calls;
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      expect(p.index.pageCountOf(0), greaterThan(4));
+      expect(images.calls, before);
+    });
+
+    test('refazer a página não pede as imagens de novo: uma falha nova não '
+        'a esvazia nem relata nada', () async {
+      final sink = CollectingDiagnosticSink();
+      final images = _Images();
+      final p = _paginator(book(), images: images, sink: sink);
+      await _finish(p);
+      final first = _shape(await p.page(0));
+      await _finish(p, target: far);
+      await p.step(target: far);
+      expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+      images.errors.addAll(_always(_broken));
+      expect(_shape(await p.page(0)), first);
+      expect(images.calls, 1);
+      expect(sink.diagnostics, isEmpty);
+    });
+
+    test('capítulo com uma imagem já conhecida e outra nova: só a nova é '
+        'pedida, e as duas aparecem', () async {
+      final images = _Images();
+      final p = _paginator(
+        _Book([
+          chapter('<img src="a.png"/>'),
+          chapter('<img src="a.png"/><img src="b.png"/>'),
+        ]),
+        images: images,
+      );
+      await _finish(p);
+      expect(images.asked, [
+        ['OEBPS/text/a.png'],
+        ['OEBPS/text/b.png'],
+      ]);
+      final page = await p.page(p.index.firstPageOfChapter(1));
+      expect(
+        [
+          for (final i in page.items.whereType<ImageItem>())
+            (i.path, i.rect.width, i.rect.height),
+        ],
+        [('OEBPS/text/a.png', 100, 80), ('OEBPS/text/b.png', 100, 80)],
+      );
+    });
+
+    test('imagem sem tamanho: não é pedida de novo ao refazer a página nem '
+        'noutro capítulo; depois do reconfigure, sim', () async {
+      final images = _Images()..unreadable.add('OEBPS/text/a.png');
+      final p = _paginator(
+        _Book([illustrated(), illustrated(), _lines(100), _lines(100)]),
+        images: images,
+      );
+      await _finish(p);
+      final first = _shape(await p.page(0));
+      images.unreadable.clear();
+      await _finish(p, target: far);
+      await p.step(target: far);
+      expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+      expect(_shape(await p.page(0)), first);
+      expect(images.calls, 1);
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      expect(images.calls, 2);
+      expect(hasImage(await p.page(0)), isTrue);
+    });
+
+    for (final alone in [false, true]) {
+      test('erro comum no pedido ${alone ? 'um a um' : 'em lote'}: a imagem '
+          'fica sem tamanho, sem outro pedido até o reconfigure', () async {
+        final sink = CollectingDiagnosticSink();
+        final images = _Images([if (alone) _broken, StateError('interno')]);
+        final p = _paginator(book(), images: images, sink: sink);
+        await _finish(p);
+        final calls = alone ? 2 : 1;
+        expect(images.calls, calls);
+        final first = _shape(await p.page(0));
+        expect(first, contains('Mapa'));
+        await _finish(p, target: far);
+        await p.step(target: far);
+        expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+        expect(_shape(await p.page(0)), first);
+        expect(images.calls, calls);
+        expect(sink.diagnostics.map((d) => d.code), [
+          DiagnosticCodes.layoutImageUnreadable,
+        ]);
+        await p.reconfigure(config: small, keep: here);
+        await _finish(p);
+        expect(hasImage(await p.page(0)), isTrue);
+      });
+    }
+
+    /// Capítulo que usa as famílias [names], cada uma no seu arquivo.
+    TestChapter inFonts(List<String> names) => chapter(
+      [for (final n in names) '<p class="$n">texto</p>'].join(),
+      css: [
+        for (final n in names)
+          '@font-face{font-family:$n; src:url($n.ttf)} .$n{font-family:$n}',
+      ].join(' '),
+    );
+
+    /// Registro cujas fontes de [killers] derrubam o worker; os caminhos
+    /// lidos vão a [reads].
+    FontRegistry killing(
+      Set<String> killers,
+      List<String> reads,
+      CollectingDiagnosticSink sink,
+    ) => FontRegistry(_Loader([]), (path) async {
+      final name = path.split('/').last.split('.').first;
+      reads.add(name);
+      if (killers.contains(name)) {
+        throw WorkerFailedException('x', fatal: false);
+      }
+      return Uint8List.fromList([...'true'.codeUnits, 0, 1, 2, 3]);
+    }, sink: sink);
+
+    test('fonte já carregada: não é relatada nem lida de novo depois do teto '
+        'de quedas', () async {
+      final sink = CollectingDiagnosticSink();
+      final reads = <String>[];
+      final p = _paginator(
+        _Book([
+          inFonts(['Boa']),
+          inFonts(['Ma', 'Mb', 'Mc', 'Boa']),
+          inFonts(['Nova', 'Md', 'Boa']),
+          inFonts(['Tarde', 'Boa']),
+        ]),
+        fonts: killing({'Ma', 'Mb', 'Mc', 'Md'}, reads, sink),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(reads, [
+        'Boa',
+        ...['Ma', 'Ma', 'Mb'],
+        ...['Nova', 'Md'],
+      ], reason: '4 quedas');
+      for (final (name, lost) in [
+        ('Boa', false),
+        ('Ma', true),
+        ('Mb', true),
+        ('Mc', true),
+        ('Md', true),
+        ('Nova', false),
+        ('Tarde', true),
+      ]) {
+        expect(
+          sink.diagnostics.where((d) => d.message.contains('"$name"')),
+          hasLength(lost ? 1 : 0),
+          reason: name,
+        );
+      }
+    });
+
+    test('@font-face repetido (mesma família e arquivo) que derruba o worker: '
+        '2 quedas', () async {
+      final sink = CollectingDiagnosticSink();
+      final reads = <String>[];
+      const face = '@font-face{font-family:Ma; src:url(Ma.ttf)} ';
+      final p = _paginator(
+        _Book([
+          chapter(
+            '<p class="a">texto</p>',
+            css: '$face$face.a{font-family:Ma}',
+          ),
+        ]),
+        fonts: killing({'Ma'}, reads, sink),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(reads, ['Ma', 'Ma']);
+      expect(p.index.pageCountOf(0), 1);
+    });
+
+    test('falha numa configuração e volta à outra pelo cache: a página '
+        'refeita tem a imagem', () async {
+      final images = _Images();
+      final p = _paginator(book(), images: images);
+      await _finish(p);
+      final first = _shape(await p.page(0));
+      images.errors.addAll(_always(_broken));
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      await p.reconfigure(config: _config, keep: far);
+      await _finish(p, target: far);
+      expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+      expect(_shape(await p.page(0)), first);
+      expect(hasImage(await p.page(0)), isTrue);
+    });
+
+    /// Capítulo de 100 linhas na fonte do livro.
+    TestChapter lettered() => chapter(
+      '<p class="a">${wordsForLines(100)}</p>',
+      css:
+          '@font-face{font-family:Corpo; src:url(corpo.ttf)} '
+          'body{margin:0} p.a{margin:0; font-family:Corpo}',
+    );
+
+    for (final (name, error) in <(String, Object)>[
+      ('GalleyException', _broken),
+      ('queda do worker', WorkerFailedException('x', fatal: false)),
+      ('outro erro de leitura', StateError('disco')),
+    ]) {
+      test('fonte perdida ($name): outro capítulo não a carrega depois, e a '
+          'página refeita conserva contagem, início e texto', () async {
+        var reads = 0;
+        final loaded = <String>[];
+        final registry = FontRegistry(_Loader(loaded), (path) async {
+          if (reads++ < 2) throw error;
+          return Uint8List.fromList([...'true'.codeUnits, 0, 1, 2, 3]);
+        });
+        final p = _paginator(
+          _Book([lettered(), lettered(), lettered(), lettered()]),
+          fonts: registry,
+          measurer: _FontAwareMeasurer(loaded),
+        );
+        await _finish(p);
+        final total = p.index.pageCountOf(0);
+        final first = [for (var n = 0; n < total; n++) _shape(await p.page(n))];
+        await _finish(p, target: far);
+        await p.step(target: far);
+        expect(p.pageIfReady(0), isNull, reason: 'controle: fora da memória');
+        expect([
+          for (var n = 0; n < total; n++) _shape(await p.page(n)),
+        ], first);
+        expect(p.index.pageCountOf(0), total);
+        expect(reads, 2);
+        // Na repaginação ela é pedida de novo, menos a que derruba o worker.
+        await p.reconfigure(config: small, keep: here);
+        await _finish(p);
+        expect(loaded, hasLength(error is WorkerFailedException ? 0 : 1));
+        // De volta: o layout sem a fonte não vem do cache.
+        await p.reconfigure(config: _config, keep: here);
+        await _finish(p);
+        expect(
+          p.index.pageCountOf(0),
+          error is WorkerFailedException ? total : greaterThan(total),
+        );
+      });
+    }
+
+    test('fontes: falha que persiste, o texto sai na fonte reserva, com um '
+        'diagnóstico; a página refeita não as pede de novo', () async {
+      final sink = CollectingDiagnosticSink();
+      var reads = 0;
+      final registry = FontRegistry(_Loader([]), (path) async {
+        reads++;
+        throw _broken;
+      }, sink: sink);
+      final p = _paginator(
+        _Book([
+          chapter(
+            '<p class="a">${wordsForLines(100)}</p>',
+            css:
+                '@font-face{font-family:Corpo; src:url(corpo.ttf)} '
+                'body{margin:0} p.a{margin:0; font-family:Corpo}',
+          ),
+          _lines(100),
+          _lines(100),
+          _lines(100),
+        ]),
+        fonts: registry,
+        sink: sink,
+      );
+      await _finish(p);
+      expect(reads, 2);
+      expect(p.index.pageCountOf(0), 4);
+      final first = _shape(await p.page(1));
+      await _finish(p, target: far);
+      await p.step(target: far);
+      expect(p.pageIfReady(1), isNull, reason: 'controle: fora da memória');
+      expect(_shape(await p.page(1)), first);
+      expect(reads, 2);
+      expect(sink.diagnostics.map((d) => d.code), [
+        DiagnosticCodes.layoutFontUnusable,
+      ]);
+      // Outra configuração: pedidas de novo, sem repetir o diagnóstico.
+      await p.reconfigure(config: small, keep: here);
+      await _finish(p);
+      expect(reads, 4);
+      expect(sink.diagnostics, hasLength(1));
+    });
+  });
+
   group('índice de páginas', () {
     test('3 capítulos de 100, 1 e 45 linhas → 4 + 1 + 2 páginas', () async {
       final p = _paginator(_Book([_lines(100), _lines(1), _lines(45)]));
@@ -349,22 +883,235 @@ void main() {
   });
 
   group('capítulos que não dá para ler (Revisão 5)', () {
-    test('provedor com GalleyException → 0 páginas e diagnóstico', () async {
+    test('provedor com GalleyException → 1 página indisponível, a posição '
+        'cai nela, e diagnóstico', () async {
       final sink = CollectingDiagnosticSink();
       final p = _paginator(
         _Book([_lines(100), _lines(10), _lines(45)], failing: {1}),
         sink: sink,
       );
       await _finish(p);
-      expect(p.index.pageCountOf(1), 0);
+      expect(p.index.pageCountOf(1), 1);
       expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
       expect(p.index.pageCountOf(0), 4);
       expect(p.index.pageCountOf(2), 2);
-      expect(
-        p.pageOf(const DocumentPosition(1, 0, 0)),
-        p.index.firstPageOfChapter(2),
-      );
       expect(p.hadInternalError(1), isFalse);
+      final n = p.index.firstPageOfChapter(1);
+      expect(n, 4);
+      expect(p.index.firstPageOfChapter(2), 5);
+      for (final at in const [
+        DocumentPosition(1, 0, 0),
+        DocumentPosition(1, 5, 0),
+        DocumentPosition(1, 1 << 20, 7),
+      ]) {
+        expect(p.pageOf(at), n, reason: '$at');
+      }
+      expect(p.positionOf(n), const DocumentPosition(1, 0, 0));
+      final page = p.pageIfReady(n)!;
+      expect(page.unavailable, isTrue);
+      expect(page.unavailableSpine, 1);
+      expect(page.start, const DocumentPosition(1, 0, 0));
+      expect(page.clip, const LayoutRect(24, 24, 400, 576));
+      expect(page.items, isEmpty);
+      expect(page.paragraphs, isEmpty);
+      expect(page.positions, isEmpty);
+      // As vizinhas são páginas comuns.
+      expect((await p.page(n - 1)).unavailable, isFalse);
+      expect((await p.page(n + 1)).unavailable, isFalse);
+    });
+
+    test('indisponível: page e preparePage não pedem o capítulo de novo, '
+        'mesmo longe da janela', () async {
+      final book = _Book(
+        [_lines(10), _lines(100), _lines(100), _lines(100)],
+        failing: {0},
+      );
+      final p = _paginator(book);
+      await _finish(p, target: const DocumentPosition(3, 0, 0));
+      final before = book.calls.length;
+      expect((await p.page(0)).unavailableSpine, 0);
+      expect((await p.preparePage(0, budgetMicros: 1))?.unavailableSpine, 0);
+      expect(book.calls.length, before);
+      // Controle: um capítulo comum fora da memória é pedido.
+      await p.page(p.index.firstPageOfChapter(1));
+      expect(book.calls.length, before + 1);
+    });
+
+    test('indisponível conta 1 nos totais e no progresso', () async {
+      final p = _paginator(
+        _Book([_lines(100), _lines(10), _lines(45)], failing: {1}),
+      )..setEstimates([4, 9, 2]);
+      await _finish(p);
+      expect(p.estimatedPagesOf(1), 1);
+      expect(p.estimatedTotalPages, 7);
+      expect(p.progressOf(const DocumentPosition(1, 5, 0)), 4 / 7);
+      expect(p.progressOf(const DocumentPosition(2, 0, 0)), 5 / 7);
+    });
+
+    test('todos os capítulos indisponíveis: 1 página cada e o livro '
+        'completa', () async {
+      final p = _paginator(_Book([null, null, null], failing: {0, 1, 2}));
+      await _finish(p);
+      expect(p.index.length, 3);
+      expect(
+        [for (var n = 0; n < 3; n++) p.pageIfReady(n)?.unavailableSpine],
+        [0, 1, 2],
+      );
+    });
+
+    for (final sliced in [false, true]) {
+      final how = sliced ? 'preparePage' : 'page';
+      test('$how: capítulo já paginado que fica indisponível → cada página '
+          'fora da memória sai com o aviso e o próprio início, sem '
+          'renumerar; a falha passageira se cura', () async {
+        final failing = <int>{};
+        final sink = CollectingDiagnosticSink();
+        final p = _paginator(
+          _Book([
+            _lines(100),
+            _lines(100),
+            _lines(100),
+            _lines(100),
+          ], failing: failing),
+          sink: sink,
+        );
+        await _finish(p, target: const DocumentPosition(3, 0, 0));
+        final total = p.index.length;
+        final starts = [for (var n = 0; n < total; n++) p.positionOf(n)];
+        expect(p.index.pageCountOf(0), 4);
+        Future<PageContent?> get(int n) =>
+            sliced ? p.preparePage(n, budgetMicros: 1 << 30) : p.page(n);
+
+        failing.add(0);
+        for (var n = 0; n < 4; n++) {
+          expect(p.pageIfReady(n), isNull);
+          final page = (await get(n))!;
+          expect(page.unavailableSpine, 0, reason: 'página $n');
+          expect(page.start, starts[n], reason: 'página $n');
+          expect(page.clip, const LayoutRect(24, 24, 400, 576));
+          expect(page.items, isEmpty);
+          // Nada guardado: o próximo pedido tenta de novo.
+          expect(p.pageIfReady(n), isNull);
+        }
+        expect(p.index.length, total);
+        expect([for (var n = 0; n < total; n++) p.positionOf(n)], starts);
+        expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
+
+        failing.clear();
+        for (var n = 0; n < 4; n++) {
+          final page = (await get(n))!;
+          expect(page.unavailable, isFalse, reason: 'página $n');
+          expect(page.items, isNotEmpty, reason: 'página $n');
+          expect(page.start, starts[n]);
+        }
+        expect(p.index.length, total);
+      });
+
+      test('$how: erro interno ao refazer um capítulo já paginado → página '
+          'vazia comum', () async {
+        var broken = false;
+        final book = _Book([_lines(100), _lines(100), _lines(100)]);
+        final p = BookPaginator(
+          chapterCount: 3,
+          provider: (s) =>
+              broken ? throw StateError('interno') : book.provide(s),
+          measurer: FakeTextMeasurer(),
+          config: _config,
+          resources: (_) async => null,
+          imageSizes: resolveImageSizes,
+        );
+        await _finish(p, target: const DocumentPosition(2, 0, 0));
+        expect(p.pageIfReady(1), isNull);
+        broken = true;
+        final page = sliced ? (await p.preparePage(1))! : await p.page(1);
+        expect(page.unavailable, isFalse);
+        expect(page.items, isEmpty);
+        expect(page.start, p.positionOf(1));
+      });
+    }
+
+    test('repaginação: o indisponível continua 1 página, com a área nova; '
+        'se o provedor volta a entregar, o layout real', () async {
+      final failing = {1};
+      final book = _Book([
+        _lines(100),
+        _lines(45),
+        _lines(10),
+      ], failing: failing);
+      final p = _paginator(book);
+      await _finish(p);
+      const keep = DocumentPosition(1, 5, 0);
+      const small = LayoutConfig(viewportWidth: 448, viewportHeight: 336);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p, target: keep);
+      expect(p.index.pageCountOf(1), 1);
+      final page = p.pageIfReady(p.pageOf(keep)!)!;
+      expect(page.unavailableSpine, 1);
+      expect(page.clip, const LayoutRect(24, 24, 400, 288));
+
+      failing.clear();
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p, target: keep);
+      expect(p.index.pageCountOf(1), 2);
+      expect((await p.page(p.pageOf(keep)!)).unavailable, isFalse);
+    });
+
+    test('repaginação sem orçamento com keep depois do indisponível: 1 '
+        'página', () async {
+      final book = _Book([_lines(10), _lines(45), _lines(10)], failing: {1});
+      final p = _paginator(book);
+      const keep = DocumentPosition(2, 0, 0);
+      // Provedor novo sem resumos: os capítulos até o de keep são pedidos
+      // já na repaginação.
+      final n = await p.reconfigureNow(provider: book.provide, keep: keep);
+      expect(p.index.pageCountOf(1), 1);
+      expect(p.index.spineOf(n), 2);
+      expect(p.pageIfReady(p.index.firstPageOfChapter(1))?.unavailableSpine, 1);
+    });
+
+    test('cache: a página do indisponível não entra no lugar do layout '
+        'real, nem o layout real antigo no lugar dela', () async {
+      final failing = <int>{};
+      final book = _Book([_lines(10), _lines(100)], failing: failing);
+      final p = _paginator(book);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 4);
+      const keep = DocumentPosition(0, 0, 0);
+      const small = LayoutConfig(viewportWidth: 448, viewportHeight: 336);
+      // O capítulo deixa de poder ser lido numa configuração nova…
+      failing.add(1);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 1);
+      // …e, de volta à antiga, as 4 páginas do cache sairiam vazias.
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 1);
+      expect((await p.page(1)).unavailableSpine, 1);
+      // Legível de novo: o layout real, em ambas.
+      failing.clear();
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 4);
+      expect((await p.page(1)).unavailable, isFalse);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), greaterThan(4));
+    });
+
+    test('lado a lado: o indisponível abre a própria vista', () async {
+      final p = _paginator(
+        _Book([_lines(10), _lines(10), _lines(10)], failing: {1}),
+        config: const LayoutConfig(
+          viewportWidth: 896,
+          viewportHeight: 624,
+          mode: ReadingMode.spread,
+        ),
+      );
+      await _finish(p);
+      expect(p.index.length, 3);
+      final s = p.spreadOf(1);
+      expect((s.left, s.right), (1, null));
     });
 
     test(
@@ -976,6 +1723,22 @@ final class _ThrowingMeasurer implements TextMeasurer {
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
       _inner.relayout(previous, width);
+}
+
+/// Mede mais estreito (linhas mais curtas) depois que a fonte carrega.
+final class _FontAwareMeasurer implements TextMeasurer {
+  _FontAwareMeasurer(this.loaded);
+
+  final List<String> loaded;
+  final FakeTextMeasurer _inner = FakeTextMeasurer();
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
+      _inner.layout(spec, loaded.isEmpty ? width : width * 0.75);
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      _inner.relayout(previous, loaded.isEmpty ? width : width * 0.75);
 }
 
 final class _Loader implements FontLoader {

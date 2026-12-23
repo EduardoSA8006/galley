@@ -33,9 +33,13 @@ import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show debugGalleyController, readerEngineOf;
+import 'package:galley/src/features/layout/domain/book_paginator.dart'
+    show ChapterInput;
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/domain/chapter_source.dart'
+    show ChapterPriority;
 import 'package:galley/src/features/reader/domain/scroll_window.dart'
     show readingSpeedFor;
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
@@ -46,6 +50,8 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 import '../../../support/isolated_test_widgets.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/work_clock.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const double _w = 400;
 const double _h = 700;
@@ -547,7 +553,7 @@ void main() {
       ) async {
         final r = await _Rig.open(
           tester,
-          paragraphs: const [40, 340, 200, 200],
+          paragraphs: const [40, 680, 200, 200],
           idle: false,
         );
         final index = readerEngineOf(r.controller).paginator!.index;
@@ -589,6 +595,96 @@ void main() {
         await r.close();
       });
     }
+  });
+
+  // O capítulo seguinte falha com a área dele já na tela, no meio do
+  // arremesso: o esqueleto acaba no bloco de aviso. A entrega do capítulo
+  // fica segura até a área estimada aparecer; daí em diante, o caso espera
+  // cada estado, sem contar quadros.
+  testWidgets('capítulo seguinte falha durante o arremesso: bloco, não '
+      'esqueleto', (tester) async {
+    final gate = Completer<void>();
+    late final FaultChapterSource faults;
+    final r = await _Rig.open(
+      tester,
+      paragraphs: const [40, 200, 20],
+      idle: false,
+      controller: debugGalleyController(
+        sourceFactory: (book, _, _) async {
+          faults = await FaultChapterSource.open(
+            book,
+            FaultPlan()..crashOn(1, times: 2),
+            ManualSupervisorClock(),
+          );
+          return _GatedSource(faults, 1, gate);
+        },
+      ),
+    );
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final events = <ReaderEvent>[];
+    final sub = r.controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+    final engine = readerEngineOf(r.controller);
+    final paginator = engine.paginator!;
+    await r.goTo(const DocumentPosition(0, 70, 0));
+    expect(paginator.scrollExtentOf(1), isNull, reason: 'capítulo 1 seguro');
+    events.clear();
+
+    var movingAtFailure = false;
+    final report = await r.fling(
+      8000,
+      onFrame: (_) {
+        if (gate.isCompleted ||
+            r.sliver.debugUncoveredPaint != StripPaint.genericSkeleton) {
+          return;
+        }
+        movingAtFailure = r.position.isScrollingNotifier.value;
+        gate.complete();
+      },
+    );
+    // ignore: avoid_print
+    print('fluidez: falha no arremesso: $report');
+    expect(gate.isCompleted, isTrue, reason: 'controle: esqueleto na tela');
+    expect(movingAtFailure, isTrue, reason: 'controle: no arremesso');
+
+    String diagnosis() =>
+        'extensão do 1: ${paginator.scrollExtentOf(1)}, '
+        'envenenados: ${faults.debugPoisoned}, '
+        'faixas: ${r.sliver.debugStripPaint}, '
+        'sem faixa: ${r.sliver.debugUncoveredPaint}, '
+        'estado: ${r.controller.value.status}';
+    bool allInk() =>
+        r.sliver.debugUncoveredPaint == null &&
+        r.sliver.debugStripPaint.isNotEmpty &&
+        r.sliver.debugStripPaint.values.every((p) => p == StripPaint.ink);
+    await r.waitFor(
+      () => paginator.scrollExtentOf(1) != null && allInk(),
+      'a tela com tinta depois da falha',
+      diagnosis: diagnosis,
+    );
+    expect(faults.debugPoisoned, {1});
+    expect(paginator.scrollExtentOf(1), _h);
+    expect(paginator.index.pageCountOf(1), 1);
+    await r.waitFor(
+      () => events.whereType<PositionSettled>().isNotEmpty,
+      'o repouso depois do arremesso',
+      diagnosis: diagnosis,
+    );
+    expect(events.whereType<PositionSettled>(), hasLength(1));
+
+    // O bloco na tela, com tinta.
+    await r.goTo(const DocumentPosition(1, 0, 0));
+    final block = PageKey(1, 0, engine.session!.generation);
+    await r.waitFor(
+      () => r.sliver.debugStripPaint[block] == StripPaint.ink && allInk(),
+      'o bloco de aviso na tela',
+      diagnosis: diagnosis,
+    );
+    expect(engine.pages!.snapshotOf(block)!.content.unavailableSpine, 1);
+    expect(r.controller.value.status, isA<ReaderReady>());
+    await r.close();
   });
 
   // Task 6.2: parado perto da borda, o capítulo seguinte é posto sem
@@ -890,6 +986,23 @@ void main() {
       await r.close();
     });
   });
+}
+
+/// Só entrega o capítulo [held] à fonte de baixo depois de [gate].
+final class _GatedSource extends ProbeChapterSource {
+  _GatedSource(super.inner, this.held, this.gate);
+
+  final int held;
+  final Completer<void> gate;
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    if (spine == held) await gate.future;
+    return super.chapter(spine, priority: priority);
+  }
 }
 
 /// O teto do caso de tempo real com o capítulo seguinte por pôr.

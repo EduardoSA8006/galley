@@ -9,6 +9,7 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/style_fixture.dart';
+import '../../../support/windows_1252_encode.dart';
 
 /// Capítulo [spine] montado do corpo [body], com a folha padrão.
 ReadingText _rt(String body, {int spine = 0}) {
@@ -133,6 +134,111 @@ void main() {
       expect(r.exact, isTrue);
       expect(r.start, p.start);
       expect(r.end, t.end);
+    });
+
+    group('ocorrências que só diferem no tipo de aspa', () {
+      // A dobra de aspas é só da busca: a citação salva por versões
+      // anteriores continua achando a ocorrência dela, sem empate.
+      const straight = '"don\'t"';
+      const curly = '\u201Cdon\u2019t\u201D';
+      const angle = '\u00ABdon\u2019t\u00BB';
+      const zero = '\u201Cdon\u2019\u200Bt\u201D';
+      const book =
+          '<p>x $straight y</p><p>x $angle y</p>'
+          '<p>x $curly y</p><p>x $zero y</p>';
+
+      for (final saved in [straight, angle, curly, zero]) {
+        test('"${saved.runes.map((r) => r.toRadixString(16)).join(' ')}" '
+            'volta ao mesmo lugar', () {
+          final t = _rt(book);
+          final p = _at(t, saved);
+          // Só pela citação, com o contexto igual em todas.
+          final byQuote = _match(t, [
+            QuoteQuery(TextQuote(saved, prefix: 'x ', suffix: ' y')),
+          ]).single!;
+          expect((byQuote.start, byQuote.end), (p.start, p.end));
+          expect(byQuote.ties, 1);
+          expect(byQuote.folded, isFalse);
+          // Com as posições salvas certas.
+          final exact = _match(t, [
+            QuoteQuery(TextQuote(saved), start: p.start, end: p.end),
+          ]).single!;
+          expect(exact.exact, isTrue);
+          expect((exact.start, exact.end), (p.start, p.end));
+          // Com as posições de outra ocorrência: não conferem, e a citação
+          // decide.
+          final wrong = _at(t, saved == curly ? straight : curly);
+          final moved = _match(t, [
+            QuoteQuery(TextQuote(saved), start: wrong.start, end: wrong.end),
+          ]).single!;
+          expect(moved.exact, isFalse);
+          expect((moved.start, moved.end), (p.start, p.end));
+        });
+      }
+
+      test('a citação com aspas retas não casa as curvas', () {
+        final t = _rt('<p>x $curly y</p>');
+        expect(_match(t, [QuoteQuery(TextQuote(straight))]).single, isNull);
+        expect(_match(t, [QuoteQuery(TextQuote(curly))]).single, isNotNull);
+      });
+    });
+
+    group('citação salva até a 0.2.3, com os controles U+0080–U+009F no '
+        'lugar dos caracteres windows-1252', () {
+      // Os 27 caracteres de 0x80–0x9F do windows-1252.
+      const high = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
+
+      for (final c in high.split('')) {
+        final saved = asReadUntil023(c);
+        test('U+${saved.codeUnitAt(0).toRadixString(16)} casa $c', () {
+          final t = _rt('<p>x a${c}b y</p><p>x a ${c}b y</p><p>x ab y</p>');
+          for (final (now, old) in [
+            ('a${c}b', 'a${saved}b'),
+            ('a ${c}b', 'a ${saved}b'),
+          ]) {
+            final p = _at(t, now);
+            final r = _match(t, [
+              QuoteQuery(TextQuote(old), start: p.start, end: p.end),
+              QuoteQuery(TextQuote(old)),
+              QuoteQuery(TextQuote(now)),
+            ]);
+            expect([for (final m in r) m?.exact], [true, false, false]);
+            for (final m in r) {
+              expect((m!.start, m.end), (p.start, p.end));
+              expect((m.folded, m.ties), (false, 1));
+            }
+          }
+          // O caractere sozinho.
+          final p = _at(t, c);
+          final alone = _match(t, [
+            QuoteQuery(TextQuote(saved), start: p.start, end: p.end),
+          ]).single;
+          expect(alone?.exact, isTrue);
+        });
+      }
+
+      test('o prefixo e o sufixo com controles desempatam', () {
+        final t = _rt('<p>“ gato ”</p><p>— gato …</p><p>‘ gato ’</p>');
+        final at = t.text.indexOf('gato', t.text.indexOf('—'));
+        for (final quote in [
+          TextQuote('gato', prefix: '\u0097 '),
+          TextQuote('gato', suffix: ' \u0085'),
+        ]) {
+          final r = _match(t, [QuoteQuery(quote)]).single!;
+          expect(r.start, t.positionAt(at), reason: '$quote');
+          expect((r.score, r.ties), (1, 1), reason: '$quote');
+        }
+      });
+
+      test('casa também com caixa e acentos dobrados', () {
+        final t = _rt('<p>o “Žižek” disse…</p>');
+        final p = _at(t, '“Žižek” disse…');
+        final r = _match(t, [
+          QuoteQuery(TextQuote('\u0093\u009Ei\u008EEK\u0094 DISSE\u0085')),
+        ]).single!;
+        expect(r.folded, isTrue);
+        expect((r.start, r.end), (p.start, p.end));
+      });
     });
 
     test('não confere → busca', () {

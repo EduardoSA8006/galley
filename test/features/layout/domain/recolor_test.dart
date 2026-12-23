@@ -1,6 +1,7 @@
 // Spec SP6 §8.14.5: caminho "só cor" do paginador — tema novo sem
 // repaginar nem medir (Task 12).
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -250,6 +251,50 @@ void main() {
     expect(blank.styleEpoch, 7);
     expect(p.recolorMismatches, 1);
   });
+
+  // O indisponível não tem layout a conferir: pedir o resumo dele falharia
+  // e faria toda troca de tema repaginar o livro.
+  for (final withSummaries in [false, true]) {
+    final how = withSummaries ? 'pelos resumos' : 'pelos capítulos';
+    test('capítulo indisponível na janela ($how): recolor continua true, sem '
+        'pedi-lo', () async {
+      Never fail1() => throw ResourceNotFoundException('capítulo 1');
+      final book = _Book.all(_prefsClaro, 0);
+      final p = BookPaginator(
+        chapterCount: _bodies.length,
+        provider: (s) async => s == 1 ? fail1() : await book.provide(s),
+        measurer: FakeTextMeasurer(),
+        config: _config,
+        resources: (_) async => null,
+        imageSizes: (_, _) async => const {},
+      );
+      await _finish(p);
+      const at = DocumentPosition(1, 0, 0);
+      await p.step(target: at, budgetMicros: 1 << 30);
+      final n = p.pageOf(at)!;
+      expect(p.pageIfReady(n)?.unavailableSpine, 1);
+      p.retain(Object(), p.pageIfReady(n));
+
+      final dark = _Book.all(_prefsEscuro, 1);
+      final asked = <int>[];
+      final ok = await p.recolor(
+        provider: (s) async {
+          asked.add(s);
+          return s == 1 ? fail1() : await dark.provide(s);
+        },
+        summaries: withSummaries
+            ? (s) async {
+                asked.add(s);
+                return s == 1 ? fail1() : await dark.summarize(s);
+              }
+            : null,
+      );
+      expect(ok, isTrue);
+      expect(asked, isNot(contains(1)));
+      expect(asked, isNotEmpty);
+      expect(p.pageIfReady(n)?.unavailableSpine, 1);
+    });
+  }
 
   group('épocas vivas', () {
     /// Paginador com o capítulo 0 começado e incompleto, recolorido
