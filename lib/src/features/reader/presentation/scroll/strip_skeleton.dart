@@ -46,7 +46,10 @@ const double kSkeletonShortFraction = 0.6;
 ///   cada [kSkeletonGroup], presa ao lado em que a linha começa
 ///   ([textDirection]: à direita num livro RTL).
 ///
-/// A cor é a do texto de [theme] (o tema do fundo do quadro).
+/// A cor é a do texto de [theme] (o tema do fundo do quadro), translúcida
+/// sobre o fundo dele. O [canvas] já tem esse fundo na [strip]: onde nada
+/// mais foi pintado, sai a cor já misturada, com os mesmos pixels e sem a
+/// mistura que o rasterizador refaria em cada quadro composto (#117).
 void paintStripSkeleton(
   Canvas canvas,
   Rect strip,
@@ -56,12 +59,24 @@ void paintStripSkeleton(
   required double lineHeight,
   TextDirection textDirection = TextDirection.ltr,
 }) {
-  final text = Color(theme.fallbackText);
   if (content == null) {
-    _generic(canvas, strip, text, margins, lineHeight, textDirection);
+    _generic(canvas, strip, theme, margins, lineHeight, textDirection);
   } else {
-    _exact(canvas, strip, content, text);
+    _exact(canvas, strip, content, theme);
   }
+}
+
+/// A tinta do texto de [theme] a [alpha].
+Paint _soft(PagePaintContext theme, double alpha) =>
+    Paint()..color = Color(theme.fallbackText).withValues(alpha: alpha);
+
+/// A mesma tinta já misturada ao fundo de [theme], opaca: igual a [_soft]
+/// só sobre o fundo puro. Com o fundo translúcido, a própria [_soft].
+Paint _mixed(PagePaintContext theme, double alpha) {
+  final soft = _soft(theme, alpha);
+  final background = Color(theme.fallbackBackground);
+  if (background.a < 1) return soft;
+  return Paint()..color = Color.alphaBlend(soft.color, background);
 }
 
 /// A altura de linha do corpo de [content]: a mais frequente entre as
@@ -91,9 +106,20 @@ double? bodyLineHeightOf(PageContent content) {
   return best == null ? null : heights[best];
 }
 
-void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
-  final line = Paint()..color = text.withValues(alpha: kSkeletonLineAlpha);
-  final image = Paint()..color = text.withValues(alpha: kSkeletonImageAlpha);
+void _exact(
+  Canvas canvas,
+  Rect strip,
+  PageContent content,
+  PagePaintContext theme,
+) {
+  final line = _soft(theme, kSkeletonLineAlpha);
+  final image = _soft(theme, kSkeletonImageAlpha);
+  final mixedLine = _mixed(theme, kSkeletonLineAlpha);
+  final mixedImage = _mixed(theme, kSkeletonImageAlpha);
+  // O pé do que já foi pintado: a tinta misturada só vale abaixo dele, com
+  // 1 px de folga para as bordas suavizadas não dividirem um pixel. O que
+  // se sobrepõe (imagem na linha, linhas lado a lado) sai translúcido.
+  var inked = double.negativeInfinity;
   final clip = content.clip;
   final clipTop = clip.top.isFinite ? clip.top : double.negativeInfinity;
   final clipBottom = clip.bottom.isFinite ? clip.bottom : double.infinity;
@@ -138,8 +164,9 @@ void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
             if (!rect.isFinite) continue;
             canvas.drawRRect(
               RRect.fromRectAndRadius(rect, Radius.circular(h / 4)),
-              line,
+              rect.top >= inked + 1 ? mixedLine : line,
             );
+            inked = math.max(inked, rect.bottom);
           }
         case ImageItem(:final rect):
           final r = Rect.fromLTWH(
@@ -148,7 +175,9 @@ void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
             rect.width,
             rect.height,
           );
-          if (r.isFinite && !r.isEmpty) canvas.drawRect(r, image);
+          if (!r.isFinite || r.isEmpty) continue;
+          canvas.drawRect(r, r.top >= inked + 1 ? mixedImage : image);
+          inked = math.max(inked, r.bottom);
         case _:
           break;
       }
@@ -161,7 +190,7 @@ void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
 void _generic(
   Canvas canvas,
   Rect strip,
-  Color text,
+  PagePaintContext theme,
   PageInsets margins,
   double lineHeight,
   TextDirection direction,
@@ -174,7 +203,8 @@ void _generic(
   if (!(width > 0) || !left.isFinite) return;
   final h = lh * kSkeletonBarFraction;
   final inset = (lh - h) / 2;
-  final paint = Paint()..color = text.withValues(alpha: kSkeletonLineAlpha);
+  // As barras genéricas nunca se tocam.
+  final paint = _mixed(theme, kSkeletonLineAlpha);
   final end = strip.bottom - margins.bottom;
   var y = strip.top + margins.top;
   for (var i = 0; y + lh <= end + 0.01; i++, y += lh) {

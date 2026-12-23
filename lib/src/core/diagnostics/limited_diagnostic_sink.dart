@@ -38,7 +38,7 @@ final class LimitedDiagnosticSink implements DiagnosticSink {
           severity: first.severity,
           code: code,
           message:
-              'mais ${count - limit} ocorrência(s) de $code omitida(s) '
+              '${count - limit} more occurrence(s) of $code omitted '
               '(total $count)',
           location: first.location,
         ),

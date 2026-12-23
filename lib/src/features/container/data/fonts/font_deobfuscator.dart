@@ -36,7 +36,7 @@ Uint8List deobfuscateAdobe(Uint8List data, String uniqueIdentifier) {
       .replaceAll('-', '');
   if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(hex)) {
     throw FormatException(
-      'UUID inválido para ofuscação Adobe',
+      'Invalid UUID for Adobe obfuscation',
       uniqueIdentifier,
     );
   }

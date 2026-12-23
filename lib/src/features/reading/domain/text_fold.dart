@@ -9,6 +9,8 @@ library;
 
 import 'dart:typed_data';
 
+import '../../../core/text/windows_1252.dart';
+
 /// `и` e `И`: com a breve combinante seguinte (NFD) são `й`/`Й`.
 const int kCyrillicI = 0x0438;
 
@@ -34,6 +36,23 @@ bool isFoldSpace(int c) {
 /// `true` se [c] é controle (`Cc`) ou o hífen opcional U+00AD, que a
 /// consulta descarta.
 bool isFoldControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
+
+/// `ʼ` (letra apóstrofo), também o começo da dobra de caixa de `ŉ`.
+const int kModifierApostrophe = 0x02BC;
+
+/// `true` se [c] é invisível de largura zero sem valor de grafia, que a
+/// busca ignora: U+200B, U+2060 e U+FEFF. U+200C e U+200D ficam de fora:
+/// mudam a palavra (persa, línguas da Índia) ou o emoji.
+bool isSearchIgnorable(int c) => c == 0x200B || c == 0x2060 || c == 0xFEFF;
+
+/// A aspa ou o apóstrofo reto que [c] vale na busca (`’` → `'`, `“` →
+/// `"`), ou o próprio [c]. Só para a busca: as citações salvas distinguem
+/// o tipo de aspa.
+int foldSearchQuote(int c) {
+  if (c >= 0x2018 && c <= 0x201F) return c <= 0x201B ? 0x27 : 0x22;
+  if (c == 0x2039 || c == 0x203A || c == kModifierApostrophe) return 0x27;
+  return c == 0xAB || c == 0xBB ? 0x22 : c;
+}
 
 /// Tabela de dobra decodificada de três `String`s compactas.
 ///
@@ -108,13 +127,19 @@ final class FoldTable {
   /// de uma unidade, ou 0xFFFF para as que o laço trata à parte: removida,
   /// expandida, branco ([isFoldSpace]), controle ([isFoldControl]) e, com
   /// [foldDiacritics], `и`/`И` (que podem juntar com a breve seguinte).
+  ///
+  /// Há uma tabela por modo. Na da busca, as aspas e o apóstrofo abaixo de
+  /// U+2000 já saem retos ([foldSearchQuote]). Na das citações ([quote]), os
+  /// controles U+0080–U+009F já saem como a dobra do caractere windows-1252
+  /// deles ([windows1252OfControl]), se ela tem uma unidade.
   Uint16List singleUnitFolds({
     required bool foldCase,
     required bool foldDiacritics,
+    required bool quote,
   }) {
     final index = (foldCase ? 1 : 0) | (foldDiacritics ? 2 : 0);
     final resolved = _resolved[index] ??= _resolve(foldCase, foldDiacritics);
-    return resolved.single;
+    return quote ? resolved.quoteSingle : resolved.searchSingle;
   }
 
   _Resolved _resolve(bool foldCase, bool foldDiacritics) {
@@ -175,6 +200,28 @@ final class _Resolved {
   final List<String?> direct;
   final Map<int, String> presentation;
   final Uint16List single;
+
+  /// [single] com as aspas e o apóstrofo retos, para a busca.
+  late final Uint16List searchSingle = () {
+    final out = Uint16List.fromList(single);
+    for (final u in const [0xAB, 0xBB, kModifierApostrophe]) {
+      out[u] = foldSearchQuote(u);
+    }
+    return out;
+  }();
+
+  /// [single] com os controles U+0080–U+009F lidos como windows-1252, para
+  /// as citações.
+  late final Uint16List quoteSingle = () {
+    final out = Uint16List.fromList(single);
+    for (var u = 0x80; u <= 0x9F; u++) {
+      final c = windows1252OfControl(u);
+      if (c == u) continue;
+      final f = c < direct.length ? direct[c] : null;
+      out[u] = f == null ? c : (f.length == 1 ? f.codeUnitAt(0) : 0xFFFF);
+    }
+    return out;
+  }();
 }
 
 /// Os registros decodificados das três `String`s.
@@ -212,12 +259,12 @@ final class _Records {
     var i = start;
     while (i < end) {
       if (i + 1 >= end) {
-        throw FormatException('registro de dobra truncado', data, i);
+        throw FormatException('truncated fold record', data, i);
       }
       final unit = data.codeUnitAt(i);
       final n = data.codeUnitAt(i + 1) - 0x30;
       if (n < 0 || n > 9 || i + 2 + n > end) {
-        throw FormatException('registro de dobra inválido', data, i);
+        throw FormatException('invalid fold record', data, i);
       }
       map[unit] = data.substring(i + 2, i + 2 + n);
       i += 2 + n;

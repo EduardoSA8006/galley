@@ -328,7 +328,7 @@ void main() {
             ],
           },
         }),
-        _formatError(r'info JSON: $.metadata.titles[1].text deve ser texto'),
+        _formatError(r'info JSON: $.metadata.titles[1].text must be a string'),
       );
       expect(
         () => EpubInfo.fromJson({

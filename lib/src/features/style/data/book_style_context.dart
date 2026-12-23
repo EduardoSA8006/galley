@@ -151,7 +151,7 @@ final class BookStyleContext {
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.cssMissingStyleSheet,
-          message: 'folha de estilo ausente: $path',
+          message: 'missing stylesheet: $path',
           location: path,
         ),
       );
@@ -185,7 +185,7 @@ final class BookStyleContext {
           _importDiagnostic(
             DiagnosticCodes.cssImportCycle,
             importer,
-            'ciclo de @import em ${ref.path}; pulado',
+            '@import cycle at ${ref.path}; skipped',
           );
           continue;
         }
@@ -193,7 +193,7 @@ final class BookStyleContext {
           _importDiagnostic(
             DiagnosticCodes.cssImportLimit,
             importer,
-            '@import de ${ref.path} além de $kMaxImportDepth níveis; pulado',
+            '@import of ${ref.path} beyond $kMaxImportDepth levels; skipped',
           );
           continue;
         }
@@ -201,8 +201,8 @@ final class BookStyleContext {
           _importDiagnostic(
             DiagnosticCodes.cssImportLimit,
             importer,
-            '@import de ${ref.path} além de $kMaxImportsPerRoot por folha '
-            'raiz; pulado',
+            '@import of ${ref.path} beyond $kMaxImportsPerRoot per root '
+            'stylesheet; skipped',
           );
           continue;
         }
@@ -270,9 +270,9 @@ final class _BookLimiter implements DiagnosticSink {
           severity: diagnostic.severity,
           code: code,
           message:
-              'limite de $kDiagnosticReportLimit ocorrências de $code '
-              'atingido; demais diagnósticos deste código serão omitidos '
-              'neste livro',
+              'limit of $kDiagnosticReportLimit occurrences of $code '
+              'reached; further diagnostics with this code are omitted '
+              'for this book',
           location: diagnostic.location,
         ),
       );
@@ -290,7 +290,7 @@ final class _BookLimiter implements DiagnosticSink {
           severity: first.severity,
           code: code,
           message:
-              '$n ocorrência(s) de $code omitida(s) neste livro '
+              '$n occurrence(s) of $code omitted for this book '
               '(total ${_counts[code]})',
           location: first.location,
         ),

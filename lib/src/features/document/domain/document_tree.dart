@@ -308,7 +308,7 @@ final class DocumentTree {
 
   void _checkKind(int n, NodeKind kind) {
     if (_flags[n] & kindMask != kind.index) {
-      throw ArgumentError.value(n, 'n', 'não é um nó do tipo ${kind.name}');
+      throw ArgumentError.value(n, 'n', 'not a node of kind ${kind.name}');
     }
   }
 }

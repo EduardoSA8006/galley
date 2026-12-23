@@ -570,20 +570,10 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
   // do paginado e domina o tempo; ali vale só a conservação, que confere a
   // borda de cima visível de cada caixa decorada, nó a nó (Task 21b).
   if (pages.length <= 2000) {
-    // Começos de bloco abaixo do fim da página (corte além dela, relatados
-    // com o nó como último recurso) não aparecem: a página só com eles não
-    // sai (não pinta nada visível). Ficam de fora dos dois lados, nó a nó.
-    final cutStarts = {
-      for (final d in sink.diagnostics)
-        if (d.code == DiagnosticCodes.layoutOversizedContent &&
-            d.message.startsWith('começo de bloco abaixo'))
-          ?nodeOfLocation(d.location),
-    };
     int tops(Iterable<PageContent> ps) {
       var n = 0;
       for (final p in ps) {
         for (final d in p.items.whereType<BoxDecorationItem>()) {
-          if (cutStarts.contains(d.node)) continue;
           // Só caixas (fundo/bordas de um bloco, célula ou tabela): os
           // trechos finos das bordas colapsadas usam o lado de cima também
           // para a linha de baixo da tabela, que é fim (continuação), não
@@ -631,10 +621,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
     final want = tops(whole);
     final got = tops(pages);
     if (got < want) {
-      res.problems.add(
-        'caixa decorada sumiu: $got bordas de cima de $want '
-        '(${cutStarts.length} começos cortados fora da conta)',
-      );
+      res.problems.add('caixa decorada sumiu: $got bordas de cima de $want');
     }
   }
   // Cobertura (texto sob um nó cortado como último recurso, com o nó no

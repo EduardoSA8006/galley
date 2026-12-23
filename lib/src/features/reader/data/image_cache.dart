@@ -180,7 +180,7 @@ final class DecodedImageCache {
           path,
           DiagnosticCodes.layoutUnsupported,
           DiagnosticSeverity.info,
-          'imagem SVG não é decodificada: $path',
+          'SVG image is not decoded: $path',
         );
         return null;
       }
@@ -189,10 +189,10 @@ final class DecodedImageCache {
         bytes = await _read(path);
       } on Object catch (e) {
         // E/S passageira: não marca o caminho como falho para sempre.
-        return _fail(path, 'leitura falhou: $e', permanent: false);
+        return _fail(path, 'failed to read: $e', permanent: false);
       }
       if (_disposed) return null;
-      if (bytes == null || bytes.isEmpty) return _fail(path, 'recurso ausente');
+      if (bytes == null || bytes.isEmpty) return _fail(path, 'not found');
       ui.Image? image;
       final hook = _decoder;
       var hookHandles = false;
@@ -211,11 +211,11 @@ final class DecodedImageCache {
         }
       }
       image ??= await _viaFlutter(bytes, key);
-      if (image == null) return _fail(path, 'decodificação falhou');
+      if (image == null) return _fail(path, 'decoding failed');
       if (_sizeOf(image) > _maxBytes) {
         // Gancho que ignorou o tamanho pedido: não cabe no teto.
         image.dispose();
-        return _fail(path, 'imagem maior que o teto do cache');
+        return _fail(path, 'image larger than the cache limit');
       }
       if (_disposed) {
         image.dispose();
@@ -225,7 +225,7 @@ final class DecodedImageCache {
       return image;
     } on TimeoutException {
       // Codec lento: pode dar certo depois, não é falha determinística.
-      return _fail(path, 'prazo de decodificação estourou', permanent: false);
+      return _fail(path, 'decoding timed out', permanent: false);
     } on Object catch (e) {
       return _fail(path, '$e');
     }
@@ -323,7 +323,7 @@ final class DecodedImageCache {
       path,
       DiagnosticCodes.layoutImageUnreadable,
       DiagnosticSeverity.warning,
-      'imagem ilegível ($detail): $path',
+      'unreadable image ($detail): $path',
     );
     return null;
   }

@@ -38,8 +38,8 @@ EpubVersion parseEpubVersion(XmlElement package, DiagnosticSink sink) {
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.opfVersionInvalid,
       message:
-          'Atributo version ausente ou inválido ("$version"); '
-          'assumindo ${hasNav ? 'EPUB 3 (item nav presente)' : 'EPUB 2'}.',
+          'Missing or invalid version attribute ("$version"); '
+          'assuming ${hasNav ? 'EPUB 3 (nav item present)' : 'EPUB 2'}.',
     ),
   );
   return hasNav ? EpubVersion.epub3 : EpubVersion.epub2;
@@ -84,8 +84,8 @@ EpubMetadata parseOpfMetadata(
     report(
       DiagnosticSeverity.info,
       DiagnosticCodes.opfRefinesTargetMissing,
-      'refines="#$target" aponta para um id inexistente no pacote; o '
-      'refinamento fica só em meta.',
+      'refines="#$target" points to an id not found in the package; the '
+      'refinement is kept only in meta.',
     );
   }
 
@@ -141,7 +141,7 @@ EpubMetadata parseOpfMetadata(
       const Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.opfTitleMissing,
-        message: 'O OPF não declara nenhum dc:title.',
+        message: 'The OPF declares no dc:title.',
       ),
     );
   }
@@ -189,8 +189,8 @@ EpubMetadata parseOpfMetadata(
       report(
         DiagnosticSeverity.info,
         DiagnosticCodes.opfIsbnInvalid,
-        'Identificador "$value" marcado como ISBN, mas o valor não é um ISBN '
-        'válido; esquema deduzido: ${identifier.scheme.name}.',
+        'Identifier "$value" is marked as ISBN, but the value is not a valid '
+        'ISBN; inferred scheme: ${identifier.scheme.name}.',
       );
     }
     if (uniqueIdentifier == null && id != null && id == uniqueIdentifierId) {
@@ -204,8 +204,8 @@ EpubMetadata parseOpfMetadata(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.opfUniqueIdentifierMissing,
         message:
-            'Nenhum dc:identifier com id "$uniqueIdentifierId"; '
-            'usando o primeiro identificador.',
+            'No dc:identifier with id "$uniqueIdentifierId"; '
+            'using the first identifier.',
       ),
     );
   }
@@ -223,7 +223,7 @@ EpubMetadata parseOpfMetadata(
     report(
       DiagnosticSeverity.warning,
       DiagnosticCodes.opfLanguageInvalid,
-      'dc:language "$language" não é uma tag de idioma válida; ignorado.',
+      'dc:language "$language" is not a valid language tag; ignored.',
     );
   }
   if (!anyValid &&
@@ -232,7 +232,7 @@ EpubMetadata parseOpfMetadata(
     report(
       DiagnosticSeverity.info,
       DiagnosticCodes.opfLanguageFromPackage,
-      'Nenhum dc:language válido; usando o xml:lang do package '
+      'No valid dc:language; using the xml:lang of the package '
       '("$packageLanguage").',
     );
   }
@@ -250,7 +250,7 @@ EpubMetadata parseOpfMetadata(
     report(
       DiagnosticSeverity.info,
       DiagnosticCodes.opfDateInvalid,
-      'Data "${d.raw}" inválida (ou sentinela); mantida só como texto.',
+      'Invalid (or sentinel) date "${d.raw}"; kept only as text.',
     );
   }
 
@@ -304,8 +304,8 @@ EpubMetadata parseOpfMetadata(
     report(
       DiagnosticSeverity.info,
       DiagnosticCodes.opfSeriesConflict,
-      'A série do EPUB 3 e a do Calibre divergem (nome ou posição); vale a '
-      'do EPUB 3.',
+      'The EPUB 3 and Calibre series differ (name or position); the EPUB 3 '
+      'one is used.',
     );
   }
 

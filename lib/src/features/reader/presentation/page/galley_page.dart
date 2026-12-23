@@ -135,7 +135,7 @@ final class _EntryKey {
 }
 
 final class _Entry {
-  _Entry(this.picture, this.imagePaths, this.images);
+  _Entry(this.picture, this.imagePaths, this.images, this.notice);
   final ui.Picture picture;
   final Set<String> imagePaths;
 
@@ -143,6 +143,21 @@ final class _Entry {
   /// quando foram desenhadas: o `Picture` as retém mesmo depois de o cache
   /// de imagens despejá-las (Task 25).
   final Map<ui.Image, int> images;
+
+  /// Os textos do bloco de aviso gravados ([_noticeOf]).
+  final _Notice? notice;
+}
+
+/// Título e mensagem do bloco de aviso.
+typedef _Notice = ({String? title, String message});
+
+/// Os textos do bloco de aviso de [page] em [ctx]; `null` numa página
+/// comum.
+_Notice? _noticeOf(PageContent page, PagePaintContext ctx) {
+  final spine = page.unavailableSpine;
+  return spine == null
+      ? null
+      : (title: ctx.unavailableTitle(spine), message: ctx.unavailableMessage);
 }
 
 /// Cache LRU dos `Picture` das páginas, por (página, geração de cor).
@@ -194,19 +209,28 @@ final class PagePictureCache {
   /// é emprestado: o cache o libera ao despejá-lo. Uma falha na gravação
   /// vira um `Picture` com o que deu para pintar (ou só o fundo) e um
   /// `reader.paintFailed` por (página, geração).
+  ///
+  /// A página de um capítulo indisponível é regravada quando os textos do
+  /// aviso em [ctx] são outros (o app trocou de idioma, ou a gravação foi
+  /// fora da tela, sem o idioma dele).
   ui.Picture pictureFor(PageSnapshot s, PagePaintContext ctx) {
     if (_disposed) throw StateError('PagePictureCache usado depois de dispose');
     final key = _EntryKey(s.key, s.colorGeneration);
+    final notice = _noticeOf(s.content, ctx);
     final hit = _entries.remove(key);
     if (hit != null) {
-      _entries[key] = hit;
-      return hit.picture;
+      if (hit.notice == notice) {
+        _entries[key] = hit;
+        return hit.picture;
+      }
+      hit.picture.dispose();
     }
     final images = Map<ui.Image, int>.identity();
     final entry = _Entry(
       _record(s, ctx, images),
       _imagePathsOf(s.content),
       images,
+      notice,
     );
     _insert(key, entry);
     return entry.picture;
@@ -263,7 +287,7 @@ final class PagePictureCache {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.readerPaintFailed,
           message:
-              'falha ao pintar a página ${page.local} do capítulo '
+              'failed to paint page ${page.local} of chapter '
               '${page.spine} ($where): $error',
         ),
       );
@@ -279,10 +303,11 @@ final class PagePictureCache {
     Map<ui.Image, int> drawn,
   ) {
     _records++;
-    final theme = s.paintContext ?? ctx;
-    final guarded = PagePaintContext(
-      fallbackBackground: theme.fallbackBackground,
-      fallbackText: theme.fallbackText,
+    // As cores são as da geração do snapshot; os textos do aviso, os de
+    // quem pinta.
+    final guarded = (s.paintContext ?? ctx).copyWith(
+      unavailableTitle: ctx.unavailableTitle,
+      unavailableMessage: ctx.unavailableMessage,
       imageOf: (item) {
         final image = ctx.imageOf(item);
         if (image != null && !drawn.containsKey(image)) {
@@ -310,7 +335,7 @@ final class PagePictureCache {
       // A página inteira falhou: `Picture` vazio (o fundo vem do render).
       if (recorder.isRecording) recorder.endRecording().dispose();
       drawn.clear();
-      reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
+      reportPaintFailure(s.key, s.colorGeneration, e, where: 'recording');
       return _emptyPicture();
     }
   }
@@ -399,7 +424,8 @@ void requestPageImages(
 /// Experimental: this API may change in any release.
 @experimental
 abstract interface class PageGeometry {
-  /// The content area (the painting clip).
+  /// The content area. In paged modes, glyphs of its first and last lines may
+  /// extend slightly past its top and bottom edges.
   Rect get contentRect;
 
   /// Where the page starts in the document.
@@ -501,10 +527,15 @@ final class PageSemanticsData {
     required this.text,
     required this.textDirection,
     required this.images,
+    this.noticeStart,
   });
 
   /// O texto de leitura (um parágrafo por linha).
   final String text;
+
+  /// Onde começa em [text] a mensagem do bloco de aviso, que está no idioma
+  /// do app e não no do livro; `null` numa página comum.
+  final int? noticeStart;
 
   /// A direção da parte dominante.
   final TextDirection textDirection;
@@ -514,19 +545,35 @@ final class PageSemanticsData {
 
   /// O início do texto, até [max] unidades (cortado num espaço quando dá):
   /// o anúncio da página nova.
+  /// O do bloco de aviso sai inteiro (a mensagem vem no fim).
   String head({int max = 160}) {
     final t = text.replaceAll('\n', ' ');
-    if (t.length <= max) return t;
+    if (t.length <= max || noticeStart != null) return t;
     final cut = t.lastIndexOf(' ', max);
     return t.substring(0, cut > max ~/ 2 ? cut : max);
   }
 }
 
 /// A semântica de [page] ([pageSemanticsParts]); `null` se o cálculo
-/// falhou (nada lança na semântica).
+/// falhou (nada lança na semântica). A de um capítulo indisponível é
+/// "título. mensagem", com os textos de [notice] (sem ele, vazia).
 @internal
-PageSemanticsData? pageSemanticsDataOf(PageContent page) {
+PageSemanticsData? pageSemanticsDataOf(
+  PageContent page, {
+  PagePaintContext? notice,
+}) {
   try {
+    final block = notice == null ? null : _noticeOf(page, notice);
+    if (block != null) {
+      final title = block.title;
+      final head = title == null || title.isEmpty ? '' : '$title. ';
+      return PageSemanticsData(
+        text: '$head${block.message}',
+        textDirection: TextDirection.ltr,
+        images: const [],
+        noticeStart: head.length,
+      );
+    }
     final parts = pageSemanticsParts(page);
     return PageSemanticsData(
       text: semanticsText(parts),
@@ -578,7 +625,11 @@ void describePageSemantics(
     ..explicitChildNodes = true
     ..textDirection = data.textDirection;
   if (data.text.isNotEmpty) {
-    config.attributedLabel = attributedInLocale(data.text, locale);
+    final notice = data.noticeStart;
+    config.attributedLabel = notice == null
+        ? attributedInLocale(data.text, locale)
+        : attributedInLocale(data.text.substring(0, notice), locale) +
+              AttributedString(data.text.substring(notice));
   }
 }
 
@@ -835,6 +886,11 @@ final class RenderGalleyPage extends RenderBox {
     if (identical(value, _ownerContext)) return;
     _ownerContext = value;
     _effective = null;
+    if (_snapshot?.content.unavailable ?? false) {
+      // O rótulo do bloco de aviso vem dos textos do contexto.
+      _semanticsOf = null;
+      markNeedsSemanticsUpdate();
+    }
     markNeedsPaint();
   }
 
@@ -942,11 +998,8 @@ final class RenderGalleyPage extends RenderBox {
     requestPageImages(page, _images, _dpr);
   }
 
-  PagePaintContext get _context => _effective ??= PagePaintContext(
-    fallbackBackground: _ownerContext.fallbackBackground,
-    fallbackText: _ownerContext.fallbackText,
+  PagePaintContext get _context => _effective ??= _ownerContext.copyWith(
     imageOf: pageImageLookup(_images, _dpr, _ownerContext.imageOf),
-    onItemError: _ownerContext.onItemError,
   );
 
   @override
@@ -974,13 +1027,13 @@ final class RenderGalleyPage extends RenderBox {
       try {
         canvas.drawPicture(_pictures.pictureFor(s, _context));
       } on Object catch (e) {
-        _report(s, e, 'gravação');
+        _report(s, e, 'recording');
       }
       _layers(canvas, s, geometry, above: true);
       _paintMarks(canvas, s, below: false);
     } on Object catch (e) {
       // Nada escapa do `paint`.
-      if (s != null) _report(s, e, 'página');
+      if (s != null) _report(s, e, 'page');
     } finally {
       canvas.restoreToCount(base);
     }
@@ -999,7 +1052,7 @@ final class RenderGalleyPage extends RenderBox {
       try {
         o.paint(canvas, s.pageSize, geometry);
       } on Object catch (e) {
-        _report(s, e, 'camada ${o.runtimeType}');
+        _report(s, e, 'layer ${o.runtimeType}');
       } finally {
         canvas.restoreToCount(depth);
       }
@@ -1016,7 +1069,7 @@ final class RenderGalleyPage extends RenderBox {
       if (range == null) return;
       marks.paint(canvas, s.content, range.start, range.end, below: below);
     } on Object catch (e) {
-      _report(s, e, 'marcações');
+      _report(s, e, 'marks');
     } finally {
       canvas.restoreToCount(depth);
     }
@@ -1045,7 +1098,7 @@ final class RenderGalleyPage extends RenderBox {
     if (content == null) return null;
     if (!identical(content, _semanticsOf)) {
       _semanticsOf = content;
-      _semantics = pageSemanticsDataOf(content);
+      _semantics = pageSemanticsDataOf(content, notice: _ownerContext);
     }
     return _semantics;
   }

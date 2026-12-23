@@ -53,7 +53,7 @@ EpubNavigation? _recoverNcx(
     Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.ncxInvalid,
-      message: 'NCX malformado: ${e.message}',
+      message: 'Malformed NCX: ${e.message}',
       location: ncxPath,
     ),
   );
@@ -73,7 +73,7 @@ EpubNavigation _readNcx(XmlDocument doc, String ncxPath, DiagnosticSink sink) {
             severity: DiagnosticSeverity.warning,
             code: DiagnosticCodes.navTooDeep,
             message:
-                'Navegação aninhada além de $maxNavDepth níveis; truncada.',
+                'Navigation nested deeper than $maxNavDepth levels; truncated.',
             location: ncxPath,
           ),
         );

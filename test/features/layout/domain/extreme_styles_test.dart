@@ -332,7 +332,7 @@ void main() {
             d,
       ];
       expect(own, hasLength(1), reason: own.map((d) => d.message).join('; '));
-      expect(own.single.message, contains('não é mostrado'));
+      expect(own.single.message, contains('not shown'));
       final range = rangeOfLocation(own.single.location);
       expect(range, isNotNull);
       expect(range!.fromNode, greaterThan(node));
@@ -451,7 +451,7 @@ void main() {
           (d) =>
               d.code == DiagnosticCodes.layoutOversizedContent &&
               nodeOfLocation(d.location) == div &&
-              d.message.contains('passa do pé'),
+              d.message.contains('overflows the bottom'),
         ),
         hasLength(1),
       );

@@ -122,7 +122,7 @@ final class EpubBook {
         // A falha original é a que interessa.
       }
       if (e is GalleyException) rethrow;
-      throw CorruptArchiveException('Falha ao interpretar o EPUB: $e');
+      throw CorruptArchiveException('Failed to parse the EPUB: $e');
     }
   }
 
@@ -219,7 +219,7 @@ final class EpubBook {
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.coverDrm,
-            message: 'Livro com DRM: a capa não é procurada.',
+            message: 'DRM-protected book: the cover is not looked up.',
             location: package.opfPath,
           ),
         );
@@ -257,7 +257,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw CorruptArchiveException('Falha ao interpretar o EPUB: $e');
+      throw CorruptArchiveException('Failed to parse the EPUB: $e');
     } finally {
       try {
         await (archive?.close() ?? source.close());
@@ -275,7 +275,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw NotAnEpubException('Não foi possível abrir o arquivo "$path": $e');
+      throw NotAnEpubException('Failed to open the file "$path": $e');
     }
   }
 
@@ -296,7 +296,7 @@ final class EpubBook {
       } on DrmProtectedException {
         if (!tolerateDrm) rethrow;
         throw MissingPackageDocumentException(
-          'Documento de pacote ilegível: $what cifrado.',
+          'Unreadable package document: $what is encrypted.',
         );
       }
     }
@@ -361,6 +361,11 @@ final class EpubBook {
   /// so a worker can reopen it; `null` if opened through [fromSource].
   @internal
   EpubOrigin? get origin => _origin;
+
+  /// The limits the book was opened with (those of [origin], when there is
+  /// one; through [fromSource], the ones passed to it).
+  @internal
+  ZipLimits get limits => _archive.limits;
 
   /// The EPUB version.
   EpubVersion get version => _opf.version;
@@ -485,7 +490,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler "$path": $e');
+      throw CorruptArchiveException('Failed to read "$path": $e');
     }
   }
 
@@ -515,7 +520,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler "$path": $e');
+      throw CorruptArchiveException('Failed to read "$path": $e');
     }
   }
 
@@ -550,7 +555,7 @@ final class EpubBook {
       rethrow;
     } catch (e) {
       if (_closed) throw const BookClosedException();
-      throw CorruptArchiveException('Falha ao ler o arquivo: $e');
+      throw CorruptArchiveException('Failed to read the file: $e');
     }
   }
 
@@ -573,7 +578,7 @@ final class EpubBook {
     } on GalleyException {
       rethrow;
     } catch (e) {
-      throw CorruptArchiveException('Falha ao fechar o arquivo: $e');
+      throw CorruptArchiveException('Failed to close the file: $e');
     }
   }
 
@@ -599,9 +604,9 @@ final class EpubBook {
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.fontDeobfuscationFailed,
         message: ids.isEmpty
-            ? 'Fonte ofuscada, mas o livro não tem identificador único.'
-            : 'Nenhum identificador é um UUID válido para a ofuscação '
-                  'Adobe.',
+            ? 'Obfuscated font, but the book has no unique identifier.'
+            : 'No identifier is a valid UUID for Adobe '
+                  'obfuscation.',
         location: path,
       ),
     );
@@ -680,7 +685,7 @@ ZipEntry? _findEntry(ZipArchive archive, String path, DiagnosticSink sink) {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.resourceCaseMismatch,
-        message: 'Recurso encontrado com caixa diferente: "${loose.name}".',
+        message: 'Resource found with different letter case: "${loose.name}".',
         location: path,
       ),
     );
@@ -695,7 +700,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       const Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeMissing,
-        message: 'Arquivo mimetype ausente.',
+        message: 'Missing mimetype file.',
         location: 'mimetype',
       ),
     );
@@ -706,7 +711,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       const Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.mimetypeNotFirst,
-        message: 'mimetype não é a primeira entrada do zip.',
+        message: 'mimetype is not the first entry of the zip.',
         location: 'mimetype',
       ),
     );
@@ -721,7 +726,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeInvalid,
-        message: 'Não foi possível ler o mimetype: $e',
+        message: 'Failed to read the mimetype: $e',
         location: 'mimetype',
       ),
     );
@@ -732,7 +737,7 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
       Diagnostic(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.mimetypeInvalid,
-        message: 'mimetype contém "$content", esperado "$_mimetype".',
+        message: 'mimetype contains "$content", expected "$_mimetype".',
         location: 'mimetype',
       ),
     );
@@ -784,18 +789,18 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
   final container = archive.entry(_containerPath);
   String reason;
   if (container == null) {
-    reason = 'META-INF/container.xml ausente';
+    reason = 'META-INF/container.xml is missing';
   } else {
     final rootfiles = parseContainerXml(
       decodeText(await archive.read(container)),
       sink,
     );
     if (rootfiles.isEmpty) {
-      reason = 'container.xml sem rootfile';
+      reason = 'container.xml has no rootfile';
     } else {
       final found = _findEntry(archive, rootfiles.first, sink);
       if (found != null) return found;
-      reason = 'rootfile "${rootfiles.first}" inexistente';
+      reason = 'rootfile "${rootfiles.first}" not found';
     }
   }
   final fallback = archive.entries
@@ -803,14 +808,14 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
       .firstOrNull;
   if (fallback == null) {
     throw MissingPackageDocumentException(
-      'Nenhum documento de pacote (.opf) encontrado ($reason).',
+      'No package document (.opf) found ($reason).',
     );
   }
   sink.report(
     Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.containerMissing,
-      message: '$reason; usando "${fallback.name}".',
+      message: '$reason; using "${fallback.name}".',
       location: _containerPath,
     ),
   );
@@ -860,8 +865,8 @@ Future<EpubNavigation> _loadNavigation(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.navFallbackToNcx,
           message:
-              'Documento de navegação sem entrada utilizável no sumário; '
-              'usando o sumário do NCX.',
+              'Navigation document has no usable table of contents entry; '
+              'using the NCX table of contents.',
           location: ncxItem!.path,
         ),
       );
@@ -882,8 +887,8 @@ Future<EpubNavigation> _loadNavigation(
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.navFallbackToNcx,
           message: navItem == null
-              ? 'EPUB 3 sem documento de navegação; usando o NCX.'
-              : 'Documento de navegação ausente ou inválido; usando o NCX.',
+              ? 'EPUB 3 without a navigation document; using the NCX.'
+              : 'Missing or invalid navigation document; using the NCX.',
           location: ncxItem!.path,
         ),
       );
@@ -895,7 +900,7 @@ Future<EpubNavigation> _loadNavigation(
     const Diagnostic(
       severity: DiagnosticSeverity.warning,
       code: DiagnosticCodes.navMissing,
-      message: 'Nenhuma navegação utilizável (nav.xhtml ou NCX).',
+      message: 'No usable navigation (nav.xhtml or NCX).',
     ),
   );
   return EpubNavigation.empty;

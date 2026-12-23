@@ -13,6 +13,14 @@
 /// medidor ([buildParagraph], regra A12(a)), na largura medida, com o
 /// alinhamento efetivo do medido ([effectiveAlign]) ou `justify`, e a cor de
 /// cada trecho pelo `styleRef` dele na paleta.
+///
+/// Bordas da página: com a entrelinha menor que a altura da fonte, a tinta
+/// das letras passa da caixa da linha, e um recorte reto não separa a cauda
+/// de uma linha do acento da seguinte. No modo de páginas, as linhas do
+/// parágrafo que a página não mostra são montadas transparentes
+/// ([_onlyShownLines]), e as que ela mostra podem passar para a margem. Na
+/// rolagem (`continuous`) nada disso vale: a tinta que passa da emenda de
+/// duas faixas sai metade em cada uma.
 library;
 
 import 'dart:math' as math;
@@ -21,17 +29,24 @@ import 'dart:ui' as ui;
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart'
     show buildParagraph, effectiveAlign, sameBreaks;
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/presentation/painting/unavailable_block.dart';
 import 'package:galley/src/features/style/domain/css_value.dart'
     show CssKeywords;
+
+/// `styleRef` dos trechos que ocupam lugar mas não são pintados: as linhas
+/// de um parágrafo que estão em outra página.
+const int kHiddenStyleRef = -2;
 
 /// Monta o `ui.Paragraph` de pintura de um parágrafo medido.
 abstract interface class PaintParagraphFactory {
   /// O parágrafo de [spec] já com `layout` em [width] (a largura em que foi
   /// medido), com as cores de [colors]; [justify] → `TextAlign.justify`.
-  /// Um trecho com `styleRef` fora da paleta (−1: o layout simples, sem
-  /// estilo) usa [fallbackText], a cor do tema.
+  /// Um trecho com `styleRef` [kHiddenStyleRef] é transparente. Outro com
+  /// `styleRef` fora da paleta (−1: o layout simples, sem estilo) usa
+  /// [fallbackText], a cor do tema.
   ui.Paragraph build(
     ParagraphSpec spec,
     double width,
@@ -63,15 +78,16 @@ final class FlutterPaintParagraphFactory implements PaintParagraphFactory {
     final align = justify && w.isFinite
         ? ui.TextAlign.justify
         : effectiveAlign(spec, w);
+    int colorOf(int ref, int Function(int ref) of) => switch (ref) {
+      kHiddenStyleRef => 0,
+      _ when ref >= 0 && ref < colors.length => of(ref),
+      _ => fallbackText,
+    };
     final paragraph = buildParagraph(
       spec,
       align,
-      textColor: (ref) => ref >= 0 && ref < colors.length
-          ? colors.textColor(ref)
-          : fallbackText,
-      decorationColor: (ref) => ref >= 0 && ref < colors.length
-          ? colors.decorationColor(ref)
-          : fallbackText,
+      textColor: (ref) => colorOf(ref, colors.textColor),
+      decorationColor: (ref) => colorOf(ref, colors.decorationColor),
     );
     try {
       paragraph.layout(ui.ParagraphConstraints(width: w));
@@ -86,7 +102,12 @@ final class FlutterPaintParagraphFactory implements PaintParagraphFactory {
 /// Parágrafos de pintura de uma página, prontos para o [paintPage]. Dono
 /// dos `ui.Paragraph`: [dispose] libera todos.
 final class PagePaintParagraphs {
-  PagePaintParagraphs._(this._paragraphs, this._markers, this._errors);
+  PagePaintParagraphs._(
+    this._paragraphs,
+    this._markers,
+    this._errors, {
+    required this._continuous,
+  });
 
   /// Por índice de `PageContent.paragraphs` (`null` = não referido por
   /// nenhum item, ou a montagem falhou).
@@ -98,6 +119,9 @@ final class PagePaintParagraphs {
   /// Erro da montagem, pela chave do parágrafo (índice de parágrafo ≥ 0)
   /// ou do marcador (`-1 − índice do item`).
   final Map<int, Object> _errors;
+
+  /// Montados para uma faixa da rolagem: com todas as linhas à vista.
+  final bool _continuous;
 
   bool _disposed = false;
 
@@ -160,7 +184,9 @@ const double _initialMicrosPerChar = 1;
 final class PagePaintParagraphsBuilder {
   /// Construtor para [page] com as cores [colors]; [fallbackText] é a cor
   /// do tema para o texto sem estilo na paleta (`styleRef` −1 do layout
-  /// simples); sem [clock], um cronômetro real.
+  /// simples); sem [clock], um cronômetro real. [continuous]: a página é
+  /// uma faixa da rolagem, e as linhas de fora dela continuam visíveis no
+  /// parágrafo (a tinta delas que entra na faixa é pintada por ela).
   PagePaintParagraphsBuilder(
     this._page,
     this._colors, {
@@ -168,6 +194,7 @@ final class PagePaintParagraphsBuilder {
     this._factory = const FlutterPaintParagraphFactory(),
     LayoutClock? clock,
     this._onJustifyFallback,
+    this._continuous = false,
   }) : _clock = clock ?? StopwatchClock(),
        _paragraphs = List<ui.Paragraph?>.filled(_page.paragraphs.length, null) {
     final seen = <int>{};
@@ -194,6 +221,10 @@ final class PagePaintParagraphsBuilder {
   final PaintParagraphFactory _factory;
   final LayoutClock _clock;
   final void Function(int spine)? _onJustifyFallback;
+  final bool _continuous;
+
+  /// Linhas à vista de cada parágrafo, calculadas na primeira montagem.
+  late final _ShownLines _shown = _ShownLines(_page);
 
   /// Unidades: índice de parágrafo (≥ 0) ou `-1 − índice do marcador`.
   final List<int> _units = [];
@@ -242,7 +273,12 @@ final class PagePaintParagraphsBuilder {
     if (!done) throw StateError('parágrafos de pintura ainda em montagem');
     if (_taken) throw StateError('resultado já entregue');
     _taken = true;
-    return PagePaintParagraphs._(_paragraphs, _markers, _errors);
+    return PagePaintParagraphs._(
+      _paragraphs,
+      _markers,
+      _errors,
+      continuous: _continuous,
+    );
   }
 
   /// Libera o que foi montado, se o [result] não foi entregue (idempotente).
@@ -282,7 +318,7 @@ final class PagePaintParagraphsBuilder {
   void _run(int unit) {
     try {
       if (unit >= 0) {
-        _paragraphs[unit] = _paragraphOf(_page.paragraphs[unit]);
+        _paragraphs[unit] = _paragraphOf(unit);
       } else {
         _markers[-1 - unit] = _markerOf(
           _page.items[-1 - unit] as ListMarkerItem,
@@ -293,8 +329,20 @@ final class PagePaintParagraphsBuilder {
     }
   }
 
-  ui.Paragraph _paragraphOf(MeasuredParagraph m) {
-    final spec = m.spec;
+  /// O `spec` do parágrafo só com as linhas à vista; se a medida dele falha,
+  /// inteiro (o pintor reporta a falha do item).
+  ParagraphSpec _pageSpec(int index) {
+    final m = _page.paragraphs[index];
+    try {
+      return _onlyShownLines(m, _shown.of(index));
+    } on Object {
+      return m.spec;
+    }
+  }
+
+  ui.Paragraph _paragraphOf(int index) {
+    final m = _page.paragraphs[index];
+    final spec = _continuous ? m.spec : _pageSpec(index);
     final width = m.width;
     final justify = spec.align == TextAlignSpec.justify && width.isFinite;
     final built = _factory.build(
@@ -350,6 +398,141 @@ final class PagePaintParagraphsBuilder {
   }
 }
 
+/// Linhas `[first, last]` de um parágrafo.
+typedef _LineRun = ({int first, int last});
+
+/// A caixa da linha [l] (do parágrafo com origem vertical em [dy]) cai
+/// dentro da área de conteúdo, de [top] a [bottom].
+bool _lineShown(LineInfo l, double dy, double top, double bottom) {
+  final t = dy + l.top;
+  return t + l.height > top + kLayoutEpsilon && t < bottom - kLayoutEpsilon;
+}
+
+/// As linhas de [item] que a área de conteúdo de [page] mostra, ou `null`:
+/// um float cortado traz também as linhas das outras páginas.
+_LineRun? _shownRun(PageContent page, TextLinesItem item) {
+  final m = page.paragraphs[item.paragraph];
+  final (top, bottom) = _verticalClip(page);
+  var first = math.max(0, item.firstLine);
+  var last = math.min(m.lineCount, item.firstLine + item.lineCount) - 1;
+  bool shown(int line) {
+    final l = m.lineAt(line);
+    if (_lineShown(l, item.dy, top, bottom)) return true;
+    // Uma linha sem altura não ocupa lugar: na borda, conta como à vista (o
+    // texto do item não pode sumir).
+    final t = item.dy + l.top;
+    return l.height <= kLayoutEpsilon &&
+        t >= top - kLayoutEpsilon &&
+        t <= bottom + kLayoutEpsilon;
+  }
+
+  while (first <= last && !shown(first)) {
+    first++;
+  }
+  while (last > first && !shown(last)) {
+    last--;
+  }
+  return first <= last ? (first: first, last: last) : null;
+}
+
+/// Topo e fundo da área de conteúdo (infinito se a altura não é finita).
+(double, double) _verticalClip(PageContent page) {
+  final top = _finite(page.clip.top);
+  final height = page.clip.height;
+  return (top, height.isFinite ? top + math.max(0.0, height) : double.infinity);
+}
+
+/// As linhas à vista numa página, calculadas por parágrafo: a falha na
+/// medida de um não atinge os outros.
+final class _ShownLines {
+  _ShownLines(this._page) {
+    for (final item in _page.items) {
+      if (item is TextLinesItem) (_items[item.paragraph] ??= []).add(item);
+    }
+  }
+
+  final PageContent _page;
+  final Map<int, List<TextLinesItem>> _items = {};
+  final Map<int, List<_LineRun>> _runs = {};
+
+  /// As linhas à vista do parágrafo [paragraph]; lança se a medida falha.
+  List<_LineRun> of(int paragraph) => _runs[paragraph] ??= [
+    for (final item in _items[paragraph] ?? const <TextLinesItem>[])
+      ?_shownRun(_page, item),
+  ];
+}
+
+/// O `spec` de [m] com o texto fora das linhas [shown] transparente e sem
+/// decoração. Só a cor muda: o motor junta no shaping os trechos de mesma
+/// fonte, então as quebras e os lugares das letras ficam iguais.
+ParagraphSpec _onlyShownLines(MeasuredParagraph m, List<_LineRun> shown) {
+  final spec = m.spec;
+  final length = spec.text.length;
+  final lines = [...shown]..sort((a, b) => a.first.compareTo(b.first));
+  // Os trechos do texto fora das linhas à vista.
+  final hidden = <(int, int)>[];
+  var at = 0;
+  for (final run in lines) {
+    final start = run.first == 0 ? 0 : m.lineAt(run.first).start;
+    if (start > at) hidden.add((at, start));
+    final end = run.last + 1 >= m.lineCount ? length : m.lineAt(run.last).end;
+    at = math.max(at, end);
+  }
+  if (at < length) hidden.add((at, length));
+  if (hidden.isEmpty) return spec;
+
+  final runs = <TextRunSpec>[];
+  var h = 0;
+  void add(int start, int end, TextStyleSpec style) {
+    TextStyleSpec? clear;
+    var from = start;
+    while (from < end) {
+      while (h < hidden.length && hidden[h].$2 <= from) {
+        h++;
+      }
+      final (a, b) = h < hidden.length ? hidden[h] : (end, end);
+      final hide = a <= from;
+      final to = math.min(end, hide ? b : a);
+      runs.add(
+        TextRunSpec(from, to, hide ? clear ??= _hiddenStyle(style) : style),
+      );
+      from = to;
+    }
+  }
+
+  var pos = 0;
+  for (final run in spec.runs) {
+    final start = run.start.clamp(pos, length);
+    final end = run.end.clamp(start, length);
+    add(pos, start, spec.baseStyle);
+    add(start, end, run.style);
+    pos = end;
+  }
+  add(pos, length, spec.baseStyle);
+  return ParagraphSpec(
+    text: spec.text,
+    runs: runs,
+    placeholders: spec.placeholders,
+    direction: spec.direction,
+    align: spec.align,
+    baseStyle: spec.baseStyle,
+  );
+}
+
+/// [s] sem pintura: a mesma medida, transparente e sem decoração.
+TextStyleSpec _hiddenStyle(TextStyleSpec s) => TextStyleSpec(
+  fontFamilies: s.fontFamilies,
+  fontSize: s.fontSize,
+  fontWeight: s.fontWeight,
+  italic: s.italic,
+  letterSpacing: s.letterSpacing,
+  wordSpacing: s.wordSpacing,
+  lineHeight: s.lineHeight,
+  styleRef: kHiddenStyleRef,
+  fontFeatures: s.fontFeatures,
+  locale: s.locale,
+);
+
 /// O que o [paintPage] precisa de fora: as cores do tema (quando o
 /// capítulo não dá), as imagens decodificadas e para onde vão as falhas.
 final class PagePaintContext {
@@ -359,6 +542,8 @@ final class PagePaintContext {
     required this.fallbackText,
     required this.imageOf,
     required this.onItemError,
+    this.unavailableTitle = _noTitle,
+    this.unavailableMessage = kUnavailableChapterMessage,
   });
 
   /// Fundo da página quando `ChapterColors.pageBackground` é `null` (ARGB).
@@ -380,6 +565,30 @@ final class PagePaintContext {
   /// detectado em debug (o `assert` de `drawParagraph`); em release não há
   /// essa conferência — o dono dos parágrafos é o [PagePaintParagraphs].
   final void Function(Object error, int itemIndex) onItemError;
+
+  /// O título do capítulo do item do spine dado, para o bloco de aviso
+  /// (`null`: o sumário não o tem).
+  final String? Function(int spine) unavailableTitle;
+
+  /// A mensagem do bloco de aviso, já no idioma do app.
+  final String unavailableMessage;
+
+  static String? _noTitle(int _) => null;
+
+  /// Este contexto com os campos dados trocados.
+  PagePaintContext copyWith({
+    ui.Image? Function(ImageItem item)? imageOf,
+    void Function(Object error, int itemIndex)? onItemError,
+    String? Function(int spine)? unavailableTitle,
+    String? unavailableMessage,
+  }) => PagePaintContext(
+    fallbackBackground: fallbackBackground,
+    fallbackText: fallbackText,
+    imageOf: imageOf ?? this.imageOf,
+    onItemError: onItemError ?? this.onItemError,
+    unavailableTitle: unavailableTitle ?? this.unavailableTitle,
+    unavailableMessage: unavailableMessage ?? this.unavailableMessage,
+  );
 }
 
 /// Pinta o fundo da página (`ChapterColors.pageBackground` ou o fallback do
@@ -397,10 +606,13 @@ void paintPageBackground(
   );
 }
 
-/// Pinta [page] em [canvas] na página de [pageSize]: recortados pela área
-/// de conteúdo (`page.clip`), os itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
-/// prontos). Cada item num `try`: uma exceção vai a
-/// [PagePaintContext.onItemError] e a pintura segue.
+/// Pinta [page] em [canvas] na página de [pageSize]: os itens em ordem,
+/// recortados pela área de conteúdo (`page.clip`); no modo de páginas, só a
+/// tinta das letras de uma linha inteira nela passa para as margens de cima
+/// e de baixo. Só grava (os parágrafos de [paragraphs] já estão prontos). Cada item num `try`: uma exceção vai a
+/// [PagePaintContext.onItemError] e a pintura segue. A página de um
+/// capítulo indisponível, sem itens, recebe o bloco de aviso
+/// ([paintUnavailableBlock]).
 ///
 /// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
 /// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
@@ -428,12 +640,42 @@ void paintPage(
   final height = clip.height.isFinite
       ? math.max(0.0, clip.height)
       : math.max(0.0, pageSize.height - top);
-  final base = canvas.getSaveCount();
-  canvas
-    ..save()
-    ..clipRect(ui.Rect.fromLTWH(left, top, width, height));
   final content = ui.Rect.fromLTWH(left, top, width, height);
-  final painter = _ItemPainter(canvas, page, paragraphs, colors, ctx, content);
+  final base = canvas.getSaveCount();
+  final unavailable = page.unavailableSpine;
+  if (unavailable != null) {
+    canvas
+      ..save()
+      ..clipRect(content);
+    try {
+      paintUnavailableBlock(
+        canvas,
+        LayoutRect(left, top, width, height),
+        title: ctx.unavailableTitle(unavailable),
+        message: ctx.unavailableMessage,
+        textColor: ctx.fallbackText,
+        background: colors.pageBackground ?? ctx.fallbackBackground,
+      );
+    } finally {
+      canvas.restoreToCount(base);
+    }
+    return;
+  }
+  final painter = _ItemPainter(
+    canvas,
+    page,
+    paragraphs,
+    colors,
+    ctx,
+    content,
+    // As margens de cima e de baixo, para a tinta das letras.
+    ui.Rect.fromLTRB(
+      content.left,
+      math.min(0, content.top),
+      content.right,
+      math.max(pageSize.height, content.bottom),
+    ),
+  );
   final items = page.items;
   for (var i = 0; i < items.length; i++) {
     final depth = canvas.getSaveCount();
@@ -451,12 +693,12 @@ void paintPage(
       canvas.restoreToCount(depth);
     }
   }
-  canvas.restoreToCount(base);
 }
 
 double _finite(double v) => v.isFinite ? v : 0;
 
-/// Pinta um item (coordenadas da página; [content] é o `clip`).
+/// Pinta um item (coordenadas da página; [content] é o `clip`, e [bleed],
+/// ele com as margens de cima e de baixo).
 final class _ItemPainter {
   _ItemPainter(
     this.canvas,
@@ -465,6 +707,7 @@ final class _ItemPainter {
     this.colors,
     this.ctx,
     this.content,
+    this.bleed,
   );
 
   final ui.Canvas canvas;
@@ -473,6 +716,10 @@ final class _ItemPainter {
   final ChapterColors colors;
   final PagePaintContext ctx;
   final ui.Rect content;
+  final ui.Rect bleed;
+
+  /// As linhas à vista por parágrafo (só no modo de páginas).
+  late final _ShownLines _shown = _ShownLines(page);
 
   /// As caixas cujos fundos já foram gravados nesta página.
   final List<ui.Rect> _backgrounds = [];
@@ -482,51 +729,102 @@ final class _ItemPainter {
       case TextLinesItem():
         _text(item);
       case BoxDecorationItem():
+        canvas.clipRect(content);
         _box(item);
       case ListMarkerItem():
         final p = paragraphs._marker(index);
-        canvas.drawParagraph(
-          p,
-          ui.Offset(item.x, item.baseline - p.alphabeticBaseline),
-        );
+        final top = item.baseline - p.alphabeticBaseline;
+        final whole = !paragraphs._continuous && _inside(top, top + p.height);
+        canvas
+          ..clipRect(whole ? bleed : content)
+          ..drawParagraph(p, ui.Offset(item.x, top));
       case ImageItem():
+        canvas.clipRect(content);
         _image(item);
     }
   }
 
   // ---------------------------------------------------------------- texto
 
-  /// O parágrafo inteiro recortado pela faixa vertical das linhas do item:
-  /// em cima, a borda da caixa da primeira linha se a linha anterior existe
-  /// e cai dentro do clip (pintada por outro item — a remontada do hífen,
-  /// ou o pedaço seguinte); senão, o clip (acentos vazam até ele). O mesmo
-  /// embaixo. Na horizontal, o clip.
+  /// De [top] a [bottom] cabe inteiro na área de conteúdo.
+  bool _inside(double top, double bottom) =>
+      top >= content.top - kLayoutEpsilon &&
+      bottom <= content.bottom + kLayoutEpsilon;
+
   void _text(TextLinesItem item) {
-    final m = page.paragraphs[item.paragraph];
     final p = paragraphs._paragraph(item.paragraph);
-    final first = item.firstLine;
-    final last = first + item.lineCount - 1;
-    final count = m.lineCount;
-    var top = content.top;
-    var bottom = content.bottom;
-    if (first > 0 && first < count && _shown(m.lineAt(first - 1), item.dy)) {
-      top = item.dy + m.lineAt(first).top;
-    }
-    if (last >= 0 && last + 1 < count && _shown(m.lineAt(last + 1), item.dy)) {
-      final l = m.lineAt(last);
-      bottom = item.dy + l.top + l.height;
-    }
-    if (bottom <= top) return;
+    final band = paragraphs._continuous ? _stripBand(item) : _pageBand(item);
+    if (band == null || band.isEmpty) return;
     canvas
-      ..clipRect(ui.Rect.fromLTRB(content.left, top, content.right, bottom))
+      ..clipRect(band)
       ..drawParagraph(p, ui.Offset(item.dx, item.dy));
   }
 
-  /// A caixa da linha [l] (do parágrafo com origem vertical em [dy]) cai
-  /// dentro do clip.
-  bool _shown(LineInfo l, double dy) {
-    final t = dy + l.top;
-    return t + l.height > content.top + 0.01 && t < content.bottom - 0.01;
+  /// O recorte das linhas de [item] numa página, em que as outras linhas do
+  /// parágrafo são transparentes: a tinta passa da caixa da primeira e da
+  /// última até a caixa da linha vizinha escondida, inclusive (sem vizinha,
+  /// até a borda da página). Não passa da caixa se a vizinha é de outro item
+  /// (que a pinta), nem da área de conteúdo se a linha é cortada por ela.
+  ui.Rect? _pageBand(TextLinesItem item) {
+    final run = _shownRun(page, item);
+    if (run == null) return null;
+    final m = page.paragraphs[item.paragraph];
+    final all = _shown.of(item.paragraph);
+    bool painted(int line) =>
+        all.length > 1 && all.any((r) => r.first <= line && line <= r.last);
+    double topOf(int line) => item.dy + m.lineAt(line).top;
+    double bottomOf(int line) => topOf(line) + m.lineAt(line).height;
+
+    var top = bleed.top;
+    final first = run.first;
+    if (topOf(first) < content.top - kLayoutEpsilon) {
+      top = content.top;
+    } else if (first > 0) {
+      top = painted(first - 1) ? topOf(first) : topOf(first - 1);
+    }
+    var bottom = bleed.bottom;
+    final last = run.last;
+    if (bottomOf(last) > content.bottom + kLayoutEpsilon) {
+      bottom = content.bottom;
+    } else if (last + 1 < m.lineCount) {
+      bottom = painted(last + 1) ? bottomOf(last) : bottomOf(last + 1);
+    }
+    final band = ui.Rect.fromLTRB(
+      bleed.left,
+      math.max(top, bleed.top),
+      bleed.right,
+      math.min(bottom, bleed.bottom),
+    );
+    // Linhas e vizinhas sem altura: sem recorte, para o texto não sumir.
+    return band.isEmpty ? bleed : band;
+  }
+
+  /// O recorte das linhas de [item] numa faixa da rolagem: em cima, a borda
+  /// da caixa da primeira linha se a linha anterior existe e cai dentro da
+  /// faixa (pintada por outro item — a remontada do hífen, ou o pedaço
+  /// seguinte); senão, a faixa (acentos vazam até ela). O mesmo embaixo.
+  ui.Rect _stripBand(TextLinesItem item) {
+    final m = page.paragraphs[item.paragraph];
+    final first = item.firstLine;
+    final last = first + item.lineCount - 1;
+    final count = m.lineCount;
+    bool shown(int line) =>
+        _lineShown(m.lineAt(line), item.dy, content.top, content.bottom);
+    var top = content.top;
+    var bottom = content.bottom;
+    if (first > 0 && first < count && shown(first - 1)) {
+      top = item.dy + m.lineAt(first).top;
+    }
+    if (last >= 0 && last + 1 < count && shown(last + 1)) {
+      final l = m.lineAt(last);
+      bottom = item.dy + l.top + l.height;
+    }
+    return ui.Rect.fromLTRB(
+      content.left,
+      math.max(top, content.top),
+      content.right,
+      math.min(bottom, content.bottom),
+    );
   }
 
   // ------------------------------------------------------------ decoração

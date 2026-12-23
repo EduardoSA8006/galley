@@ -16,7 +16,9 @@ Map<String, Object?> _toReadiumLocator(
   }
   final href = anchor.href;
   if (href == null || href.isEmpty) {
-    throw StateError('a âncora não tem href; não há Locator sem ele');
+    throw StateError(
+      'the anchor has no href; a Locator cannot be built without it',
+    );
   }
   if (totalProgression != null &&
       !(totalProgression.isFinite &&
@@ -48,42 +50,42 @@ Map<String, Object?> _toReadiumLocator(
 
 TextAnchor _fromReadiumLocator(Object? json) {
   if (json is! Map) {
-    throw const InvalidPositionException('Locator não é um objeto');
+    throw const InvalidPositionException('Locator is not an object');
   }
   final rawHref = json['href'];
   if (rawHref is! String) {
-    throw InvalidPositionException('campo "href" inválido: $rawHref');
+    throw InvalidPositionException('invalid field "href": $rawHref');
   }
   final hash = rawHref.indexOf('#');
   final href = hash < 0 ? rawHref : rawHref.substring(0, hash);
   if (href.isEmpty) {
-    throw InvalidPositionException('campo "href" vazio: "$rawHref"');
+    throw InvalidPositionException('empty field "href": "$rawHref"');
   }
   final text = json['text'];
   if (text is! Map) {
-    throw const InvalidPositionException('campo "text" inválido');
+    throw const InvalidPositionException('invalid field "text"');
   }
   String? str(String key) {
     final v = text[key];
     if (v != null && v is! String) {
-      throw InvalidPositionException('campo "text.$key" inválido: $v');
+      throw InvalidPositionException('invalid field "text.$key": $v');
     }
     return v as String?;
   }
 
   final highlight = str('highlight');
   if (highlight == null || highlight.isEmpty) {
-    throw const InvalidPositionException('campo "text.highlight" ausente');
+    throw const InvalidPositionException('missing field "text.highlight"');
   }
   final before = str('before');
   final after = str('after');
   final locations = json['locations'];
   if (locations != null && locations is! Map) {
-    throw InvalidPositionException('campo "locations" inválido: $locations');
+    throw InvalidPositionException('invalid field "locations": $locations');
   }
   final raw = (locations as Map?)?['progression'];
   if (raw != null && raw is! num) {
-    throw InvalidPositionException('campo "progression" inválido: $raw');
+    throw InvalidPositionException('invalid field "progression": $raw');
   }
   try {
     return TextAnchor.fromQuote(
@@ -92,7 +94,7 @@ TextAnchor _fromReadiumLocator(Object? json) {
       progression: (raw as num?)?.toDouble(),
     );
   } on ArgumentError catch (e) {
-    throw InvalidPositionException('Locator inconsistente: ${e.message}');
+    throw InvalidPositionException('Inconsistent Locator: ${e.message}');
   }
 }
 
@@ -117,10 +119,10 @@ Map<String, Object?> _toWebAnnotationTarget(
 
 TextAnchor _fromWebAnnotationTarget(Object? json) {
   if (json is! Map) {
-    throw const InvalidPositionException('alvo não é um objeto');
+    throw const InvalidPositionException('target is not an object');
   }
   if (!json.containsKey('selector')) {
-    throw const InvalidPositionException('alvo sem "selector"');
+    throw const InvalidPositionException('target without "selector"');
   }
   final raw = json['selector'];
   // Um seletor ou uma lista deles; só o primeiro TextQuoteSelector vale.
@@ -136,19 +138,19 @@ TextAnchor _fromWebAnnotationTarget(Object? json) {
     }
   }
   if (selector == null) {
-    throw const InvalidPositionException('alvo sem TextQuoteSelector');
+    throw const InvalidPositionException('target without TextQuoteSelector');
   }
   String? str(String key) {
     final v = selector![key];
     if (v != null && v is! String) {
-      throw InvalidPositionException('campo "$key" inválido: $v');
+      throw InvalidPositionException('invalid field "$key": $v');
     }
     return v as String?;
   }
 
   final exact = str('exact');
   if (exact == null || exact.isEmpty) {
-    throw const InvalidPositionException('campo "exact" ausente ou vazio');
+    throw const InvalidPositionException('missing or empty field "exact"');
   }
   try {
     return TextAnchor.fromQuote(
@@ -159,6 +161,6 @@ TextAnchor _fromWebAnnotationTarget(Object? json) {
       ),
     );
   } on ArgumentError catch (e) {
-    throw InvalidPositionException('alvo inconsistente: ${e.message}');
+    throw InvalidPositionException('inconsistent target: ${e.message}');
   }
 }

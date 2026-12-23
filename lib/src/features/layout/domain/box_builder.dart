@@ -615,9 +615,7 @@ final class _BoxBuilder {
         if (block.open.length >= kMaxInlineNesting) {
           // Além do teto: sem InlineStart/InlineEnd (o texto mantém o
           // próprio estilo calculado), para o custo ficar linear.
-          _unsupported(
-            'aninhamento em linha além de $kMaxInlineNesting níveis',
-          );
+          _unsupported('inline nesting deeper than $kMaxInlineNesting levels');
           _generated(block, e, PseudoElement.before);
           return _Exit(_ExitKind.inlineFlat, pushed, element: e);
         }
@@ -700,7 +698,7 @@ final class _BoxBuilder {
       Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutUnsupported,
-        message: '$what não é suportado; tratado como fluxo normal',
+        message: '$what is not supported; treated as normal flow',
         location: document.path,
       ),
     );
@@ -1140,7 +1138,7 @@ final class _BoxBuilder {
       if (col > columns) columns = col;
     }
     if (clipped) {
-      _unsupported('tabela com mais de $kMaxTableColumns colunas');
+      _unsupported('a table with more than $kMaxTableColumns columns');
     }
     return columns > busyUntil.length ? columns : busyUntil.length;
   }

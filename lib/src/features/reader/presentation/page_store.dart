@@ -500,8 +500,8 @@ final class PageStore {
     _report(
       DiagnosticCodes.readerJustifyFallback,
       DiagnosticSeverity.info,
-      'O motor de texto quebrou um parágrafo justificado do capítulo '
-      '$spine em outras linhas; ele é pintado com o alinhamento medido.',
+      'The text engine broke a justified paragraph of chapter '
+      '$spine into different lines; it is painted with the measured alignment.',
     );
   }
 
@@ -640,6 +640,7 @@ final class PageStore {
       factory: _factory,
       clock: _clock,
       onJustifyFallback: reportJustifyFallback,
+      continuous: _paginator.config.mode == ReadingMode.scroll,
     );
     slot
       ..builder = builder
@@ -697,8 +698,8 @@ final class PageStore {
         _report(
           DiagnosticCodes.readerPaintFailed,
           DiagnosticSeverity.warning,
-          'A paleta do capítulo ${key.$1} (época ${key.$2}) não pôde ser '
-          'lida ($error); as páginas usam a anterior.',
+          'Failed to read the palette of chapter ${key.$1} (epoch ${key.$2}) '
+          '($error); the pages use the previous one.',
         );
       }
     }
@@ -988,12 +989,8 @@ final class PageStore {
 
   /// O contexto das gravações fora da tela: a mesma busca de imagem da
   /// página na tela (`pageImageLookup`).
-  PagePaintContext get _recordingContext => _recordContext ??= PagePaintContext(
-    fallbackBackground: _paintContext.fallbackBackground,
-    fallbackText: _paintContext.fallbackText,
-    imageOf: pageImageLookup(_images, _dpr, _paintContext.imageOf),
-    onItemError: _paintContext.onItemError,
-  );
+  PagePaintContext get _recordingContext => _recordContext ??= _paintContext
+      .copyWith(imageOf: pageImageLookup(_images, _dpr, _paintContext.imageOf));
 
   // ---------------------------------------------------------- épocas
 

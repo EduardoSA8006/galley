@@ -25,9 +25,11 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
@@ -39,6 +41,8 @@ import 'package:galley/src/features/reader/presentation/page_store.dart'
     show MountLane, PageStore;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart'
+    show kSkeletonLineAlpha;
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -48,6 +52,9 @@ import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../../../support/spin_guard.dart';
+import '../../../support/work_clock.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -55,13 +62,15 @@ const double _h = 624;
 /// A vista em [size]. Com [padding], a área segura do `MediaQuery` (a
 /// barra de status de um app edge-to-edge; para trocá-la sem recriar a
 /// vista, passe sempre um, mesmo `EdgeInsets.zero`); com [safeArea], um
-/// `SafeArea` em volta da vista a consome.
+/// `SafeArea` em volta da vista a consome. [locale]: o idioma do app
+/// (`null`: app sem `Localizations`).
 Widget _host(
   ControllerHarness h, {
   List<PageOverlay> overlays = const [],
   Size size = const Size(_w, _h),
   EdgeInsets? padding,
   bool safeArea = false,
+  Locale? locale,
 }) {
   Widget view = GalleyScrollView(controller: h.controller, overlays: overlays);
   if (safeArea) view = SafeArea(child: view);
@@ -73,6 +82,13 @@ Widget _host(
             .copyWith(padding: padding, viewPadding: padding),
         child: inner,
       ),
+    );
+  }
+  if (locale != null) {
+    view = Localizations(
+      locale: locale,
+      delegates: const [DefaultWidgetsLocalizations.delegate],
+      child: view,
     );
   }
   return Directionality(
@@ -141,6 +157,7 @@ Future<EpubBook> _book(
 /// Abre [book] na vista de rolagem. Com [urgentOnly], só fatias urgentes
 /// (o ocioso não pagina o resto do livro); senão, até não haver trabalho.
 /// [atReady] roda no `ReaderReady` (só com [urgentOnly]), antes dos quadros.
+/// Com [faults], o worker falha pelo plano; [locale], ver [_host].
 Future<ControllerHarness> _open(
   WidgetTester tester,
   EpubBook book, {
@@ -151,9 +168,15 @@ Future<ControllerHarness> _open(
   EdgeInsets? padding,
   bool safeArea = false,
   Size size = const Size(_w, _h),
+  FaultPlan? faults,
+  Locale? locale,
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
+    sourceFactory: faults == null
+        ? null
+        : (b, _, _) =>
+              FaultChapterSource.open(b, faults, ManualSupervisorClock()),
   )..settler = tester.pump;
   await tester.pumpWidget(
     _host(
@@ -162,6 +185,7 @@ Future<ControllerHarness> _open(
       padding: padding,
       safeArea: safeArea,
       size: size,
+      locale: locale,
     ),
   );
   if (urgentOnly) {
@@ -405,9 +429,13 @@ final class _LongRig {
       () => readerBook(chapters: 3, body: body),
     ))!;
     addTearDown(() => tester.runAsync(book.close));
-    final controller = GalleyController()
+    // O orçamento em trabalho: em que quadro uma troca de fonte ou um
+    // capítulo fica pronto não depende da carga da máquina.
+    final controller = workClockController()
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final r = _LongRig._(tester, controller, spin, placeholders);
+    // Também se o teste falhar antes do [close].
+    addTearDown(r.close);
     await tester.pumpWidget(r.widget);
     unawaited(controller.open(book));
     for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
@@ -519,7 +547,12 @@ final class _LongRig {
     }
   }
 
+  bool _closed = false;
+
+  /// Desmonta o leitor e descarta o controller (uma vez só).
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
@@ -3245,9 +3278,10 @@ void main() {
         () => readerBook(chapters: 4, body: body),
       ))!;
       addTearDown(() => tester.runAsync(book.close));
-      final controller = GalleyController()
+      final controller = workClockController()
         ..layout = const GalleyLayout(mode: ReadingMode.scroll);
       final r = _LongRig._(tester, controller, true, true);
+      addTearDown(r.close);
       await tester.pumpWidget(r.widget);
       unawaited(controller.open(book));
       for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
@@ -3368,6 +3402,96 @@ void main() {
       return n;
     }
 
+    /// A cor das barras no tema [theme]: a do texto a 12% sobre o fundo.
+    Color barColor(PagePaintContext theme) => Color.alphaBlend(
+      Color(theme.fallbackText).withValues(alpha: kSkeletonLineAlpha),
+      Color(theme.fallbackBackground),
+    );
+
+    // #117: as barras não pedem quadro nem se repintam sozinhas.
+    testWidgets('esperando o capítulo: nenhum quadro pedido pelas barras, '
+        'nenhuma repintura num quadro alheio', (tester) async {
+      final book = (await tester.runAsync(readerBook))!;
+      addTearDown(() => tester.runAsync(book.close));
+      final hold = Completer<void>();
+      final controller = debugGalleyController(
+        sourceFactory: (b, p, e) async {
+          final s = ProbeChapterSource(
+            await InProcessChapterSource.start(
+              b,
+              preferences: p,
+              environment: e,
+            ),
+          );
+          for (var i = 0; i < 3; i++) {
+            s.holdChapter[i] = hold;
+          }
+          return s;
+        },
+      )..layout = const GalleyLayout(mode: ReadingMode.scroll);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: controller),
+        ),
+      );
+      unawaited(controller.open(book));
+      Future<void> frames(int n) async {
+        for (var i = 0; i < n; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      RenderGalleyScrollSliver sliver() =>
+          tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+      for (
+        var i = 0;
+        i < 200 && sliver().debugUncoveredPaint != StripPaint.genericSkeleton;
+        i++
+      ) {
+        await frames(1);
+      }
+      await frames(30);
+      expect(sliver().debugUncoveredPaint, StripPaint.genericSkeleton);
+      expect(sliver(), paints..rrect());
+
+      var drawn = 0;
+      var paintsSeen = 0;
+      SchedulerBinding.instance.addPersistentFrameCallback((_) => drawn++);
+      debugOnProfilePaint = (o) {
+        if (o is RenderGalleyScrollSliver) paintsSeen++;
+      };
+      try {
+        await frames(60);
+        expect(drawn, 0, reason: 'parado, nenhum quadro pedido');
+        for (var i = 0; i < 30; i++) {
+          SchedulerBinding.instance.scheduleFrame();
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(drawn, 30, reason: 'controle: os quadros do app saíram');
+        expect(paintsSeen, 0, reason: 'nada mudou: o desenho é o guardado');
+        // Controle: o texto chegando repinta.
+        hold.complete();
+        for (
+          var i = 0;
+          i < 400 && !sliver().debugStripPaint.values.contains(StripPaint.ink);
+          i++
+        ) {
+          await frames(1);
+        }
+        expect(paintsSeen, greaterThan(0));
+        expect(sliver().debugStripPaint.values, contains(StripPaint.ink));
+      } finally {
+        debugOnProfilePaint = null;
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('faixa visível sem snapshot: exactSkeleton e os rrects das '
         'linhas', (tester) async {
       final r = await _LongRig.open(tester, holdPaint: true);
@@ -3386,15 +3510,9 @@ void main() {
       final d = drawn(r.sliver);
       expect(d.rects, hasLength(1), reason: 'só o fundo (o livro sem imagem)');
       expect(d.rrects, hasLength(linesOf(r)));
-      final text = Color(
-        readerEngineOf(r.controller).paintContext.fallbackText,
-      );
+      final bar = barColor(readerEngineOf(r.controller).paintContext);
       for (final (rr, color) in d.rrects) {
-        expect(color.a, inInclusiveRange(0.08, 0.16));
-        expect(
-          color.withValues(alpha: 1).toARGB32(),
-          text.withValues(alpha: 1).toARGB32(),
-        );
+        expect(color, isSameColorAs(bar));
         expect(rr.height, inInclusiveRange(4, 40));
       }
       await r.release();
@@ -3429,8 +3547,8 @@ void main() {
         r.sliver,
         paints
           ..rect(color: const Color(0xFF000000))
-          // 12% de opacidade (0x1F = 31/255), na cor do texto do tema.
-          ..rrect(color: const Color(0x1FFFFFFF)),
+          // 12% (0x1F = 31/255) da cor do texto do tema sobre o fundo dele.
+          ..rrect(color: const Color(0xFF1F1F1F)),
       );
       await r.close();
     });
@@ -3533,8 +3651,8 @@ void main() {
         expect(d.rects.first.toARGB32(), theme.fallbackBackground);
         for (final (_, color) in d.rrects) {
           expect(
-            color.withValues(alpha: 1).toARGB32(),
-            theme.fallbackText | 0xFF000000,
+            color,
+            isSameColorAs(barColor(theme)),
             reason: 'quadro $i: esqueleto no tema do fundo',
           );
         }
@@ -3570,6 +3688,819 @@ void main() {
         reason: 'no fim, tudo com tinta no tema novo',
       );
       await r.close();
+    });
+  });
+
+  // O capítulo que o worker não consegue entregar é uma faixa da altura da
+  // tela com o bloco de aviso.
+  group('capítulo indisponível', () {
+    const pt = 'Não foi possível abrir este capítulo.';
+    const en = 'This chapter could not be opened.';
+
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    /// O começo do capítulo [spine] na rolagem.
+    double startOf(WidgetTester tester, int spine) =>
+        sliver(tester).strips!.model.offsetOf(spine);
+
+    Future<EpubBook> tocBook(WidgetTester tester, {int lines = 100}) async =>
+        (await tester.runAsync(
+          () => readerTocBook(linesPerChapter: lines, css: kRigCss),
+        ))!;
+
+    DocumentPosition at(int spine, [int node = 0, int offset = 0]) =>
+        DocumentPosition(spine, node, offset, href: readerChapterPath(spine));
+
+    /// Os rótulos dos nós de semântica da vista.
+    List<String> labels(WidgetTester tester) {
+      final out = <String>[];
+      void visit(SemanticsNode n) {
+        if (n.label.isNotEmpty) out.add(n.label);
+        n.visitChildren((c) {
+          visit(c);
+          return true;
+        });
+      }
+
+      visit(tester.getSemantics(find.byType(GalleyScrollView)));
+      return out;
+    }
+
+    testWidgets('1 faixa exata com o bloco, sem esqueleto', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      final s = sliver(tester);
+      final model = s.strips!.model;
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(model.isExact(1), isTrue);
+      expect(model.extentOf(1), _h);
+      expect(s.strips!.countOf(1), 1);
+      // Controle: os vizinhos têm várias faixas.
+      expect(s.strips!.countOf(0), greaterThan(1));
+      expect(s.debugStripPaint, {block: StripPaint.ink});
+      expect(s.debugUncoveredPaint, isNull);
+      // As duas bordas do bloco na tela: tudo com tinta.
+      for (final px in [startOf(tester, 1) - 200, startOf(tester, 1) + 200]) {
+        await _jump(tester, h, px);
+        expect(s.debugStripPaint.length, greaterThan(1), reason: 'em $px');
+        expect(s.debugStripPaint[block], StripPaint.ink);
+        expect(s.debugStripPaint.values.toSet(), {StripPaint.ink});
+        expect(s.debugUncoveredPaint, isNull, reason: 'em $px');
+      }
+      await _close(tester, h);
+    });
+
+    testWidgets('estimativa → bloco acima do topo: nada pula na tela', (
+      tester,
+    ) async {
+      final book = await tocBook(tester);
+      final plan = FaultPlan();
+      final p0 = await _open(tester, book);
+      final p = _paginator(p0);
+      final target = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      await _close(tester, p0);
+
+      final h = await _open(
+        tester,
+        book,
+        at: at(2, target.node, target.offset + 5),
+        faults: plan,
+        urgentOnly: true,
+        atReady: (h) {
+          // O capítulo 1 ainda não foi pedido: as próximas duas vezes caem.
+          expect(_paginator(h).index.pageCountOf(1), 0);
+          plan.crashOn(1, times: 2);
+        },
+      );
+      final s = sliver(tester);
+
+      /// O topo, na tela, da linha em que o livro abriu.
+      double lineY() {
+        final pos = at(2, target.node, target.offset + 5);
+        for (final (key, rect) in s.visibleRects) {
+          if (key.spine != 2) continue;
+          final line = _lineOf(_content(h, key), pos);
+          if (line != null) return rect.top + line.top;
+        }
+        fail('a linha saiu da tela');
+      }
+
+      final model = s.strips!.model;
+      expect(model.isExact(1), isFalse, reason: 'capítulo 1 estimado');
+      expect(model.extentOf(1), greaterThan(2 * _h));
+      final y = lineY();
+      final before = _position(tester).pixels;
+      for (var i = 0; i < 200 && !model.isExact(1); i++) {
+        await h.driver.pump();
+        await tester.pump();
+        expect(lineY(), moreOrLessEquals(y, epsilon: 1e-6), reason: '$i');
+      }
+      await _frames(tester, h);
+      expect(model.extentOf(1), _h);
+      expect(_content(h, PageKey(2, 0, _gen(h))).unavailable, isFalse);
+      expect(lineY(), moreOrLessEquals(y, epsilon: 1e-6));
+      // Controle: a extensão acima mudou e o deslocamento a acompanhou.
+      expect(_position(tester).pixels, isNot(moreOrLessEquals(before)));
+      expect(h.settles, isEmpty);
+      await _close(tester, h);
+    });
+
+    testWidgets('rolagem que para no bloco: 1 PositionSettled', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      await _jump(tester, h, startOf(tester, 1) + 100);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      expect(h.settles.single.position, at(1));
+      expect(h.state.position, at(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('semântica da faixa: título e mensagem, no idioma do app', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+        locale: const Locale('pt', 'BR'),
+      );
+      expect(labels(tester), ['Capítulo 2. $pt']);
+      // Trocar o idioma do app refaz o rótulo.
+      await tester.pumpWidget(_host(h, locale: const Locale('en')));
+      await tester.pump();
+      expect(labels(tester), ['Capítulo 2. $en']);
+      // O vizinho segue com o texto dele.
+      await _jump(tester, h, startOf(tester, 1) + 200);
+      expect(labels(tester), hasLength(2));
+      expect(labels(tester).first, 'Capítulo 2. $en');
+      expect(labels(tester).last, isNot(contains(en)));
+      await _close(tester, h);
+      handle.dispose();
+    });
+
+    testWidgets('semântica sem Localizations e sem sumário: só a mensagem em '
+        'inglês', (tester) async {
+      final handle = tester.ensureSemantics();
+      final h = await _open(
+        tester,
+        await _book(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      expect(labels(tester), [en]);
+      await _close(tester, h);
+      handle.dispose();
+    });
+
+    testWidgets('lugar salvo no capítulo: abrir e rolar dentro do bloco o '
+        'mantêm; sair e voltar dá o começo', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1, 5, 3),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles, isEmpty);
+      final top = startOf(tester, 1);
+      for (final dy in [40.0, 300.0, 10.0]) {
+        await _jump(tester, h, top + dy);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 1);
+        expect(h.state.resumePosition, at(1, 5, 3), reason: 'rolado $dy');
+      }
+      await _jump(tester, h, startOf(tester, 2) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      await _jump(tester, h, startOf(tester, 1) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, at(1));
+      expect(h.settles.last.position, at(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('capítulo de várias faixas que cai depois de paginado: a '
+        'posição acompanha a rolagem, faixa a faixa', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      final p = _paginator(h);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      final first = p.index.firstPageOfChapter(1);
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      final top = startOf(tester, 1);
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        await _jump(tester, h, top + l * _h + 20);
+        await _rest(tester, h);
+        final key = PageKey(1, l, _gen(h));
+        expect(h.currentPage, key);
+        expect(_content(h, key).unavailableSpine, 1, reason: 'faixa $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          at(1, start.node, start.offset),
+          reason: 'faixa $l',
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      // Controle: são posições diferentes; e a de volta também acompanha.
+      expect(seen.toSet(), hasLength(count));
+      await _jump(tester, h, top + _h + 20);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, seen[1]);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo para um lugar do capítulo que caiu depois de paginado: '
+        'a posição e o repouso são o alvo', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(at(1, 5, 3)));
+      await _rest(tester, h);
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(h.currentPage, block);
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles.map((e) => e.position), [at(1, 5, 3)]);
+      // A faixa de cima, a menos de 1e-9 px da tela, não está na vista (nem
+      // na semântica dela).
+      expect(sliver(tester).visibleStrips, [block]);
+      await _close(tester, h);
+    });
+  });
+
+  // O topo da tela cai na área estimada de um capítulo que acaba mais baixo
+  // que o deslocamento ali dentro: a leitura fica nesse capítulo, não no
+  // seguinte.
+  group('capítulo do topo menor que a estimativa', () {
+    for (final notice in const [false, true]) {
+      testWidgets(notice ? 'vira aviso' : 'capítulo normal', (tester) async {
+        final plan = FaultPlan();
+        final book = await _book(tester, chapters: 8);
+        final h = await _open(tester, book, urgentOnly: true, faults: plan);
+        final model = tester.allRenderObjects
+            .whereType<RenderGalleyScrollSliver>()
+            .single
+            .strips!
+            .model;
+        expect(model.isExact(4), isFalse, reason: 'capítulo 4 estimado');
+        final estimate = model.extentOf(4);
+        const into = 2300.0;
+        expect(estimate, greaterThan(into));
+        // Só agora: a estimativa do 4 já chegou, e o pedido dele vai cair.
+        if (notice) plan.crashOn(4, times: 2);
+        _position(tester).jumpTo(model.offsetOf(4) + into);
+        await tester.pump();
+        expect(model.locate(_position(tester).pixels), (spine: 4, y: into));
+
+        await _rest(tester, h);
+        expect(model.isExact(4), isTrue);
+        // Controle: a altura real não chega aonde o topo estava.
+        expect(model.extentOf(4), lessThan(into));
+        if (notice) expect(model.extentOf(4), _h);
+        expect(model.locate(_position(tester).pixels).spine, 4);
+        expect(h.state.position?.spineIndex, 4);
+        // O capítulo está na tela, com conteúdo.
+        expect(
+          _geometry(h).keys.where((k) => k.spine == 4),
+          isNotEmpty,
+          reason: '${_geometry(h)}',
+        );
+        await _close(tester, h);
+      });
+    }
+
+    /// O modelo da rolagem na tela.
+    ScrollExtentModel modelOf(WidgetTester tester) => tester.allRenderObjects
+        .whereType<RenderGalleyScrollSliver>()
+        .single
+        .strips!
+        .model;
+
+    /// Abre 8 capítulos e põe o topo visível [into] px dentro do [spine],
+    /// ainda estimado (com [notice], ele vira aviso); devolve o leitor e a
+    /// geometria de antes da mudança.
+    Future<(ControllerHarness, {double start, double extent})> inside(
+      WidgetTester tester, {
+      required int spine,
+      required double into,
+      double bar = 0,
+      String Function(int spine)? body,
+      bool notice = false,
+    }) async {
+      final plan = FaultPlan();
+      final h = await _open(
+        tester,
+        await _book(tester, chapters: 8, body: body),
+        urgentOnly: true,
+        padding: EdgeInsets.only(top: bar),
+        faults: plan,
+      );
+      final model = modelOf(tester);
+      expect(model.isExact(spine), isFalse, reason: 'controle: estimado');
+      // Só agora: a estimativa dele já chegou, e o pedido dele vai cair.
+      if (notice) plan.crashOn(spine, times: 2);
+      _position(tester).jumpTo(model.offsetOf(spine) + into - bar);
+      await tester.pump();
+      return (h, start: model.offsetOf(spine), extent: model.extentOf(spine));
+    }
+
+    /// Fatias, sem quadro, até o [spine] ficar exato.
+    Future<void> settleChapter(
+      WidgetTester tester,
+      ControllerHarness h,
+      int spine,
+    ) async {
+      final model = modelOf(tester);
+      for (var i = 0; i < 400 && !model.isExact(spine); i++) {
+        await h.driver.pump();
+      }
+      expect(model.isExact(spine), isTrue);
+    }
+
+    // Um quadro só leva o gesto e a altura nova: uma correção, na proporção
+    // do lugar aonde o dedo levou, e nada nos quadros seguintes.
+    testWidgets('arrasto no mesmo quadro: uma correção só', (tester) async {
+      final (h, :start, :extent) = await inside(tester, spine: 4, into: 2300);
+      final model = modelOf(tester);
+      final gesture = await tester.startGesture(const Offset(200, 300));
+      await gesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await settleChapter(tester, h, 4);
+      await gesture.moveBy(const Offset(0, -30));
+      final dragged = _position(tester).pixels;
+      final y = dragged - start;
+      expect(y, greaterThan(model.extentOf(4)), reason: 'controle: fora dele');
+      await tester.pump();
+      final landed = _position(tester).pixels;
+      expect(
+        landed,
+        moreOrLessEquals(
+          model.offsetOf(4) + y * model.extentOf(4) / extent,
+          epsilon: 0.01,
+        ),
+      );
+      await tester.pump();
+      expect(_position(tester).pixels, landed, reason: 'quadro seguinte');
+      // O dedo segue valendo px por px a partir daí.
+      await gesture.moveBy(const Offset(0, 25));
+      await tester.pump();
+      expect(_position(tester).pixels, moreOrLessEquals(landed - 25));
+      await gesture.up();
+      await _rest(tester, h);
+      expect(h.state.position?.spineIndex, 4);
+      await _close(tester, h);
+    });
+
+    /// O topo não passa do fim da rolagem: nenhum vazio embaixo.
+    void expectNoVoid(WidgetTester tester, String reason) {
+      final p = _position(tester);
+      expect(
+        p.pixels,
+        lessThanOrEqualTo(p.maxScrollExtent + 0.01),
+        reason: reason,
+      );
+    }
+
+    // A proporção cairia além do fim. Mudado o deslocamento, a física não
+    // prende mais ao fim: sem a correção parar nele, a tela mostraria um
+    // vazio até a volta animada.
+    for (final (name, bar, finger) in const [
+      ('parado', 0.0, false),
+      ('parado, com a barra de status', 38.095, false),
+      ('dedo na tela', 0.0, true),
+    ]) {
+      testWidgets('último capítulo, $name: no fim já no 1º quadro', (
+        tester,
+      ) async {
+        final (h, :start, :extent) = await inside(
+          tester,
+          spine: 7,
+          into: 1500,
+          bar: bar,
+          notice: true,
+        );
+        final model = modelOf(tester);
+        expect(start + extent, model.totalExtent);
+        expect(extent, greaterThan(1500 + _h), reason: 'controle');
+        TestGesture? gesture;
+        if (finger) {
+          gesture = await tester.startGesture(const Offset(200, 300));
+          await gesture.moveBy(const Offset(0, -40));
+          await tester.pump();
+        }
+        await settleChapter(tester, h, 7);
+        expect(model.extentOf(7), _h, reason: 'controle: virou aviso');
+        await tester.pump();
+        final position = _position(tester);
+        expect(
+          position.pixels,
+          moreOrLessEquals(position.maxScrollExtent, epsilon: 0.01),
+        );
+        final landed = position.pixels;
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(position.pixels, landed, reason: 'quadro seguinte');
+        if (gesture != null) {
+          // O dedo segue valendo px por px.
+          await gesture.moveBy(const Offset(0, 10));
+          await tester.pump();
+          expect(position.pixels, moreOrLessEquals(landed - 10));
+          await gesture.up();
+        }
+        await _rest(tester, h);
+        expectNoVoid(tester, 'em repouso');
+        expect(model.locate(position.pixels + bar).spine, 7);
+        expect(h.state.position?.spineIndex, 7);
+        await _close(tester, h);
+      });
+    }
+
+    testWidgets('capítulo do meio perto do fim do livro: nenhum quadro passa '
+        'do fim', (tester) async {
+      final (h, :start, :extent) = await inside(
+        tester,
+        spine: 6,
+        into: 2000,
+        body: (i) => i == 7 ? '<p>Oi.</p>' : '<p>${wordsForLines(100)}</p>',
+        notice: true,
+      );
+      final model = modelOf(tester);
+      expect(start, greaterThan(0));
+      expect(extent, greaterThan(2000));
+      for (var i = 0; i < 400 && !(model.isExact(6) && model.isExact(7)); i++) {
+        await h.driver.pump();
+        await tester.pump();
+        expectNoVoid(tester, 'fatia $i');
+      }
+      expect(model.extentOf(6), _h, reason: 'controle: virou aviso');
+      // Controle: a proporção pura passaria do fim.
+      expect(
+        model.offsetOf(6) + 2000 * _h / extent,
+        greaterThan(_position(tester).maxScrollExtent),
+      );
+      await _rest(tester, h);
+      expectNoVoid(tester, 'em repouso');
+      expect(h.state.position?.spineIndex, 6);
+      await _close(tester, h);
+    });
+
+    testWidgets('livro que acaba menor que a tela: no começo', (tester) async {
+      final (h, :start, :extent) = await inside(tester, spine: 7, into: 1500);
+      expect(start + extent, greaterThan(_h));
+      final model = modelOf(tester);
+      // Tudo posto: o quadro abaixo só vê as alturas trocadas aqui.
+      await _rest(tester, h);
+      expect(_position(tester).pixels, greaterThan(_h), reason: 'controle');
+      for (var c = 0; c < model.chapterCount; c++) {
+        model.setExact(c, 40);
+      }
+      // Antes do quadro: o relatório dele repõe as alturas do paginador.
+      expect(model.totalExtent, 320, reason: 'controle');
+      tester.allRenderObjects
+          .whereType<RenderGalleyScrollSliver>()
+          .single
+          .markNeedsLayout();
+      await tester.pump();
+      expect(_position(tester).maxScrollExtent, 0);
+      expect(_position(tester).pixels, 0);
+      await _close(tester, h);
+    });
+
+    // No iOS o fim do livro estica com o dedo e volta por uma mola. Um
+    // capítulo acima que muda de altura leva o conteúdo junto, e o esticado
+    // fica como estava.
+    group('fim do livro esticado (iOS), capítulo acima muda de altura', () {
+      final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+      /// Quanto o deslocamento passa do fim.
+      double over(WidgetTester tester) =>
+          _position(tester).pixels - _position(tester).maxScrollExtent;
+
+      /// Abre no fim do livro, tudo posto, e estica com o dedo.
+      Future<(ControllerHarness, TestGesture)> stretch(
+        WidgetTester tester,
+      ) async {
+        final h = await _open(tester, await _book(tester, chapters: 8));
+        await _jump(tester, h, _position(tester).maxScrollExtent);
+        await _rest(tester, h);
+        expect(over(tester), moreOrLessEquals(0, epsilon: 0.01));
+        final gesture = await tester.startGesture(const Offset(200, 400));
+        for (var i = 0; i < 8; i++) {
+          await gesture.moveBy(const Offset(0, -40));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(over(tester), greaterThan(40), reason: 'controle: esticado');
+        return (h, gesture);
+      }
+
+      /// Soma [by] à altura dos capítulos 1 e 2, até o quadro seguinte (o
+      /// relatório dele repõe as do paginador, a mudança contrária).
+      void change(WidgetTester tester, double by) {
+        final model = modelOf(tester);
+        for (final c in [1, 2]) {
+          model.setExact(c, model.extentOf(c) + by);
+        }
+        tester.allRenderObjects
+            .whereType<RenderGalleyScrollSliver>()
+            .single
+            .markNeedsLayout();
+      }
+
+      for (final (name, by) in const [('encolhe', -300.0), ('cresce', 300.0)]) {
+        testWidgets('$name, dedo na tela: o esticado é o mesmo', (
+          tester,
+        ) async {
+          final (h, gesture) = await stretch(tester);
+          final before = over(tester);
+          final end = _position(tester).maxScrollExtent;
+          change(tester, by);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            _position(tester).maxScrollExtent,
+            moreOrLessEquals(end + 2 * by, epsilon: 0.01),
+            reason: 'controle: o fim mudou',
+          );
+          expect(over(tester), moreOrLessEquals(before, epsilon: 0.01));
+          for (var i = 0; i < 3; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(over(tester), moreOrLessEquals(before, epsilon: 0.01));
+          }
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(over(tester), moreOrLessEquals(0, epsilon: 0.01));
+          await _close(tester, h);
+        }, variant: ios);
+
+        testWidgets('$name, na volta da mola: ela segue até o fim, sem passar '
+            'para dentro', (tester) async {
+          final (h, gesture) = await stretch(tester);
+          // Parado antes de soltar: só a mola move.
+          await tester.pump(const Duration(milliseconds: 200));
+          await gesture.up();
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          var last = over(tester);
+          expect(last, greaterThan(20), reason: 'controle: ainda esticado');
+          change(tester, by);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(over(tester), greaterThan(last / 2), reason: 'no quadro');
+          for (var i = 0; i < 120; i++) {
+            expect(over(tester), lessThanOrEqualTo(last + 0.01), reason: '$i');
+            expect(over(tester), greaterThan(-0.5), reason: '$i');
+            last = over(tester);
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(over(tester), moreOrLessEquals(0, epsilon: 0.5));
+          await _close(tester, h);
+        }, variant: ios);
+      }
+    });
+
+    // O fim guardado do quadro anterior é o da tela baixa: ele não pode
+    // passar por esticado, nem na tela nova nem depois da repaginação.
+    for (final (from, to) in const [(300.0, 600.0), (600.0, 300.0)]) {
+      testWidgets('altura da tela ${from.round()} → ${to.round()} no quadro em '
+          'que um capítulo acima encolhe: sem vazio no fim', (tester) async {
+        final book = await _book(tester, chapters: 8);
+        final h = await _open(tester, book, size: Size(_w, from));
+        await _jump(tester, h, _position(tester).maxScrollExtent);
+        await _rest(tester, h);
+        final model = modelOf(tester);
+        final generation = _gen(h);
+        final end = _position(tester).maxScrollExtent;
+        expect(_position(tester).pixels, moreOrLessEquals(end, epsilon: 0.01));
+        model.setExact(1, model.extentOf(1) - 300);
+        await tester.pumpWidget(_host(h, size: Size(_w, to)));
+        expect(
+          _position(tester).maxScrollExtent,
+          moreOrLessEquals(end - 300 + from - to, epsilon: 0.01),
+          reason: 'controle: ainda as faixas antigas, na tela nova',
+        );
+        expectNoVoid(tester, 'no quadro da troca');
+        h.controller.engineAttach(_w, to);
+        for (var i = 0; i < 400 && _gen(h) == generation; i++) {
+          await h.driver.pump();
+          await tester.pump(const Duration(milliseconds: 16));
+          expectNoVoid(tester, 'quadro $i');
+        }
+        expect(_gen(h), isNot(generation), reason: 'controle: repaginou');
+        await _rest(tester, h);
+        expectNoVoid(tester, 'em repouso');
+        await _close(tester, h);
+      });
+    }
+
+    testWidgets('com a barra de status: a proporção é a da linha abaixo '
+        'dela', (tester) async {
+      const bar = 38.095;
+      final (h, :start, :extent) = await inside(
+        tester,
+        spine: 4,
+        into: 2300,
+        bar: bar,
+      );
+      final model = modelOf(tester);
+      await _rest(tester, h);
+      expect(start, greaterThan(0));
+      expect(
+        _position(tester).pixels + bar - model.offsetOf(4),
+        moreOrLessEquals(2300 * model.extentOf(4) / extent, epsilon: 0.01),
+      );
+      expect(h.state.position?.spineIndex, 4);
+      await _close(tester, h);
+    });
+
+    testWidgets('capítulo do topo que cresce: o topo não se move nele', (
+      tester,
+    ) async {
+      final (h, :start, :extent) = await inside(
+        tester,
+        spine: 4,
+        into: 300,
+        body: (i) => i == 4
+            ? '<p style="margin-top: 90px">Oi.</p>' * 60
+            : '<p>${wordsForLines(60)}</p>',
+      );
+      final model = modelOf(tester);
+      await _rest(tester, h);
+      expect(start, greaterThan(0));
+      expect(model.extentOf(4), greaterThan(extent), reason: 'controle');
+      expect(
+        _position(tester).pixels - model.offsetOf(4),
+        moreOrLessEquals(300, epsilon: 0.01),
+      );
+      await _close(tester, h);
+    });
+
+    // O salto pousa pela linha pedida, não pela proporção.
+    testWidgets('goTo para o capítulo que encolhe: a linha pedida', (
+      tester,
+    ) async {
+      final p0 = await _open(tester, await _book(tester, chapters: 8));
+      final p = _paginator(p0);
+      final page = p.positionOf(p.index.firstPageOfChapter(4) + 1);
+      await _close(tester, p0);
+
+      final (h, :start, :extent) = await inside(tester, spine: 4, into: 2300);
+      final to = DocumentPosition(
+        4,
+        page.node,
+        page.offset + 5,
+        href: readerChapterPath(4),
+      );
+      var done = false;
+      final f = h.controller.goTo(to).whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      await f;
+      final model = modelOf(tester);
+      expect(start, greaterThan(0));
+      expect(model.extentOf(4), lessThan(extent), reason: 'controle');
+      expect(h.state.resumePosition, to);
+      _expectTopLine(
+        h,
+        to,
+        _position(tester).pixels,
+        spine: 4,
+        chapterTop: model.offsetOf(4),
+      );
+      await _close(tester, h);
+    });
+  });
+
+  // O salto põe o topo da faixa no topo da área descoberta, mas a conta em
+  // ponto flutuante pode parar uma fração ínfima antes dele.
+  group('salto ao começo do capítulo: arredondamento da borda', () {
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    DocumentPosition at(int spine) =>
+        DocumentPosition(spine, 0, 0, href: readerChapterPath(spine));
+
+    testWidgets('abrir no começo de um capítulo, com recuo: a posição fica '
+        'nele', (tester) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 20.0, 24.3, 38.095, 47.6]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        expect(h.state.resumePosition, at(5), reason: 'recuo $bar');
+        expect(h.currentPage, PageKey(5, 0, _gen(h)), reason: 'recuo $bar');
+        expect(h.settles, isEmpty, reason: 'recuo $bar');
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('rolar de verdade até a faixa anterior muda a posição', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 38.095]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        final start = sliver(tester).strips!.model.offsetOf(5) - bar;
+        for (final back in [0.5, 1.0, 40.0]) {
+          await _jump(tester, h, start - back);
+          await _rest(tester, h);
+          final reason = 'recuo $bar, $back px acima';
+          expect(h.currentPage!.spine, 4, reason: reason);
+          expect(h.state.resumePosition!.spineIndex, 4, reason: reason);
+          expect(h.settles.last.position.spineIndex, 4, reason: reason);
+        }
+        await _jump(tester, h, start);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 5);
+        expect(h.state.resumePosition!.spineIndex, 5);
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('capítulo de cima ainda estimado fica exato: o do topo não '
+        'pula', (tester) async {
+      // Alturas com fração antes do capítulo 3; o 2 é longo: as fatias
+      // urgentes não o terminam antes do salto.
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) => i == 2
+            ? '<p>${wordsForLines(4000)}</p>'
+            : '<p>${wordsForLines(50)}</p>'
+                  '<p style="margin-top: 7.3px">${wordsForLines(50)}</p>',
+      );
+
+      /// Salta ao capítulo 3 com o recuo [bar]; devolve onde ele começava na
+      /// rolagem no pouso, com o 2 ainda estimado.
+      Future<double> land(double bar) async {
+        final h = await _open(
+          tester,
+          book,
+          urgentOnly: true,
+          padding: EdgeInsets.only(top: bar),
+        );
+        final index = _paginator(h).index;
+        var done = false;
+        final f = h.controller.goTo(at(3)).whenComplete(() => done = true);
+        final key = PageKey(3, 0, _gen(h));
+        for (var i = 0; i < 400 && !(done && _geometry(h)[key] != null); i++) {
+          await tester.pump();
+          await h.driver.urgentUpTo(1);
+        }
+        await f;
+        await tester.pump();
+        expect(index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+        final start = sliver(tester).strips!.model.offsetOf(3);
+        expect(_geometry(h)[key]!.top, closeTo(bar, 0.5));
+
+        await _frames(tester, h);
+        expect(index.isComplete(2), isTrue);
+        // Controle: a altura acima mudou.
+        expect(
+          (sliver(tester).strips!.model.offsetOf(3) - start).abs(),
+          greaterThan(1),
+        );
+        expect(_geometry(h)[key]?.top, closeTo(bar, 0.5), reason: '$bar');
+        expect(h.state.resumePosition, at(3), reason: 'recuo $bar');
+        await _close(tester, h);
+        return start;
+      }
+
+      final start = await land(24);
+      // Os recuos em que a conta para antes do começo do capítulo.
+      final short = [
+        for (var bar = 20.0; bar < 80; bar += 0.137)
+          if ((start - bar) + bar < start) bar,
+      ];
+      expect(short, isNotEmpty, reason: 'controle: há arredondamento');
+      await land(short.first);
     });
   });
 }

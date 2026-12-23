@@ -69,7 +69,7 @@ final class DrmProtectedException extends GalleyException {
 
   @override
   String get message =>
-      'EPUB protegido por DRM; algoritmos não suportados: '
+      'DRM-protected EPUB; unsupported algorithms: '
       '${algorithms.join(', ')}';
 }
 
@@ -82,7 +82,7 @@ final class ResourceNotFoundException extends GalleyException {
   final String path;
 
   @override
-  String get message => 'Recurso não encontrado: $path';
+  String get message => 'Resource not found: $path';
 }
 
 /// The book has been closed and can no longer be used.
@@ -91,7 +91,7 @@ final class BookClosedException extends GalleyException {
   const BookClosedException();
 
   @override
-  String get message => 'O livro já foi fechado.';
+  String get message => 'The book is already closed.';
 }
 
 /// The layout worker failed and the reader could not continue.

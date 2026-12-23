@@ -136,7 +136,7 @@ final class MemoryWindow {
   /// Páginas da faixa (as guardadas por ela e as da janela dentro dela).
   final Set<(int, int)> _bandKeys = {};
 
-  final Expando<bool> _disposed = Expando('descartado');
+  final Expando<bool> _disposed = Expando('discarded');
 
   /// Páginas vivas (guardadas, presas e a página única de cada capítulo
   /// preso; as faixas são fatias dela) que mostram cada parágrafo. Uma
