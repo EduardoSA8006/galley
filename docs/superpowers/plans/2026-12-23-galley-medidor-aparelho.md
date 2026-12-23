@@ -26,7 +26,7 @@ Código antigo a copiar, arquivo por arquivo, da branch **local** `cmp-lockcheck
 | 7 landing | `feat/medidor-landing` | depois do 6 e do design aprovado | não | ~1.200 | opus |
 
 - A spec e este plano entram antes, num PR só de documentos (`docs/medidor-aparelho`), ou dentro do PR 1, como o controlador preferir.
-- **Fatia 1 = PR 1 + PR 2, no máximo 2.500 linhas.** A revisão acha que o PR 2 pode passar de 2.000; se o teto estourar, vão para o PR 3, nesta ordem: a térmica sem sensor de CPU (o aparelho é recusado até lá), o tempo restante recalculado e o aviso de dependências diferentes. Nunca saem os filtros da marca, a limpeza, a espera da instalação ou o `adb` falso. Estouro previsto se avisa ao controlador antes de escrever.
+- **Fatia 1 = PR 1 + PR 2.** O teto somado de 2.500 linhas deixou de valer: o PR 1 sozinho passou dele. O PR 2 tem **no máximo ~2.500 linhas próprias, testes incluídos**; se passar, vão para o PR 3, nesta ordem: a térmica sem sensor de CPU (o aparelho é recusado até lá), o tempo restante recalculado e o aviso de dependências diferentes. Nunca saem filtro, limpeza, a espera da instalação ou o `adb` falso. Estouro previsto se avisa ao controlador antes de escrever.
 - Os PRs 4 a 7 estão só com objetivo, interfaces, riscos e aceite: cada um ganha plano próprio quando chegar a vez.
 - Só este trabalho toca `benchmark/device/`: não disputa arquivo com as outras frentes. Exceções: `benchmark/analysis_options.yaml` (1.1), `docs/PENDENCIAS.md` e `tool/site/` (PR 7).
 - Merge só com OK do usuário, um por vez. Worktree por PR: `git fetch origin && git worktree add .worktrees/<nome> -b <branch> origin/main`.
@@ -50,7 +50,7 @@ Sem celular ficam prontos: o PR 1 inteiro, todo o código do 2 e do V, o 3, o 4 
 - **Prefixo dos apps:** `online.eduardoalves.galleybench.`; variantes `a` e `b`; `c` só na sessão B, para a mesma versão dos dois lados.
 - **API do Galley:** o molde importa só `package:galley/galley.dart`; o interno é lido por nome. Nada muda em `lib/`.
 - **Versões:** garantia da 0.2.0 em diante; mesmo Flutter nos dois lados.
-- **Valores fixos, em `lib/src/shared/rules.dart`:** 12 pares (rápido), 30 (completo); 3 quentes; observação 2 s, na fria e na primeira quente; página vazia 500 ms; instalação: aviso aos 15 s, desiste aos 3 min; "trocou a página" = metade ou mais das execuções válidas do lado; prazo da marca 20 s; aquecimento 8 execuções; portão ±2 °C; par ±1 °C, espera até 2 min; bloco novo após 5 min; repouso mínimo 10 s; confiança 98,3%; "sem diferença" 0,95–1,05; espera do cabo 10 min.
+- **Valores fixos, em `lib/src/shared/rules.dart`** (cada um entra no PR que o usa): 12 pares (rápido), 30 (completo); 3 quentes; observação 2 s, na fria e na primeira quente; página vazia 500 ms; instalação: aviso aos 15 s, desiste aos 3 min; "trocou a página" = metade ou mais das execuções válidas do lado; prazo da marca 20 s; aquecimento 8 execuções; portão ±2 °C; par ±1 °C, espera até 2 min; bloco novo após 5 min; repouso mínimo 10 s; confiança 98,3%; "sem diferença" 0,95–1,05; espera do cabo 10 min.
 - **Privacidade:** o JSON só tem as chaves da lista de [S] §7. Serial nunca é gravado nem mostrado em arquivo. Nos testes, só `APARELHO-FALSO-1` e `APARELHO-FALSO-2`, de uma constante.
 - **APKs dos concorrentes não são publicados** *(decidido pelo usuário)*; os do Galley podem ser.
 - **CI comum sem custo:** nada em `ci.yml`. O workflow próprio só roda quando `benchmark/device/**` muda, mais uma vez por semana.
@@ -211,16 +211,18 @@ final class MarkRecorder {
 
 **Interfaces:**
 - Produces, protocolo entre PC e app (`v: 1`):
-  - abrir: `am start -W -n <pkg>/.MainActivity --es run <id> --es mode run|hold`; `run` casa com `^[a-z0-9-]{1,40}$`. `hold` num app já aberto mostra a página vazia.
+  - abrir: `am start -W -n <pkg>/.MainActivity --es run <id> --es mode run|hold --es book small|large` (sem `book`, `large`); `run` casa com `^[a-z0-9-]{1,40}$`. `hold` num app já aberto mostra a página vazia. Com `run`, o `hold` confere o livro por `sha256`, copia se preciso e grava `{"v":1,…,"state":"held"}`: o PC espera isso antes de encerrar o app.
   - resultado: `/sdcard/Android/data/<pkg>/files/<id>.json`, escrito em arquivo temporário e renomeado:
 
 ```json
 {"v":1,"markVersion":1,"run":"p01-a","state":"done",
  "cold":{"markMonoUs":0,"ms":1873.2,"openToMarkMs":702.1,"firstFrameMs":612.0,"changedAfterMs":null,"invalid":null},
  "warm":[{"markMonoUs":0,"ms":210.4,"changedAfterMs":null,"invalid":null}],
- "refreshRate":60.0,"bootMinusMonoNs":0}
+ "processToActivityMs":210.0,"refreshRate":60.0,"bootMinusMonoNs":0}
 ```
 
+- Motivos de execução inválida além dos da marca: `nunca-teve-foco` (sem foco ganho até a marca), `relogios-diferentes`, `processo-antigo` (tela já aberta, ou processo criado mais de 2 s antes dela), `livro-ausente` e `livro-diferente` (`sha256`, conferido depois de medir). Página que vira outra ou aviso durante a observação também invalida.
+- **No PR 2:** antes de cada execução, `force-stop` e `pidof` vazio.
 - Sequência: copia o livro dos assets na primeira vez (modo `hold`, no aquecimento); fria: `ms` = marca − `Process.getStartUptimeMillis()`; três quentes, cada uma depois de 500 ms de página vazia, `ms` = marca − instante da chamada; observação de 2 s na fria e na primeira quente; grava `done` com a página ainda aberta, para o PC ler a memória.
 
 - [ ] **Step 1: Testes que falham** (`run_flow` com abertura e relógio falsos): ordem `cold, warm, warm, warm`; cada quente cria controller e `EpubBook` novos e fecha os anteriores; quente inválida não apaga as outras; fria inválida encerra sem quentes, com `state: done`; `firstFrameMs > ms` → fria inválida `marca-ausente` (relógios incoerentes); `run` fora do padrão é recusado.
@@ -547,6 +549,7 @@ adb shell dumpsys deviceidle whitelist | grep galleybench
 
   Guardar em `.superpowers/medicao-aparelho/sessao-b/antes.txt`. As duas últimas chaves de `global` deveriam estar ausentes (`null`): valor `0` é resto da campanha. **Sobrou algo: mostrar a lista e perguntar ao usuário antes de remover**, item por item, pelo nome exato. Sem resposta, fica como está; só app antigo, traço e pasta ocupam espaço, nenhum atrapalha a sessão. Nunca mudar a verificação de instalação por adb; se ele quiser, faz pela tela.
 - [ ] **B2. Instalar e provar (12 min).** O usuário liga o Não perturbe. `medir preparar --slots a=0.2.4,b=0.2.5,c=0.2.5` instala os três **uma vez**; ele responde aos avisos. Depois, `dart run tool/marca_video.dart --prova`: uma execução de `a` e uma de `b`, com vídeo, analisadas na hora. Passa com marca nas duas, na fria e na primeira quente, vídeo aceito por `measureOpen` e diferença marca–vídeo entre 0 e 150 ms. **Não passou: a sessão para aqui**, com o usuário ainda ao lado.
+  - Conferir também o que o PR 1 só leu, sem provar: o foco chega antes da marca numa abertura normal, e um diálogo do sistema por cima dá `nunca-teve-foco` ou `sem-foco`; `processToActivityMs` de cada fria, contra o teto de 2 s; `getStartUptimeMillis`, `nanoTime` e `Timeline.now` no mesmo relógio (`firstFrameMs` positivo e menor que `ms`); taxa e brilho da janela; livro copiado no `hold`; resultado legível pelo adb.
 - [ ] **B3. Saídas (13 min).** Com `--instalados`: Ctrl+C no meio; cabo solto por 1 min, que tem de continuar; processo morto e `medir` de novo. Ao fim de cada um: os apps continuam instalados e a página vazia segura a tela.
 
 ### Sozinho (~2 h 35), encadeado por um script, sem intervalo e sem reinstalar

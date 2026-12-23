@@ -47,7 +47,7 @@ dois** *(decidido pelo usuário, 2026-12-23)*. `versoes` chega antes;
 "qualquer Android" está na seção 5.
 
 **O primeiro número útil vem o quanto antes** *(decisão do desenho)*: os PRs 1
-e 2, com no máximo 2.500 linhas, já comparam duas versões do Galley.
+e 2 já comparam duas versões do Galley.
 
 ## Metas
 
@@ -823,8 +823,8 @@ Linhas **[E]**, com testes, sem moldes gerados e arquivos de lock:
 | **7** | `results.json` v2, gerador e página aprovada | ~1.200 | baixo |
 
 São 7 PRs e ~15.700 linhas; antes, 12 e ~25.400. **A fatia 1 é o PR 1 mais o
-PR 2**, com teto de 2.500 linhas. Se passar, sai conteúdo do PR 2 para o 3,
-nunca os filtros da marca, a limpeza ou o adb falso.
+PR 2**; o PR 2 tem teto de ~2.500 linhas próprias, testes
+incluídos. Se passar, sai conteúdo do PR 2 para o 3, nunca os filtros da marca, a limpeza ou o adb falso.
 
 A ordem é a da tabela. O PR 4 não depende do 3, e os dois podem andar juntos.
 
