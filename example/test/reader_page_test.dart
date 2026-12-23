@@ -269,8 +269,15 @@ void main() {
     await h.start();
     await h.openReader();
     await h.until(() => h.state.estimatedTotalPages > 2);
+    // Espera a virada acabar: um toque no meio dela só a assenta. Se abrir o
+    // livro passou dos 3 s das barras, o toque que as mostra se perderia.
+    var settled = false;
+    final events = h.controller.events.listen((e) {
+      if (e is PositionSettled) settled = true;
+    });
+    addTearDown(events.cancel);
     unawaited(h.controller.next());
-    await h.until(() => h.state.page == 2);
+    await h.until(() => settled && h.state.page == 2);
     final before = h.state.position;
     await h.showBars();
     await tester.tap(find.byKey(const Key('reader-preferences')));
