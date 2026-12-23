@@ -401,7 +401,7 @@ void main() {
   });
 
   group('restilizar', () {
-    test('fonte, tema e sem estilos da editora de volta: mesmo texto', () {
+    test('com fonte e tema trocados: mesmo texto', () {
       final m = matchCss(
         '<ol><li>a<ol><li>b</li></ol></li><li>c</li></ol>',
         css:
