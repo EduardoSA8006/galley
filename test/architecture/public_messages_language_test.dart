@@ -71,7 +71,10 @@ final RegExp _portuguese = RegExp(
   r'cortad[oa]|recortad[oa]|descartad[oa]|pulad[oa]|ficar|caiu|imagem|alvo|'
   r'fatia|metadados|linhas|faixas|estilo|registro|numa|nada|esta|vazio|'
   r'indispon[ií]vel|inv[aá]lid[oa]|posi[cç][aã]o|capitulo|quebrado|'
-  r'excedid[oa]|desconhecid[oa]|negativ[oa]|texto|leitor)\b',
+  r'excedid[oa]|desconhecid[oa]|negativ[oa]|texto|leitor|'
+  // Rótulos curtos e sem acento, do tipo que vem antes de uma interpolação.
+  r'busca|aviso|chave|fonte|trecho|tema|voz|fala|salto|rede|indice|pagina|'
+  r'abrir|ler)\b',
   caseSensitive: false,
 );
 
@@ -269,6 +272,20 @@ void f() {
     expect(
       _publicPortuguese('f.dart', "report('''The cache\nde x''');"),
       hasLength(1),
+    );
+  });
+
+  test('controle: rótulo curto e sem acento antes de interpolação', () {
+    for (final label in ['Busca', 'Aviso', 'Fonte', 'Voz', 'Salto', 'Trecho']) {
+      expect(
+        _publicPortuguese('f.dart', "report('$label: \$e');"),
+        hasLength(1),
+        reason: label,
+      );
+    }
+    expect(
+      _publicPortuguese('f.dart', r"report('Search failed: $e');"),
+      isEmpty,
     );
   });
 

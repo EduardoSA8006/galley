@@ -2787,3 +2787,6 @@ a 60).
   somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
   falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
   duração.
+- **`scroll_fling_blank_strips_widget_test.dart`, "capítulo longo a 8.000 px/s,
+  montagem 5× mais cara, no tempo real":** falha sob carga também na main (1 em
+  2). Mede a fatia no relógio real; já vale o menor máximo de até 5 rodadas.
