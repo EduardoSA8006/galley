@@ -3974,6 +3974,7 @@ void main() {
         _position(tester).jumpTo(model.offsetOf(4) + into);
         await tester.pump();
         expect(model.locate(_position(tester).pixels), (spine: 4, y: into));
+        final next = DocumentPosition(5, 0, 0, href: readerChapterPath(5));
 
         await _rest(tester, h);
         expect(model.isExact(4), isTrue);
@@ -3982,6 +3983,12 @@ void main() {
         if (notice) expect(model.extentOf(4), _h);
         expect(model.locate(_position(tester).pixels).spine, 4);
         expect(h.state.position?.spineIndex, 4);
+        // #39: com o capítulo menor que a estimativa, a consulta segue a
+        // conta do estado, e o capítulo seguinte continua depois dele.
+        final progress = h.controller.progressOf(h.state.position!);
+        expect(progress, h.state.progress);
+        expect(h.controller.progressOf(next), greaterThan(progress!));
+        expect(h.controller.chapterOf(h.state.position!)!.spineIndex, 4);
         // O capítulo está na tela, com conteúdo.
         expect(
           _geometry(h).keys.where((k) => k.spine == 4),

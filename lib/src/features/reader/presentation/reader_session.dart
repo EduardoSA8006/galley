@@ -31,6 +31,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart'
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
@@ -46,7 +47,7 @@ import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/reading/presentation/selection_model.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show internal, visibleForTesting;
 
 /// Quantos fragmentos de nota a sessão guarda (spec §8.5).
 const int kNoteFragmentCache = 8;
@@ -215,6 +216,8 @@ final class ReaderSession {
   /// dos itens dele; [onStateChanged] é chamado quando o
   /// [state] muda e [onViewChanged] quando a geração de layout da página na
   /// tela muda (a vista troca de configuração: modo, tamanho, margens).
+  /// [onProgressKnown] é chamado quando [progressOf] passa a responder sem
+  /// que o [state] mude (senão, basta [onStateChanged]).
   /// [chapters] responde aos toques em link interno (nota ou link comum) e
   /// [releaseEpoch] libera a época de um fragmento de nota que sai do
   /// cache.
@@ -226,6 +229,7 @@ final class ReaderSession {
     required Map<String, ManifestItem> manifest,
     List<NavPoint> toc = const [],
     this._onStateChanged,
+    this._onProgressKnown,
     this._onViewChanged,
     DiagnosticSink? sink,
     ReadingCache? readings,
@@ -337,6 +341,7 @@ final class ReaderSession {
   final Map<String, int> _spineOfPath;
   late final Map<int, NavPoint> _toc;
   final void Function()? _onStateChanged;
+  final void Function()? _onProgressKnown;
   final void Function()? _onViewChanged;
 
   /// A geração da página na tela no último [_publish].
@@ -407,6 +412,21 @@ final class ReaderSession {
   DocumentPosition? _scrollTop;
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
+
+  /// A origem do último movimento, para [BookEndReached] (`null` antes de
+  /// qualquer um). Separada de [_moveOrigin]: conta também a fala na mesma
+  /// página e a rolagem que não troca a linha do topo, sem mudar o
+  /// `PositionSettled`.
+  PageChangeOrigin? _endOrigin;
+
+  /// [BookEndReached] já saiu (uma vez por livro: a sessão é dele).
+  bool _bookEndReached = false;
+
+  /// O leitor já ficou pronto alguma vez (uma falha depois não o desfaz).
+  bool _opened = false;
+
+  /// [progressOf] respondia na última publicação.
+  bool _progressKnown = false;
   bool _empty = false;
   bool _repaginating = false;
   Timer? _repaginatingTimer;
@@ -633,6 +653,46 @@ final class ReaderSession {
         progress: _state.progress,
       ),
     );
+  }
+
+  /// O usuário moveu a vista com [origin] (a rolagem, mesmo sem trocar a
+  /// linha do topo, que [focusScroll] não vê): a origem do fim do livro.
+  @internal
+  void noteUserMove(PageChangeOrigin origin) => _endOrigin = origin;
+
+  /// A vista informa se está parada ([atRest]: sem arraste, virada nem
+  /// rolagem, e sem a pausa do repouso por cumprir) e se o fim do que ela
+  /// mostra está na tela ([endVisible]: na paginada, sempre; na rolagem, o
+  /// fim do conteúdo, não só o começo da última faixa). Com os dois e o fim
+  /// exato do livro, emite [BookEndReached]. Vem depois de [viewSettled] e,
+  /// diferente dele, vale sem movimento (abertura, repaginação, o capítulo
+  /// seguinte que completa): só a vista chama, então sem leitor na tela nada
+  /// sai.
+  @internal
+  void reportRest({required bool atRest, required bool endVisible}) {
+    if (_disposed || !atRest || !endVisible) return;
+    _checkBookEnd();
+  }
+
+  /// A vista na tela inclui a última página do livro, com tudo depois dela
+  /// conhecido (nunca por estimativa: um capítulo incompleto não é o fim).
+  bool get _showsExactEnd {
+    final current = _current;
+    if (current == null || current.generation != _generation) return false;
+    final last = _view.isEmpty ? current : _view.last;
+    return _move(last, 1).$1 == _Move.edge;
+  }
+
+  void _checkBookEnd() {
+    if (_bookEndReached ||
+        _paused ||
+        _request != null ||
+        _status is! ReaderReady ||
+        !_showsExactEnd) {
+      return;
+    }
+    _bookEndReached = true;
+    _events.add(BookEndReached(origin: _endOrigin ?? _openOrigin));
   }
 
   /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
@@ -1070,6 +1130,28 @@ final class ReaderSession {
     item: _spine[spine],
     tocEntry: _toc[spine],
   );
+
+  /// O capítulo de [p] no spine, ou `null`: a posição não é do livro, ou o
+  /// livro nunca ficou pronto (abrindo, ou falhou ao abrir). Numa falha
+  /// depois de pronto, segue respondendo: o paginador continua vivo.
+  int? _spineOf(DocumentPosition p) =>
+      _disposed || !_opened ? null : spineIndexOf(p, _hrefs);
+
+  /// O capítulo de uma posição qualquer (`GalleyController.chapterOf`).
+  ReaderChapter? chapterAt(DocumentPosition p) {
+    final spine = _spineOf(p);
+    return spine == null ? null : chapterOf(spine);
+  }
+
+  /// O progresso de uma posição qualquer (`GalleyController.progressOf`):
+  /// a conta do [ReaderState.progress], ou `null` enquanto ela seria um
+  /// palpite.
+  double? progressOf(DocumentPosition p) {
+    final spine = _spineOf(p);
+    return spine == null
+        ? null
+        : _paginator.knownProgressOf(DocumentPosition(spine, p.node, p.offset));
+  }
 
   /// [p] está na vista (SP7b, I3). Paginada: dentro do intervalo de uma
   /// das páginas na tela (`start <= p < end`). Rolagem: a primeira caixa de
@@ -1935,6 +2017,7 @@ final class ReaderSession {
         _scrollBehind = null;
         _anchor = _withHref(request.base ?? _anchor);
         _status = const ReaderReady();
+        _opened = true;
         _stopRepaginating();
       case _Target(:final key):
         _toward(request, key);
@@ -1956,6 +2039,7 @@ final class ReaderSession {
         // `goTo` para outra posição na mesma página: a âncora muda sem
         // troca de página (a repaginação, sem origem, não conta).
         if (request.origin != null && anchor != _anchor) {
+          _endOrigin = request.origin;
           if (request.origin == PageChangeOrigin.speech) {
             // A fala na mesma página (uma frase adiante) não emite: só o fim
             // de uma virada conta, senão sairia um evento por frase. Com
@@ -2040,6 +2124,7 @@ final class ReaderSession {
     _anchor = _withHref(target);
     _scrollTop = null;
     _status = const ReaderReady();
+    _opened = true;
     _empty = false;
     _stopRepaginating();
     _refreshNeighbors();
@@ -2059,6 +2144,7 @@ final class ReaderSession {
       _emitPageChanged(_openOrigin);
     } else if (changed && request.origin != null) {
       _moveOrigin = request.origin;
+      _endOrigin = request.origin;
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);
@@ -2543,8 +2629,14 @@ final class ReaderSession {
       _shownGeneration = shown;
       _onViewChanged?.call();
     }
+    final known = _opened && _paginator.progressKnown;
+    final becameKnown = known && !_progressKnown;
+    _progressKnown = known;
     final next = _computeState();
-    if (next == _state) return;
+    if (next == _state) {
+      if (becameKnown) _onProgressKnown?.call();
+      return;
+    }
     _state = next;
     _onStateChanged?.call();
   }

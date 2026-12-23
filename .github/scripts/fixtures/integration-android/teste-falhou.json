@@ -1,0 +1,5 @@
+{"protocolVersion":"0.1.1","type":"start","time":0}
+{"test":{"id":3,"name":"abre o livro"},"type":"testStart","time":100}
+{"testID":3,"error":"Expected: <2>","stackTrace":"","isFailure":true,"type":"error","time":800}
+{"testID":3,"result":"failure","skipped":false,"hidden":false,"type":"testDone","time":900}
+{"test":{"id":4,"name":"nota"},"type":"testStart","time":901}

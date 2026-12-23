@@ -541,8 +541,8 @@ final class FlowLayouter {
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
-        if (f.child < f.children.length &&
-            _beyondLocalCap(f.ctx, f.box, _startOf(f.children[f.child]))) {
+        if (f.child < f.children.length && _pastLocalCap(f.ctx)) {
+          _reportPastCap(f.ctx, f.box, _startOf(f.children[f.child]));
           f.child = f.children.length;
         }
         if (f.child < f.children.length) {
@@ -2459,6 +2459,10 @@ final class FlowLayouter {
           stack.add(
             _Flatten(fragment, top.dx + dx, top.dy + dy, base)..here = here,
           );
+        case TableRegionItem():
+          // Não pinta: não segura a página. Só a parte que ela mostra.
+          final part = _regionOnPage(entry, top.dx, top.dy, height);
+          if (part != null) items.add(part);
         case PaintItem():
           final moved = _moved(entry, top.dx, top.dy, top.base);
           // Uma fatia de caixa com pintura visível na página (fundo ou
@@ -2493,6 +2497,23 @@ final class FlowLayouter {
             DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
+  }
+
+  /// A parte de [region], deslocada de ([dx], [dy]), na área de conteúdo da
+  /// página de [height] px; `null` se não aparece nela.
+  TableRegionItem? _regionOnPage(
+    TableRegionItem region,
+    double dx,
+    double dy,
+    double height,
+  ) {
+    final r = region.rect;
+    final left = math.max(r.left + dx, originLeft);
+    final right = math.min(r.right + dx, originLeft + contentWidth);
+    final top = math.max(r.top + dy, originTop);
+    final bottom = math.min(r.bottom + dy, originTop + height);
+    if (right - left <= _epsilon || bottom - top <= _epsilon) return null;
+    return region.withRect(LayoutRect(left, top, right - left, bottom - top));
   }
 
   /// [positions] com o parágrafo medido de cada trecho que ainda o leva
@@ -2620,18 +2641,18 @@ final class FlowLayouter {
   }
 
   /// [out] não tem nada a pintar nem posição (nenhuma entrada, só
-  /// lugares reservados vazios).
+  /// lugares reservados vazios e regiões de tabela).
   static bool _blank(_Out out) =>
       out.paragraphs.isEmpty &&
       out.positions.isEmpty &&
-      out.entries.every((e) => e == null);
+      out.entries.every((e) => e == null || e is TableRegionItem);
 
   /// O que [src] (só o nível de cima; os fragmentos embutidos não são
   /// copiados) tem em `[lo, hi)`: linhas pelo centro (um item de várias
   /// linhas é partido), fragmentos embutidos pela âncora, marcadores pela
-  /// linha de base, imagens e posições pelo centro; fundos e bordas
-  /// recortados, sem a borda do lado cortado. Lugares reservados vazios
-  /// ficam de fora.
+  /// linha de base, imagens e posições pelo centro; fundos, bordas e
+  /// regiões de tabela recortados, sem a borda do lado cortado. Lugares
+  /// reservados vazios ficam de fora.
   static _Out _slice(_Out src, double lo, double hi) {
     final out = _Out();
     for (final e in src.entries) {
@@ -2726,9 +2747,29 @@ final class FlowLayouter {
         if (inside(_anchorY(e.rect.top, e.rect.height))) out.entries.add(e);
       case ListMarkerItem():
         if (inside(e.baseline - 2 * _epsilon)) out.entries.add(e);
+      case TableRegionItem():
+        final part = _regionBetween(e, lo, hi);
+        if (part != null) out.entries.add(part);
       default:
         return;
     }
+  }
+
+  /// A parte de [region], deslocada de ([dx], [dy]), entre [top] e [bottom];
+  /// `null` se não há nenhuma.
+  static TableRegionItem? _regionBetween(
+    TableRegionItem region,
+    double top,
+    double bottom, {
+    double dx = 0,
+    double dy = 0,
+  }) {
+    final r = region.rect;
+    final a = math.max(r.top + dy, top);
+    final b = math.min(r.bottom + dy, bottom);
+    if (b - a <= _epsilon) return null;
+    if (dx == 0 && dy == 0 && a == r.top && b == r.bottom) return region;
+    return region.withRect(LayoutRect(r.left + dx, a, r.width, b - a));
   }
 
   /// Itens indivisíveis do nível de cima de [out] (linhas e fragmentos
@@ -2855,6 +2896,9 @@ final class FlowLayouter {
     return pending;
   }
 
+  // Embutida: um caso a mais no `switch` tirava a chamada de [_emitPage] do
+  // que o compilador embute, por item de toda página.
+  @pragma('vm:prefer-inline')
   static PaintItem _moved(PaintItem item, double dx, double dy, int base) =>
       switch (item) {
         TextLinesItem() => TextLinesItem(
@@ -2868,8 +2912,10 @@ final class FlowLayouter {
           item.path,
           item.rect.translate(dx, dy),
           item.objectFit,
+          node: item.node,
           alt: item.alt,
         ),
+        TableRegionItem() => item.withRect(item.rect.translate(dx, dy)),
         BoxDecorationItem() => BoxDecorationItem(
           item.rect.translate(dx, dy),
           item.hasBackground,
@@ -3124,6 +3170,7 @@ final class FlowLayouter {
           box.path,
           LayoutRect(e.bl + e.pl, e.bt + e.pt, w, h),
           fit,
+          node: box.node,
           alt: box.alt,
         ),
       );
@@ -3383,7 +3430,13 @@ final class FlowLayouter {
       return;
     }
     ctx.out.entries.add(
-      _Embed(fragment.out, left, top, height: fragment.height),
+      _Embed(
+        fragment.out,
+        left,
+        top,
+        height: fragment.height,
+        splitHeight: fragment.height,
+      ),
     );
     ctx.y = top + fragment.height;
     _addMargin(ctx, e.mb);
@@ -3597,14 +3650,20 @@ final class FlowLayouter {
     final dx = placed.left + e.ml;
     final dy = placed.top + mt;
     // Num corte, o float muda de página pelo topo da caixa de margem (o
-    // mesmo critério de [_floatsAcrossCut]).
+    // mesmo critério de [_floatsAcrossCut]). Num contexto local, pelo topo
+    // do item ([_rawItems]), abaixo da margem: a faixa de uma página vai até
+    // o topo do item seguinte, e um float ancorado na margem ficaria na
+    // anterior, para lá do pé (#127).
     ctx.out.entries.add(
       _Embed(
         fragment.out,
         dx,
         dy,
         height: fragment.height,
-        anchor: placed.top,
+        splitHeight: fragment.height,
+        anchor: identical(ctx, _rootCtx)
+            ? placed.top
+            : math.max(placed.top, dy),
         solid: true,
         owner: p.box.node,
       ),
@@ -3834,8 +3893,9 @@ final class FlowLayouter {
         _buildParagraph(f);
         f.state = 2;
       default:
-        if (_beyondLocalCap(f.ctx, f.block.box, _resumeOf(f)) ||
-            _layoutChunk(f)) {
+        final past = _pastLocalCap(f.ctx);
+        if (past) _reportPastCap(f.ctx, f.block.box, _resumeOf(f));
+        if (past || _layoutChunk(f)) {
           _stack.removeLast();
         }
     }
@@ -3891,31 +3951,39 @@ final class FlowLayouter {
     return ti.isFinite && ti < 0 ? math.max(0.0, start + ti) : start;
   }
 
-  /// As células e a legenda de uma tabela posta em [ctx] são atômicas:
-  /// a tabela está numa célula (é um item dela) ou num átomo.
-  static bool _atomicInside(_Ctx ctx) => ctx.isCell || ctx.atomic;
+  /// O teto de altura do conteúdo do contexto local [ctx]
+  /// ([_pastLocalCap]); infinito no fluxo principal e no `inline-block`
+  /// de uma linha partida, que não têm teto.
+  @pragma('vm:prefer-inline')
+  double _localCap(_Ctx ctx) {
+    // O `inline-block` de uma linha partida não tem teto de conteúdo: tudo
+    // dele aparece, e o custo é o do que aparece (um teto em páginas
+    // dependeria da fonte e da tela); o vão só de fatias tem o dele
+    // ([_flowTallLine]).
+    if (identical(ctx, _rootCtx) || !_fragmenting || ctx.flowAtom) {
+      return double.infinity;
+    }
+    return ctx.atomic
+        ? fragmentainerHeight
+        : _maxFloatPages * fragmentainerHeight;
+  }
+
+  /// O conteúdo de [ctx] já passou do teto ([_localCap]): o resto não é
+  /// posto, e quem para relata com [_reportPastCap]. À parte porque é
+  /// conferido a cada bloco e pedaço de linha.
+  @pragma('vm:prefer-inline')
+  bool _pastLocalCap(_Ctx ctx) => ctx.y > _localCap(ctx) + _epsilon;
 
   /// Num contexto local (célula, float, `inline-block`, legenda), o
   /// conteúdo já passou do que pode aparecer — [_maxFloatPages] páginas (a
   /// linha da tabela e o float param nesse teto; o `inline-block` de uma
   /// linha partida entre páginas não tem teto), ou uma página num
-  /// contexto atômico (`inline-block` aninhado, célula de tabela aninhada:
-  /// o item é recortado na página) — e o resto não é posto: o custo fica limitado
+  /// contexto atômico (`inline-block` aninhado e o que está dentro dele: o
+  /// item é recortado na página) — e o resto não é posto: o custo fica limitado
   /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
   /// contexto (uma vez por contexto) cuja faixa vai de [from] (o primeiro
   /// conteúdo não posto) ao fim da subárvore do dono (Ruling r7).
-  bool _beyondLocalCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
-    if (identical(ctx, _rootCtx) || !_fragmenting) return false;
-    // O `inline-block` de uma linha partida não tem teto de conteúdo: tudo
-    // dele aparece, e o custo é o do que aparece (um teto em páginas
-    // dependeria da fonte e da tela); o vão só de fatias tem o dele
-    // ([_flowTallLine]).
-    if (ctx.flowAtom) return false;
-    final atomic = ctx.atomic;
-    final cap = atomic
-        ? fragmentainerHeight
-        : _maxFloatPages * fragmentainerHeight;
-    if (!(ctx.y > cap)) return false;
+  void _reportPastCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
     if (!ctx.truncated) {
       ctx.truncated = true;
       // O float do fluxo principal relata o corte e o resto perdido num
@@ -3923,19 +3991,18 @@ final class FlowLayouter {
       // do que não foi posto.
       if (ctx.rootFloat) {
         _floatCapFrom[ctx.owner] = from;
-        return true;
+        return;
       }
       _reportLocalCap(
         ctx.owner >= 0 ? ctx.owner : box.node,
         from,
-        atomic: atomic,
+        atomic: ctx.atomic,
       );
     }
-    return true;
   }
 
   /// O `layout.oversizedContent` do teto de um contexto local de [owner]
-  /// ([_beyondLocalCap]): a faixa vai de [from] (o primeiro conteúdo não
+  /// ([_pastLocalCap]): a faixa vai de [from] (o primeiro conteúdo não
   /// posto) ao fim da subárvore do dono.
   void _reportLocalCap(
     int owner,
@@ -4368,6 +4435,21 @@ final class FlowLayouter {
     }
     // Ao menos uma linha (avanço garantido).
     if (held > 0) limit = math.min(limit, math.max(1, lines.length - held));
+    // O teto de um contexto local vale por linha, não por pedaço: a primeira
+    // que começa além dele já não é posta, e o que aparece não depende do
+    // tamanho do pedaço (#127). O do átomo, recortado numa página, segue por
+    // pedaço (#133).
+    if (!ctx.atomic && !identical(ctx, _rootCtx)) {
+      final cap = _localCap(ctx) + _epsilon;
+      if (y0 + layout.height > cap) {
+        for (var i = 1; i < limit; i++) {
+          if (y0 + lines[i].top > cap) {
+            limit = i;
+            break;
+          }
+        }
+      }
+    }
     final painted = _paintLines(f, layout, y0, limit);
     if (painted < lines.length) {
       final next = lines[painted];
@@ -5148,7 +5230,7 @@ final class FlowLayouter {
       for (var i = 0; i < atoms.length; i++) {
         final a = atoms[i];
         final part = slicers[i].slice(lo - a.dy, hi - a.dy);
-        if (part.entries.isEmpty && part.positions.isEmpty) continue;
+        if (_blank(part)) continue;
         placed = true;
         ctx.out.entries.add(
           _Embed(part, a.dx, a.dy, height: a.height, anchor: anchor),
@@ -5696,7 +5778,7 @@ final class FlowLayouter {
               _Ctx(_Out())
                 ..owner = t.cellAt(i).node
                 ..isCell = true
-                ..atomic = _atomicInside(f.ctx)
+                ..atomic = f.ctx.atomic
                 ..inAtom = f.ctx.inAtom
                 ..absMin = _tableMinX(f) + t.cellContentLeft(i)
                 ..absMax = _tableMaxX(f) + t.cellContentLeft(i),
@@ -5719,7 +5801,7 @@ final class FlowLayouter {
             _openBlock(
               _Ctx(_Out())
                 ..owner = caption.node
-                ..atomic = _atomicInside(f.ctx)
+                ..atomic = f.ctx.atomic
                 ..inAtom = f.ctx.inAtom,
               caption,
               0,
@@ -5942,6 +6024,7 @@ final class FlowLayouter {
       if (item != null) out.entries.add(item);
     }
 
+    _tableRegion(out, table, g, g.height);
     add(
       _decoration(
         table.style,
@@ -5989,7 +6072,9 @@ final class FlowLayouter {
       // acima da página é partida e o fragmentador o traz para ela
       // ([_TableSplit.contentTop]); num contexto local, quem embute a
       // tabela o vê (Ruling T17e, I2).
-      out.entries.add(_Embed(content.out, r.left, r.top));
+      out.entries.add(
+        _Embed(content.out, r.left, r.top, splitHeight: content.height),
+      );
     }
     final caption = f.caption;
     final captionRect = g.captionRect;
@@ -5999,11 +6084,32 @@ final class FlowLayouter {
           caption.out,
           captionRect.left + caption.edges.ml,
           captionRect.top + caption.edges.mt,
+          splitHeight: caption.height,
           owner: f.table.caption?.node ?? -1,
         ),
       );
     }
     return _Fragment(out, g.width, g.height, double.nan, f.e);
+  }
+
+  /// Põe em [out], antes de tudo da tabela [table], a região dela com
+  /// [height] px (a tabela inteira ou um fragmento), se vale ampliá-la.
+  static void _tableRegion(
+    _Out out,
+    TableBox table,
+    TableGeometry g,
+    double height,
+  ) {
+    final natural = g.enlargeableWidth;
+    if (natural == null) return;
+    out.entries.add(
+      TableRegionItem(
+        node: table.node,
+        rect: LayoutRect(0, 0, g.width, height),
+        naturalWidth: natural,
+        squeezed: g.squeezed,
+      ),
+    );
   }
 
   /// Põe no fluxo principal, a partir da borda esquerda [left], o
@@ -6122,9 +6228,11 @@ final class FlowLayouter {
     void Function(double y) done,
   ) {
     final items = List<List<(double, double)>?>.filled(g.cells.length, null);
+    final paint = _TablePaint(g.cells.length);
     final fr = TableFragmenter(
       g,
-      cellLines: (i) => items[i] ??= _itemsOf(f.cells[i]?.out),
+      cellLines: (i) =>
+          items[i] ??= _splitItems(paint, i, f.cells[i]?.out, g.cells[i].node),
       fragmentainerHeight: fragmentainerHeight,
       sink: context.sink,
       location: _subtreeLocation(f.table.node),
@@ -6137,19 +6245,50 @@ final class FlowLayouter {
       },
       cellLocation: (i) => _subtreeLocation(g.cells[i].node),
     );
-    _stack.add(
-      _SplitFrame(
-        _rootCtx,
-        f,
-        g,
-        fr,
-        _TablePaint(g.cells.length),
-        items,
-        left,
-        top,
-        done,
-      ),
-    );
+    _stack.add(_SplitFrame(_rootCtx, f, g, fr, paint, items, left, top, done));
+  }
+
+  /// Os itens da célula [cell], de conteúdo [out], para o [TableFragmenter]:
+  /// os de [_itemsOf], ou os de um [_CellFlow] (guardado em [paint]) se um
+  /// deles não cabe em página nenhuma e a célula tem um embutido que pode
+  /// ser aberto (#127). O que cabe continua indivisível.
+  List<(double, double)> _splitItems(
+    _TablePaint paint,
+    int cell,
+    _Out? out,
+    int node,
+  ) {
+    final items = _itemsOf(out);
+    if (out == null || !_needsFlow(items, out)) return items;
+    final flow = _CellFlow(out, fragmentainerHeight);
+    (paint.flows ??= {})[cell] = flow;
+    workUnits += flow.items.length;
+    if (flow.clipped) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message: 'cell item taller than the page: clipped',
+          location: _subtreeLocation(node),
+        ),
+      );
+    }
+    return flow.items;
+  }
+
+  /// Se um dos [items] de [out] não cabe em página nenhuma e há um embutido
+  /// que pode ser aberto.
+  bool _needsFlow(List<(double, double)> items, _Out out) {
+    var tall = false;
+    for (var i = 0; i < items.length && !tall; i++) {
+      final (top, bottom) = items[i];
+      tall = bottom - top > fragmentainerHeight + _epsilon;
+    }
+    if (!tall) return false;
+    for (final e in out.entries) {
+      if (e is _Embed && e.splittable) return true;
+    }
+    return false;
   }
 
   /// Uma volta da partição de [s]: um fragmento (uma página da tabela) ou
@@ -6166,7 +6305,7 @@ final class FlowLayouter {
     final paint = s.paint;
     final ctx = _rootCtx;
     List<(double, double)> itemsOf(int i) =>
-        s.items[i] ??= _itemsOf(f.cells[i]?.out);
+        s.items[i] ??= _splitItems(paint, i, f.cells[i]?.out, g.cells[i].node);
     final y = s.y;
     final left = s.left;
     final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
@@ -6231,6 +6370,7 @@ final class FlowLayouter {
       out.entries.add(item);
     }
 
+    _tableRegion(out, table, g, frag.height);
     final gridVisible = st.gridOpen || frag.tableTop != null;
     if (gridVisible) {
       final t = frag.tableTop ?? 0.0;
@@ -6301,7 +6441,18 @@ final class FlowLayouter {
       if (content == null) continue;
       final its = itemsOf(part.cell);
       final _Out shown;
-      if (its.isEmpty) {
+      final flow = st.flows?[part.cell];
+      if (flow != null) {
+        // Também sem item nesta página: as caixas abertas a atravessam.
+        shown = flow.take(
+          part.firstLine,
+          part.firstLine + part.lineCount,
+          -part.dy,
+          part.boxBottom - part.dy,
+        );
+        workUnits += shown.entries.length;
+        if (shown.entries.isEmpty && shown.positions.isEmpty) continue;
+      } else if (its.isEmpty) {
         if (!part.starts) continue;
         shown = content.out;
       } else {
@@ -7482,6 +7633,10 @@ final class _TablePaint {
 
   /// Recorte incremental do conteúdo de cada célula.
   final List<_CellSlicer?> slicers;
+
+  /// As células abertas nos itens de dentro, por índice; `null` enquanto
+  /// não há nenhuma (quase sempre).
+  Map<int, _CellFlow>? flows;
 }
 
 /// Recorte incremental do conteúdo de uma célula partida: os fragmentos
@@ -7546,6 +7701,8 @@ final class _CellSlicer {
         );
       case BoxDecorationItem():
         return (e.rect.top, e.rect.bottom);
+      case TableRegionItem():
+        return (e.rect.top, e.rect.bottom);
       case ImageItem():
         final c = _anchorY(e.rect.top, e.rect.height);
         return (c, c);
@@ -7586,6 +7743,640 @@ final class _CellSlicer {
     }
     return out;
   }
+}
+
+/// Conteúdo de uma célula partida cujo item não cabe em página nenhuma por
+/// causa de um float ou de uma tabela aninhada (#127). O embutido mais alto
+/// que a página é aberto, em qualquer nível (com pilha, sem recursão), e o
+/// conteúdo vira uma lista de unidades indivisíveis: linhas (com os seus
+/// átomos e ruby), imagens, embutidos que cabem na página e as pontas das
+/// caixas decoradas.
+///
+/// Colunas lado a lado (float e texto, células da tabela de dentro) podem
+/// não ter um corte horizontal que não passe por uma linha. Por isso as
+/// unidades não são unidas quando se sobrepõem nem cortadas por `y`: vão em
+/// ordem de **pé**, e cada página leva as que terminam nela. O topo de um
+/// item é o mais alto dos que ainda faltam, então o [TableFragmenter] põe o
+/// que sobrou inteiro no topo da página seguinte, com as distâncias mantidas.
+///
+/// Custo: cada entrada é visitada uma vez e cada unidade sai uma vez; por
+/// página, só mais as caixas que a atravessam.
+final class _CellFlow {
+  _CellFlow(_Out root, this._pageHeight) {
+    _open(root);
+    _readContent();
+    _readBoxes();
+    _order();
+  }
+
+  final double _pageHeight;
+
+  /// Os itens para o [TableFragmenter], um por unidade.
+  late final List<(double, double)> items;
+
+  /// Uma unidade mais alta que a página está ao lado de outras: só a
+  /// primeira página dela aparece.
+  bool clipped = false;
+
+  final List<_OpenOut> _outs = [];
+  final List<_FlowEntry> _entries = [];
+  final List<_FlowUnit> _units = [];
+
+  /// As caixas decoradas e as regiões de tabela.
+  final List<_FlowBox> _boxes = [];
+
+  /// Índices das regiões em [_entries].
+  final List<int> _regions = [];
+
+  /// Caixas em ordem de começo; as já começadas saem para [_active].
+  int _nextBox = 0;
+  List<_FlowBox> _active = [];
+
+  bool _tall(double height) => height > _pageHeight + _epsilon;
+
+  /// Topo e pé do conteúdo de cada fragmento, aninhado inclusive (como
+  /// [FlowLayouter._deepV]), medidos uma vez, de baixo para cima.
+  final Map<_Out, (double, double)> _spans = Map.identity();
+
+  void _measure(_Out root) {
+    final outs = [root];
+    for (var i = 0; i < outs.length; i++) {
+      for (final e in outs[i].entries) {
+        if (e is _Embed) outs.add(e.fragment);
+      }
+    }
+    for (final out in outs.reversed) {
+      var top = double.infinity;
+      var bottom = double.negativeInfinity;
+      void span(double a, double b) {
+        if (a < top) top = a;
+        if (b > bottom) bottom = b;
+      }
+
+      for (final p in out.positions) {
+        if (p.end > p.start) span(p.rect.top, p.rect.bottom);
+      }
+      for (final e in out.entries) {
+        switch (e) {
+          case _Embed():
+            final (a, b) = _spans[e.fragment]!;
+            span(e.dy + a, e.dy + b);
+          case BoxDecorationItem():
+            span(e.rect.top, e.rect.bottom);
+          case ImageItem():
+            span(e.rect.top, e.rect.bottom);
+          default:
+            break;
+        }
+      }
+      _spans[out] = (top, bottom);
+    }
+  }
+
+  /// O que [e] ocupa no fragmento em que está: a caixa dele e o conteúdo que
+  /// passa dela (margem negativa). O átomo em linha, só para cima: embaixo
+  /// vale a linha.
+  (double, double) _rangeOf(_Embed e) {
+    final (top, bottom) = _spans[e.fragment]!;
+    final height = math.max(0.0, e.splittable ? e.splitHeight : e.height);
+    return (
+      e.dy + (top.isFinite ? math.min(0.0, top) : 0.0),
+      e.dy +
+          (e.splittable && bottom.isFinite ? math.max(height, bottom) : height),
+    );
+  }
+
+  /// Acha os embutidos a abrir a partir de [root] e põe as entradas de
+  /// todos em ordem de pintura.
+  void _open(_Out root) {
+    _measure(root);
+    // De cima para baixo: os que não cabem na página, em qualquer nível.
+    final found = <_OpenOut>[_OpenOut(root, 0, 0, null)];
+    final byEmbed = Map<_Embed, _OpenOut>.identity();
+    for (var i = 0; i < found.length; i++) {
+      final o = found[i];
+      for (final e in o.out.entries) {
+        switch (e) {
+          case TextLinesItem():
+            if (e.lineCount > 0) o.hasContent = true;
+          case ImageItem():
+            o.hasContent = true;
+          case _Embed():
+            final (top, bottom) = _rangeOf(e);
+            if (e.splittable && _tall(bottom - top)) {
+              final child = _OpenOut(e.fragment, o.dx + e.dx, o.dy + e.dy, o);
+              byEmbed[e] = child;
+              found.add(child);
+            } else if (!FlowLayouter._blank(e.fragment)) {
+              o.hasContent = true;
+            }
+          default:
+            break;
+        }
+      }
+    }
+    // De baixo para cima: um embutido só com caixas vazias não tem o que
+    // continuar e segue inteiro.
+    for (var i = found.length - 1; i > 0; i--) {
+      if (found[i].hasContent) found[i].parent!.hasContent = true;
+    }
+    final stack = [found.first];
+    _outs.add(found.first);
+    while (stack.isNotEmpty) {
+      final o = stack.last;
+      if (o.cursor >= o.out.entries.length) {
+        stack.removeLast();
+        continue;
+      }
+      final e = o.out.entries[o.cursor++];
+      if (e == null) continue;
+      final child = byEmbed[e];
+      if (child != null && child.hasContent) {
+        child.index = _outs.length;
+        _outs.add(child);
+        stack.add(child);
+        continue;
+      }
+      o.entries.add(_entries.length);
+      if (e is TableRegionItem) _regions.add(_entries.length);
+      _entries.add(_FlowEntry(o, e));
+    }
+  }
+
+  /// As unidades de conteúdo de cada fragmento aberto e, nelas, as posições
+  /// e os marcadores dele.
+  void _readContent() {
+    for (final o in _outs) {
+      final lines = <_FlowUnit>[];
+      final others = <_FlowUnit>[];
+      for (final i in o.entries) {
+        final e = _entries[i].entry;
+        void add(List<_FlowUnit> to, double top, double bottom, int line) {
+          if (!top.isFinite || !bottom.isFinite) return;
+          to.add(
+            _FlowUnit(o.dy + top, o.dy + math.max(top, bottom))
+              ..parts.add((i, line)),
+          );
+        }
+
+        switch (e) {
+          case TextLinesItem():
+            final m = o.out.paragraphs[e.paragraph];
+            for (var l = e.firstLine; l < e.firstLine + e.lineCount; l++) {
+              final info = m.lineAt(l);
+              final top = e.dy + info.top;
+              add(lines, top, top + info.height, l);
+            }
+          case ImageItem():
+            add(others, e.rect.top, e.rect.bottom, 0);
+          case _Embed():
+            final (top, bottom) = _rangeOf(e);
+            add(e.splittable ? others : lines, top, bottom, 0);
+          default:
+            break;
+        }
+      }
+      final own = _joined(lines);
+      _units
+        ..addAll(own)
+        ..addAll(others);
+      if (own.isEmpty) own.addAll(others..sort(_byTop));
+      o.units = own;
+    }
+    // Nada mensurável (alturas não finitas): as posições ainda saem.
+    if (_units.isEmpty) _units.add(_FlowUnit(0, 0));
+    final all = [..._units]..sort(_byTop);
+    for (final o in _outs) {
+      final units = o.units.isEmpty ? all : o.units;
+      for (final i in o.entries) {
+        final e = _entries[i].entry;
+        if (e is! ListMarkerItem) continue;
+        _at(units, o.dy + e.baseline - 2 * _epsilon).parts.add((i, 0));
+      }
+      final ps = o.out.positions;
+      for (var i = 0; i < ps.length; i++) {
+        final r = ps[i].rect;
+        _at(units, o.dy + r.top + r.height / 2).positions.add((o, i));
+      }
+    }
+  }
+
+  /// As linhas de um fragmento com os trechos que ficam dentro delas
+  /// (átomos, ruby, `vertical-align`) unidos: uma contém o centro da outra.
+  /// Linhas que só se tocam ou se sobrepõem um pouco (margem negativa)
+  /// ficam separadas.
+  static List<_FlowUnit> _joined(List<_FlowUnit> lines) {
+    lines.sort(_byTop);
+    final out = <_FlowUnit>[];
+    for (final u in lines) {
+      final last = out.isEmpty ? null : out.last;
+      if (last != null &&
+          ((u.top + u.bottom) / 2 < last.bottom - _epsilon ||
+              (last.top + last.bottom) / 2 > u.top + _epsilon)) {
+        last
+          ..bottom = math.max(last.bottom, u.bottom)
+          ..parts.addAll(u.parts);
+        continue;
+      }
+      // Os pés descem com os topos: as linhas de um item saem em ordem.
+      if (last != null) u.bottom = math.max(u.bottom, last.bottom);
+      out.add(u);
+    }
+    return out;
+  }
+
+  static int _byTop(_FlowUnit a, _FlowUnit b) => a.top.compareTo(b.top);
+
+  /// A última de [units] (em ordem de topo) que começa até [y]; antes de
+  /// todas, a primeira.
+  static _FlowUnit _at(List<_FlowUnit> units, double y) =>
+      units[math.max(0, _after(units, y + _epsilon) - 1)];
+
+  /// Índice da primeira de [units] (em ordem de topo) que começa depois de
+  /// [y].
+  static int _after(List<_FlowUnit> units, double y) {
+    var lo = 0;
+    var hi = units.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (units[mid].top <= y) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  /// As pontas de cada caixa decorada: a de cima vai com o primeiro
+  /// conteúdo dentro dela (uma borda sozinha no pé da página não diz nada);
+  /// a de baixo, com a borda de baixo. Uma caixa sem conteúdo que cabe na
+  /// página é uma unidade só.
+  void _readBoxes() {
+    // Os topos do conteúdo, um por altura (colunas começam juntas, a menos do
+    // último bit), com o pé mais alto dos que começam ali.
+    final content = <_FlowUnit>[];
+    for (final u in [..._units]..sort(_byTop)) {
+      if (content.isNotEmpty && u.top <= content.last.top + _epsilon) {
+        content.last.bottom = math.min(content.last.bottom, u.bottom);
+      } else {
+        content.add(_FlowUnit(u.top, u.bottom));
+      }
+    }
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      final e = entry.entry;
+      if (e is! BoxDecorationItem) continue;
+      final top = entry.of.dy + e.rect.top;
+      final bottom = top + math.max(0.0, e.rect.height);
+      if (!top.isFinite || !bottom.isFinite) continue;
+      final next = _after(content, top - 2 * _epsilon);
+      final first =
+          next < content.length && content[next].top < bottom - _epsilon
+          ? content[next]
+          : null;
+      if (first == null && !_tall(bottom - top)) {
+        final u = _FlowUnit(top, bottom);
+        _units.add(u);
+        _boxes.add(_FlowBox(i, top, bottom, u, u));
+        continue;
+      }
+      double edge(int side) =>
+          math.min(math.min(e.sides[side].width, bottom - top), _pageHeight);
+      final start = _FlowUnit(
+        top,
+        first != null && !_tall(first.bottom - top)
+            ? math.max(first.bottom, top + edge(0))
+            : top + edge(0),
+      );
+      final end = _FlowUnit(bottom - edge(2), bottom);
+      _units
+        ..add(start)
+        ..add(end);
+      _boxes.add(_FlowBox(i, top, bottom, start, end));
+    }
+  }
+
+  /// Ordena as unidades pelo pé e monta [items].
+  void _order() {
+    for (var i = 0; i < _units.length; i++) {
+      _units[i].id = i;
+    }
+    int byBottom(_FlowUnit a, _FlowUnit b) {
+      final c = a.bottom.compareTo(b.bottom);
+      return c != 0 ? c : a.id.compareTo(b.id);
+    }
+
+    final n = _units.length;
+    final tops = Float64List(n + 1);
+    void sort() {
+      _units.sort(byBottom);
+      tops[n] = double.infinity;
+      for (var k = n - 1; k >= 0; k--) {
+        tops[k] = math.min(_units[k].top, tops[k + 1]);
+      }
+    }
+
+    sort();
+    // Uma unidade mais alta que a página, sozinha na sua altura, é recortada
+    // pelo fragmentador, que tira a sobra. Ao lado de outras, ocupa uma
+    // página: a sobra dela não pode levar as outras junto.
+    var changed = false;
+    for (var k = 0; k < n; k++) {
+      final u = _units[k];
+      if (!_tall(u.bottom - u.top)) continue;
+      if ((k == 0 || _units[k - 1].bottom <= u.top + _epsilon) &&
+          tops[k + 1] >= u.bottom - _epsilon) {
+        continue;
+      }
+      u.cut = true;
+      changed = true;
+    }
+    if (changed) {
+      clipped = true;
+      for (final u in _units) {
+        if (u.cut) u.bottom = u.top + _pageHeight;
+      }
+      sort();
+    }
+    for (var k = 0; k < n; k++) {
+      _units[k].rank = k;
+    }
+    items = [for (var k = 0; k < n; k++) (tops[k], _units[k].bottom)];
+    if (_regions.isNotEmpty) _placeRegions();
+    _boxes.sort((a, b) => a.start.rank.compareTo(b.start.rank));
+  }
+
+  /// As regiões vão da página da primeira à da última unidade da tabela
+  /// delas que mostra algo, em qualquer nível; não criam unidades. A de uma tabela sem
+  /// nenhuma fica de fora.
+  void _placeRegions() {
+    final first = List<int>.filled(_outs.length, _units.length);
+    final last = List<int>.filled(_outs.length, -1);
+    void cover(int out, int from, int to) {
+      if (from < first[out]) first[out] = from;
+      if (to > last[out]) last[out] = to;
+    }
+
+    for (final u in _units) {
+      for (final (i, _) in u.parts) {
+        final _FlowEntry(:of, :entry) = _entries[i];
+        // Uma célula vazia não mostra nada da tabela.
+        if (entry is _Embed && FlowLayouter._blank(entry.fragment)) continue;
+        cover(of.index, u.rank, u.rank);
+      }
+    }
+    for (final b in _boxes) {
+      cover(_entries[b.entry].of.index, b.start.rank, b.end.rank);
+    }
+    // Os de dentro vêm depois do que os contém.
+    for (var i = _outs.length - 1; i > 0; i--) {
+      cover(_outs[i].parent!.index, first[i], last[i]);
+    }
+    for (final i in _regions) {
+      final _FlowEntry(:of, :entry) = _entries[i];
+      if (last[of.index] < 0) continue;
+      final r = (entry as TableRegionItem).rect;
+      _boxes.add(
+        _FlowBox(
+          i,
+          of.dy + r.top,
+          of.dy + r.bottom,
+          _units[first[of.index]],
+          _units[last[of.index]],
+        ),
+      );
+    }
+  }
+
+  /// O conteúdo de uma página: as unidades `[from, to)` e as caixas que
+  /// começam, continuam ou terminam nela. [top] e [foot] são o topo e o pé
+  /// da página nas coordenadas da célula. As chamadas seguem a ordem das
+  /// páginas.
+  _Out take(int from, int to, double top, double foot) {
+    final shown = <int>[];
+    void show(int i, int line) {
+      final entry = _entries[i];
+      if (!entry.shown) {
+        entry
+          ..shown = true
+          ..first = line
+          ..last = line;
+        shown.add(i);
+      } else {
+        if (line < entry.first) entry.first = line;
+        if (line > entry.last) entry.last = line;
+      }
+    }
+
+    final out = _Out();
+    final positions = <(_OpenOut, int)>[];
+    for (var k = from; k < to; k++) {
+      final u = _units[k];
+      for (final (i, line) in u.parts) {
+        show(i, line);
+      }
+      positions.addAll(u.positions);
+    }
+    // Na ordem do conteúdo, como sem a partição (a das unidades alterna as
+    // colunas).
+    positions.sort((a, b) {
+      final c = a.$1.index.compareTo(b.$1.index);
+      return c != 0 ? c : a.$2.compareTo(b.$2);
+    });
+    for (final (o, i) in positions) {
+      out.positions.add(_movedPosition(o.out.positions[i], o.dx, o.dy));
+    }
+    while (_nextBox < _boxes.length && _boxes[_nextBox].start.rank < to) {
+      _active.add(_boxes[_nextBox++]);
+    }
+    final keep = <_FlowBox>[];
+    for (final b in _active) {
+      final starts = b.start.rank >= from;
+      final ends = b.end.rank < to;
+      if (!ends) keep.add(b);
+      final entry = _entries[b.entry];
+      final partTop = starts ? b.top : top;
+      final partBottom = ends ? b.bottom : foot;
+      entry.part = switch (entry.entry) {
+        final TableRegionItem region => FlowLayouter._regionBetween(
+          region,
+          partTop,
+          partBottom,
+          dx: entry.of.dx,
+          dy: entry.of.dy,
+        ),
+        final box => _boxPart(
+          box as BoxDecorationItem,
+          entry.of.dx,
+          partTop,
+          partBottom,
+          starts: starts,
+          ends: ends,
+        ),
+      };
+      if (entry.part != null) shown.add(b.entry);
+    }
+    _active = keep;
+    shown.sort();
+    for (final i in shown) {
+      final entry = _entries[i];
+      final o = entry.of;
+      switch (entry.entry) {
+        case final TextLinesItem e:
+          out.entries.add(
+            TextLinesItem(
+              out.paragraph(
+                o.out.paragraphs[e.paragraph],
+                o.out.sources[e.paragraph],
+              ),
+              entry.first,
+              entry.last - entry.first + 1,
+              e.dx + o.dx,
+              e.dy + o.dy,
+            ),
+          );
+        case final _Embed e:
+          out.entries.add(
+            _Embed(
+              e.fragment,
+              e.dx + o.dx,
+              e.dy + o.dy,
+              height: e.height,
+              solid: e.solid,
+              continuation: e.continuation,
+              owner: e.owner,
+            ),
+          );
+        case BoxDecorationItem() || TableRegionItem():
+          out.entries.add(entry.part);
+        case final PaintItem e:
+          out.entries.add(FlowLayouter._moved(e, o.dx, o.dy, 0));
+        default:
+          break;
+      }
+      entry
+        ..shown = false
+        ..part = null;
+    }
+    return out;
+  }
+
+  /// A parte de [box] entre [top] e [bottom], sem a borda do lado em que
+  /// ela continua em outra página.
+  static BoxDecorationItem? _boxPart(
+    BoxDecorationItem box,
+    double dx,
+    double top,
+    double bottom, {
+    required bool starts,
+    required bool ends,
+  }) {
+    if (!(starts && ends) && bottom - top <= _epsilon) return null;
+    final part = BoxDecorationItem(
+      LayoutRect(
+        box.rect.left + dx,
+        top,
+        box.rect.width,
+        math.max(0, bottom - top),
+      ),
+      box.hasBackground,
+      starts && ends
+          ? box.sides
+          : List.unmodifiable([
+              starts ? box.sides[0] : BorderSide.none,
+              box.sides[1],
+              ends ? box.sides[2] : BorderSide.none,
+              box.sides[3],
+            ]),
+      box.radii,
+      node: box.node,
+      styleRef: box.styleRef,
+    );
+    if (!starts || _continued[box] == true) _continuation(part);
+    return part;
+  }
+
+  static PositionSpan _movedPosition(PositionSpan p, double dx, double dy) {
+    final rect = p.rect.translate(dx, dy);
+    return p is _LayoutSpan
+        ? _LayoutSpan(rect, p.node, p.start, p.end, p.measured, p.textStart)
+        : PositionSpan(
+            rect,
+            p.node,
+            p.start,
+            p.end,
+            paragraph: p.paragraph,
+            textStart: p.textStart,
+            subtreeEnd: p.subtreeEnd,
+          );
+  }
+}
+
+/// Um fragmento aberto de um [_CellFlow], na posição dele na célula.
+final class _OpenOut {
+  _OpenOut(this.out, this.dx, this.dy, this.parent);
+
+  final _Out out;
+  final double dx;
+  final double dy;
+  final _OpenOut? parent;
+
+  /// Tem texto, imagem ou embutido com algo dentro, em qualquer nível.
+  bool hasContent = false;
+  int cursor = 0;
+
+  /// Lugar na ordem de pintura dos fragmentos abertos.
+  int index = 0;
+
+  /// Índices das entradas dele em [_CellFlow._entries].
+  final List<int> entries = [];
+
+  /// As unidades em que ficam as posições dele, em ordem de topo.
+  List<_FlowUnit> units = const [];
+}
+
+/// Entrada de um [_OpenOut], com o que a página corrente mostra dela.
+final class _FlowEntry {
+  _FlowEntry(this.of, this.entry);
+
+  final _OpenOut of;
+  final Object entry;
+  bool shown = false;
+  int first = 0;
+  int last = 0;
+  PaintItem? part;
+}
+
+/// Unidade indivisível de um [_CellFlow] (coordenadas da célula).
+final class _FlowUnit {
+  _FlowUnit(this.top, this.bottom);
+
+  final double top;
+  double bottom;
+  int id = 0;
+  int rank = 0;
+
+  /// Mais alta que a página e ao lado de outras: vale por uma página.
+  bool cut = false;
+
+  /// (entrada, linha dela).
+  final List<(int, int)> parts = [];
+
+  /// (fragmento, índice da posição nele).
+  final List<(_OpenOut, int)> positions = [];
+}
+
+/// Caixa decorada ou região de tabela de um [_CellFlow]: vai da página de
+/// [start] à de [end].
+final class _FlowBox {
+  _FlowBox(this.entry, this.top, this.bottom, this.start, this.end);
+
+  final int entry;
+  final double top;
+  final double bottom;
+  final _FlowUnit start;
+  final _FlowUnit end;
 }
 
 /// Float ainda por pôr (adiado para a próxima página) e o que é preciso
@@ -7775,6 +8566,7 @@ final class _Embed {
     this.solid = false,
     this.continuation = false,
     this.owner = -1,
+    this.splitHeight = double.nan,
   }) : anchor = anchor ?? dy;
 
   /// Nó dono do contexto local embutido (float, átomo), para o
@@ -7785,6 +8577,15 @@ final class _Embed {
   final double dx;
   final double dy;
   final double height;
+
+  /// Altura do conteúdo de um embutido que pode ser aberto nos itens de
+  /// dentro quando a célula em que está é partida ([_CellFlow]): float,
+  /// tabela aninhada, célula e legenda dela. NaN nos outros (átomos em
+  /// linha, #133): sem anulável, que alocaria um `double` por embutido.
+  final double splitHeight;
+
+  /// Pode ser aberto ([splitHeight]).
+  bool get splittable => !splitHeight.isNaN;
   final double anchor;
 
   /// Conteúdo mesmo que só tenha fundos e bordas (float): a página que o
@@ -7863,7 +8664,7 @@ final class _Ctx {
   double lastBaseline = double.nan;
 
   /// O conteúdo passou do teto de um contexto local ([FlowLayouter]
-  /// `_beyondLocalCap`) e o resto não foi posto.
+  /// `_reportPastCap`) e o resto não foi posto.
   bool truncated = false;
 
   /// Nó dono de um contexto local (célula, float, átomo, legenda).
@@ -7892,7 +8693,8 @@ final class _Ctx {
   bool isCell = false;
 
   /// O conteúdo aparece como um item só, recortado numa página (átomo em
-  /// linha, ou tabela dentro de célula ou de outro átomo).
+  /// linha, ou tabela dentro de um). A tabela dentro de uma célula não: ela
+  /// é aberta ([_CellFlow]).
   bool atomic = false;
 
   /// `inline-block` de uma linha do fluxo principal: se a linha passa da

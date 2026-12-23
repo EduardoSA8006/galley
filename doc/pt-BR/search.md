@@ -52,6 +52,8 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
+Para mostrar a que altura do livro está um resultado, use `controller.progressOf(hit.start)`: veja [Capítulo e progresso de uma posição qualquer](reading-position.md#capítulo-e-progresso-de-uma-posição-qualquer).
+
 Se o usuário sai do leitor no meio da busca, `results` fecha sem erro. Só uma falha do processamento em segundo plano ou do leitor chega ao `onError`.
 
 ## Progresso

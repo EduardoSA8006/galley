@@ -243,7 +243,19 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **`vertical-align` com `%`** é relativo à largura (deveria ser ao
   `line-height`).
 - **`display: contents`** deixa os filhos sem a marca de texto corrido.
-- Contadores (`counter()`, `counter-*`) só guardados; a geração fica no SP8.
+- **Contadores do CSS** (`counter()` e `counters()` são gerados desde a
+  0.3.0; `style/domain/counters.dart`), o que falta: `counter-set` (não é
+  lido); `counter(list-item)` e `counters(list-item, …)` (dão texto vazio: o
+  marcador de lista tem contagem própria, no `box_builder`); `@counter-style`
+  e os estilos sem desenho próprio, como `lower-greek` e
+  `decimal-leading-zero` (saem em decimal).
+  - `counter(x)` sem contador vale 0 e não o cria. A CSS Lists 3 (§4.7) manda
+    criar; os navegadores divergem (`<div>` com `::before{content:counter(x)}`
+    e dois `<p><b>` que incrementam: Firefox `1 2`, Chromium e Galley
+    `1 1`). Rever se convergirem.
+  - Texto literal longo em `content`, aplicado a muitos elementos, ainda gera
+    texto na proporção CSS × elementos (74 KB → 160 M caracteres). O teto de
+    1.000 vale para contadores, aspas e `attr()` repetido, não para o literal.
 - Aspas iguais para todos os idiomas.
 - `@page :first/:left/:right` ignorados.
 - Aninhamento CSS sem suporte (0 % dos livros).
@@ -616,11 +628,45 @@ Robustez (Task 17):
   larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
   300 medições (2 antes da correção das margens). Raro; levar a medição para
   as unidades do aquecimento, como nos outros átomos.
-- **Célula mais alta que a página com float ou tabela aninhada perde linhas**
-  (revisão da #109, defeito antigo): a célula simples é partida entre as
-  páginas, mas o float e a tabela de dentro contam como um item só, cortado no
-  pé. Com 120 palavras num float de 64 px e página de 200 px, faltam 109. O
-  resultado também muda com a fatia do paginador. Vira issue própria.
+- **`inline-block` mais alto que a página dentro de uma célula** é cortado no
+  pé e o resto se perde: #133. O teto dele, de uma página, ainda é conferido
+  por pedaço de parágrafo, então a altura muda com a fatia do paginador. O
+  float e a tabela aninhada foram resolvidos na #127.
+- **Borda e `<hr>` direto numa célula partida** (fuzz e revisão da #127,
+  defeito antigo): a partição só conhece as linhas de texto. Quando a linha de
+  um bloco começa no topo da página, a borda e o padding de cima ficam acima
+  dela; no pé, a borda de baixo passa da página; e um `<hr>` ali some inteiro.
+  Nenhum texto se perde. Nas células abertas pela #127 (float ou tabela
+  aninhada altos) as bordas vão com a linha. Correção: usar a mesma partição
+  (`_CellFlow`) em toda célula partida, o que muda cortes de página em livros
+  que hoje saem certos.
+- **Página final só com fundo** (revisão da #127): numa célula aberta, com uma
+  linha de texto mais alta que a página (letra de 38 px em página de 40 px),
+  pode sobrar uma última página só com o resto do fundo, e ela depende da
+  fatia do paginador. Nenhum texto se perde; não visto em páginas de 180 px ou
+  mais.
+- **A célula aberta é montada num passo só** (`_splitItems`, #127), fora do
+  orçamento por quadro: 120 mil palavras numa célula dão um passo de 61 ms (12
+  antes); 12 mil dão 14 ms, como antes. A maior célula do corpus tem 4.190
+  letras.
+- **Tabela cuja primeira linha não cabe no resto da página começa na
+  seguinte**, mesmo quando a linha é mais alta que a página e será partida: a
+  página anterior pode ficar quase vazia (`_TableSplit`, antigo, também com
+  célula só de texto).
+- **Cantos arredondados em cada corte de página:** o bloco partido mantém os
+  raios em todas as partes; com `box-decoration-break: slice`, o padrão do
+  CSS, só o começo e o fim seriam arredondados (`_sliceEntry` e `_boxPart`,
+  antigo, em todo bloco).
+- **Float ou tabela mais altos que a página dentro de uma legenda ou de um
+  `inline-block`** ainda são um item só, recortado (`_flowTall` e
+  `_flowTallLine`). A partição da #127 vale só para as células.
+- **Região da tabela que vale ampliar** (`TableRegionItem`), limites:
+  - no modo de páginas, a legenda mais alta que a página corre no fluxo, fora
+    da tabela, e fica fora da região; na rolagem ela entra na região;
+  - a tabela anônima (células soltas, sem elemento de tabela) não tem região:
+    o nó dela é o do bloco em volta;
+  - os alvos dependem das larguras: recontar depois das larguras em `%`
+    (`.superpowers/release-0.3.0/alvos-tabela.md`).
 - **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
   antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
   do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
@@ -2655,6 +2701,10 @@ renderizar não pode sentir nada:
 - Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
   com `position.spine` basta (provável: basta; só documentar o padrão).
 
+**Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
+mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
+própria.
+
 ## Ideias do ReadEra 26.11 (0.3.0)
 
 Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
@@ -2663,12 +2713,41 @@ pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
 ruby e sem chamada) já entraram.
 
 - **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
+  **Feito em parte (0.3.0):** `align` (célula, linha, grupo, `div`, `p`,
+  títulos), `valign` e `font size`. Faltam `border`, `width`, `height`,
+  `cellpadding`, `cellspacing` e `table align` (PR 9b).
+  Limites: `align` em `div`, célula, linha e grupo alinha só o texto, não os
+  blocos de dentro (a norma pede os dois); por isso `<center><table>` e
+  `<div align="center"><table>` não centralizam a tabela em si.
+  Não são lidos (nenhum aparece no corpus): `align="char"`, `col align`,
+  `caption align`, `img align` (float), `hr align`, `td nowrap`, `font color`,
+  `font face`, `bgcolor`, `hspace` e `vspace`.
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
 - **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
 - **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
 - Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
+
+## Progresso e capítulo de uma posição (#39)
+
+`progressOf` e `chapterOf` entraram no `GalleyController`. Ficou de fora:
+
+- **Número da página de uma posição**: o `pagesOf` em lote da seção acima, ou
+  um `int? pageOf(posição)` na mesma família.
+- **Posição dentro de capítulo ainda não paginado**: responde pelo começo
+  dele. A `progression` do trecho, que o casamento de citações já calcula
+  (`quote_match.dart`) e descarta, daria mais detalhe às âncoras.
+- **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
+  guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
+  invalidação provada por teste.
+- **`goTo` e `open` com o mesmo arquivo duas vezes no spine**:
+  `resolveSavedPosition` procura o `href` com `indexOf` e volta à primeira
+  ocorrência, mesmo com o índice da segunda. `spineIndexOf` já prefere o
+  índice da posição; falta usá-lo lá.
+- **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
+  (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
+  vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
@@ -2679,8 +2758,8 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
 - **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
   `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
   Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
-- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Já são
-  guardados; falta gerar.
+- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
+  o que falta está em "Contadores do CSS".
 - **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
   `TableTapped` dos eventos novos.
 
@@ -2767,3 +2846,6 @@ a 60).
   somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
   falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
   duração.
+- **`scroll_fling_blank_strips_widget_test.dart`, "capítulo longo a 8.000 px/s,
+  montagem 5× mais cara, no tempo real":** falha sob carga também na main (1 em
+  2). Mede a fatia no relógio real; já vale o menor máximo de até 5 rodadas.

@@ -132,7 +132,12 @@ PageContent _withImage(String path) => PageContent(
   paragraphs: _textPage.paragraphs,
   items: [
     ..._textPage.items,
-    ImageItem(path, const LayoutRect(24, 400, 50, 50), CssKeywords.contain),
+    ImageItem(
+      path,
+      const LayoutRect(24, 400, 50, 50),
+      CssKeywords.contain,
+      node: 1,
+    ),
   ],
   positions: _textPage.positions,
   clip: _textPage.clip,

@@ -58,7 +58,7 @@ await controller.goToTocEntry(book.navigation.toc.first);
 
 ## Page number and progress
 
-`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
+`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. `progress` is that of the start of the page, and before the estimate of the whole book arrives it only counts what is laid out (see [Save](reading-position.md#save)). The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart
@@ -76,6 +76,8 @@ Widget pageNumber(GalleyController controller) {
   );
 }
 ```
+
+For the chapter and the progress of a position that is not on screen (a bookmark, a highlight), see [Chapter and progress of any position](reading-position.md#chapter-and-progress-of-any-position).
 
 When a page or a repagination takes longer than about 300 ms, `isRepaginating` turns `true`, which is a good moment to show a progress hint.
 
@@ -180,6 +182,26 @@ final subscription = controller.events.listen((event) {
     case PageChanged(:final origin, :final page)
         when origin == PageChangeOrigin.gesture:
       onUserTurn(page);
+    case _:
+  }
+});
+```
+
+### The end of the book
+
+`BookEndReached` arrives once per opened book, when the reader comes to rest on the last page or, in scroll mode, with the end of the text on screen, after the `PositionSettled` of that move; passing through the end and leaving it without stopping does not count. In scroll mode `isLastPage` can be `true` with text still to scroll, so use this event to mark a book as finished. The end is that of the last item of the spine, `linear="no"` ones included. It waits until the end is known: while the last chapters are still being laid out, nothing is emitted. A page turn that is undone does not count. A book that opens already showing its end (a short one, or a saved position there) emits it with the origin of the opening (`restore` or `program`), which the app can ignore. To react to a change of chapter, compare `position.spineIndex` of each `PageChanged`.
+
+<!-- snippet: reading.dart#book-end -->
+```dart
+var chapter = -1;
+final subscription = controller.events.listen((event) {
+  switch (event) {
+    case PageChanged(:final position) when position.spineIndex != chapter:
+      chapter = position.spineIndex;
+      onChapter(chapter);
+    case BookEndReached(:final origin)
+        when origin != PageChangeOrigin.restore:
+      onBookEnd();
     case _:
   }
 });

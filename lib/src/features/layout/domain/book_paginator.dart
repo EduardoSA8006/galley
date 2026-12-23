@@ -804,7 +804,8 @@ final class BookPaginator {
   /// reescaladas pela razão entre a capacidade (linhas por página ×
   /// caracteres por linha, cada um ao menos 1) de quando foram feitas e a
   /// atual (com teto por capítulo); quem configura deve estimar de novo
-  /// quando mudam tamanho, modo ou fontes.
+  /// quando mudam tamanho, modo ou fontes. Toda zero (nenhum capítulo com
+  /// estatística, por exemplo) não diz nada: vale como nenhuma.
   void setEstimates(List<int> pagesPerChapter) {
     if (pagesPerChapter.length != chapterCount) {
       throw ArgumentError.value(
@@ -813,7 +814,9 @@ final class BookPaginator {
         'expected one value per chapter ($chapterCount)',
       );
     }
-    _estimates = [for (final n in pagesPerChapter) math.max(0, n)];
+    _estimates = pagesPerChapter.any((n) => n > 0)
+        ? [for (final n in pagesPerChapter) math.max(0, n)]
+        : null;
     _estimateArea = _contentArea(_config);
   }
 
@@ -832,10 +835,30 @@ final class BookPaginator {
   /// (as de [_pagesFor] dos capítulos anteriores mais a página local de
   /// [p], se já se sabe; senão, as páginas já feitas do capítulo dele) ÷
   /// [estimatedTotalPages]. Antes do livro, 0; depois, 1; sem total, 0.
+  /// Sem estimativa, os capítulos por paginar contam 0: para uma posição
+  /// qualquer, ver [knownProgressOf].
   double progressOf(DocumentPosition p) {
     if (p.spineIndex < 0 || chapterCount <= 0) return 0;
     if (p.spineIndex >= chapterCount) return 1;
-    final total = estimatedTotalPages;
+    return _progressOf(p, estimatedTotalPages);
+  }
+
+  /// Há com que responder [knownProgressOf]: a estimativa do livro
+  /// ([setEstimates]) ou o livro completo. Sem isso, a conta só veria as
+  /// páginas já feitas, e um capítulo adiante daria 1.
+  bool get progressKnown =>
+      (_estimates != null && estimatedTotalPages > 0) || complete;
+
+  /// [progressOf] quando dá para saber ([progressKnown]), ou `null` (#39);
+  /// `null` também para uma posição fora do livro.
+  double? knownProgressOf(DocumentPosition p) =>
+      p.spineIndex < 0 || p.spineIndex >= chapterCount || !progressKnown
+      ? null
+      : _progressOf(p, estimatedTotalPages);
+
+  /// A conta de [progressOf], com [p] num capítulo do livro e [total] =
+  /// [estimatedTotalPages].
+  double _progressOf(DocumentPosition p, int total) {
     if (total <= 0) return 0;
     var before = 0;
     for (var c = 0; c < p.spineIndex; c++) {
@@ -847,6 +870,11 @@ final class BookPaginator {
       before += index.localPageOf(c, p);
     } else {
       before += done;
+      // O capítulo já passou da estimativa e ainda não chegou a [p]: falta
+      // ao menos a página dela (sem isto, no último capítulo daria 1).
+      if (before >= total && !index.isComplete(c)) return before / (before + 1);
+      // Capítulo vazio no fim do livro: quem o mostra é a última página.
+      if (before >= total) before = total - 1;
     }
     return (before / total).clamp(0.0, 1.0);
   }
@@ -2146,7 +2174,22 @@ final class BookPaginator {
                 item.path,
                 rect.translate(0, -strips[k].top),
                 item.objectFit,
+                node: item.node,
                 alt: item.alt,
+              ),
+            );
+          }
+        case TableRegionItem(:final rect):
+          // Em cada faixa, só a parte dela.
+          final (a, b) = range(rect.top, rect.bottom);
+          for (var k = a; k <= b; k++) {
+            final s = strips[k];
+            final top = math.max(rect.top, s.top);
+            final bottom = math.min(rect.bottom, s.top + s.height);
+            if (bottom <= top) continue;
+            s.items.add(
+              item.withRect(
+                LayoutRect(rect.left, top - s.top, rect.width, bottom - top),
               ),
             );
           }

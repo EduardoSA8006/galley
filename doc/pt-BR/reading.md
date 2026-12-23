@@ -58,7 +58,7 @@ await controller.goToTocEntry(book.navigation.toc.first);
 
 ## Número da página e progresso
 
-O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
+O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O `progress` é o do começo da página e, antes de chegar a estimativa do livro inteiro, só conta o que já foi paginado (veja [Salvar](reading-position.md#salvar)). O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart
@@ -76,6 +76,8 @@ Widget pageNumber(GalleyController controller) {
   );
 }
 ```
+
+Para o capítulo e o progresso de uma posição fora da tela (um marcador, um destaque), veja [Capítulo e progresso de uma posição qualquer](reading-position.md#capítulo-e-progresso-de-uma-posição-qualquer).
 
 Quando uma página ou uma repaginação passa de uns 300 ms, `isRepaginating` vira `true`: é a hora de mostrar um indicador de progresso.
 
@@ -180,6 +182,26 @@ final subscription = controller.events.listen((event) {
     case PageChanged(:final origin, :final page)
         when origin == PageChangeOrigin.gesture:
       onUserTurn(page);
+    case _:
+  }
+});
+```
+
+### O fim do livro
+
+`BookEndReached` chega uma vez por livro aberto, quando o leitor para na última página ou, na rolagem, com o fim do texto na tela, depois do `PositionSettled` desse movimento; passar pelo fim e sair sem parar não conta. Na rolagem, o `isLastPage` pode ser `true` com texto ainda por rolar: use este evento para marcar o livro como concluído. O fim é o do último item do spine, os `linear="no"` incluídos. Ele espera o fim ser conhecido: enquanto os últimos capítulos ainda estão sendo paginados, nada sai. Uma virada desfeita não conta. Um livro que abre já mostrando o fim (um curto, ou uma posição salva ali) emite o evento com a origem da abertura (`restore` ou `program`), que o app pode ignorar. Para reagir à mudança de capítulo, compare o `position.spineIndex` de cada `PageChanged`.
+
+<!-- snippet: reading.dart#book-end -->
+```dart
+var chapter = -1;
+final subscription = controller.events.listen((event) {
+  switch (event) {
+    case PageChanged(:final position) when position.spineIndex != chapter:
+      chapter = position.spineIndex;
+      onChapter(chapter);
+    case BookEndReached(:final origin)
+        when origin != PageChangeOrigin.restore:
+      onBookEnd();
     case _:
   }
 });

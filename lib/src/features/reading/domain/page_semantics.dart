@@ -223,7 +223,7 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
         if (!markers.contains(item) || matched.contains(item)) continue;
         flush();
         out.add(TextPart(item.text.trim(), fromDocument: false));
-      case BoxDecorationItem():
+      case BoxDecorationItem() || TableRegionItem():
         break;
     }
   }

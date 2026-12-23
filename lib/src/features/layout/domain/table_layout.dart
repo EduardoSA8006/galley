@@ -46,6 +46,7 @@ import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:meta/meta.dart';
 
 /// Larguras intrínsecas do **conteúdo** de uma célula (sem padding nem
 /// borda): `min` = maior trecho sem quebra, `max` = sem quebras
@@ -78,6 +79,10 @@ const double _kBreakEpsilon = 0.01;
 /// página): uma linha vazia com `height` enorme não gera milhões de
 /// páginas. O conteúdo das células não é limitado.
 const int _kMaxRowPages = 64;
+
+/// Quantas vezes a largura natural tem de passar da recebida para valer a
+/// pena ampliar uma tabela que coube na página.
+const double _kEnlargeRatio = 1.5;
 
 /// Leitura do estilo das caixas de tabela.
 ///
@@ -288,6 +293,8 @@ final class TableGeometry {
     required this.gridRect,
     required this.captionRect,
     required this.collapsedBorders,
+    required this.squeezed,
+    required this.enlargeableWidth,
   });
 
   /// Largura de cada coluna: a da caixa da célula (borda incluída) no
@@ -333,6 +340,14 @@ final class TableGeometry {
 
   /// Bordas vencedoras no modelo colapsado; `null` no separado.
   final TableCollapsedBorders? collapsedBorders;
+
+  /// As colunas ficaram abaixo das larguras mínimas
+  /// ([TableLayouter.squeezed]).
+  final bool squeezed;
+
+  /// A largura natural da tabela ([TableLayouter.naturalWidth]), se vale a
+  /// pena ampliá-la; senão, `null`.
+  final double? enlargeableWidth;
 
   final Int32List _rowspans;
 
@@ -686,6 +701,67 @@ final class TableLayouter {
     return min;
   }
 
+  /// Largura da caixa da tabela em que nenhuma célula quebra linha: o
+  /// conteúdo, as bordas e os espaços do livro, sem as larguras declaradas e
+  /// sem as reduções de [resolveWidths]. No layout `fixed`, que não mede o
+  /// conteúdo, só as bordas e os espaços.
+  double get naturalWidth {
+    final hs = _hs;
+    _hs = _hsDeclared;
+    var width = _overheadH;
+    // O padding e a borda do livro no lugar dos reduzidos.
+    if (_padDeclared case (final pl, final pr, final bl, final br)) {
+      final ts = _tableSides;
+      width +=
+          (pl - ts.padding[_left]) +
+          (pr - ts.padding[_right]) +
+          (bl - ts.width[_left]) +
+          (br - ts.width[_right]);
+    }
+    if (!_fixed) {
+      _columnBounds();
+      final max = _anyDeclaredWidth
+          ? _bounds(declared: false, inset: _insetDeclared).$2
+          : _colMax!;
+      for (final w in max) {
+        width += w;
+      }
+    }
+    _hs = hs;
+    return width;
+  }
+
+  /// [naturalWidth] se vale a pena ampliar a tabela: é de dados (duas linhas
+  /// e duas colunas com célula própria, sem `role` de diagramação nem link em
+  /// metade das linhas), foi medida e está espremida ou recebeu bem menos que
+  /// a largura natural.
+  ///
+  /// Uma tabela anônima não conta: o nó dela é o do bloco em volta, que não a
+  /// identifica.
+  double? _enlargeableWidth() {
+    if (_rows < 2 ||
+        _columns < 2 ||
+        _fixed ||
+        table.presentational ||
+        table.mostlyLinks ||
+        table.style < 0 ||
+        _cells.isEmpty ||
+        _cellRow.first == _cellRow.last) {
+      return null;
+    }
+    // Com `colspan` em todas as linhas, a grade tem colunas que nenhuma
+    // célula separa.
+    var i = 0;
+    while (i < _cellCol.length && _cellCol[i] == 0) {
+      i++;
+    }
+    if (i == _cellCol.length) return null;
+    final natural = naturalWidth;
+    return _squeezed || (natural > _width && natural >= _kEnlargeRatio * _width)
+        ? natural
+        : null;
+  }
+
   /// Resolve as larguras das colunas em [availableWidth] (NaN ou negativo
   /// vale 0).
   void resolveWidths(double availableWidth) {
@@ -1030,6 +1106,8 @@ final class TableLayouter {
       gridRect: gridRect,
       captionRect: captionRect,
       collapsedBorders: _borders,
+      squeezed: _squeezed,
+      enlargeableWidth: _enlargeableWidth(),
     );
   }
 
@@ -1479,8 +1557,17 @@ final class TableLayouter {
     return true;
   }
 
+  /// Alguma célula ou coluna declara a largura: a [_colMax] não é só a do
+  /// conteúdo.
+  bool _anyDeclaredWidth = false;
+
+  /// Passadas de [_bounds].
+  @visibleForTesting
+  int debugBoundsPasses = 0;
+
   void _columnBounds() {
     if (_colMin != null) return;
+    _anyDeclaredWidth = false;
     final (min, max) = _bounds(declared: true);
     _colMin = min;
     _colMax = max;
@@ -1491,8 +1578,14 @@ final class TableLayouter {
   /// colunas (`<col>`), depois as células de `colspan` em ordem crescente
   /// de alcance, cada uma repartindo o excesso igualmente pelas colunas
   /// que cobre.
-  /// Sem [declared], só o conteúdo: nenhum `width` conta.
-  (Float64List, Float64List) _bounds({required bool declared}) {
+  /// Sem [declared], só o conteúdo: nenhum `width` conta. [inset]: os recuos
+  /// das células (padrão: os correntes, [_inset]).
+  (Float64List, Float64List) _bounds({
+    required bool declared,
+    Float64List? inset,
+  }) {
+    debugBoundsPasses++;
+    final insets = inset ?? _inset;
     final cols = _columns;
     final colMin = Float64List(cols);
     final colMax = Float64List(cols);
@@ -1502,13 +1595,14 @@ final class TableLayouter {
     // Ordenação por contagem do colspan (≤ colunas).
     final count = Int32List(cols + 2);
     for (var i = 0; i < n; i++) {
-      final extra = _inset[i * 4 + _left] + _inset[i * 4 + _right];
+      final extra = insets[i * 4 + _left] + insets[i * 4 + _right];
       var min = _minW[i] + extra;
       var max = _maxW[i] + extra;
       final w = declared ? _cellOuterWidth(i, double.nan) : double.nan;
       if (w.isFinite) {
         if (w > min) min = w;
         max = w;
+        _anyDeclaredWidth = true;
       }
       if (max < min) max = min;
       outMin[i] = min;
@@ -1525,6 +1619,7 @@ final class TableLayouter {
     for (var c = 0; declared && c < styled && c < cols; c++) {
       final w = _columnWidth(c, double.nan);
       if (!w.isFinite) continue;
+      _anyDeclaredWidth = true;
       if (w > colMin[c]) colMin[c] = w;
       colMax[c] = w > colMin[c] ? w : colMin[c];
     }

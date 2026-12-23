@@ -69,6 +69,7 @@ export 'src/features/reader/domain/reader_state.dart'
         ReaderStatus;
 export 'src/features/reader/presentation/reader_events.dart'
     show
+        BookEndReached,
         ExternalLinkTapped,
         HighlightTapped,
         InternalLinkTapped,

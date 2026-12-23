@@ -19,6 +19,24 @@ final subscription = controller.events.listen((event) {
 });
 ```
 
+`value.progress`, and the `progress` of the event, only count the whole book once its page estimate has arrived, soon after opening; before that they can read 0 in the middle of the book, or be far from the right value. To record how far the reader got, ask `progressOf`, which returns `null` until then:
+
+<!-- snippet: reading_position.dart#progress -->
+```dart
+void save() {
+  // `null` until the estimate of the whole book arrives: store nothing.
+  final position = controller.value.position;
+  final progress = position == null ? null : controller.progressOf(position);
+  if (progress != null) store(progress);
+}
+
+final subscription = controller.events.listen((event) {
+  if (event is PositionSettled) save();
+});
+```
+
+It is the progress at the start of the page, so it does not reach 1 at the end of the book. To mark a book as finished, use `BookEndReached` (see [The end of the book](reading.md#the-end-of-the-book)), not `progress` or `isLastPage`.
+
 Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position. If the app writes to disk or to a server, debounce the writes in the app.
 
 Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
@@ -70,6 +88,49 @@ await controller.open(book, at: position);
 `DocumentPosition.fromJson` throws `InvalidPositionException` if the JSON is not a valid position; `jsonDecode` throws `FormatException` on broken text. In both cases the snippet opens at the start.
 
 `open` checks the position against the book by the chapter's `href`. If the chapter is no longer in the spine (another edition of the book, for instance), the reader opens at the start of the nearest chapter and reports a `reader.positionMismatch` diagnostic (see [Diagnostics and errors](diagnostics-and-errors.md)).
+
+## Chapter and progress of any position
+
+A list of bookmarks, highlights or search results can show the chapter and the progress of each item without going there. `chapterOf` gives the chapter with its table-of-contents entry, and `progressOf` the progress in the book, from 0 to 1, by the same calculation as `controller.value.progress`:
+
+<!-- snippet: reading_position.dart#places -->
+```dart
+Widget bookmarkList(
+  GalleyController controller,
+  List<DocumentPosition> bookmarks,
+) {
+  // Rebuilds when the page estimate arrives and when the layout completes.
+  return ValueListenableBuilder<ReaderState>(
+    valueListenable: controller,
+    builder: (context, state, _) => ListView(
+      children: [
+        for (final bookmark in bookmarks)
+          Text(
+            [
+              controller.chapterOf(bookmark)?.tocEntry?.label ?? '',
+              if (controller.progressOf(bookmark) case final progress?)
+                '${(progress * 100).floor()}%',
+            ].join(' · '),
+          ),
+      ],
+    ),
+  );
+}
+```
+
+Both return `null` instead of a guess:
+
+- `progressOf` is `null` until the page estimate of the whole book arrives, soon after opening. The controller notifies its listeners then, and again when the whole book is laid out (`layoutComplete`): ask again at both moments, as the snippet does. In between, `pageIsEstimate` is `true` and the value is an estimate, which can get more precise without a notification; a list on screen may be slightly behind until the layout completes.
+- `chapterOf` does not wait for the layout: it answers as soon as the book is open.
+- Both are `null` with no book open, while one is opening, and for a position that is not in the book. The `href` of the position wins over its index, as in `goTo`; an unknown `href` gives `null`, not the nearest chapter.
+
+What to expect from the number:
+
+- The precision is one page (one screen in `scroll` mode). The last page is below 1, because the pages *before* the position are counted; an empty chapter at the end of the book gives the last page.
+- Every position in a chapter not laid out yet gives the progress of the start of that chapter. The difference shows once the chapter is laid out in the background.
+- With the reader at rest, `progressOf(value.position!)` equals `value.progress`. In `spread` mode that is the first page of the pair: a position on the second page gives one page more. In `scroll` mode, `value.progress` is that of the top of the screen, so the target of a jump that could not reach the top gives a little more.
+
+Neither method navigates, emits events or loads a chapter.
 
 ## The format
 

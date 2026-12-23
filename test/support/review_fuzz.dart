@@ -760,9 +760,10 @@ final int _workLimit = int.parse(
   Platform.environment['WORK_LIMIT'] ?? '$_kWorkLimit',
 );
 
-/// Medido (2026-11-28, T17d, contador com cortes e fragmentador de
-/// tabela): o maior é 385 521 (documento 100/119).
-const int _kWorkLimit = 1200000;
+/// Medido (2026-12-23, sementes 100 a 103): o maior é 1 934 042 (documento
+/// 103/35). Era 385 521 antes da #127: o texto das células altas, que se
+/// perdia, agora é posto em páginas. Teto ~3× o maior.
+const int _kWorkLimit = 6000000;
 
 /// Roda o fuzz: [seeds] sementes a partir de [seed0] (cada uma com o próprio
 /// `Random(semente)`), [rounds] documentos por semente; só confere os

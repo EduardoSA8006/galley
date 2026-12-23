@@ -212,7 +212,7 @@ SearchRun startSearch({
       .listen(
         onChapter,
         onError: (Object e) => search._failWith(
-          e is GalleyException ? e : WorkerFailedException('Busca: $e'),
+          e is GalleyException ? e : WorkerFailedException('Search failed: $e'),
         ),
         onDone: search._complete,
         cancelOnError: true,

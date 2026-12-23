@@ -428,33 +428,24 @@ void main() {
       );
     });
 
-    // Rede de segurança ([FlowLayouter._pageShiftV]): o float em célula
-    // com margem de mais de uma página acima dela só é trazido ao montar a
-    // página; o que isso leva além do pé é relatado como perda.
-    test('rede: float em célula trazido ao montar a página e passando do pé '
-        'relata oversizedContent no float (250×320)', () {
+    // O float em célula com margem de mais de uma página acima dela passava
+    // do pé ao ser trazido para a página, e o resto se perdia. Aberto nas
+    // linhas dele (#127), continua na seguinte.
+    test('float em célula com margem muito negativa, mais alto que a página: '
+        'todo o texto aparece (250×320)', () {
       final x = _check(
         '<table><tr><td>x<div style="float:right;margin-top:-1e6px;'
         'width:80%">${words(40)}</div>y</td></tr></table><p>depois</p>',
         w: 250,
         h: 320,
       );
-      final t = x.c.document.tree;
-      var div = -1;
-      for (var n = 0; n < t.nodeCount && div < 0; n++) {
-        if (t.kindOf(n) == NodeKind.element && t.localNameOf(n) == 'div') {
-          div = n;
-        }
-      }
       expect(
         x.r.diagnostics.where(
-          (d) =>
-              d.code == DiagnosticCodes.layoutOversizedContent &&
-              nodeOfLocation(d.location) == div &&
-              d.message.contains('overflows the bottom'),
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
         ),
-        hasLength(1),
+        isEmpty,
       );
+      expect(x.r.pages, hasLength(3));
     });
   });
 

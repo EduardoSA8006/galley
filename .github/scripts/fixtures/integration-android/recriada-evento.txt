@@ -1,0 +1,2 @@
+12-23 21:49:20.551   520   550 I ActivityManager: Start proc 5592:com.example.galley_example/u0a192 for next-top-activity {com.example.galley_example/com.example.galley_example.MainActivity}
+12-23 21:49:30.560   520   539 I wm_relaunch_resume_activity: [0,118329,8,com.example.galley_example/.MainActivity,80000000]

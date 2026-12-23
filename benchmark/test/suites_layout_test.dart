@@ -14,6 +14,7 @@ void main() {
     'layout/repaginate-font-size',
     'layout/fragment-many-breaks',
     'layout/table-large',
+    'layout/tables-many',
     'layout/hyphenate-long-text',
     for (final b in kHandmadeSpineBooks)
       b == 'notes' ? 'layout/spine-hm-notes-v2' : 'layout/spine-hm-$b',
