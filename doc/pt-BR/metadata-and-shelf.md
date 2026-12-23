@@ -58,7 +58,7 @@ Future<EpubInfo> scan(String path) {
 
 - Com `withCover: true`, `coverImage` traz os bytes da capa; sem ele, só a referência `cover`.
 - Um livro com DRM não lança: `drmProtected` é `true`, os metadados vêm e a capa não é lida.
-- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`.
+- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`. Uma `BookFileUnavailableException` quer dizer que o arquivo sumiu ou não pode ser lido, não que o livro é ruim (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
 - `EpubBook.readInfoFromBytes` faz o mesmo para um livro já em memória.
 
 ## Salvar em JSON

@@ -315,6 +315,27 @@ void main() {
     ]);
   });
 
+  test('AnchorResolution: skippedChapters por conteúdo em ==, hashCode e '
+      'toString (#40)', () {
+    final anchor = TextAnchor.fromQuote(_q);
+    AnchorResolution r(List<int> chapters) => AnchorResolution(
+      anchor: anchor,
+      status: AnchorStatus.notFound,
+      skippedChapters: chapters,
+    );
+    final plain = AnchorResolution(
+      anchor: anchor,
+      status: AnchorStatus.notFound,
+    );
+    expect(plain.skippedChapters, isEmpty);
+    expect(plain, r([]));
+    expect(r([2, 5]), r([2, 5]));
+    expect(r([2, 5]).hashCode, r([2, 5]).hashCode);
+    expect(r([2, 5]), isNot(plain));
+    expect(r([2, 5]), isNot(r([2, 6])));
+    expect(r([2, 5]).toString(), contains('skippedChapters: [2, 5]'));
+  });
+
   test('AnchorResolution: start e end só juntos, e nulos só em notFound', () {
     final anchor = TextAnchor.fromQuote(_q);
     const p = DocumentPosition(0, 1, 2);

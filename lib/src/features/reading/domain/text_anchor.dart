@@ -2,6 +2,7 @@
 /// Dart puro.
 library;
 
+import 'package:galley/src/core/equality/deep_equality.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:meta/meta.dart';
@@ -396,7 +397,8 @@ enum AnchorStatus {
   /// them; the one closest to the hints was chosen.
   ambiguous,
 
-  /// The text was not found.
+  /// The text was not found in the chapters that could be read (see
+  /// [AnchorResolution.skippedChapters]).
   notFound,
 }
 
@@ -412,6 +414,7 @@ final class AnchorResolution {
     required this.status,
     this.start,
     this.end,
+    this.skippedChapters = const [],
   }) : assert(
          status == AnchorStatus.notFound
              ? (start == null && end == null)
@@ -432,6 +435,24 @@ final class AnchorResolution {
   /// Where the text ends now (`null` if [status] is [AnchorStatus.notFound]).
   final DocumentPosition? end;
 
+  /// The chapters (spine indices, in ascending order) that were searched for
+  /// this anchor but could not be read; empty when none of them failed.
+  ///
+  /// A non-empty list means the answer is incomplete, because the text may be
+  /// in one of these chapters: [AnchorStatus.notFound] does not mean that the
+  /// text is not in the book, and with [AnchorStatus.relocated] or
+  /// [AnchorStatus.ambiguous] the place found may not be the right one. Do
+  /// not save such a result over the anchor you have.
+  ///
+  /// An empty list does not prove that the text is gone: a damaged file that
+  /// can still be opened counts as read, and part of its text may be missing.
+  ///
+  /// Only the chapters searched up to the step that settled this anchor
+  /// count: an anchor found in its hint chapter says nothing about the rest
+  /// of the book. Always empty for [AnchorStatus.exact]. The list delivered
+  /// by Galley is unmodifiable.
+  final List<int> skippedChapters;
+
   @override
   bool operator ==(Object other) =>
       other is AnchorResolution &&
@@ -440,14 +461,22 @@ final class AnchorResolution {
       other.start == start &&
       other.end == end &&
       other.start?.href == start?.href &&
-      other.end?.href == end?.href;
+      other.end?.href == end?.href &&
+      deepListEquals(other.skippedChapters, skippedChapters);
 
   @override
-  int get hashCode =>
-      Object.hash(anchor, status, start, end, start?.href, end?.href);
+  int get hashCode => Object.hash(
+    anchor,
+    status,
+    start,
+    end,
+    start?.href,
+    end?.href,
+    deepListHash(skippedChapters),
+  );
 
   @override
   String toString() =>
       'AnchorResolution(${status.name}, start: $start, end: $end, '
-      'anchor: $anchor)';
+      'skippedChapters: $skippedChapters, anchor: $anchor)';
 }

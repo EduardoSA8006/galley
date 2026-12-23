@@ -24,6 +24,92 @@ ComputedStyle styled(
 double fontSizeOf(ComputedStyle s) => (s[PropertyId.fontSize] as CssLength).px;
 
 void main() {
+  group('fora da tela', () {
+    String display(String decls) {
+      final s = styled('<p id="a">x</p>', css: 'p{$decls}', name: 'p');
+      return (s[PropertyId.display] as CssKeyword).id == CssKeywords.none
+          ? 'none'
+          : 'visível';
+    }
+
+    const cases = {
+      'position:absolute;left:-999em': 'none',
+      'position:absolute;left:-9999px': 'none',
+      'position:absolute;top:-900px': 'none',
+      'position:absolute;left:-899px': 'visível',
+      'position:absolute;left:-2em': 'visível',
+      'position:relative;left:-9999px': 'visível',
+      'position:fixed;left:-9999px': 'visível',
+      'position:absolute;left:-300vw': 'visível',
+      'position:absolute;left:-400%': 'visível',
+      'position:absolute;top:-999em': 'none',
+      'position:absolute;left:calc(-900px - 1em)': 'none',
+      'position:absolute;left:inherit': 'visível',
+      'position:absolute;left:auto': 'visível',
+      'position:absolute;left:9999px': 'visível',
+      'position:absolute;left:-9999px;float:left': 'none',
+    };
+    for (final MapEntry(key: css, value: expected) in cases.entries) {
+      test('$css → $expected', () => expect(display(css), expected));
+    }
+
+    test('style= no elemento também vale', () {
+      final s = styled(
+        '<p style="position:absolute;left:-999em">x</p>',
+        css: '',
+        name: 'p',
+      );
+      expect((s[PropertyId.display] as CssKeyword).id, CssKeywords.none);
+    });
+
+    // Sem descontar a escala do leitor, `-50em` daria -900 px a 18 px e o
+    // texto sumiria quando a letra aumentasse.
+    for (final unit in ['em', 'rem']) {
+      for (final scale in [0.5, 1.0, 3.0]) {
+        for (final (length, hidden) in [(-50, false), (-60, true)]) {
+          test('left:$length$unit com a letra em $scale: '
+              '${hidden ? 'escondido' : 'visível'}', () {
+            final m = matchCss(
+              '<p>x</p>',
+              css: 'p{position:absolute;left:$length$unit}',
+            );
+            final s = restyleChecked(
+              m,
+              ReaderPreferences(fontSize: Preference(scale)),
+            );
+            final p = styleOfElement(s, elementsNamed(m.tree, 'p').single);
+            expect(fontSizeOf(p), 16 * scale);
+            expect(
+              (p[PropertyId.display] as CssKeyword).id == CssKeywords.none,
+              hidden,
+            );
+          });
+        }
+      }
+    }
+
+    test('ex conta como meio em, com a mesma regra da escala', () {
+      for (final scale in [0.5, 3.0]) {
+        for (final (length, hidden) in [(-100, false), (-120, true)]) {
+          final m = matchCss(
+            '<p>x</p>',
+            css: 'p{position:absolute;top:${length}ex}',
+          );
+          final s = restyleChecked(
+            m,
+            ReaderPreferences(fontSize: Preference(scale)),
+          );
+          final p = styleOfElement(s, elementsNamed(m.tree, 'p').single);
+          expect(
+            (p[PropertyId.display] as CssKeyword).id == CssKeywords.none,
+            hidden,
+            reason: '${length}ex a $scale',
+          );
+        }
+      }
+    });
+  });
+
   group('font-size', () {
     const css =
         'body{font-size:20px} .a{font-size:2em} .b{font-size:150%} '

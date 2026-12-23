@@ -2526,10 +2526,29 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   para o capítulo indisponível; o app só o percebe pelos diagnósticos
   (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
   aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
-  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
-  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
-  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
-  pulou). Junto, o vigia por tiques acima.
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }` e o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco).
+  Junto, o vigia por tiques acima. O `SearchSummary.chaptersSkipped`
+  previsto aqui saiu na #40 como `skippedChapters`, uma lista dos capítulos
+  em vez da contagem, também em `AnchorResolution`.
+- **`skippedChapters` (#40), o que ficou de fora:**
+  - Capítulo que falhou na etapa B da re-ancoragem e foi lido na C por causa
+    de outra âncora: o acerto dele é descartado para a âncora com dica, que
+    sai com o capítulo na lista. Aproveitá-lo não custaria pedido, mas só
+    funcionaria quando outra âncora pedisse aquele capítulo.
+  - Item do spine com tipo errado cujos bytes não puderam ser lidos na
+    sondagem (`chapter_pipeline.dart`): é entregue vazio, sem erro, e não
+    entra na lista.
+  - Capítulo danificado que ainda abre conta como lido. O CRC divergente é
+    só diagnóstico (`zip_archive.dart`) e o documento irrecuperável vira
+    capítulo vazio (`parse_document.dart`), sem falha. Reprodução: EPUB de 3
+    capítulos sem compressão, com os bytes do capítulo 1 zerados (setor
+    ruim); `resolveAnchor` com dica 1 dá `notFound` e a busca dá `total: 0`,
+    os dois com `skippedChapters: []`. Trocar um só byte dentro do trecho dá
+    o mesmo. Os guias e o dartdoc avisam. Para resolver sem mudar o leitor
+    tolerante: marcar o resultado quando o documento é irrecuperável, o CRC
+    diverge ou há `ParsedDocument.internalError` (este último, por leitura;
+    não reproduzido).
 - **Falta de memória segue derrubando o app:** o worker resiliente cobre
   travamento e queda do isolate; um capítulo que esgota a memória do
   processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
@@ -2565,6 +2584,28 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   não fazia falta. Retomar só com medida num Android fraco, onde montar as
   faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
 
+## Arquivo inacessível (#35, 0.3.0)
+
+- **Worker recriado sem o arquivo:** se o arquivo some com o leitor aberto e
+  o worker cai, cada recriação falha com `BookFileUnavailableException`, mas
+  a supervisão ignora o erro do spawn (`chapter_supervisor.dart`,
+  `_respawn`). Gasto o orçamento, o `ReaderFailed` traz uma
+  `WorkerFailedException` genérica, sem o motivo. Para resolver, guardar o
+  último erro do spawn e entregá-lo na falha fatal.
+- **Falhas de disco contornadas:** estes trechos contornam qualquer
+  `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
+  já era antes:
+  - o `mimetype`, na abertura (`container.mimetypeInvalid`);
+  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
+    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
+  - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
+    `alt`, e a fonte fica inutilizável;
+  - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
+    `_sniffedDocument`): sai vazio, e `_sniffedXhtml` guarda a resposta no
+    worker mesmo que o disco volte.
+- **`EpubBook.close()` que falha** continua `CorruptArchiveException`, embora
+  o conteúdo não tenha problema.
+
 ## Eventos novos do leitor (0.3.0)
 
 Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o
@@ -2583,6 +2624,17 @@ renderizar não pode sentir nada:
 - Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
   (`load()`), nada retido antes.
 
+- **Gesto (usuário, 2026-12-22): toque duplo em imagem e tabela**, no lugar do
+  toque longo descrito abaixo (que vinha do ReadEra). É o gesto que Kindle e
+  Apple Books documentam para tabela, e não disputa com a seleção de texto na
+  célula. O app escolhe o gesto por alvo; desligado por padrão. O toque simples
+  só espera o segundo toque em cima do alvo. Spec a escrever.
+  Pesquisa nos leitores (2026-12-22): em tabela, toque duplo no Kindle e no
+  Apple Books; em imagem não há gesto único (duplo no Kindle Previewer, no Kobo
+  e no Apple Books; longo no Kindle e-reader e no Moon+; simples no Thorium).
+  Para a spec: a vista abre por cima do livro, com zoom, arraste e botão de
+  fechar, e já legível; link na célula vence; conferir se algo no Flutter já usa
+  o toque duplo.
 - **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
   link): caminho do recurso, `alt`, retângulo na página e um
   `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
@@ -2620,23 +2672,98 @@ ruby e sem chamada) já entraram.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
-Decidido pelo usuário em 2026-12-21: a 0.3.0 leva **pelo menos uma parte** do
-SP8 (design geral, §8, item 8). O recorte ainda não foi escolhido: sai no
-brainstorming, com spec própria antes do plano. O que não couber continua no
-SP8, para depois.
+Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livros
+únicos (20 do corpus público, 300 do Project Gutenberg, 30 reais). Entram na
+0.3.0, depois de spec própria:
 
-Candidatos, com o uso no levantamento de CSS de 2026-11-25 (372 livros, 300
-deles do Project Gutenberg, que quase não usam estes recursos):
+- **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
+  `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
+  Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
+- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Já são
+  guardados; falta gerar.
+- **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
+  `TableTapped` dos eventos novos.
 
-- **SVG vetorial** (`<img src="x.svg">` e `<svg>` geral): hoje só reserva
-  espaço, com diagnóstico. Uso não medido.
-- **`display: flex`** simples: 2,7% (10 livros). Hoje é bloco comum.
-- **`position: absolute`**: 1,9% (7 livros; 30% do corpus público).
-- **Texto vertical** (`writing-mode`): 0,8% (3 livros; 15% do corpus público).
-  Mexe em layout, posição, seleção e rolagem.
-- **Contadores** (`counter()`): 0,3% (1 livro). Já são guardados; falta gerar.
-- **Layout fixo** (página fixa): outro modo de render. Uso não medido.
-- **Tabelas complexas**: lacunas listadas na seção do SP5.
-- **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
+O resto está em "Fora da 0.3.0".
 
-Antes da spec: medir SVG e layout fixo nos três corpora.
+### Conteúdo fora da tela (PR 1)
+
+`position: absolute` com `left` ou `top` de −900 px ou menos esconde o
+elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
+
+- **Perda aceita:** o leitor de tela deixa de ouvir o título de colofão e da
+  página de imprint dos livros do Standard Ebooks. O nome da seção continua no
+  sumário.
+- **Destaque salvo** no trecho escondido deixa de aparecer.
+- **Não são pegos:** `position: fixed`, `right` ou `bottom`,
+  `text-indent: -9999px`, `left: -100%` e `left: -100vw`.
+- **`font-size` em `vw` com deslocamento em `em`:** o `em` segue a largura da
+  tela, então o texto some ou aparece ao girar (`font-size: 5vw;
+  left: -30em`). A regra só ignora o `vw` escrito no próprio deslocamento.
+- **Caixa que o navegador mostraria:** a regra olha só o deslocamento. Uma
+  caixa larga (`left: -1000px; width: 3000px`), ou dentro de ancestral
+  posicionado ou sob `transform`, some mesmo que um navegador a mostrasse.
+  Nenhum caso nos 320 livros públicos; reavaliar com o layout fixo.
+
+## Fora da 0.3.0 (registrado em 2026-12-22)
+
+O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
+escopo da 0.3.0 entra aqui, com o motivo.
+
+Das issues #35, #39 e #40 (spec
+`2026-12-22-galley-030-respostas-incertas-design.md`). O número da página de
+uma posição e o evento `ChapterUnavailable` ficaram fora desses três PRs, mas
+**continuam no plano da 0.3.0** ("Ideias do ReadEra" e "Worker resiliente");
+se não entrarem, vêm para cá:
+
+- **`unavailableChapterBuilder`** (o app desenha o próprio aviso): mexe na
+  pintura e pede spec própria.
+- **Arquivo que some com o livro aberto e o worker precisa ser recriado:** o
+  erro final continua genérico (`WorkerFailedException`); a causa se perde no
+  spawn. Raro, e mexe na supervisão.
+- **Re-ancorar com o capítulo que falhou na etapa B e foi lido na C:** o
+  acerto da C é descartado. Só acontece quando outra âncora pediu o capítulo.
+- **Capítulo com tipo errado e ilegível na sondagem:** é entregue vazio, sem
+  erro, e não entra em `skippedChapters`.
+
+Da comparação com o Kindle (0.2.5):
+
+- **Tabela larga que encolhe a letra até caber, com botão de ampliar:** é o que
+  o Kindle faz; o Galley deixa a tabela avançar até a página.
+
+Do SP8, a reavaliar depois (livros que usam, em público 20 / Gutenberg 300 /
+reais 30; os reais são poucos e parecidos entre si, então zero ali não garante
+zero no público dos apps):
+
+- **MathML:** 1 / 0 / 0. O texto sai em linha e a fração perde o sentido
+  (10.281 fórmulas num livro técnico, 4.121 em duas dimensões; todas têm
+  `alttext`, que hoje é ignorado). Primeiro passo possível: fração, índice e
+  raiz em forma linear.
+- **Layout fixo** (mangá, livro ilustrado): 4 / 0 / 0. Outro modo de render,
+  projeto próprio. `rendition:*` já é lido e exposto; o livro reflui sem
+  diagnóstico. Reavaliar se um app precisar.
+- **Escrita vertical:** 2 / 0 / 0. Mexe em layout, posição, seleção e rolagem.
+- **`position: absolute` geral:** 6 / 0 / 0, metade em layout fixo.
+- **`display: flex`:** 1 / 9 / 0, e só 1 livro muda de aparência.
+- **SVG vetorial** (em linha ou arquivo): 0 / 0 / 0. O SVG que só embrulha uma
+  imagem já funciona.
+- **`grid` e colunas CSS:** 0 / 0 / 0.
+- **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
+
+## Testes que dependem da carga da máquina (deixar robustos)
+
+Pedido do usuário (2026-12-22): como nos outros flakes, tornar robustos, sem
+afrouxar a garantia. Passam no CI e falham com a máquina carregada (carga de 40
+a 60).
+
+- **`continuous_animation_widget_test.dart`, "guarda do livelock … três viradas
+  seguidas no paginado"** (`Expected: 3, Actual: 0`). Falhou 5 de 6 na 0.2.4 e
+  6 de 6 na main de 2026-12-22: não vem da 0.2.5. O limite é de 10 quadros, mas
+  cada quadro do teste espera 5 ms reais, então o worker tem só uns 50 ms de
+  relógio para responder. Ideia: contar os quadros a partir da resposta do
+  worker, ou usar a fonte de capítulos falsa com resposta controlada.
+- **`example/test/reader_page_test.dart`, "toque no centro alterna as barras" e
+  "mudar o tema não muda a página":** relógio real (binding ao vivo). As barras
+  somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
+  falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
+  duração.
