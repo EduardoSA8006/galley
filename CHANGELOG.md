@@ -9,12 +9,14 @@
 
 * Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
 * **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
+* The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers. The alignment of `<center>` and of the `align` attribute of the elements around a table no longer applies to the text inside the table, also as in browsers.
 
 ### Fixed
 
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
+* Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 
 ## 0.2.5
 

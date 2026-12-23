@@ -171,11 +171,11 @@ void main() {
       expect(s.generatedTextOf(qs[0], PseudoElement.after), '”');
     });
 
-    test('contadores ficam vazios', () {
+    test('contador que não existe vale 0', () {
       final m = matchCss('<p>a</p>', css: 'p::before{content:counter(c) ". "}');
       final s = restyleChecked(m, ReaderPreferences.none);
       final p = elementsNamed(m.tree, 'p').single;
-      expect(s.generatedTextOf(p, PseudoElement.before), '. ');
+      expect(s.generatedTextOf(p, PseudoElement.before), '0. ');
     });
 
     test('content: none e normal → sem pseudo-elemento', () {
