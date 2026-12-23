@@ -41,7 +41,11 @@ double _x(InlineParagraph p, int k) {
   throw StateError('sem o caractere $k');
 }
 
-List<PageContent> _pages(String body, {String css = _css}) {
+List<PageContent> _pages(
+  String body, {
+  String css = _css,
+  DiagnosticSink sink = const NullDiagnosticSink(),
+}) {
   final c = chapter(body, css: css);
   final flow = FlowLayouter(
     c.boxes(),
@@ -53,7 +57,7 @@ List<PageContent> _pages(String body, {String css = _css}) {
       imageSizes: const {},
       viewportWidth: kTestContentWidth,
       viewportHeight: kTestContentHeight,
-      sink: const NullDiagnosticSink(),
+      sink: sink,
     ),
     spineIndex: 0,
     contentWidth: kTestContentWidth,
@@ -405,6 +409,71 @@ void main() {
         lines('<p><i style="padding-right:60px">aaaa</i><br/>bb</p>', 64),
         ['aaaa\n', 'bb'],
       );
+    });
+  });
+
+  // Pensado para página larga: vale 0, e não uma parte dele.
+  group('espaço do começo maior que meia coluna', () {
+    const half = kTestContentWidth / 2;
+
+    test('é descartado inteiro; até meia coluna vale o pedido', () {
+      double at(String style) =>
+          _x(paragraphOf('<p><i style="$style">bb</i> cc</p>', css: _css), 0);
+      expect(at('padding-left:${half}px'), half);
+      expect(at('margin-left:50%'), half);
+      expect(at('padding-left:${half + 1}px'), 0);
+      expect(at('margin-left:51%'), 0);
+      expect(at('margin-left:${half}px;padding-left:1px'), 0);
+    });
+
+    test('os aninhados contam somados, e são descartados juntos', () {
+      double at(int px) => _x(
+        paragraphOf(
+          '<p><b style="padding-left:${half - 10}px">'
+          '<i style="margin-left:${px}px">bb</i></b> cc</p>',
+          css: _css,
+        ),
+        0,
+      );
+      expect(at(10), half);
+      expect(at(11), 0);
+    });
+
+    test('o do fim não muda', () {
+      expect(
+        _widthOf('<p><i style="padding-right:70%">bb</i>cc</p>'),
+        closeTo(32 + 0.7 * kTestContentWidth, 1e-6),
+      );
+    });
+
+    test('da direita para a esquerda, o mesmo', () {
+      double at(double px) => _widthOf(
+        '<p dir="rtl" style="direction:rtl">'
+        '<i style="padding-right:${px}px">bb</i></p>',
+      );
+      expect(at(half), 16 + half);
+      expect(at(half + 1), 16);
+    });
+
+    test('numa célula estreita, a medida é a coluna da página', () {
+      // A célula cabe o espaço e uma letra: ele passa da metade dela.
+      final pages = _pages(
+        '<table><tr><td><i style="padding-left:60px">b</i></td><td>c</td>'
+        '</tr></table>',
+      );
+      final b = pages.single.positions.firstWhere((s) => s.end > s.start);
+      expect(b.rect.width, greaterThanOrEqualTo(60));
+    });
+
+    test('registra o diagnóstico só quando descarta', () {
+      int reports(String style) {
+        final sink = CollectingDiagnosticSink();
+        _pages('<p><i style="$style">bb</i> cc</p>', sink: sink);
+        return sink.diagnostics.length;
+      }
+
+      expect(reports('padding-left:50%'), 0);
+      expect(reports('padding-left:51%'), 1);
     });
   });
 

@@ -4264,6 +4264,7 @@ final class FlowLayouter {
       styled,
       _tree,
       containingWidth: f.block.contentWidth,
+      columnWidth: contentWidth,
       viewportWidth: context.viewportWidth,
       viewportHeight: context.viewportHeight,
       fonts: context.fonts,
@@ -7270,6 +7271,7 @@ final class FlowLayouter {
     styled,
     _tree,
     containingWidth: containingWidth,
+    columnWidth: contentWidth,
     viewportWidth: context.viewportWidth,
     viewportHeight: context.viewportHeight,
     fonts: context.fonts,
@@ -7282,7 +7284,8 @@ final class FlowLayouter {
   );
 
   /// `letter-spacing`/`word-spacing` negativo (Ruling T17b) ou `padding`/
-  /// `margin` lateral em linha reduzido no parágrafo de [node].
+  /// `margin` lateral em linha reduzido ou descartado no parágrafo de
+  /// [node].
   void _spacingLimited(int node) {
     if (_warmQuiet) {
       _warmLimited = true;
@@ -7291,7 +7294,7 @@ final class FlowLayouter {
     _reportLimited(
       node,
       'negative letter-spacing/word-spacing, or inline padding/margin too '
-      'wide for the column: reduced',
+      'wide for the column: reduced or ignored',
     );
   }
 

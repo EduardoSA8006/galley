@@ -524,6 +524,8 @@ final class InlineParagraph {
 ///   deslocamento vale como `baseline`.
 /// - `padding` e `margin` laterais de elemento em linha: espaço no começo e no
 ///   fim do elemento ([kInlineSpace]), nunca em cada linha.
+///   O do começo que passa de metade de [columnWidth] (a coluna de texto da
+///   página; [containingWidth], se ausente) é descartado.
 /// - Ruby: placeholder com `max(base, anotação)` de largura, a soma das
 ///   alturas e a base a `altura da anotação + ascent da base`.
 /// - Caixas atômicas: placeholder com o tamanho de [atomicSize] (0×0 sem
@@ -556,6 +558,7 @@ InlineParagraph buildInlineParagraph(
   StyledDocument styled,
   DocumentTree tree, {
   required double containingWidth,
+  double? columnWidth,
   required double viewportWidth,
   required double viewportHeight,
   required FontContext fonts,
@@ -577,6 +580,7 @@ InlineParagraph buildInlineParagraph(
     atomicSize: atomicSize,
     blockNode: box.node,
     containingWidth: containingWidth,
+    columnWidth: columnWidth ?? containingWidth,
     viewportWidth: viewportWidth,
     viewportHeight: viewportHeight,
   );
@@ -624,6 +628,7 @@ final class _Context {
     required this.atomicSize,
     required this.blockNode,
     required this.containingWidth,
+    required this.columnWidth,
     required this.viewportWidth,
     required this.viewportHeight,
   }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
@@ -645,6 +650,9 @@ final class _Context {
   /// Largura do bloco que contém o parágrafo (0 ao medir as intrínsecas).
   final double containingWidth;
 
+  /// Largura da coluna de texto da página.
+  final double columnWidth;
+
   /// Base de `vw` (a mesma do SP4: a largura da página do
   /// `StyleEnvironment`).
   final double viewportWidth;
@@ -664,15 +672,19 @@ final class _Context {
     return px.isFinite ? px : 0;
   }
 
-  /// O maior espaço no começo de um elemento em linha: metade da coluna (da
-  /// página, ao medir as larguras intrínsecas). Um valor absurdo do livro
-  /// não esvazia páginas nem empurra o texto para fora.
-  double get maxInlineSpace =>
-      (_hasColumn ? containingWidth : math.max(0, viewportWidth)) / 2;
+  /// O espaço [width] no começo da linha ou no meio dela, somados os
+  /// elementos aninhados, foi pensado para uma página mais larga: passa de
+  /// metade da coluna, ou não cabe no bloco (uma célula estreita). É
+  /// descartado inteiro; uma parte dele só estreitaria o texto.
+  bool dropsInlineSpace(double width) =>
+      width > columnWidth / 2 + 1e-6 ||
+      (_hasColumn && width >= containingWidth);
 
-  /// O maior no fim: a coluna inteira, que só faz o que vem depois começar
-  /// na linha seguinte.
-  double get maxInlineEndSpace => _hasColumn ? containingWidth : maxInlineSpace;
+  /// O maior espaço no fim de um elemento em linha: a largura do bloco, que
+  /// só faz o que vem depois começar na linha seguinte (metade da página, ao
+  /// medir as larguras intrínsecas).
+  double get maxInlineEndSpace =>
+      _hasColumn ? containingWidth : math.max(0, viewportWidth) / 2;
 
   bool get _hasColumn => containingWidth > 0 && containingWidth.isFinite;
 
@@ -682,7 +694,7 @@ final class _Context {
   /// `padding` + `margin` do começo ([end] falso) ou do fim de um elemento em
   /// linha com o estilo [s], em px: o lado vem da direção do próprio
   /// elemento. Nunca negativo (a `margin` negativa só desconta do `padding`)
-  /// nem maior que [maxInlineSpace] ou [maxInlineEndSpace].
+  /// nem, no fim, maior que [maxInlineEndSpace].
   double inlineSpace(ComputedStyle s, {required bool end}) {
     final left = end == (_direction(s) == TextDirectionSpec.rtl);
     final padding = s[left ? PropertyId.paddingLeft : PropertyId.paddingRight];
@@ -690,9 +702,9 @@ final class _Context {
     final space =
         math.max(0.0, length(padding, containingWidth)) +
         length(margin, containingWidth);
-    final limit = end ? maxInlineEndSpace : maxInlineSpace;
-    if (space > limit) spacingLimited = true;
-    return math.min(math.max(0, space), limit);
+    if (!end || space <= maxInlineEndSpace) return math.max(0, space);
+    spacingLimited = true;
+    return maxInlineEndSpace;
   }
 
   /// Estilo do bloco ou −1 (vale o estilo inicial).
@@ -702,7 +714,7 @@ final class _Context {
   final int? _htmlLang;
 
   /// Algum `letter-spacing`/`word-spacing` negativo, ou espaço lateral de
-  /// elemento em linha maior que o limite, foi reduzido.
+  /// elemento em linha maior que o limite, foi reduzido ou descartado.
   bool spacingLimited = false;
 
   final List<AtomicSegment> atomics = [];
@@ -1367,7 +1379,7 @@ final class _Flow {
     if (!s.end || edges.start > 0 || out.length == 0) {
       // Num elemento vazio, um espaço só: o do fim soma com o do começo.
       if (edges.start == 0) edges.decoration = decoration;
-      edges.start = math.min(edges.start + width, ctx.maxInlineSpace);
+      edges.start += width;
       return;
     }
     // Depois de uma quebra forçada, o fim é da linha que ela terminou.
@@ -1392,6 +1404,10 @@ final class _Flow {
     if (edges.start == 0) return;
     final width = edges.start;
     edges.start = 0;
+    if (ctx.dropsInlineSpace(width)) {
+      ctx.spacingLimited = true;
+      return;
+    }
     if (ctx.rtl || next.take(_strongReach).any(_isRtl)) {
       out.spaceBox(width, _currentSpec());
     } else {

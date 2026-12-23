@@ -2797,8 +2797,10 @@ públicos. Fora:
   mesmo lado; não aproxima nem sobrepõe texto.
 - **`margin` e `padding` de `::first-letter` que não flutua** (5 livros, 53
   capítulos): ignorados.
-- **Limites:** o espaço do começo vai até meia coluna e o do fim até a coluna
-  inteira. O Chromium não limita e deixa o texto passar da página
+- **Limites:** o espaço do começo (somados os elementos aninhados) que passa
+  de metade da coluna da página foi pensado para uma página mais larga e é
+  descartado inteiro, com `layout.contentLimited`; o do fim vai até a largura do
+  bloco. O Chromium aplica os dois e deixa o texto passar da página
   (`margin-left: 21em` numa tela de telefone).
 - **Palavras coladas que não cabem na linha** (`<span>a</span><span
   style="padding-left:12em">b</span>`): a linha quebra antes do espaço; o
