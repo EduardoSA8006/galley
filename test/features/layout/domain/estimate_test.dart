@@ -219,6 +219,44 @@ void main() {
       expect(p.pageOf(p.positionOf(2)), 2);
     });
 
+    test('knownProgressOf: null sem estimativa nem livro completo, e fora do '
+        'livro; depois, a mesma conta', () async {
+      const second = DocumentPosition(1, 0, 0);
+      final p = _paginator([_lines(60), _lines(30)]);
+      expect(p.knownProgressOf(second), isNull);
+      // Estimativa que não diz nada (capítulos ilegíveis): ainda não se sabe.
+      p.setEstimates(const [0, 0]);
+      expect(p.knownProgressOf(second), isNull);
+      p.setEstimates(const [5, 5]);
+      expect(p.knownProgressOf(second), p.progressOf(second));
+      for (final spine in [-1, 2]) {
+        expect(p.knownProgressOf(DocumentPosition(spine, 0, 0)), isNull);
+      }
+
+      final exact = _paginator([_lines(60), _lines(30)]);
+      while (!exact.complete) {
+        expect(exact.knownProgressOf(second), isNull);
+        await exact.step(target: second, budgetMicros: 1);
+      }
+      expect(exact.knownProgressOf(second), 2 / 3);
+    });
+
+    test('knownProgressOf: estimativa toda zero é como nenhuma, também com '
+        'páginas já feitas', () async {
+      final p = _paginator([_lines(60), _lines(30), _lines(30)])
+        ..setEstimates(const [0, 0, 0]);
+      const last = DocumentPosition(2, 0, 0);
+      for (var i = 0; i < 100000 && !p.index.isComplete(0); i++) {
+        await p.step(target: const DocumentPosition(0, 0, 0), budgetMicros: 1);
+      }
+      expect(p.index.pageCountOf(0), 2);
+      expect(p.complete, isFalse);
+      expect(p.knownProgressOf(last), isNull);
+      expect(p.progressKnown, isFalse);
+      await _finish(p);
+      expect(p.knownProgressOf(last), 3 / 4);
+    });
+
     test('setEstimates com o tamanho errado lança ArgumentError', () {
       final p = _paginator([_lines(1)]);
       expect(() => p.setEstimates(const [1, 2]), throwsArgumentError);
@@ -313,6 +351,26 @@ void main() {
       expect(p.estimatedTotalPages, done);
       expect(p.estimatedTotalPages, greaterThanOrEqualTo(p.index.length));
       expect(p.progressOf(p.positionOf(1)), 1 / done);
+    });
+
+    test('capítulo em andamento além da estimativa: posição que ele ainda '
+        'não alcançou nunca dá 1', () async {
+      final clock = FakeClock();
+      final p = _paginator([_lines(360)], clock: clock, microsPerChar: 1)
+        ..setEstimates(const [5]);
+      for (var i = 0; i < 100000 && p.index.pageCountOf(0) <= 6; i++) {
+        await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 2000,
+        );
+      }
+      expect(p.index.isComplete(0), isFalse);
+      final done = p.index.pageCountOf(0);
+      // Falta ao menos a página dela: `done` antes, `done + 1` ao todo.
+      const end = DocumentPosition(0, 1 << 30, 0);
+      expect(p.progressOf(end), done / (done + 1));
+      await _finish(p);
+      expect(p.progressOf(end), (p.index.length - 1) / p.index.length);
     });
 
     test('reconfigure com metade da altura: a estimativa antiga é '

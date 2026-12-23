@@ -81,3 +81,18 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
     exact: false,
   );
 }
+
+/// O capítulo de [p] em [spineHrefs] (os hrefs do spine, em ordem), ou
+/// `null` se a posição não é do livro (#39). O `href` vale mais que o
+/// índice, como em [resolveSavedPosition]; sem o capítulo mais próximo: um
+/// `href` desconhecido não tem capítulo. Com o mesmo arquivo mais de uma
+/// vez no spine, vale o índice da posição, se é um deles.
+int? spineIndexOf(DocumentPosition p, List<String> spineHrefs) {
+  final i = p.spineIndex;
+  final inside = i >= 0 && i < spineHrefs.length;
+  final href = p.href;
+  if (href == null) return inside ? i : null;
+  if (inside && spineHrefs[i] == href) return i;
+  final found = spineHrefs.indexOf(href);
+  return found < 0 ? null : found;
+}
