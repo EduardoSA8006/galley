@@ -10,6 +10,7 @@ import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/default_stylesheet.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/data/stylesheet_builder.dart';
+import 'package:galley/src/features/style/domain/cascade.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/matched_document.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
@@ -516,6 +517,166 @@ void main() {
         css: {'a.css': '@font-face{font-family:Body;src:url(f.ttf)}'},
       );
       expect(m.fontFaces.single.family, 'Body');
+    });
+  });
+
+  group('alinhamento de atributo não entra na table', () {
+    const rows = '<tr><th>h</th><td>a</td></tr>';
+    const table = '<table>$rows</table>';
+
+    /// `text-align` da `table` mais interna, do primeiro `th` e do último
+    /// `td`.
+    (String, String, String) aligns(
+      String body, {
+      String css = '',
+      ReaderPreferences preferences = ReaderPreferences.none,
+    }) {
+      final m = run(body, css: {'a.css': css});
+      final s = restyleChecked(m, preferences);
+      String of(int n) => CssKeywords.nameOf(
+        (styleOfElement(s, n)[PropertyId.textAlign] as CssKeyword).id,
+      );
+      return (
+        of(named(m.tree, 'table').last),
+        of(named(m.tree, 'th').first),
+        of(named(m.tree, 'td').last),
+      );
+    }
+
+    test('div, center, p e célula em volta: a tabela volta a start', () {
+      for (final body in [
+        for (final v in ['left', 'right', 'center', 'middle']) ...[
+          '<div align="$v">$table</div>',
+          '<div align="$v"><div><blockquote>$table</blockquote></div></div>',
+          '<table><tr><td align="$v">$table</td></tr></table>',
+          '<table><tr align="$v"><td>$table</td></tr></table>',
+          '<table><tbody align="$v"><tr><td>$table</td></tr></tbody></table>',
+        ],
+        '<center>$table</center>',
+        '<CENTER>$table</CENTER>',
+        '<center><div>$table</div></center>',
+        '<p align="right">$table</p>',
+      ]) {
+        expect(aligns(body), ('start', 'center', 'start'), reason: body);
+      }
+    });
+
+    test('o texto em volta continua alinhado', () {
+      final m = run('<center><p>a</p>$table<p>b</p></center>');
+      final s = restyleChecked(m, ReaderPreferences.none);
+      for (final p in named(m.tree, 'p')) {
+        expect(
+          styleOfElement(s, p)[PropertyId.textAlign],
+          const CssKeyword(CssKeywords.center),
+        );
+      }
+    });
+
+    test('justify de atributo e CSS do livro continuam herdados', () {
+      expect(aligns('<div align="justify">$table</div>'), (
+        'justify',
+        'justify',
+        'justify',
+      ));
+      const right = ('right', 'right', 'right');
+      for (final (body, css) in [
+        ('<div>$table</div>', 'div{text-align:right}'),
+        ('<div style="text-align:right">$table</div>', ''),
+        ('<div align="right">$table</div>', 'div{text-align:right}'),
+        ('<div align="left">$table</div>', 'div{text-align:right}'),
+        ('<center>$table</center>', 'center{text-align:right}'),
+        ('<center><div>$table</div></center>', 'div{text-align:right}'),
+        ('<div align="left">$table</div>', 'table{text-align:right}'),
+        ('<center>$table</center>', '*{text-align:right}'),
+      ]) {
+        expect(aligns(body, css: css), right, reason: '$body $css');
+      }
+      // Igual ao valor do atributo, mas escrito no CSS: herda.
+      expect(
+        aligns(
+          '<div align="center">$table</div>',
+          css: 'div{text-align:center}',
+        ),
+        ('center', 'center', 'center'),
+      );
+    });
+
+    test('inherit e unset na table não trazem o do atributo', () {
+      for (final v in ['inherit', 'unset']) {
+        expect(aligns('<center>$table</center>', css: 'table{text-align:$v}'), (
+          'start',
+          'center',
+          'start',
+        ));
+        expect(
+          aligns(
+            '<center><div>$table</div></center>',
+            css: 'div,table{text-align:$v}',
+          ),
+          ('start', 'center', 'start'),
+        );
+      }
+    });
+
+    test('td align e table align na tabela de dentro', () {
+      expect(
+        aligns(
+          '<div align="center"><table align="right">'
+          '<tr><th>h</th><td align="right">a</td></tr></table></div>',
+        ),
+        ('start', 'center', 'right'),
+      );
+      expect(aligns('<table align="right">$rows</table>'), (
+        'start',
+        'center',
+        'start',
+      ));
+      expect(
+        aligns(
+          '<center><table><tr align="right"><th>h</th><td>a</td></tr>'
+          '</table></center>',
+        ),
+        ('start', 'right', 'right'),
+      );
+    });
+
+    test('a preferência do leitor forçada continua valendo em tudo', () {
+      expect(
+        aligns(
+          '<center>$table</center>',
+          preferences: const ReaderPreferences(
+            textAlign: Preference(
+              ReaderTextAlign.justify,
+              policy: PreferencePolicy.force,
+            ),
+          ),
+        ),
+        ('justify', 'justify', 'justify'),
+      );
+    });
+
+    test('vale também só com a folha padrão', () {
+      final tree = run('<center>$table</center>').tree;
+      final m = userAgentMatch(
+        path: 'a',
+        documentLang: null,
+        userAgentSheet: defaultStyleSheet,
+        tree: tree,
+        environment: env,
+        internalError: 'teste',
+      );
+      expect(
+        valuesOf(m, named(tree, 'table').single).valueOf(PropertyId.textAlign),
+        const CssKeyword(CssKeywords.start),
+      );
+    });
+
+    test('1.000 tabelas dentro de tabelas alinhadas: sem estouro', () {
+      const depth = 1000;
+      final body =
+          '${'<table><tr><td align="right">' * depth}<table>$rows</table>'
+          '${'</td></tr></table>' * depth}';
+      expect(aligns(body), ('start', 'center', 'start'));
     });
   });
 

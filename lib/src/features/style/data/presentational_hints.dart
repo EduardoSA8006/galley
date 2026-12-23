@@ -16,41 +16,51 @@ import '../domain/stylesheet.dart';
 /// Valor inválido é ignorado.
 HintsOf? presentationalHints(DocumentTree tree) {
   final names = tree.names;
-  final alignIds = <int>[];
-  final valignIds = <int>[];
-  final sizeIds = <int>[];
-  final targets = <int, _Target>{};
+  // Primeiro só os nomes de atributo, que quase nenhum capítulo tem; o
+  // comprimento descarta os outros sem tocar no texto.
+  var alignIds = const <int>[];
+  var valignIds = const <int>[];
+  var sizeIds = const <int>[];
   for (var id = 0; id < names.length; id++) {
+    final local = names.localNameOf(id);
+    final length = local.length;
+    if (length < 4 || length > 6) continue;
+    if (names.namespaceOf(id) != Namespaces.none) continue;
     // Como os nomes de tipo do CSS, sem diferença de caixa.
-    final local = asciiLower(names.localNameOf(id));
-    switch (names.namespaceOf(id)) {
-      case Namespaces.none:
-        switch (local) {
-          case 'align':
-            alignIds.add(id);
-          case 'valign':
-            valignIds.add(id);
-          case 'size':
-            sizeIds.add(id);
-        }
-      case Namespaces.xhtml:
-        final target = _targets[local];
-        if (target != null) targets[id] = target;
+    switch (asciiLower(local)) {
+      case 'align':
+        alignIds = [...alignIds, id];
+      case 'valign':
+        valignIds = [...valignIds, id];
+      case 'size':
+        sizeIds = [...sizeIds, id];
     }
   }
-  targets.removeWhere(
-    (_, target) => switch (target) {
-      _Target.font => sizeIds.isEmpty,
-      _Target.cell => alignIds.isEmpty && valignIds.isEmpty,
-      _Target.div || _Target.text => alignIds.isEmpty,
-    },
-  );
-  if (targets.isEmpty) return null;
+  if (alignIds.isEmpty && valignIds.isEmpty && sizeIds.isEmpty) return null;
+
+  final targets = List<_Target?>.filled(names.length, null);
+  var any = false;
+  for (var id = 0; id < names.length; id++) {
+    if (names.namespaceOf(id) != Namespaces.xhtml) continue;
+    final target = _targets[asciiLower(names.localNameOf(id))];
+    final reads = switch (target) {
+      null => false,
+      _Target.font => sizeIds.isNotEmpty,
+      _Target.cell => alignIds.isNotEmpty || valignIds.isNotEmpty,
+      _Target.div || _Target.text => alignIds.isNotEmpty,
+    };
+    if (!reads) continue;
+    targets[id] = target;
+    any = true;
+  }
+  if (!any) return null;
 
   String? valueOf(int element, List<int> ids) {
-    for (final id in ids) {
-      final value = tree.attributeById(element, id);
-      if (value != null) return value;
+    if (ids.isEmpty) return null;
+    if (ids.length == 1) return tree.attributeById(element, ids.first);
+    // `ALIGN` e `align` no capítulo: vale o primeiro do elemento.
+    for (final (:name, :value) in tree.attributesOf(element)) {
+      if (ids.contains(name)) return value;
     }
     return null;
   }
@@ -62,6 +72,7 @@ HintsOf? presentationalHints(DocumentTree tree) {
     final align = _align(
       valueOf(element, alignIds),
       middle: target != _Target.text,
+      absmiddle: target == _Target.cell,
     );
     if (target != _Target.cell) return align;
     final valign = _valign(valueOf(element, valignIds));
@@ -72,7 +83,8 @@ HintsOf? presentationalHints(DocumentTree tree) {
 
 /// O que cada elemento lê.
 enum _Target {
-  /// Célula, linha e grupo de linhas: `align` (com `middle`) e `valign`.
+  /// Célula, linha e grupo de linhas: `align` (com `middle` e `absmiddle`)
+  /// e `valign`.
   cell,
 
   /// `div`: `align` (com `middle`).
@@ -103,10 +115,14 @@ const Map<String, _Target> _targets = {
   'font': _Target.font,
 };
 
-/// Maior valor de `align` e `valign` que vale a pena comparar (`baseline`).
-const int _longestKeyword = 8;
+/// Maior valor de `align` e `valign` que vale a pena comparar (`absmiddle`).
+const int _longestKeyword = 9;
 
-List<Declaration>? _align(String? value, {required bool middle}) {
+List<Declaration>? _align(
+  String? value, {
+  required bool middle,
+  required bool absmiddle,
+}) {
   if (value == null || value.length > _longestKeyword) return null;
   return switch (asciiLower(value)) {
     'left' => const [
@@ -117,6 +133,7 @@ List<Declaration>? _align(String? value, {required bool middle}) {
     ],
     'center' => _center,
     'middle' when middle => _center,
+    'absmiddle' when absmiddle => _center,
     'justify' => const [
       Declaration(PropertyId.textAlign, CssKeyword(CssKeywords.justify)),
     ],

@@ -62,6 +62,8 @@ void main() {
       ('middle', 'center'),
       ('RIGHT', 'right'),
       ('Middle', 'center'),
+      ('absmiddle', 'center'),
+      ('AbsMiddle', 'center'),
     ]) {
       test('$value → $expected', () {
         final a = 'align="$value"';
@@ -81,6 +83,20 @@ void main() {
       const center = 'align="center"';
       expect(_align(_table(row: right, cell: center), 'td'), 'center');
       expect(_align(_table(group: right, row: center), 'td'), 'center');
+    });
+
+    test('ALIGN e align no mesmo elemento: vale o primeiro dele', () {
+      const cells =
+          '<table><tr><td ALIGN="left" align="right">a</td>'
+          '<td align="right" ALIGN="left">b</td></tr></table>';
+      // O nome que aparece antes no capítulo não decide.
+      for (final before in [
+        '<p ALIGN="center">x</p>',
+        '<p align="center">x</p>',
+      ]) {
+        expect(_align('$before$cells', 'td'), 'left');
+        expect(_align('$before$cells', 'td', index: 1), 'right');
+      }
     });
 
     test('nomes de atributo e de elemento em maiúsculas', () {
@@ -105,6 +121,7 @@ void main() {
 
     test('div: middle vale center, e o filho herda', () {
       expect(_align('<div align="middle">a</div>', 'div'), 'center');
+      expect(_align('<div align="absmiddle">a</div>', 'div'), 'start');
       expect(_align('<div align="right"><p>a</p></div>', 'p'), 'right');
     });
   });
