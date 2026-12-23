@@ -61,26 +61,18 @@ void main() {
     expect(p.isWithin(cache.path, f.path), isTrue);
   });
 
-  test('cópia do corpus diferente é ignorada: baixa', () async {
+  test('cópia estragada, no corpus ou no cache, é baixada de novo', () async {
     corpusFile(utf8.encode('outro'));
-    final f = await fetchBook(
+    Future<File> fetch() => fetchBook(
       book,
       cache: cache,
       corpusCache: Directory(p.join(tmp.path, 'corpus')),
       download: (_) async => bytes,
     );
+    final f = await fetch();
     expect(f.readAsBytesSync(), bytes);
-  });
-
-  test('arquivo do cache corrompido é baixado de novo', () async {
-    final f = await fetchBook(book, cache: cache, download: (_) async => bytes);
     f.writeAsStringSync('estragado');
-    final again = await fetchBook(
-      book,
-      cache: cache,
-      download: (_) async => bytes,
-    );
-    expect(again.readAsBytesSync(), bytes);
+    expect((await fetch()).readAsBytesSync(), bytes);
   });
 
   test('sha256 errado lança com o id e não deixa arquivo', () async {

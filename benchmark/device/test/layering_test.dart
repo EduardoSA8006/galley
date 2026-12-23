@@ -3,80 +3,60 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// Camada de [path] (relativo a `lib/src`): `core`, `shared` ou
-/// `features/<nome>`.
-String layerOf(String path) {
-  final parts = p.posix.split(path);
-  return parts.first == 'features' ? parts.take(2).join('/') : parts.first;
-}
+const _own = 'package:galley_device_meter/src/';
 
-/// Imports de [source] (arquivo [path], relativo a `lib/src`) que quebram
-/// `core` ← `shared` ← `features`.
-List<String> layerViolations(String path, String source) {
-  final from = layerOf(path);
-  final out = <String>[];
-  final directives = RegExp(
-    r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
-    multiLine: true,
-  );
-  for (final m in directives.allMatches(source)) {
-    final uri = m[1]!;
-    const own = 'package:galley_device_meter/src/';
-    final String target;
-    if (uri.startsWith(own)) {
-      target = uri.substring(own.length);
-    } else if (uri.contains(':')) {
-      continue;
-    } else {
-      target = p.posix.normalize(p.posix.join(p.posix.dirname(path), uri));
-    }
-    final to = layerOf(target);
-    final allowed =
-        to == from ||
-        to == 'core' ||
-        (to == 'shared' && from.startsWith('features/'));
-    if (!allowed) out.add('$path -> $target');
-  }
-  return out;
+/// `core`, `shared` ou `features/<nome>`.
+String _layer(String path) =>
+    path.split('/').take(path.startsWith('features/') ? 2 : 1).join('/');
+
+/// Imports de [source], em [path], que quebram `core` ← `shared` ←
+/// `features`. O pacote só usa import `package:`: relativo também é acusado.
+List<String> _violations(String path, String source) {
+  final from = _layer(path);
+  return [
+    for (final m in RegExp(
+      r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
+      multiLine: true,
+    ).allMatches(source))
+      if (!m[1]!.contains(':'))
+        m[1]!
+      else if (m[1]!.startsWith(_own))
+        if (_layer(m[1]!.substring(_own.length)) case final to
+            when to != from &&
+                to != 'core' &&
+                !(to == 'shared' && from.startsWith('features/')))
+          to,
+  ];
 }
 
 void main() {
   test('as camadas só importam para baixo', () {
-    final root = Directory('lib/src');
-    final files = root
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'))
-        .toList();
+    final files = [
+      for (final f in Directory('lib/src').listSync(recursive: true))
+        if (f is File) f,
+    ];
     expect(files, isNotEmpty);
-    expect([
-      for (final f in files)
-        ...layerViolations(
-          p.posix.joinAll(p.split(p.relative(f.path, from: root.path))),
-          f.readAsStringSync(),
-        ),
-    ], isEmpty);
+    for (final f in files) {
+      final path = p.split(p.relative(f.path, from: 'lib/src')).join('/');
+      expect(_violations(path, f.readAsStringSync()), isEmpty, reason: path);
+    }
   });
 
   test('controle: imports proibidos são acusados', () {
-    const own = 'package:galley_device_meter/src';
-    expect(layerViolations('core/a.dart', "import '../shared/b.dart';"), [
-      'core/a.dart -> shared/b.dart',
-    ]);
-    expect(
-      layerViolations('shared/a.dart', "import '$own/features/x/b.dart';"),
-      hasLength(1),
-    );
-    expect(
-      layerViolations('features/x/a.dart', "export '../y/b.dart';"),
-      hasLength(1),
-    );
-    expect(
-      layerViolations(
-        'features/x/a.dart',
-        "import 'b.dart';\nimport '$own/shared/c.dart';\nimport 'dart:io';",
-      ),
-      isEmpty,
-    );
+    for (final (path, target, bad) in [
+      ('core/a.dart', '${_own}shared/b.dart', true),
+      ('shared/a.dart', '${_own}features/x/b.dart', true),
+      ('features/x/a.dart', '${_own}features/y/b.dart', true),
+      ('features/x/a.dart', 'b.dart', true),
+      ('features/x/a.dart', '${_own}features/x/b.dart', false),
+      ('features/x/a.dart', '${_own}shared/b.dart', false),
+      ('shared/a.dart', 'dart:io', false),
+    ]) {
+      expect(
+        _violations(path, "import '$target';"),
+        bad ? hasLength(1) : isEmpty,
+        reason: '$path -> $target',
+      );
+    }
   });
 }
