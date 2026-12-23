@@ -81,6 +81,116 @@ void main() {
     });
   });
 
+  group('leitura do XHTML', () {
+    test('imagem dentro de 1.000 div é achada', () {
+      final r = _scan('${'<div>' * 1000}<img src="c.jpg"/>${'</div>' * 1000}');
+      expect(r?.paths, ['OEBPS/Text/c.jpg']);
+    });
+
+    test('200.000 níveis não estouram a pilha', () {
+      // Em AOT a pilha acaba bem antes que em JIT: aqui a profundidade passa
+      // do que um percurso recursivo aguenta nos dois.
+      String page(String before, String after) => _xhtml(
+        '$before${'<a>' * 200000}<img src="c.jpg"/>${'</a>' * 200000}$after',
+      );
+      expect(scanCoverPage(page('', ''), pagePath: _page)?.paths, [
+        'OEBPS/Text/c.jpg',
+      ]);
+      expect(scanCoverPage(page('', 'Título'), pagePath: _page), isNull);
+      expect(
+        _scan(
+          '${'<section>' * 200000}<img src="c.jpg"/>${'</section>' * 200000}',
+        )?.paths,
+        ['OEBPS/Text/c.jpg'],
+      );
+    });
+
+    test('a marca do section vale só dentro dele', () {
+      const text = '<p>Título</p>';
+      expect(
+        _scan(
+          '<section epub:type="cover"><section><p/></section>'
+          '<img src="a.jpg"/></section>$text',
+        )?.marked,
+        isTrue,
+      );
+      expect(
+        _scan(
+          '<section epub:type="cover"><p/></section><img src="a.jpg"/>$text',
+        ),
+        isNull,
+      );
+    });
+
+    test('espaço antes da declaração, com e sem prefixo na imagem', () {
+      String page(String img) =>
+          ' \r\n<?xml version="1.0"?>\r\n'
+          '<html xmlns:h="http://www.w3.org/1999/xhtml">'
+          '<body>$img</body></html>';
+      for (final img in ['<img src="c.jpg"/>', '<h:img src="c.jpg"/>']) {
+        expect(scanCoverPage(page(img), pagePath: _page)?.paths, [
+          'OEBPS/Text/c.jpg',
+        ], reason: img);
+      }
+    });
+
+    test('texto só em CDATA conta como texto visível', () {
+      expect(_scan('<![CDATA[Título]]><img src="a.jpg"/>'), isNull);
+      expect(_scan('<![CDATA[ \n ]]><img src="a.jpg"/>'), isNotNull);
+    });
+
+    test('comentário e instrução antes da imagem não contam como texto', () {
+      final r = _scan('<!-- Título --><?pi Título?><img src="a.jpg"/>');
+      expect(r?.paths, ['OEBPS/Text/a.jpg']);
+    });
+
+    test('atributo repetido: vale o primeiro', () {
+      const text = '<p>Título</p>';
+      expect(_scan('<img alt="x" alt="Capa" src="a.jpg"/>$text'), isNull);
+      final r = _scan('<img alt="Capa" alt="x" src="a.jpg" src="b.jpg"/>$text');
+      expect(r?.paths, ['OEBPS/Text/a.jpg']);
+      expect(r?.marked, isTrue);
+    });
+
+    test('IMG sem fechamento cai no regex, com os mesmos caminhos', () {
+      final closed = _scan('<IMG SRC="x.jpg" src="My%20Cover.jpg"/>');
+      final open = _scan('<IMG src="My%20Cover.jpg">');
+      expect(closed?.paths, [
+        'OEBPS/Text/My Cover.jpg',
+        'OEBPS/Text/My%20Cover.jpg',
+      ]);
+      expect(open?.paths, closed?.paths);
+    });
+
+    test('elementos com prefixo só são achados no XHTML bem formado', () {
+      const page =
+          '<h:html xmlns:h="http://www.w3.org/1999/xhtml">'
+          '<h:body><h:img src="c.jpg"/></h:body></h:html>';
+      expect(scanCoverPage(page, pagePath: _page)?.paths, ['OEBPS/Text/c.jpg']);
+      expect(scanCoverPage('$page<x>', pagePath: _page), isNull);
+    });
+
+    test('epub:type por outro prefixo vale pelo namespace', () {
+      String page(String uri) =>
+          '<html xmlns:e="$uri"><body><section e:type="cover">'
+          '<img src="a.jpg"/></section><p>Título</p></body></html>';
+      expect(
+        scanCoverPage(
+          page('http://www.idpf.org/2007/ops'),
+          pagePath: _page,
+        )?.marked,
+        isTrue,
+      );
+      expect(scanCoverPage(page('urn:x'), pagePath: _page), isNull);
+    });
+
+    test('entidade HTML no caminho e no texto', () {
+      final r = _scan('&nbsp;<img src="capa&ccedil;&amp;.jpg"/>');
+      expect(r?.paths, ['OEBPS/Text/capaç&.jpg']);
+      expect(_scan('&eacute;<img src="a.jpg"/>'), isNull);
+    });
+  });
+
   group('scanCoverPage recusa', () {
     test('imagem + texto sem marca', () {
       expect(_scan('<img src="a.jpg"/><p>Título do livro</p>'), isNull);

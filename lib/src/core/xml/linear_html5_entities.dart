@@ -5,6 +5,19 @@ import 'package:xml/xml.dart';
 /// XHTML com entidades HTML5 usam esta mesma constante.
 const XmlEntityMapping linearHtml5Entities = LinearHtml5EntityMapping();
 
+/// [text] escapado como o `XmlWriter` do `package:xml` escreve um texto.
+String encodeXmlText(String text) => linearHtml5Entities.encodeText(text);
+
+/// [value] escapado e entre aspas, como o `XmlWriter` do `package:xml`
+/// escreve o valor de um atributo.
+String encodeXmlAttribute(String value, {required bool singleQuoted}) =>
+    linearHtml5Entities.encodeAttributeValueWithQuotes(
+      value,
+      singleQuoted
+          ? XmlAttributeType.SINGLE_QUOTE
+          : XmlAttributeType.DOUBLE_QUOTE,
+    );
+
 /// Entidades HTML5 do `package:xml` com um `decode` linear.
 ///
 /// O `decode` original procura, a partir de cada `&`, o próximo `;` do
