@@ -43,8 +43,9 @@ void main() {
         'setprop debug.x 1',
         'cmd notification set_dnd on',
         'pm clear $_a',
-        'settings get global zen_mode; rm -rf /',
-        'settings get global zen_mode\nreboot',
+        'settings get secure android_id',
+        'settings get global low_power; rm -rf /',
+        'settings get global low_power\nreboot',
         r'pidof $(reboot)',
         'pm list packages',
         'getprop',
@@ -62,8 +63,8 @@ void main() {
       }
       expect(d.log, isEmpty);
       // Controle: o permitido passa.
-      expect(await adb.read('settings get global zen_mode'), '0\n');
-      expect(d.log, ['settings get global zen_mode']);
+      expect(await adb.read('settings get global low_power'), '0\n');
+      expect(d.log, ['settings get global low_power']);
     });
   });
 
@@ -217,6 +218,40 @@ void main() {
     // Controle: falha do comando não é cabo solto.
     expect(
       () => onDevice((d, adb) => adb.uninstall('$appOrg.b')),
+      throwsA(isA<AdbFailure>()),
+    );
+  });
+
+  test('adb que não abre: a falha não mostra o serial', () async {
+    Never closed(String exe, List<String> args) =>
+        throw ProcessException(exe, args, 'não encontrado', 2);
+    final adb = Adb(
+      serial: 'APARELHO-FALSO-1',
+      start: (exe, args) async => closed(exe, args),
+    );
+    for (final call in [
+      () => adb.read('df /data'),
+      () => adb.uninstall(_a),
+      () => Adb.devices(
+        (exe, args, {workingDirectory}) async => closed(exe, args),
+      ),
+    ]) {
+      await expectLater(
+        call,
+        throwsA(
+          isA<AdbNotOpened>().having(
+            (e) => '$e',
+            'texto',
+            allOf(contains('adb'), isNot(contains('APARELHO'))),
+          ),
+        ),
+      );
+    }
+  });
+
+  test('app que não existe: o `am start` acusa pela saída de erro', () {
+    expect(
+      () => onDevice((d, adb) => adb.startApp(_a, mode: 'hold')),
       throwsA(isA<AdbFailure>()),
     );
   });

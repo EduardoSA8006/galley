@@ -300,7 +300,7 @@ final class FakeDevice {
   }
 
   (int, String, String) _open(String pkg, List<String> w) {
-    if (!packages.containsKey(pkg)) return (0, 'Error: Activity not found', '');
+    if (!packages.containsKey(pkg)) return (0, '', 'Error: Activity not found');
     String? extra(String name) =>
         RegExp('--es $name (\\S+)').firstMatch(w.join(' '))?[1];
 

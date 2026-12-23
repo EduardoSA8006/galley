@@ -17,7 +17,7 @@ final List<RegExp> _reads = [
     r'getprop (?:sys\.boot_completed|ro\.(?:product\.(?:manufacturer|model|cpu\.abi)|'
         r'hardware|kernel\.qemu|boot\.qemu|'
         r'build\.version\.(?:release|sdk)))',
-    r'settings get (?:global|system|secure) [a-z_]+',
+    'settings get global low_power',
     'pm list packages ${RegExp.escape(appOrg)}',
     'pm path $_pkg',
     'pidof $_pkg',
@@ -50,6 +50,16 @@ final class DeviceGone implements Exception {
 
   @override
   String toString() => 'o celular não responde pelo cabo';
+}
+
+/// O programa `adb` não abriu. Não diz com que argumentos, porque o serial é
+/// um deles.
+final class AdbNotOpened implements Exception {
+  /// Cria a falha.
+  const AdbNotOpened();
+
+  @override
+  String toString() => 'o programa `adb` não abriu; confira se está instalado';
 }
 
 /// O `adb` foi encerrado por [Adb.abort].
@@ -114,7 +124,12 @@ final class Adb {
     ProcessRunner run, {
     String executable = 'adb',
   }) async {
-    final r = await run(executable, ['devices', '-l']);
+    final ProcessResult r;
+    try {
+      r = await run(executable, ['devices', '-l']);
+    } on ProcessException {
+      throw const AdbNotOpened();
+    }
     if (r.exitCode != 0) throw AdbFailure('devices', r.exitCode);
     return [
       for (final m in RegExp(
@@ -249,9 +264,13 @@ final class Adb {
 
   Future<void> _change(String command) async {
     // O `am start` sai com 0 mesmo quando não abre.
-    final out = await _shell(command);
-    if (RegExp('^(?:Error|Failed)', multiLine: true).hasMatch(out)) {
-      throw AdbFailure(command, 0);
+    final r = await _run(['shell', command]);
+    if (r.exitCode != 0 ||
+        RegExp(
+          '^(?:Error|Failed)',
+          multiLine: true,
+        ).hasMatch('${r.stdout}\n${r.stderr}')) {
+      throw AdbFailure(command, r.exitCode);
     }
   }
 
@@ -267,7 +286,12 @@ final class Adb {
     Exception late = const DeviceGone(),
   }) async {
     if (_aborted) throw const AdbAborted();
-    final p = _current = await _start(_executable, ['-s', _serial, ...args]);
+    final StartedProcess p;
+    try {
+      p = _current = await _start(_executable, ['-s', _serial, ...args]);
+    } on ProcessException {
+      throw const AdbNotOpened();
+    }
     if (_aborted) p.kill();
     var expired = false;
     final timer = Timer(deadline, () {

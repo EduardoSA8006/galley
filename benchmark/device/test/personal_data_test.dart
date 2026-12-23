@@ -258,4 +258,29 @@ void main() {
       expect(() => repositoryFiles(outside), throwsStateError);
     });
   });
+
+  test(
+    '--sem-adb confere sem chamar o adb',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('medidor-scan');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final called = File('${tmp.path}/chamado');
+      final adb = File('${tmp.path}/adb')
+        ..writeAsStringSync('#!/bin/sh\ntouch "${called.path}"\n');
+      Process.runSync('chmod', ['+x', adb.path]);
+      for (final (args, calls) in [
+        (['--sem-adb'], false),
+        (<String>[], true),
+      ]) {
+        final r = await Process.run(
+          Platform.resolvedExecutable,
+          ['tool/scan_personal.dart', ...args],
+          environment: {'PATH': '${tmp.path}:${Platform.environment['PATH']}'},
+        );
+        expect(called.existsSync(), calls, reason: '$args ${r.stderr}');
+      }
+    },
+    testOn: 'linux',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }
