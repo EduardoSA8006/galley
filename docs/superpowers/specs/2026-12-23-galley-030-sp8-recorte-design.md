@@ -181,8 +181,9 @@ atributos entram **entre a folha padrão e as folhas do livro**. Qualquer regra 
 
 **Imagem.** Os dois atributos só valem se o livro não declara `width` nem `height` em CSS **(minha)**. Sem isso,
 `<img width="600" height="800" style="width: 100%">` esticaria a imagem, como no navegador. Imagem maior que a página
-já encolhe na proporção (`_imageContentSize`, `layout/domain/block_layout.dart:3156`). Imagem ilegível com os dois
-atributos passa a reservar o espaço, o que fecha a pendência do SP5.
+já encolhe na proporção (`_imageContentSize`, `layout/domain/block_layout.dart:3156`). Imagem ilegível, sem `alt`
+e com largura e altura definidas em px passa a reservar esse espaço, encolhido para caber, o que fecha a pendência do
+SP5. Com `alt`, continua saindo o texto dele, como hoje: a caixa vazia esconderia a informação **(minha)**.
 
 ### O que muda nos livros
 

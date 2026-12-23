@@ -480,6 +480,7 @@ Ordem das duas specs juntas. "Irmã" indica o PR descrito na outra.
 | 10 | Irmã: `%` em célula e coluna; recontagem dos alvos | 3, 9b |
 
 - A #39 mexe em `galley_controller.dart` e `reader_session.dart`; a #40, no supervisor e na fonte de capítulos.
+- Na execução, o PR 6 vem por último, depois do 10: os dois mexem em `table_layout.dart`. As ondas estão no plano.
 - `ActivationTarget.table` só entra no PR 6: o PR 4 não publica valor que nada faz.
 - Os PRs 1, 2, 5, 8 e 9a podem andar em paralelo; 2 e 3 tocam o mesmo arquivo e vão em sequência.
 - Cada PR: teste que falha antes, regressão nos vizinhos, guias en e pt-BR, CHANGELOG, `tool/api_surface`, format,
