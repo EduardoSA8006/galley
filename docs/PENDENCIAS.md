@@ -2670,6 +2670,26 @@ ruby e sem chamada) já entraram.
 - **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
 - Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
 
+## Progresso e capítulo de uma posição (#39)
+
+`progressOf` e `chapterOf` entraram no `GalleyController`. Ficou de fora:
+
+- **Número da página de uma posição**: o `pagesOf` em lote da seção acima, ou
+  um `int? pageOf(posição)` na mesma família.
+- **Posição dentro de capítulo ainda não paginado**: responde pelo começo
+  dele. A `progression` do trecho, que o casamento de citações já calcula
+  (`quote_match.dart`) e descarta, daria mais detalhe às âncoras.
+- **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
+  guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
+  invalidação provada por teste.
+- **`goTo` e `open` com o mesmo arquivo duas vezes no spine**:
+  `resolveSavedPosition` procura o `href` com `indexOf` e volta à primeira
+  ocorrência, mesmo com o índice da segunda. `spineIndexOf` já prefere o
+  índice da posição; falta usá-lo lá.
+- **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
+  (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
+  vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
+
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
 Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livros

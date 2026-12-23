@@ -77,6 +77,8 @@ Widget pageNumber(GalleyController controller) {
 }
 ```
 
+Para o capítulo e o progresso de uma posição fora da tela (um marcador, um destaque), veja [Capítulo e progresso de uma posição qualquer](reading-position.md#capítulo-e-progresso-de-uma-posição-qualquer).
+
 Quando uma página ou uma repaginação passa de uns 300 ms, `isRepaginating` vira `true`: é a hora de mostrar um indicador de progresso.
 
 ## Transições e toques nas bordas

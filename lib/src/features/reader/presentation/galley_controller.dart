@@ -613,6 +613,9 @@ class GalleyController extends ChangeNotifier
       manifest: book.manifest,
       toc: book.navigation.toc,
       onStateChanged: () => _onSessionState(token),
+      onProgressKnown: () {
+        if (!_stale(token)) notifyListeners();
+      },
       onViewChanged: _engine.viewChanged,
       sink: _sink,
       readings: readings,
@@ -874,6 +877,61 @@ class GalleyController extends ChangeNotifier
   /// book or a disposed controller.
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
       _book?.session.rectsFor(start, end) ?? const [];
+
+  /// The reading progress at [position], from 0 to 1 across the book, without
+  /// going there: for a list of bookmarks, highlights or search results.
+  ///
+  /// It is the calculation behind [ReaderState.progress]: the pages before the
+  /// one that shows [position], over the total. With the reader at rest,
+  /// `progressOf(value.position!)` equals `value.progress` once it is known.
+  /// An estimate while [ReaderState.pageIsEstimate].
+  ///
+  /// Returns `null` when there is no answer yet, never a guess: until the page
+  /// estimate of the whole book arrives, soon after opening (or the whole book
+  /// is laid out, if that comes first). Also returns `null` without an open
+  /// book (none, still opening, failed to open, closed, disposed) and for a
+  /// position that is not in the book. The chapter is found as in [chapterOf].
+  ///
+  /// This controller notifies its listeners when the answer stops being `null`
+  /// and when the layout of the book completes
+  /// ([ReaderState.layoutComplete]): ask again then. In between, the answer can
+  /// get more precise without a notification, as chapters away from the screen
+  /// are laid out.
+  ///
+  /// Limits:
+  ///
+  /// - Every position in a chapter not laid out yet gives the progress of the
+  ///   start of that chapter. In one partly laid out, a position past the
+  ///   pages that are ready gives the end of those pages.
+  /// - The precision is one page (in scroll mode, one screen). In side-by-side
+  ///   mode, [ReaderState.progress] is that of the first page of the pair, so
+  ///   a position on the second page gives one page more.
+  /// - In scroll mode, a jump can leave its target below the top of the screen
+  ///   (near the end of the book, for instance). The target can then give more
+  ///   than [ReaderState.progress], which is that of the top.
+  /// - During a repagination [ReaderState.progress] can stay at its previous
+  ///   value while this method already answers for the new layout.
+  ///
+  /// It does not navigate, emit events or diagnostics, or ask the worker for
+  /// anything. The cost grows with the number of chapters, not with the size
+  /// of the book.
+  double? progressOf(DocumentPosition position) =>
+      _book?.session.progressOf(position);
+
+  /// The chapter of [position], with its table-of-contents entry (the same
+  /// form as [ReaderState.chapter]), without going there.
+  ///
+  /// It does not depend on the layout: it answers as soon as the book is open.
+  /// The `href` of the position wins over its index, as in [goTo]; without an
+  /// `href`, the index is used. Unlike [goTo], an `href` that is not in the
+  /// book gives `null` instead of the nearest chapter, which would be the
+  /// wrong name to show.
+  ///
+  /// Also returns `null` without an open book (none, still opening, failed to
+  /// open, closed, disposed) and for an index outside the spine. It does not navigate, emit
+  /// events or diagnostics, or ask the worker for anything.
+  ReaderChapter? chapterOf(DocumentPosition position) =>
+      _book?.session.chapterAt(position);
 
   // ------------------------------------------------------------ marcações
 
