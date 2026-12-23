@@ -386,6 +386,16 @@ void main() {
         expect(fatal, isEmpty);
       });
 
+      test('arquivo inacessível por um momento (#35): também é pedido de '
+          'novo', () async {
+        await prefetchFailing([
+          const BookFileUnavailableException('/livro.epub', 'disco ocupado'),
+        ]);
+        expect((await provider(1)).styleEpoch, greaterThan(0));
+        expect(scripted.prioritiesOf(1), hasLength(2));
+        expect(fatal, isEmpty);
+      });
+
       test('falha que persiste: dois pedidos ao todo, e o erro sobe', () async {
         await prefetchFailing([
           for (var i = 0; i < 10; i++) const CorruptArchiveException('disco'),
