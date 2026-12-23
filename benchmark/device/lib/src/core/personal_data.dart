@@ -8,18 +8,43 @@ import 'dart:io';
 /// Seriais que os testes podem usar.
 const List<String> fakeSerials = ['APARELHO-FALSO-1', 'APARELHO-FALSO-2'];
 
+const String _start = r'(?<![\w$.:-])';
+const String _value = r'([A-Za-z0-9][\w.:-]*)';
+
+// `$variavel` e `<serial>` não casam com nenhum.
 final List<RegExp> _serialPlaces = [
-  // Linha de comando do adb; `$variavel` e `<serial>` não casam.
-  RegExp(r'''\badb\b[^\n]*?\s-s\s+['"]?([A-Za-z0-9][\w.:-]*)'''),
+  // Linha de comando do adb.
+  RegExp(
+    r'''\badb\b[^\n]*?\s-s\s+['"]?'''
+    '$_value',
+  ),
   // Lista de argumentos em código.
   RegExp(r'''['"]-s['"]\s*,\s*['"]([^'"$<]+)['"]'''),
-  // Saída de `adb devices`, crua ou como texto de código (`\t`).
+  // Saída de `adb devices`, crua ou como texto de código (`\t`), e com `-l`.
   RegExp(
-    r'(?<![\w$.:-])([A-Za-z0-9][\w.:-]*)(?:\t|\\t)(?:device|unauthorized|offline)\b',
+    '$_start$_value'
+    r'(?:\t|\\t)(?:device|unauthorized|offline)\b',
   ),
+  RegExp(
+    '$_start$_value'
+    r'[ \t]+(?:device|unauthorized|offline)[ \t]+(?:usb|product|transport_id):',
+  ),
+  RegExp(
+    r'''ANDROID_SERIAL\s*=\s*['"]?'''
+    '$_value',
+  ),
+  // `getprop`, como lista ou como atribuição.
+  RegExp(
+    r'''ro\.(?:boot\.)?serialno['"\]]*\s*[:=]?\s*['"\[]*'''
+    '$_value',
+  ),
+  RegExp(r'''["']serial["']\s*:\s*["']([^"'$<]+)["']'''),
 ];
 
-final RegExp _home = RegExp(r'(?:/home/|/Users/|[A-Za-z]:\\Users\\)[\w.-]+');
+final RegExp _home = RegExp(
+  r'(?:/home/|/Users/|[A-Za-z]:\\{1,2}Users\\{1,2})[\p{L}\d_.-]+',
+  unicode: true,
+);
 
 final RegExp _email = RegExp(r'\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b');
 
@@ -38,28 +63,69 @@ List<String> personalDataIn(String text) => [
   if (_email.hasMatch(text)) 'e-mail',
 ];
 
-/// Roda o git em [dir]; qualquer falha lança, para a busca nunca sair "limpa"
-/// por engano.
-String gitOutput(Directory dir, List<String> args) {
+/// Roda o git em [dir] e devolve os bytes. Qualquer falha lança, para a busca
+/// nunca sair "limpa" por engano, e sem a mensagem do git, que pode citar um
+/// nome de arquivo.
+List<int> _git(Directory dir, List<String> args) {
   final r = Process.runSync(
     'git',
     args,
     workingDirectory: dir.path,
-    stdoutEncoding: const Utf8Codec(allowMalformed: true),
-    stderrEncoding: const Utf8Codec(allowMalformed: true),
+    stdoutEncoding: null,
   );
   if (r.exitCode != 0) {
-    throw StateError('git ${args.first} saiu com ${r.exitCode}: ${r.stderr}');
+    throw StateError('git ${args.first} saiu com ${r.exitCode}');
   }
-  return r.stdout as String;
+  return r.stdout as List<int>;
 }
+
+/// Como [_git], em texto.
+String gitOutput(Directory dir, List<String> args) => _text(_git(dir, args));
+
+String _text(List<int> bytes) => utf8.decode(bytes, allowMalformed: true);
+
+/// Os tipos achados num arquivo, já como `caminho: tipo`. O trecho do caminho
+/// que tem o dado sai como `***`.
+List<String> _report(
+  String path,
+  List<int> bytes, {
+  required List<String> serials,
+  required bool patterns,
+}) {
+  final content = _text(bytes);
+  // Sem os NUL, o texto em UTF-16 também é buscado.
+  final found = {
+    ..._found(path, serials, patterns: patterns),
+    ..._found(content, serials, patterns: patterns),
+    ..._found(content.replaceAll('\x00', ''), serials, patterns: patterns),
+  };
+  return [for (final what in found) '${maskedPath(path, serials)}: $what'];
+}
+
+/// [path] com `***` no lugar de cada trecho que tem dado pessoal.
+String maskedPath(String path, List<String> serials) {
+  final masked = [
+    for (final part in path.split('/'))
+      _found(part, serials).isEmpty ? part : '***',
+  ].join('/');
+  return _found(masked, serials).isEmpty ? masked : '***';
+}
+
+List<String> _found(
+  String text,
+  List<String> serials, {
+  bool patterns = true,
+}) => [
+  if (patterns) ...personalDataIn(text),
+  if (serials.any(text.contains)) 'serial de aparelho ligado',
+];
 
 /// Arquivos abaixo de [dir] que estão ou podem entrar no git: os rastreados e
 /// os novos não ignorados, com o caminho a partir de [dir]. Só um arquivo
 /// que o git diz ter sido apagado pode faltar.
-List<String> repositoryFiles(Directory dir) {
+List<String> repositoryFiles(Directory dir, {List<String> serials = const []}) {
+  // Com `-z` os nomes vêm crus; sem ele, acento sai escapado.
   List<String> list(List<String> options) => [
-    // Com `-z` os nomes vêm crus; sem ele, acento sai escapado.
     for (final path in gitOutput(dir, [
       'ls-files',
       '-z',
@@ -70,10 +136,17 @@ List<String> repositoryFiles(Directory dir) {
   final deleted = list(['-d']).toSet();
   final out = <String>[];
   for (final path in list(['-co', '--exclude-standard'])) {
-    if (File('${dir.path}/$path').existsSync()) {
+    final type = FileSystemEntity.typeSync(
+      '${dir.path}/$path',
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.file ||
+        type == FileSystemEntityType.link) {
       out.add(path);
     } else if (!deleted.contains(path)) {
-      throw StateError('o git lista um arquivo que não dá para ler: $path');
+      throw StateError(
+        'o git lista algo que não dá para ler: ${maskedPath(path, serials)}',
+      );
     }
   }
   return out;
@@ -87,18 +160,23 @@ List<String> scanFiles(
   List<String> serials = const [],
   bool patterns = true,
 }) => [
-  for (final path in repositoryFiles(dir))
-    for (final what in _found(
-      '$path\n${readForScan(File('${dir.path}/$path'))}',
-      serials,
+  for (final path in repositoryFiles(dir, serials: serials))
+    ..._report(
+      path,
+      _bytesOf('${dir.path}/$path'),
+      serials: serials,
       patterns: patterns,
-    ))
-      '$path: $what',
+    ),
 ];
 
+/// Os bytes que o git guarda para [path]: os de um link são o destino dele.
+List<int> _bytesOf(String path) => FileSystemEntity.isLinkSync(path)
+    ? utf8.encode(Link(path).targetSync())
+    : File(path).readAsBytesSync();
+
 /// O que há de pessoal em cada commit de [range] no repositório [root]: na
-/// mensagem e nas linhas acrescentadas, mesmo que um commit seguinte as
-/// apague. Os padrões valem na mensagem e nos arquivos de [patternPaths]; os
+/// mensagem e em cada arquivo criado ou mudado, mesmo que um commit seguinte
+/// o limpe. Os padrões valem na mensagem e nos arquivos de [patternPaths]; os
 /// [serials], em tudo.
 List<String> scanCommits(
   Directory root, {
@@ -117,86 +195,47 @@ List<String> scanCommits(
       '--format=%B',
       commit,
     ]);
-    for (final what in _found(message, serials)) {
-      out.add('$where, mensagem: $what');
-    }
-    final patch = gitOutput(root, [
-      '-c',
-      'core.quotePath=false',
-      'show',
-      '--format=',
-      '--diff-merges=first-parent',
-      '--unified=0',
-      '--text',
-      '--no-renames',
-      '--no-color',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      commit,
+    out.addAll([
+      for (final what in _found(message, serials)) '$where, mensagem: $what',
     ]);
-    for (final MapEntry(key: path, value: added) in _addedLines(
-      patch,
-    ).entries) {
-      for (final what in _found(
-        '$path\n$added',
-        serials,
-        patterns: patternPaths.any(path.startsWith),
-      )) {
-        out.add('$where, $path: $what');
+    // Pares `:modo modo sha sha estado`, `caminho`.
+    final changes = gitOutput(root, [
+      'diff-tree',
+      '-r',
+      '-z',
+      '--root',
+      '--no-commit-id',
+      '--no-renames',
+      '--diff-filter=d',
+      '--diff-merges=first-parent',
+      commit,
+    ]).split('\x00');
+    for (var i = 0; i + 1 < changes.length; i += 2) {
+      final fields = changes[i].split(' ');
+      if (fields.length != 5 || !fields[0].startsWith(':')) {
+        throw StateError('saída inesperada do git diff-tree');
       }
+      final path = changes[i + 1];
+      final patterns = patternPaths.any(path.startsWith);
+      // Submódulo (160000) não tem arquivo aqui.
+      if (fields[1] == '160000' || !patterns && serials.isEmpty) continue;
+      out.addAll([
+        for (final found in _report(
+          path,
+          _git(root, ['cat-file', 'blob', fields[3]]),
+          serials: serials,
+          patterns: patterns,
+        ))
+          '$where, $found',
+      ]);
     }
   }
   return out;
 }
 
-List<String> _found(
-  String text,
-  List<String> serials, {
-  bool patterns = true,
-}) => [
-  if (patterns) ...personalDataIn(text),
-  if (serials.any(text.contains)) 'serial de aparelho ligado',
-];
-
-/// Linhas acrescentadas por arquivo em [patch] (sem contexto).
-Map<String, String> _addedLines(String patch) {
-  final out = <String, StringBuffer>{};
-  String? path;
-  var inHunk = false;
-  for (final line in patch.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      path = null;
-      inHunk = false;
-    } else if (line.startsWith('@@ ')) {
-      if (path == null) throw StateError('patch do git fora do esperado');
-      inHunk = true;
-    } else if (inHunk) {
-      if (line.startsWith('+')) {
-        out[path!]!.writeln(line.substring(1));
-      } else if (line.isNotEmpty && !line.startsWith(RegExp(r'[-\\]'))) {
-        throw StateError('patch do git fora do esperado');
-      }
-    } else if (line.startsWith('+++ ')) {
-      // Nome com caractere de controle vem entre aspas; com espaço, seguido
-      // de tabulação.
-      path = line
-          .substring(4)
-          .replaceFirst(RegExp(r'^"?b/'), '')
-          .replaceFirst(RegExp(r'\t$'), '');
-      out[path] = StringBuffer();
-    }
-  }
-  return {for (final e in out.entries) e.key: '${e.value}'};
-}
-
-/// O conteúdo de [f] para a busca; bytes inválidos não a interrompem.
-String readForScan(File f) =>
-    utf8.decode(f.readAsBytesSync(), allowMalformed: true);
-
-/// Seriais em [devicesOutput] (`adb devices`), sem os emuladores. Lança se a
-/// saída não é uma lista de aparelhos.
+/// Seriais em [devicesOutput] (`adb devices`), sem os emuladores; o de um
+/// aparelho sem fio sai também sem o que o adb põe em volta. Lança se a saída
+/// não é uma lista de aparelhos.
 List<String> connectedSerials(String devicesOutput) {
   final lines = const LineSplitter().convert(devicesOutput);
   final header = lines.indexOf('List of devices attached');
@@ -204,7 +243,9 @@ List<String> connectedSerials(String devicesOutput) {
   return [
     for (final line in lines.skip(header + 1))
       if (line.split('\t') case [final serial, _]
-          when serial.isNotEmpty && !serial.startsWith('emulator-'))
+          when serial.isNotEmpty && !serial.startsWith('emulator-')) ...[
         serial,
+        ?RegExp(r'^adb-(.+)-[^-]+\._adb').firstMatch(serial)?[1],
+      ],
   ];
 }

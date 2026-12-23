@@ -26,7 +26,14 @@ void main() {
       ('${home}fulana/projetos', 'pasta pessoal'),
       ('/${'Users'}/fulana/projetos', 'pasta pessoal'),
       ('C:\\${'Users'}\\fulana\\projetos', 'pasta pessoal'),
+      ('/home/${'é'}lida/projetos', 'pasta pessoal'),
+      ('C:\\\\${'Users'}\\\\fulana', 'pasta pessoal'),
       ('fulana${at}exemplo.com', 'e-mail'),
+      ('$invented      device usb:1-1 product:x', 'serial'),
+      ('ANDROID_SERIAL=$invented', 'serial'),
+      ('[ro.serialno]: [$invented]', 'serial'),
+      ('getprop ro.boot.serialno $invented', 'serial'),
+      ('{"serial":"$invented"}', 'serial'),
     ]) {
       expect(personalDataIn(text), [what], reason: what);
     }
@@ -55,6 +62,14 @@ void main() {
         'APARELHO-FALSO-2\tunauthorized\n\n',
       ),
       ['APARELHO-FALSO-1', 'APARELHO-FALSO-2'],
+    );
+    expect(
+      connectedSerials(
+        'List of devices attached\n'
+        'adb-${fakeSerials.first}-AbCd._adb-tls-connect._tcp\tdevice\n'
+        '\tdevice\n',
+      ),
+      [startsWith('adb-'), 'APARELHO-FALSO-1'],
     );
   });
 
@@ -114,8 +129,22 @@ void main() {
       gone.deleteSync();
       expect(repositoryFiles(repo), ['fica.txt']);
 
-      Link('${repo.path}/quebrado').createSync('nada');
-      expect(() => repositoryFiles(repo), throwsStateError);
+      // Um repositório dentro do outro: o git lista a pasta, não os arquivos.
+      final inner = Directory('${repo.path}/fulana${at}exemplo.com')
+        ..createSync();
+      gitOutput(inner, ['init', '-q']);
+      File('${inner.path}/x').createSync();
+      gitOutput(inner, ['add', 'x']);
+      expect(
+        () => repositoryFiles(repo),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('***'), isNot(contains('fulana'))),
+          ),
+        ),
+      );
     });
 
     test('dado acrescentado e apagado no commit seguinte é acusado', () {
@@ -149,6 +178,77 @@ void main() {
         endsWith('fora/x.txt: serial de aparelho ligado'),
       ]);
       expect(found.join(), isNot(contains(invented)));
+    });
+
+    test('dado no nome do arquivo sai mascarado', () {
+      commit('base');
+      gitOutput(repo, ['tag', 'base']);
+      file('medidor/fulana${at}exemplo.com/x.txt');
+      file('medidor/$invented.txt');
+      commit('entra');
+      for (final found in [
+        scanFiles(repo, serials: [invented]),
+        [
+          for (final f in commits('base..HEAD', serials: [invented]))
+            f.split(', ').last,
+        ],
+      ]) {
+        expect(found, [
+          'medidor/***: serial de aparelho ligado',
+          'medidor/***/x.txt: e-mail',
+        ]);
+      }
+    });
+
+    test('UTF-16, binário e destino de link', () {
+      commit('base');
+      gitOutput(repo, ['tag', 'base']);
+      final text = '$invented fulana${at}exemplo.com';
+      file('medidor/utf16.txt').writeAsBytesSync([
+        0xFF,
+        0xFE,
+        for (final c in text.codeUnits) ...[c, 0],
+      ]);
+      file('medidor/bin').writeAsBytesSync([0, 1, 255, ...text.codeUnits]);
+      Link('${repo.path}/medidor/link').createSync('${home}fulana');
+      commit('entra');
+      const expected = [
+        'medidor/bin: e-mail',
+        'medidor/bin: serial de aparelho ligado',
+        'medidor/link: pasta pessoal',
+        'medidor/utf16.txt: e-mail',
+        'medidor/utf16.txt: serial de aparelho ligado',
+      ];
+      expect(scanFiles(repo, serials: [invented]), expected);
+      expect([
+        for (final f in commits('base..HEAD', serials: [invented]))
+          f.split(', ').last,
+      ], expected);
+    });
+
+    test('arquivo renomeado e dado posto só no merge', () {
+      file('fora/velho.txt').writeAsStringSync('${home}fulana e mais texto\n');
+      commit('base');
+      gitOutput(repo, ['tag', 'base']);
+      Directory('${repo.path}/medidor').createSync();
+      gitOutput(repo, ['mv', 'fora/velho.txt', 'medidor/novo.txt']);
+      commit('move');
+      expect(commits('base..HEAD'), [
+        endsWith('medidor/novo.txt: pasta pessoal'),
+      ]);
+
+      gitOutput(repo, ['rm', '-q', 'medidor/novo.txt']);
+      commit('limpa');
+      gitOutput(repo, ['tag', '-f', 'base']);
+      gitOutput(repo, ['checkout', '-q', '-b', 'lado']);
+      file('medidor/a.txt').writeAsStringSync('limpo');
+      commit('lado');
+      gitOutput(repo, ['checkout', '-q', 'main']);
+      commit('principal');
+      gitOutput(repo, ['merge', '-q', '--no-ff', '--no-commit', 'lado']);
+      file('medidor/a.txt').writeAsStringSync('fulana${at}exemplo.com');
+      commit('junta');
+      expect(commits('base..HEAD'), [endsWith('medidor/a.txt: e-mail')]);
     });
 
     test('falha do git é erro, nunca "limpo"', () {
