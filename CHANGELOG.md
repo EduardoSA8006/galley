@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
+
 ### Fixed
 
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.

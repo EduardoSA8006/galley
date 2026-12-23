@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:xml/xml.dart';
-
 import '../../../../core/path/epub_path.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 
 /// Imagem escolhida numa página de capa XHTML.
 final class CoverPageImage {
@@ -30,7 +31,7 @@ final class CoverPageImage {
 /// `titlepage`/`halftitlepage` (`epub:type` no `html`, `body` ou `section`
 /// que contém a imagem), ou se [guideTitlePage], só aceita imagem marcada.
 ///
-/// Analisa com `XmlDocument` e entidades HTML5; se o XHTML não parsear, cai
+/// Analisa com o [parseXml] e entidades HTML5; se o XHTML não parsear, cai
 /// numa varredura por regex só dentro do `<body>`.
 CoverPageImage? scanCoverPage(
   String xhtml, {
@@ -41,7 +42,7 @@ CoverPageImage? scanCoverPage(
   final scan = _Scan(pagePath);
   XmlDocument? doc;
   try {
-    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
+    doc = parseXml(xhtml);
   } on XmlException {
     doc = null;
   }
@@ -279,44 +280,59 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
     );
   }
 
-  void visit(XmlNode node) {
+  // Pilha explícita: a profundidade da página não pode estourar a da thread
+  // (em AOT, uma página de 56 KB já bastava). O `null` marca a saída de um
+  // `section`.
+  final pending = <XmlNode?>[];
+  void pushChildren(XmlElement e) {
+    final children = e.children;
+    for (var i = children.length - 1; i >= 0; i--) {
+      pending.add(children[i]);
+    }
+  }
+
+  pushChildren(body);
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    if (node == null) {
+      containers.removeLast();
+      continue;
+    }
     if (node is XmlText || node is XmlCDATA) {
       scan.text(node.value ?? '');
-      return;
+      continue;
     }
-    if (node is! XmlElement) return;
+    if (node is! XmlElement) continue;
     final name = node.name.local.toLowerCase();
-    if (_invisible.contains(name) || _isHidden(node)) return;
+    if (_invisible.contains(name) || _isHidden(node)) continue;
     switch (name) {
       case 'img':
         final src = _attr(node, 'src');
         if (src != null) addImage(node, src);
-        return;
+        continue;
       case 'image':
         final href = _href(node);
         if (href != null) addImage(node, href);
-        return;
+        continue;
       case 'object':
         final data = _attr(node, 'data');
         final type = _attr(node, 'type')?.trim().toLowerCase();
         // O conteúdo de um object de imagem é só reserva: não é exibido.
         if (data != null && type != null && type.startsWith('image/')) {
           addImage(node, data);
-          return;
+          continue;
         }
+      case 'section':
+        containers.add(node);
+        pending.add(null);
     }
-    final isSection = name == 'section';
-    if (isSection) containers.add(node);
-    node.children.forEach(visit);
-    if (isSection) containers.removeLast();
+    pushChildren(node);
   }
-
-  body.children.forEach(visit);
 }
 
 // --- Regex (XHTML malformado) ----------------------------------------------
 
-const XmlEntityMapping _entities = linearHtml5Entities;
+const _entities = linearHtml5Entities;
 
 // Todas lineares no tamanho da página, mesmo com marcação quebrada (antes,
 // um `<!--`, `<script>`, `<section`, `<body` ou aspas sem fechamento faziam
