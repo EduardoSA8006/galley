@@ -14,6 +14,7 @@
 
 ### Fixed
 
+* Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. The space at the start of an element is limited to half of the text column, and the space at its end to the whole column.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".

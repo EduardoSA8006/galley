@@ -2784,6 +2784,31 @@ elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
   posicionado ou sob `transform`, some mesmo que um navegador a mostrasse.
   Nenhum caso nos 320 livros públicos; reavaliar com o layout fixo.
 
+## Espaço lateral de elemento em linha (0.3.0)
+
+`padding` e `margin` laterais de `span`, `a`, `code`… entram no texto como
+U+2060 com `letterSpacing` (`kInlineSpace`). Números do corpus de 320 livros
+públicos. Fora:
+
+- **`border` lateral em linha** (2 livros, 8 capítulos), **fundo** e borda em
+  volta do elemento: o texto não tem suporte a caixa em linha; exige pintar um
+  retângulo por linha. O espaço que a borda ocuparia também não entra.
+- **`margin` negativa** (10 livros, 30 capítulos): só desconta do `padding` do
+  mesmo lado; não aproxima nem sobrepõe texto.
+- **`margin` e `padding` de `::first-letter` que não flutua** (5 livros, 53
+  capítulos): ignorados.
+- **Limites:** o espaço do começo vai até meia coluna e o do fim até a coluna
+  inteira. O Chromium não limita e deixa o texto passar da página
+  (`margin-left: 21em` numa tela de telefone).
+- **Palavras coladas que não cabem na linha** (`<span>a</span><span
+  style="padding-left:12em">b</span>`): a linha quebra antes do espaço; o
+  Chromium passa da borda.
+- **Direita para a esquerda:** ali o espaço é um placeholder (o motor ignora o
+  `letterSpacing` na escrita cursiva), e a linha pode quebrar entre ele e o
+  texto. Escrita mongol e outras cursivas fora dos blocos hebraico e árabe
+  não têm o espaço garantido.
+- **`%` nas larguras mínima e máxima da coluna** vale 0, como nos blocos.
+
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
