@@ -155,6 +155,22 @@ String _gen(math.Random rnd, int depth) {
   return b.toString();
 }
 
+/// Célula mais alta que a página com o conteúdo num float ou numa tabela
+/// aninhada (#127), com texto ao lado ou não. Gerador à parte: os
+/// documentos das sementes de antes não mudam.
+String _tallCell(math.Random rnd) {
+  final size = 9 + rnd.nextInt(12);
+  final text = _words(rnd, 200 + rnd.nextInt(300));
+  final inside = rnd.nextBool()
+      ? '<div style="float:${rnd.nextBool() ? 'left' : 'right'};'
+            'width:${60 + rnd.nextInt(120)}px;margin:${rnd.nextInt(12)}px;'
+            'font-size:${size}px;border:1px solid">$text</div>'
+      : '<table style="border:1px solid"><tr><td style="font-size:${size}px">'
+            '$text</td><td>${_words(rnd, rnd.nextInt(60))}</td></tr></table>';
+  return '<table><tr><td>$inside<p>${_words(rnd, rnd.nextInt(90))}</p></td>'
+      '<td>aaaa</td></tr></table>';
+}
+
 /// Posições de cada página: nó, início, fim, topo e esquerda.
 typedef _Pages = List<List<(int, int, int, double, double)>>;
 
@@ -235,7 +251,9 @@ _Pages _run(String src, int Function() chunk) {
 void _expectInvariant(int from, int to) {
   final bad = <String>[];
   for (var seed = from; seed < to; seed++) {
-    final src = _gen(math.Random(seed), 0);
+    final src =
+        '${_gen(math.Random(seed), 0)}'
+        '${_tallCell(math.Random(seed * 31 + 5))}';
     final ref = _run(src, () => 6000);
     final rnd = math.Random(seed * 7 + 1);
     final variants = <String, int Function()>{
