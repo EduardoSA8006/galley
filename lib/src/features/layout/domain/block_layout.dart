@@ -8108,7 +8108,7 @@ final class _CellFlow {
   }
 
   /// As regiões vão da página da primeira à da última unidade da tabela
-  /// delas, em qualquer nível; não criam unidades. A de uma tabela sem
+  /// delas que mostra algo, em qualquer nível; não criam unidades. A de uma tabela sem
   /// nenhuma fica de fora.
   void _placeRegions() {
     final first = List<int>.filled(_outs.length, _units.length);
@@ -8120,7 +8120,10 @@ final class _CellFlow {
 
     for (final u in _units) {
       for (final (i, _) in u.parts) {
-        cover(_entries[i].of.index, u.rank, u.rank);
+        final _FlowEntry(:of, :entry) = _entries[i];
+        // Uma célula vazia não mostra nada da tabela.
+        if (entry is _Embed && FlowLayouter._blank(entry.fragment)) continue;
+        cover(of.index, u.rank, u.rank);
       }
     }
     for (final b in _boxes) {

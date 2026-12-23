@@ -8,6 +8,7 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -156,43 +157,80 @@ List<PageContent> _checked(
   return pages;
 }
 
-/// Topo e pé do texto de dentro de [node] que aparece em [page] (um float
-/// cortado repete as posições das outras páginas); `null` sem texto.
-(double, double)? _textOf(DocumentTree tree, int node, PageContent page) {
-  var top = double.infinity;
-  var bottom = double.negativeInfinity;
-  for (final p in page.positions) {
-    if (tree.kindOf(p.node) != NodeKind.text) continue;
-    if (p.end <= p.start || !spanShownOnPage(p, page)) continue;
-    for (var n = p.node; n >= 0; n = tree.parentOf(n)) {
-      if (n != node) continue;
-      top = math.min(top, p.rect.top);
-      bottom = math.max(bottom, p.rect.bottom);
-      break;
-    }
-  }
-  return top > bottom ? null : (top, bottom);
+/// A parte de [rect] que a página mostra; `null` se nenhuma.
+LayoutRect? _shown(LayoutRect rect, PageContent page) {
+  final left = math.max(rect.left, page.clip.left);
+  final top = math.max(rect.top, page.clip.top);
+  final right = math.min(rect.right, page.clip.right);
+  final bottom = math.min(rect.bottom, page.clip.bottom);
+  if (right - left <= 0.02 || bottom - top <= 0.02) return null;
+  return LayoutRect(left, top, right - left, bottom - top);
 }
 
-/// Cada página com texto de uma tabela tem a região dela em volta dele.
-void _covers(String body, {double width = 160, double height = 200}) {
-  final tree = chapter(body.replaceAll('ROLE', ''), css: _css).document.tree;
-  final pages = _pages(body, width: width, height: height);
+/// O que aparece em [page] da tabela [node]: a caixa dela, as de dentro e o
+/// texto (um float cortado repete as posições das outras páginas).
+List<LayoutRect> _inkOf(DocumentTree tree, int node, PageContent page) {
+  bool inside(int n) {
+    for (; n >= 0; n = tree.parentOf(n)) {
+      if (n == node) return true;
+    }
+    return false;
+  }
+
+  return [
+    for (final item in page.items)
+      if (item is BoxDecorationItem && inside(item.node))
+        ?_shown(item.rect, page),
+    for (final p in page.positions)
+      if (tree.kindOf(p.node) == NodeKind.text &&
+          p.end > p.start &&
+          spanShownOnPage(p, page) &&
+          inside(p.node))
+        ?_shown(p.rect, page),
+  ];
+}
+
+/// A tabela-alvo tem uma região em cada página em que algo dela aparece, em
+/// volta de tudo, e nenhuma nas outras; com a caixa da própria tabela à
+/// vista, os lados são os da caixa.
+void _covers(
+  String body, {
+  String css = _css,
+  double width = 160,
+  double height = 200,
+}) {
+  final tree = chapter(body.replaceAll('ROLE', ''), css: css).document.tree;
+  final pages = _pages(body, css: css, width: width, height: height);
   final nodes = {for (final p in pages) ..._regions(p).map((r) => r.node)};
   for (final node in nodes) {
     for (final (i, page) in pages.indexed) {
-      final text = _textOf(tree, node, page);
+      final where = 'página $i, nó $node';
+      final ink = _inkOf(tree, node, page);
       final own = _regions(page).where((r) => r.node == node).toList();
-      if (text == null) continue;
-      expect(own, hasLength(1), reason: 'página $i, nó $node');
-      expect(
-        own.single.rect.top,
-        lessThanOrEqualTo(math.max(text.$1, page.clip.top) + 0.01),
-      );
-      expect(
-        own.single.rect.bottom,
-        greaterThanOrEqualTo(math.min(text.$2, page.clip.bottom) - 0.01),
-      );
+      expect(own, hasLength(ink.isEmpty ? 0 : 1), reason: where);
+      if (own.isEmpty) continue;
+      final region = own.single.rect;
+      for (final r in ink) {
+        expect(region.left, lessThanOrEqualTo(r.left + 0.01), reason: where);
+        expect(region.top, lessThanOrEqualTo(r.top + 0.01), reason: where);
+        expect(
+          region.right,
+          greaterThanOrEqualTo(r.right - 0.01),
+          reason: where,
+        );
+        expect(
+          region.bottom,
+          greaterThanOrEqualTo(r.bottom - 0.01),
+          reason: where,
+        );
+      }
+      for (final item in page.items) {
+        if (item is! BoxDecorationItem || item.node != node) continue;
+        final box = _shown(item.rect, page);
+        if (box == null) continue;
+        expect(region.left, closeTo(box.left, 0.01), reason: where);
+        expect(region.right, closeTo(box.right, 0.01), reason: where);
+      }
     }
   }
 }
@@ -258,6 +296,18 @@ void main() {
         expect(region.naturalWidth, without.naturalWidth, reason: side);
       }
       _covers(_table('a', caption: caption));
+    });
+
+    test('a que passa da direita da página: só a parte dentro dela', () {
+      // A margem negativa alarga a tabela em linha para 190 px.
+      const style = 'display:inline-table;border:2px solid;margin-left:-30px';
+      final body = '<p>${_table('a', style: style)}</p>';
+      final page = _checked(body, height: 576).single;
+      final box = page.items.whereType<BoxDecorationItem>().first.rect;
+      expect(box.right, closeTo(190, 0.01));
+      final region = _regions(page).single.rect;
+      expect((region.left, region.right), (0, 160));
+      _covers(body, height: 576);
     });
 
     test('num float e numa linha de texto', () {
@@ -329,6 +379,40 @@ void main() {
       expect(pages.length, greaterThan(1));
       expect(pages.expand(_regions), hasLength(1));
       _covers(body, height: 400);
+    });
+
+    test('na segunda coluna da célula alta, com borda e uma linha alta: a '
+        'região acompanha a caixa em todas as páginas', () {
+      final inner =
+          '<table ROLE style="border:2px solid;margin-left:30px">'
+          '<tr style="height:700px"><td>a</td><td>b</td></tr>'
+          '<tr><td>${_words(40)}</td><td>c</td></tr></table>';
+      final body =
+          '<table><tr><td style="width:60px">x</td><td>$inner</td></tr>'
+          '</table>';
+      final pages = _checked(body, width: 260);
+      _covers(body, width: 260);
+      final regions = pages.expand(_regions).toList();
+      expect(regions.length, greaterThan(4));
+      expect({for (final r in regions) r.rect.left}, hasLength(1));
+      expect(regions.first.rect.left, greaterThan(80));
+      // Uma página só com a caixa, sem texto, tem a região.
+      expect(
+        pages.where((p) => p.positions.isEmpty).expand(_regions),
+        isNotEmpty,
+      );
+    });
+
+    test('uma linha vazia no pé da página não leva a região para ela', () {
+      final body = _cell(
+        '<p>${_words(24)}</p><table ROLE>'
+        '<tr style="height:75px"><td></td><td></td></tr>'
+        '<tr><td>${_words(60)}</td><td>c</td></tr></table>',
+      );
+      final pages = _checked(body);
+      expect(_regions(pages.first), isEmpty);
+      expect(_regions(pages[1]), hasLength(1));
+      _covers(body);
     });
 
     test('float alto', () {
