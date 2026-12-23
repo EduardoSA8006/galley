@@ -42,6 +42,10 @@ abstract interface class FragmentSource {
 
   /// O fragmento em mãos, ou `null` se ainda não veio ou deixou de valer.
   /// Chamado a cada `build`: o mesmo fragmento é sempre o mesmo objeto.
+  ///
+  /// [kit] muda quando o controller troca de livro, sem [release] antes: a
+  /// fonte que guarda o próprio fragmento confere que ele veio deste [kit],
+  /// senão mostraria o do livro antigo.
   ChapterInput? cached(NoteLayoutKit kit);
 
   /// Pede o fragmento, que passa a sair de [cached]; `null` se não há o que
@@ -50,7 +54,8 @@ abstract interface class FragmentSource {
 
   /// A vista não precisa mais do fragmento. Chamado também sem nenhum em
   /// mãos, inclusive com um [load] em andamento: a fonte que guarda o
-  /// próprio fragmento devolve o que chegar depois.
+  /// próprio fragmento devolve o que chegar depois. Trocar ou fechar o livro
+  /// não chama [release] no livro antigo, que solta tudo ao fechar.
   void release(NoteLayoutKit kit);
 
   /// A configuração do layout de [input] dentro de [constraints]. Chamado a
@@ -67,7 +72,7 @@ abstract interface class FragmentSource {
 }
 
 /// Monta, pinta e dá semântica ao fragmento de [source]; o tamanho é o do
-/// conteúdo.
+/// conteúdo. O toque é todo da vista: fora de link, não chega ao app.
 @internal
 class FragmentView extends StatefulWidget {
   /// Mostra o fragmento de [source] do livro aberto em [controller].
@@ -76,8 +81,7 @@ class FragmentView extends StatefulWidget {
     required this.controller,
     required this.source,
     required this.placeholder,
-    required this.consumeTaps,
-  }) : assert(consumeTaps, 'Tratar só o toque em link ainda não existe.');
+  });
 
   /// O controller do livro.
   final GalleyController controller;
@@ -87,10 +91,6 @@ class FragmentView extends StatefulWidget {
 
   /// O que mostrar enquanto o conteúdo não está pronto (`null`: nada).
   final Widget? placeholder;
-
-  /// O toque fora de link também é da vista e não chega ao app. Só `true`
-  /// por enquanto.
-  final bool consumeTaps;
 
   @override
   State<FragmentView> createState() => _FragmentViewState();

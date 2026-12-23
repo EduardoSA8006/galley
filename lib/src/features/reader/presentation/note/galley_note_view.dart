@@ -81,7 +81,6 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     controller: widget.controller,
     source: _source,
     placeholder: widget.placeholder,
-    consumeTaps: true,
   );
 }
 
