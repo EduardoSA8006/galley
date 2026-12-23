@@ -1,7 +1,6 @@
 # Rolagem que mostra o texto conforme fica pronto (0.3.0)
 
-Data: 2026-12-23. Estado: **revisado e corrigido; espera a aprovação final do usuário**. A opção (a) da #134/#115
-e as duas decisões do fim já estão aprovadas. Plano: `docs/superpowers/plans/2026-12-23-galley-030-rolagem-progressiva.md`.
+Data: 2026-12-23. Estado: **aprovada pelo usuário em 2026-12-23**, depois de revisada. Plano: `docs/superpowers/plans/2026-12-23-galley-030-rolagem-progressiva.md`.
 
 Base: `origin/main` em b00d16f4. Linhas citadas dessa revisão, relativas a `lib/src/features/`. Investigação, sondas
 e protótipo: `.superpowers/release-0.3.0/inv-134.md` e `inv-134/`; revisão: `spec134-review.md`. Os números são de sondas com medidor simulado:
@@ -85,12 +84,18 @@ A folga é de duas telas: uma é o limite de subida, a outra garante a altura (�
 
 `isDetermined` responde "sim" quando uma faixa já mostrou uma posição **posterior** no documento. Com conteúdo lado a
 lado a posterior aparece antes, e o livro abriria até 11 faixas longe do lugar (sonda da revisão: float alto com texto
-ao lado, duas células altas, dois `inline-block`, dois floats). Na rolagem parcial, uma posição só está pronta se:
+ao lado, duas células altas, dois `inline-block`, dois floats). Na rolagem parcial, seja `r` o trecho publicado que
+responde pelo alvo: o primeiro, na ordem do documento, cujo fim vem depois dele (`_firstEndAfter`). O alvo está pronto
+se `r` existe e:
 
-- uma faixa publicada a mostra; **ou**
-- uma faixa publicada mostra algo depois dela **e** ela vem antes de tudo o que está aberto: a menor posição nas
-  faixas por publicar e o primeiro nó do que ainda está em montagem (tabela, float, `inline-block`, parágrafo em
-  curso).
+- `r` começa no alvo ou antes: a faixa o mostra; **ou**
+- `r` começa antes de tudo o que está aberto, `min(firstOpen, pendingNode)`: a menor posição nas faixas por publicar e
+  o primeiro nó do que ainda está em montagem (tabela, float, `inline-block`, parágrafo em curso).
+
+Quem se compara com o que está aberto é **`r`, não o alvo**. O sumário e os links apontam para um elemento,
+`(elemento, 0)`, que nenhuma faixa mostra: o alvo pode vir antes do que está aberto e, mesmo assim, a resposta ser o
+texto ao lado de um float ainda por publicar (até 14 faixas de erro na sonda da revisão). Se a resposta certa ainda
+estivesse aberta, ela viria antes de `r`, e `r` não passaria.
 
 O cortador guarda a menor posição de cada faixa aberta; a conta é feita ao publicar. A regra vale para `pageOf`,
 `_window`, o progresso e a janela de memória, que fazem a mesma pergunta. O modo de páginas não muda.
@@ -142,12 +147,14 @@ Uma função só (`expectSameStrips`) serve a todos os testes e ao corpus. O tam
 É mais barato porque some a página única intermediária, que copiava cada item antes de ele ser copiado para a faixa.
 
 **Igualdade medida** (320 livros, 5.634 capítulos, 157.147 faixas, 340 × 600): em partes = de uma vez em **todos**;
-142.045 faixas saíram antes do fim e nenhum item caiu depois numa delas. A regra nova de alvo pronto (§1) não errou
-nenhum; a de hoje erraria algum alvo em 185 capítulos, quase sempre por uma faixa.
+142.045 faixas saíram antes do fim e nenhum item caiu depois numa delas. Alvo em texto: a regra
+de hoje erraria em 185 capítulos, quase sempre por uma faixa; comparar com o que está aberto, em nenhum. Alvo em
+elemento: a regra final do §1 não errou nenhum em 20 livros (355.820 elementos).
 
-**Benchmark:** dois casos novos no R1, em commit próprio e primeiro, para a base também os ter:
-`layout/scroll-chapter-800` (capítulo inteiro) e `layout/scroll-first-window` (até a primeira tela). Meta: ≤ +0,3% no
-primeiro e nos existentes.
+**Benchmark:** quatro casos novos no R1, em commit próprio e primeiro, para a base também os ter:
+`layout/scroll-chapter-800` (capítulo inteiro), `layout/scroll-list-800` (lista, onde as barreiras agem),
+`layout/scroll-floats-800` (floats e tabelas, por causa do `_deepV`) e `layout/scroll-first-window` (até a primeira
+tela). Meta: ≤ +0,3% em todos e nos existentes, medida já ao fim da publicação em partes.
 
 ## 3. Altura do capítulo parcial
 
@@ -251,6 +258,7 @@ O tempo depende da distância até a posição: perto do começo, imediato; no m
 - **Erro interno no meio do capítulo.** Hoje o capítulo recomeça no layout simples. Com faixas na tela, isso trocaria
   o texto sob o leitor. Passa a valer: geração nova **sem** `reconfigure` (que limparia o estado e lançaria de novo),
   capítulo mantido no layout simples até a próxima configuração, tela antiga até a nova ter a posição de leitura.
+  A entrega ao cortador fica no mesmo `try` do layout: um erro ali segue este caminho.
   **No máximo um recomeço por capítulo e configuração**, com um diagnóstico só; se o simples também falhar, o capítulo
   fica sem páginas, como hoje.
 - **Cancelamento** (o leitor foi para longe): capítulo parcial fora da tela é solto e volta a estimado, **com a
@@ -303,7 +311,8 @@ Resumo: 10 mantidos como estão, 5 com o preparo ajustado, 2 (3 e 12) com a supo
 - **Quadros até o texto:** 300, 800, 1.600 e 3.000 parágrafos, no começo: o mesmo número, ≤ 6 (o protótipo, com folga de uma
   tela a menos, fez 3). Hoje: 14 a 114.
 - **Alvo pronto:** os quatro casos lado a lado do §1 e a forma, em texto inventado, dos dois capítulos do corpus em que
-  a regra antiga errava. Falham com `isDetermined` como está.
+  a regra antiga errava. Falham com `isDetermined` como está. Cada caso com alvo em texto e em elemento,
+  `(elemento, 0)`, como os do sumário.
 - **Sumário:** barra de status e capítulo anterior de 3.000 parágrafos: texto no mesmo quadro que com um de 5.
 - **Meio do capítulo:** medições até o texto ≤ parágrafos até o alvo + 6 telas.
 - **Igualdade:** montado em partes, idêntico ao de uma vez, pela definição do §2. Em casos feitos para cada linha da tabela do §1 e em capítulos sorteados com semente fixa.
@@ -338,7 +347,7 @@ na 0.3.0.
 
 ## 13. Riscos
 
-- **As barreiras não entraram na medição de custo.** São uma comparação por unidade; a folga até a meta é de 0,9 ponto no
+- **As barreiras, o limite de subida e a leitura de `_deepV` não entraram na medição de custo.** As barreiras são uma comparação por unidade; a folga até a meta é de 0,9 ponto no
   pior caso (lista).
 - **Uma origem de mudança que a tabela do §1 não prevê.** Mitigação: limite de subida no próprio layout, `assert`,
   sorteio e corpus nos 320 livros.

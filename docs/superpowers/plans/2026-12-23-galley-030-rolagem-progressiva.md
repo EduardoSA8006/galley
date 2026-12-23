@@ -12,7 +12,7 @@
 
 Sondas em `.superpowers/release-0.3.0/inv-134/`: `sonda-cortador.diff` é a referência do cortador e da memória (medida: igual nos 320 livros e mais barata que hoje); `prototipo.diff`, só de onde a vista e o agendador mudam, **não** ponto de partida (10 dos 17 testes que ele quebra são defeito dele, [R] §9). Nenhum dos dois é código de produção. Linhas: `origin/main` em b00d16f4, relativas a `lib/src/features/`.
 
-**Não começar antes da aprovação do desenho pelo usuário.**
+Desenho aprovado pelo usuário em 2026-12-23.
 
 ## Mapa dos PRs
 
@@ -58,8 +58,8 @@ Valem as do plano `2026-12-23-galley-030-ampliar-e-sp8.md`, com estas diferença
 
 **Files:** Modify `benchmark/lib/src/suites/layout_suites.dart:420`, `benchmark/test/suites_layout_test.dart`, `benchmark/README.md`
 
-- [ ] **Step 1:** Dois `PreparedBench`, com capítulo de 800 parágrafos em `ReadingMode.scroll` e os passos simulados de `layout/steps-4ms`: `layout/scroll-chapter-800` (até completar) e `layout/scroll-first-window` (até `LayoutStep.targetReady` no começo). Só API que a base já tem.
-- [ ] **Step 2:** o teste das suítes conhece os dois ids → PASS.
+- [ ] **Step 1:** Quatro `PreparedBench`, em `ReadingMode.scroll` e com os passos simulados de `layout/steps-4ms`: `layout/scroll-chapter-800` (800 parágrafos, até completar), `layout/scroll-list-800` (800 itens de lista), `layout/scroll-floats-800` (800 parágrafos com um float a cada 10 e uma tabela pequena a cada 40) e `layout/scroll-first-window` (800 parágrafos, até `LayoutStep.targetReady` no começo). Só API que a base já tem.
+- [ ] **Step 2:** o teste das suítes conhece os quatro ids → PASS.
 - [ ] **Step 3: Commit** `test(benchmark): casos de rolagem num capítulo longo`. Fica **sozinho e primeiro**. No F4 deste PR a base é este commit, não o `merge-base`.
 
 ### Task R1.1: Limite de subida e altura assentada
@@ -123,16 +123,17 @@ final class StripCutter {
 
 - [ ] **Step 1: Testes que falham**, com `progressiveScroll: true`:
   - medições até `targetReady` no começo: iguais com 300, 800, 1.600 e 3.000 parágrafos; no meio, ≤ até o alvo + 6 telas;
-  - **alvo pronto** ([R] §1): fim de float alto com texto ao lado; fim da 1ª de duas células altas; 1º de dois `inline-block` altos; 1º de dois floats altos; e a forma dos 2 capítulos do corpus (achar com `rev-134/corpus.dart`, reescrever com texto inventado). Em `targetReady`, `pageOf` já é a faixa final. Falham com `isDetermined` de hoje; no modo de páginas nada muda (controle);
+  - **alvo pronto** ([R] §1): fim de float alto com texto ao lado; fim da 1ª de duas células altas; 1º de dois `inline-block` altos; 1º de dois floats altos; e a forma dos 2 capítulos do corpus (achar com `rev-134/corpus.dart`, reescrever com texto inventado). Cada caso com alvo em texto **e em elemento**, `(elemento, 0)`; e, a cada publicação, **todos** os elementos do capítulo: se `isDetermined`, `pageOf` já é a faixa final. Controle: o texto ao lado de um float alto, já publicado, fica pronto sem esperar o fim do float. Falham com `isDetermined` de hoje; no modo de páginas nada muda (controle);
   - em `targetReady`: o capítulo **não** está completo, o alvo e as 2 faixas seguintes estão no índice;
   - com orçamento de 1 unidade, 200 µs, 4 ms e sem limite: idêntico a `progressiveScroll: false` com o mesmo orçamento;
   - as faixas publicadas são `identical` às de depois de completar;
   - `X ≥ P + h` em todo ponto; `scrollExtentOf` é `null` até completar; o cache só guarda completo;
   - `progressiveScroll: false`: nada publicado antes do fim (controle).
 - [ ] **Step 2:** → FAIL.
-- [ ] **Step 3: Implementar.** Publicar quando a unidade faz `settledY − h` passar do pé da próxima faixa: uma comparação por unidade, nada mais. As entradas entregues viram `null` no lugar (os índices reservados continuam válidos) e `_finish` lembra que houve conteúdo. `_window` na rolagem: pronto com `isDetermined` e 2 faixas depois da do alvo, ou completo. `isDetermined` na rolagem parcial recebe o limite aberto: `min(cortador.firstOpen, pendingNode)`, guardado a cada publicação.
+- [ ] **Step 3: Implementar.** Publicar quando a unidade faz `settledY − h` passar do pé da próxima faixa: uma comparação por unidade, nada mais. As entradas entregues viram `null` no lugar (os índices reservados continuam válidos) e `_finish` lembra que houve conteúdo. `_window` na rolagem: pronto com `isDetermined` e 2 faixas depois da do alvo, ou completo. `isDetermined` na rolagem parcial ([R] §1): `r` = `_firstEndAfter(alvo)`; pronto se `r` existe e o começo dele (`_runStarts`) é ≤ alvo **ou** < `min(cortador.firstOpen, pendingNode)`, limite guardado a cada publicação. Comparar `r`, não o alvo. `drainSettled`, `takeUntil` e `finish` ficam **dentro** do `try` de `_runUnits`; teste: cortador que lança → capítulo no layout simples, um diagnóstico.
 - [ ] **Step 4:** → PASS; vizinhos → PASS.
-- [ ] **Step 5: Commit** `feat(layout): publica as faixas da rolagem conforme ficam prontas`.
+- [ ] **Step 5: Custo.** F4 já aqui, com os quatro casos de R1.0 contra o commit dele, com `progressiveScroll` ligado e desligado. Acima de +0,3%: perfilar antes de R1.4.
+- [ ] **Step 6: Commit** `feat(layout): publica as faixas da rolagem conforme ficam prontas`.
 
 ### Task R1.4: Memória
 
@@ -150,8 +151,8 @@ final class StripCutter {
 
 **Files:** Create `test/features/layout/domain/progressive_scroll_fuzz_test.dart`; Modify `.superpowers/release-0.3.0/corpus_paginas.dart` (não versionado)
 
-- [ ] **Step 1:** Sorteio com semente fixa: capítulos com floats, tabelas, listas, `inline-block`, margens negativas, raios e bordas. Em partes = de uma vez; nenhuma faixa muda; nenhum alvo dado como pronto na faixa errada. 300 capítulos na suíte normal, 20.000 com a tag `heavy`. Conferir que falha tirando o limite de subida.
-- [ ] **Step 2:** Corpus dos 320 livros em rolagem, 340 × 600: geometria igual à da base (limite de subida não age) e em partes = de uma vez pela definição de [R] §2, inclusive em 780 × 340. Diferença esperada: nenhuma. A sonda já deu isso em 340 × 600; `inv-134/corpus134.dart` serve de modelo.
+- [ ] **Step 1:** Sorteio com semente fixa: capítulos com floats, tabelas, listas, `inline-block`, margens negativas, raios e bordas. Em partes = de uma vez; nenhuma faixa muda; nenhum alvo dado como pronto na faixa errada, com **todos** os elementos `(elemento, 0)` e textos conferidos a cada publicação. 300 capítulos na suíte normal, 20.000 com a tag `heavy`. Conferir que falha tirando o limite de subida.
+- [ ] **Step 2:** Corpus dos 320 livros em rolagem, 340 × 600: geometria igual à da base (limite de subida não age) e em partes = de uma vez pela definição de [R] §2, inclusive em 780 × 340. Diferença esperada: nenhuma. A sonda já deu isso em 340 × 600; `inv-134/corpus134.dart` serve de modelo; somar os alvos em elemento (`rev-134/elementos.dart`): 0 errados. Um dos 5 capítulos públicos em que eles falhavam vira teste, com a mesma forma e texto inventado.
 - [ ] **Step 3:** F4. Qualquer caso acima de +0,3%: perfilar antes de seguir.
 - [ ] **Step 4: Commit** `test(layout): sorteio da rolagem em partes`. Depois, F1–F7.
 
