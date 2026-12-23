@@ -143,6 +143,16 @@ const Map<String, (String, String)> _realistic = {
         'style="width:100%"/><p style="font-size:0.8em;margin-top:-0.5em">'
         'Legenda da figura</p></div><p>Depois.</p>',
   ),
+  // Página final de editora: o título existe para o sumário e o leitor de
+  // tela, fora da tela, e o que se vê é o logotipo e o texto.
+  'offscreen-title': (
+    'body{margin:0} p{margin:0 0 0.5em} '
+        'section.colofao h2{position:absolute;left:-999em}',
+    '<section class="colofao"><h2>Sobre esta edição</h2>'
+        '<p><img src="m.png" alt="Selo"/></p>'
+        '<p>Esta edição inventada foi composta para um teste de layout.</p>'
+        '<p>A capa usa um quadro que nunca existiu.</p></section>',
+  ),
   'small-caps-title': (
     _base,
     '<h1 style="letter-spacing:-0.02em;margin:-0.2em 0 1em">Capítulo Um</h1>'

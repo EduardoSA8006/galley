@@ -78,6 +78,18 @@ final class _FailingReading extends ProbeChapterSource {
 }
 
 void main() {
+  test('a fala não lê o título jogado para fora da tela', () async {
+    final book = await readerBook(
+      chapters: 1,
+      css: 'h2{position:absolute;left:-999em}',
+      body: (_) => '<p>Antes.</p><h2>Oculto.</h2><p>Depois.</p>',
+    );
+    final h = await _open(book);
+    final reader = await h.controller.sentencesFrom(DocumentPosition(0, 0, 0));
+    final spoken = await _drain(reader);
+    expect([for (final s in spoken) s.text], ['Antes.', 'Depois.']);
+  });
+
   test('atravessa capítulos e pula o só de imagem; null no fim', () async {
     final book = await readerBook(
       body: (i) => switch (i) {
