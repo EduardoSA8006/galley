@@ -1,0 +1,5 @@
+12-23 21:49:20.551   520   550 I ActivityManager: Start proc 5592:com.example.galley_example/u0a192 for next-top-activity {com.example.galley_example/com.example.galley_example.MainActivity}
+12-23 21:49:20.577   520  1946 D CoreBackPreview: Window{3146376 u0 Splash Screen com.example.galley_example}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@e17224d, mPriority=0, mIsAnimationCallback=false}
+12-23 21:49:22.675   520  2553 D CoreBackPreview: Window{95a1c05 u0 com.example.galley_example/com.example.galley_example.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@6afbb58, mPriority=0, mIsAnimationCallback=false}
+12-23 21:49:26.057   520  2553 D CoreBackPreview: Window{3146376 u0 Splash Screen com.example.galley_example EXITING}: Setting back callback null
+12-23 21:49:30.700   520  2690 I ActivityManager: Process com.example.galley_example (pid 5592) has died: fg  TOP 
