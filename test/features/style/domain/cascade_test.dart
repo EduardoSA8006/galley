@@ -13,11 +13,13 @@ import 'package:galley/src/features/style/data/stylesheet_builder.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/matched_document.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/selector.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';
 
-import '../../../support/style_fixture.dart' show checkedMatch;
+import '../../../support/style_fixture.dart'
+    show checkedMatch, restyleChecked, styleOfElement;
 
 const env = StyleEnvironment(pageWidth: 500, pageHeight: 800);
 
@@ -514,6 +516,146 @@ void main() {
         css: {'a.css': '@font-face{font-family:Body;src:url(f.ttf)}'},
       );
       expect(m.fontFaces.single.family, 'Body');
+    });
+  });
+
+  group('alinhamento do th', () {
+    String align(
+      String body, {
+      String css = '',
+      String name = 'th',
+      int index = 0,
+      ReaderPreferences preferences = ReaderPreferences.none,
+    }) {
+      final m = run(body, css: {'a.css': css});
+      final style = styleOfElement(
+        restyleChecked(m, preferences),
+        named(m.tree, name)[index],
+      );
+      return CssKeywords.nameOf((style[PropertyId.textAlign] as CssKeyword).id);
+    }
+
+    const table = '<table><tr><th>a</th></tr></table>';
+
+    test('pai no valor inicial: centralizado', () {
+      expect(align(table), 'center');
+      for (final css in [
+        'body{text-align:start}',
+        'body{text-align:initial}',
+        'body{text-align:justify} tr{text-align:initial}',
+        'body{text-align:justify} table{text-align:start}',
+        'body{text-align:unset}',
+        'tr{text-align:inherit}',
+        // Só o pai conta, não o irmão nem o próprio conteúdo.
+        'td,p{text-align:right}',
+      ]) {
+        expect(align(table, css: css), 'center', reason: css);
+      }
+    });
+
+    test('pai com outro alinhamento: o do pai', () {
+      for (final (css, expected) in [
+        ('body{text-align:justify}', 'justify'),
+        ('table{text-align:left}', 'left'),
+        ('tr{text-align:right}', 'right'),
+        ('body{text-align:end} tr{text-align:inherit}', 'end'),
+        ('body{text-align:right} table{text-align:unset}', 'right'),
+        ('*{color:red} tr{text-align:left!important}', 'left'),
+      ]) {
+        expect(align(table, css: css), expected, reason: css);
+      }
+      expect(
+        align('<table><tr align="right"><th>a</th></tr></table>'),
+        'right',
+      );
+      expect(
+        align('<table><thead align="left"><tr><th>a</th></tr></thead></table>'),
+        'left',
+      );
+      expect(align('<center>$table</center>'), 'center');
+      expect(align('<div align="center">$table</div>'), 'center');
+      expect(align('<div align="justify">$table</div>'), 'justify');
+    });
+
+    test('o alinhamento do próprio th vence o do pai', () {
+      expect(align(table, css: 'th{text-align:left}'), 'left');
+      expect(
+        align(table, css: 'body{text-align:justify} th{text-align:center}'),
+        'center',
+      );
+      expect(
+        align('<table><tr><th align="right">a</th></tr></table>'),
+        'right',
+      );
+      expect(
+        align(
+          '<table><tr align="right"><th align="center">a</th></tr></table>',
+        ),
+        'center',
+      );
+      expect(
+        align('<table><tr align="right"><th align="x">a</th></tr></table>'),
+        'right',
+      );
+    });
+
+    test('tabela dentro de th: o th de dentro herda o centro', () {
+      const nested =
+          '<table><tr><th><table><tr><th>a</th><td>b</td></tr></table></th>'
+          '</tr></table>';
+      expect(align(nested, index: 1), 'center');
+      expect(align(nested, name: 'td'), 'center');
+    });
+
+    test('irmãos com pais diferentes não se misturam', () {
+      const body =
+          '<table><tr align="right"><th>a</th></tr><tr><th>b</th></tr>'
+          '<tr align="left"><th>c</th></tr><tr><TH>d</TH></tr></table>';
+      expect(align(body), 'right');
+      expect(align(body, index: 1), 'center');
+      expect(align(body, index: 2), 'left');
+      expect(align(body, name: 'TH'), 'center');
+    });
+
+    test('continua em negrito', () {
+      final m = run(table, css: {'a.css': 'body{text-align:left}'});
+      final set = valuesOf(m, named(m.tree, 'th').single);
+      expect(set.declares(PropertyId.fontWeight), isTrue);
+      expect(set.declares(PropertyId.textAlign), isFalse);
+    });
+
+    test('a preferência do leitor não descentraliza o cabeçalho', () {
+      for (final value in ReaderTextAlign.values) {
+        expect(
+          align(
+            table,
+            preferences: ReaderPreferences(textAlign: Preference(value)),
+          ),
+          'center',
+        );
+      }
+      expect(
+        align(
+          table,
+          preferences: const ReaderPreferences(
+            textAlign: Preference(
+              ReaderTextAlign.justify,
+              policy: PreferencePolicy.force,
+            ),
+          ),
+        ),
+        'justify',
+        reason: 'forçado, vale em tudo, como antes',
+      );
+    });
+
+    test('10.000 níveis: sem estouro', () {
+      const depth = 10000;
+      final body =
+          '${'<div>' * depth}<table><tr><th>a</th></tr></table>'
+          '${'</div>' * depth}';
+      expect(align(body), 'center');
+      expect(align(body, css: 'body{text-align:left}'), 'left');
     });
   });
 

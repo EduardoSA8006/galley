@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../core/errors/galley_exception.dart';
 import '../../document/domain/document_tree.dart';
+import '../../document/domain/names.dart';
 import 'css_value.dart';
 import 'matched_document.dart';
 import 'properties.dart';
@@ -33,6 +34,10 @@ typedef HintsOf = List<Declaration>? Function(int element);
 /// `!important` (folhas, depois `style=`) < agente `!important`; dentro do
 /// nível, especificidade e depois a posição no índice.
 ///
+/// O `text-align` que a folha padrão dá ao `th` só vale se o do pai está no
+/// valor inicial; senão o `th` herda (HTML §15.3.8). Conta o alinhamento da
+/// editora: a preferência do leitor vem depois, no `restyle`.
+///
 /// [media] já traz as condições avaliadas por quem montou o [index]; os
 /// conjuntos são internados pela identidade das declarações vencedoras.
 /// [hiddenNodes] (crescentes) vão para [MatchedDocument.hiddenNodes].
@@ -61,6 +66,12 @@ MatchedDocument cascadeDocument({
   final open = <int>[];
   final candidates = <int>[];
   final matched = <int>[];
+  final headerNames = _headerCellNames(tree);
+  // Só com `th` no documento: por nó, 1 se o `text-align` calculado é o
+  // inicial (o nó do documento vale como inicial).
+  final initialAlign = headerNames == null
+      ? null
+      : (Uint8List(nodeCount)..[tree.documentNode] = 1);
   const pseudoCount = 4; // PseudoElement.values.length
   for (var n = 0; n < nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.element) continue;
@@ -85,12 +96,24 @@ MatchedDocument cascadeDocument({
     }
     if (matched.length > 1) matched.sort(cascade.compare);
 
-    elementSets[n] = cascade.run(
+    final set = cascade.run(
       matched,
       null,
       inlineStyle(n),
       hints: hints?.call(n),
+      inheritsAlign:
+          initialAlign != null &&
+          initialAlign[parent] == 0 &&
+          headerNames!.contains(tree.nameOf(n)),
     );
+    elementSets[n] = set;
+    if (initialAlign != null &&
+        _isInitialAlign(
+          cascade.sets[set].valueOf(PropertyId.textAlign),
+          parentIsInitial: initialAlign[parent] != 0,
+        )) {
+      initialAlign[n] = 1;
+    }
     if (pseudoMask != 0) {
       for (var k = 0; k < pseudoCount; k++) {
         if (pseudoMask & (1 << k) == 0) continue;
@@ -146,6 +169,29 @@ MatchedDocument cascadeDocument({
     hiddenNodes: hiddenNodes,
   );
 }
+
+/// Nomes (ids) dos `th` XHTML de [tree]; `null` se não houver nenhum.
+Set<int>? _headerCellNames(DocumentTree tree) {
+  final names = tree.names;
+  Set<int>? out;
+  for (var id = 0; id < names.length; id++) {
+    if (names.namespaceOf(id) == Namespaces.xhtml &&
+        asciiLower(names.localNameOf(id)) == 'th') {
+      (out ??= {}).add(id);
+    }
+  }
+  return out;
+}
+
+/// Se o `text-align` calculado é o inicial (`start`), dado o valor em
+/// cascata [value] e o do pai.
+bool _isInitialAlign(CssValue? value, {required bool parentIsInitial}) =>
+    switch (value) {
+      null || CssKeyword(id: CssKeywords.inherit || CssKeywords.unset) =>
+        parentIsInitial,
+      CssKeyword(id: CssKeywords.initial || CssKeywords.start) => true,
+      _ => false,
+    };
 
 /// Casamento de reserva só com a folha padrão [userAgentSheet] (sem folhas
 /// do livro, `style=`, `@font-face` nem `@page`), marcado com
@@ -308,13 +354,20 @@ final class _Cascade {
   /// Cascata das regras [sorted] (já em ordem crescente de prioridade) que
   /// têm o pseudo-elemento [pseudo], mais [hints] e [inline]; devolve o
   /// índice do conjunto internado.
+  ///
+  /// Com [inheritsAlign], o `text-align` normal da folha padrão não entra.
   int run(
     List<int> sorted,
     PseudoElement? pseudo,
     List<Declaration>? inline, {
     List<Declaration>? hints,
+    bool inheritsAlign = false,
   }) {
     _pass(sorted, pseudo, userAgent: true, important: false);
+    if (inheritsAlign && _slots[PropertyId.textAlign] != null) {
+      _slots[PropertyId.textAlign] = null;
+      _touched.remove(PropertyId.textAlign);
+    }
     // Atributos do HTML: nunca são `!important`.
     _inline(hints, important: false);
     _pass(sorted, pseudo, userAgent: false, important: false);
