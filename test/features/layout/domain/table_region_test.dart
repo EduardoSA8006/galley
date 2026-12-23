@@ -100,6 +100,31 @@ List<String> _rest(List<PageContent> pages) => [
   ],
 ];
 
+/// [_rest] igual nos dois, sem montar os textos: um float de 64 páginas
+/// repete todas as posições em cada uma.
+bool _same(List<PageContent> a, List<PageContent> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].start != b[i].start || a[i].clip != b[i].clip) return false;
+    String items(PageContent page) =>
+        page.items.where((e) => e is! TableRegionItem).join();
+    if (items(a[i]) != items(b[i])) return false;
+    final p = a[i].positions;
+    final q = b[i].positions;
+    if (p.length != q.length) return false;
+    for (var k = 0; k < p.length; k++) {
+      if (p[k].rect != q[k].rect ||
+          p[k].node != q[k].node ||
+          p[k].start != q[k].start ||
+          p[k].end != q[k].end ||
+          p[k].paragraph != q[k].paragraph) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /// As páginas de [body] iguais às da mesma tabela sem região; devolve as
 /// com região (ao menos uma).
 List<PageContent> _checked(
@@ -438,7 +463,7 @@ void main() {
 
   test('fuzz: a região não muda página, item nem posição', () {
     var regions = 0;
-    for (var seed = 0; seed < 80; seed++) {
+    for (var seed = 0; seed < 150; seed++) {
       final rnd = math.Random(seed);
       String table(int depth) => _randomTable(rnd, depth);
       final body = [
@@ -458,14 +483,16 @@ void main() {
       final height = const [100.0, 200.0, 333.0][rnd.nextInt(3)];
       final a = _pages(body, height: height);
       final b = _pages(body, height: height, regions: false);
-      expect(_rest(a), _rest(b), reason: '[$seed] $body');
+      if (!_same(a, b)) {
+        fail('[$seed, $height] a região mudou o layout :: $body');
+      }
       for (final page in a) {
         final own = _regions(page);
         regions += own.length;
         expect({for (final r in own) r.node}, hasLength(own.length));
       }
     }
-    expect(regions, greaterThan(100), reason: 'controle do gerador');
+    expect(regions, greaterThan(200), reason: 'controle do gerador');
   });
 }
 
