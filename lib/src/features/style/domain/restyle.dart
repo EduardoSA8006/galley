@@ -393,8 +393,9 @@ StyledDocument _restyle(
   // esconde (`display: none` da editora), com tudo dentro dele, não conta;
   // quem o Galley esconde ([hidden]) conta, para os números serem os do
   // livro: por isso o `display` vem da cascata da editora, não do estilo
-  // calculado. [uncounted]: elementos abertos a partir do primeiro que não
-  // conta.
+  // calculado. `display: contents` também não conta, mas o que está dentro
+  // dele, sim. [uncounted]: elementos abertos a partir do primeiro
+  // escondido.
   final counters = pseudoIn.isEmpty ? null : CounterState.forSets(sets);
   var uncounted = 0;
   // Elementos abertos e, paralelo, a entrada de `::after` pendente (−1).
@@ -407,7 +408,10 @@ StyledDocument _restyle(
   /// [style], contando o que ele conta.
   String generatedText(int element, int set, ComputedStyle style) {
     final counts =
-        counters != null && uncounted == 0 && !_isHiddenByBook(sets[set]);
+        counters != null &&
+        uncounted == 0 &&
+        !_isHiddenByBook(sets[set]) &&
+        !_isContents(sets[set], style);
     if (counts) {
       counters.open(
         style[PropertyId.counterReset],
@@ -493,10 +497,14 @@ StyledDocument _restyle(
         uncounted++;
       } else {
         final own = styles[style];
-        counters.open(
-          own[PropertyId.counterReset],
-          own[PropertyId.counterIncrement],
-        );
+        if (!isRoot && _isContents(sets[matched.elementSets[n]], own)) {
+          counters.openTransparent();
+        } else {
+          counters.open(
+            own[PropertyId.counterReset],
+            own[PropertyId.counterIncrement],
+          );
+        }
       }
     }
 
@@ -563,6 +571,11 @@ final class _QuoteState {
 /// Texto de `content` do pseudo-elemento com estilo [style] em [element]:
 /// strings, `attr()` (vazio se o atributo faltar), aspas pela profundidade
 /// e contadores no valor atual de [counters] (vazios sem ele).
+///
+/// A soma dos contadores e das repetições de um mesmo `attr()` para em
+/// [kMaxCountersLength]: sem isso, um livro pequeno que os repete gera um
+/// texto quadrático no tamanho dele. A primeira citação de cada atributo
+/// sai inteira.
 String _generatedText(
   DocumentTree tree,
   int element,
@@ -575,14 +588,26 @@ String _generatedText(
   final q = style[PropertyId.quotes];
   final pairs = q is CssQuotes ? q.pairs : const <(String, String)>[];
   final out = StringBuffer();
+  var budget = kMaxCountersLength;
+  Set<String>? cited;
   for (final item in content.items) {
     switch (item) {
       case ContentText(:final text):
         out.write(text);
       case ContentAttr(:final name):
-        out.write(tree.attribute(element, Namespaces.none, name) ?? '');
+        final value = tree.attribute(element, Namespaces.none, name) ?? '';
+        if ((cited ??= {}).add(name)) {
+          out.write(value);
+        } else {
+          final text = cutText(value, budget);
+          budget -= text.length;
+          out.write(text);
+        }
       case ContentCounter():
-        if (counters != null) out.write(counters.textOf(item));
+        if (counters == null) break;
+        final text = counters.textOf(item, budget);
+        budget -= text.length;
+        out.write(text);
       case ContentQuote(:final kind):
         switch (kind) {
           case QuoteKind.open:
@@ -610,6 +635,13 @@ String _generatedText(
 /// (`display: inherit` de um pai escondido já está dentro dele).
 bool _isHiddenByBook(CascadedValues cascaded) =>
     cascaded.valueOf(PropertyId.display) == _none;
+
+/// Se quem tem o conjunto [cascaded] e o estilo [style] é
+/// `display: contents`: pela editora (o Galley pode tê-lo escondido) ou
+/// herdado.
+bool _isContents(CascadedValues cascaded, ComputedStyle style) =>
+    cascaded.valueOf(PropertyId.display) == _contents ||
+    style[PropertyId.display] == _contents;
 
 int _level(int depth, int count) => depth < count ? depth : count - 1;
 
@@ -727,6 +759,7 @@ CascadedValues _displayNone(CascadedValues cascaded) {
 }
 
 const CssValue _none = CssKeyword(CssKeywords.none);
+const CssValue _contents = CssKeyword(CssKeywords.contents);
 
 /// Estilos de saída de um documento: estilos iguais por valor **e** de
 /// mesma marca viram o mesmo índice em [styles]. Valores iguais com marcas

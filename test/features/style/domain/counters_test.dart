@@ -292,6 +292,140 @@ void main() {
     });
   });
 
+  group('display: none da editora e o estado', () {
+    test('vários filhos do escondido: o seguinte volta a contar', () {
+      expect(
+        _generated(
+          '<p>a</p><div><b>x</b><b>y</b></div><p>c</p><p>d</p>',
+          css:
+              'div{display:none} p{counter-increment:n} '
+              'b{counter-increment:n 10;counter-reset:n 90} '
+              'p::before{content:counters(n, ".")}',
+        ),
+        ['1', '2', '3'],
+      );
+    });
+
+    test('pseudo-elementos dentro do escondido não contam', () {
+      expect(
+        _generated(
+          '<p>a</p><div><b>x</b></div><p>c</p>',
+          css:
+              'div{display:none} p{counter-increment:n} '
+              'b::before,b::after,div::before,div::after'
+              '{content:"";counter-increment:n 10} '
+              'p::after{content:counter(n)}',
+        ).where((t) => t.isNotEmpty),
+        ['1', '2'],
+      );
+    });
+
+    test('::after do pai e do filho: cada um com o seu display', () {
+      String css(String hidden) =>
+          'body{counter-reset:n} '
+          'div::after,b::after{content:counter(n);counter-increment:n} '
+          '$hidden::after{display:none}';
+      // Em ordem de documento: o do pai e o do filho.
+      const body = '<div><b>x</b></div><div><b>y</b></div>';
+      expect(_generated(body, css: css('b')), ['1', '0', '2', '1']);
+      expect(_generated(body, css: css('div')), ['1', '1', '2', '2']);
+    });
+
+    test('nível fechado some de counters()', () {
+      expect(
+        _generated(
+          '<div><p>a</p></div><b>x</b>',
+          css:
+              'body{counter-reset:n 1} p{counter-reset:n 5} '
+              'b::before{content:counters(n, ".")}',
+        ),
+        ['1'],
+      );
+    });
+  });
+
+  // CSS Lists 3 §4.5 (quem não gera caixa não muda contadores) e WPT
+  // `css/css-lists/counter-*-display-contents.html`.
+  group('display: contents', () {
+    test('o próprio elemento não conta nem reinicia', () {
+      expect(
+        _generated(
+          '<div><i class="r">a</i><i class="c z">b</i><i class="i">c</i></div>',
+          css:
+              '.r{counter-reset:x 6} .c{display:contents} '
+              '.z{counter-reset:x 666;counter-increment:x} '
+              '.i{counter-increment:x} .i::before{content:counter(x)}',
+        ),
+        ['7'],
+      );
+    });
+
+    test('os filhos contam, no escopo do pai do elemento', () {
+      const css =
+          'section{display:contents} p{counter-increment:n} '
+          'p::before{content:counter(n)}';
+      const body =
+          '<section><p>a</p></section><section><p>b</p></section><p>c</p>';
+      expect(_generated(body, css: css), ['1', '2', '3']);
+      // Controle: com caixa, cada `section` tem o seu escopo.
+      expect(_generated(body, css: css.replaceFirst('contents', 'block')), [
+        '1',
+        '1',
+        '1',
+      ]);
+    });
+
+    test('::before dele conta para o irmão seguinte', () {
+      expect(
+        _generated(
+          '<div>a</div><p>b</p>',
+          css:
+              'div{display:contents} p{counter-increment:n} '
+              'div::before{counter-increment:n;content:counter(n)} '
+              'p::before{content:counter(n)}',
+        ),
+        ['1', '2'],
+      );
+    });
+
+    test('herdado, em nó que o Galley esconde e em pseudo-elemento', () {
+      const css = 'p{counter-increment:n} p::after{content:counter(n)} ';
+      expect(
+        _generated(
+          '<div><p>a</p></div><p>b</p>',
+          css: 'div{display:contents} div p{display:inherit} $css',
+        ),
+        ['0', '1'],
+      );
+      final s = restyleChecked(
+        _hiding(['x'], '<p id="x">a</p><p>b</p>', '$css #x{display:contents}'),
+        ReaderPreferences.none,
+      );
+      expect(generatedOf(s).last, '1');
+      expect(
+        _generated(
+          '<p>a</p>',
+          css:
+              '$css p::before{content:"";display:contents;'
+              'counter-increment:n 10}',
+        ),
+        ['', '1'],
+      );
+    });
+
+    test('na raiz vale como bloco: conta', () {
+      expect(
+        _generated(
+          '<p>a</p>',
+          css:
+              'html{display:contents;counter-reset:n 4} '
+              'p::before{content:counter(n)}',
+        ),
+        ['4'],
+      );
+    });
+  });
+
   group('valores', () {
     test('contador que não existe vale 0', () {
       expect(
@@ -375,6 +509,42 @@ void main() {
       expect(texts.last, hasLength(1002));
     });
 
+    test('counters() repetido no content: 1.000 na soma do elemento', () {
+      const depth = 510;
+      const k = 400;
+      final texts = _generated(
+        '${'<div>' * depth}${'<p></p>' * k}${'</div>' * depth}',
+        css:
+            'div{counter-reset:n 11} '
+            'p::before{content:"[" ${'counters(n,"")' * k} "]"}',
+      );
+      expect(texts, hasLength(k));
+      for (final t in texts) {
+        expect(t, '[${'11' * 500}]');
+      }
+    });
+
+    test('counter() e attr() repetidos entram na mesma soma', () {
+      final title = 'y' * 1500;
+      // Um atributo citado uma vez sai inteiro.
+      expect(
+        _generated(
+          '<p title="$title">a</p>',
+          css: 'p::before{content:attr(title) counter(n)}',
+        ).single,
+        '${title}0',
+      );
+      expect(
+        _generated(
+          '<p title="$title">a</p>',
+          css:
+              'p::before{content:${'counter(n)' * 10} '
+              '${'attr(title)' * 300} "fim"}',
+        ).single,
+        '${'0' * 10}$title${'y' * 990}fim',
+      );
+    });
+
     test('separador enorme é cortado sem partir um par substituto', () {
       final text = _generated(
         '<div><p>a</p></div>',
@@ -453,6 +623,53 @@ void main() {
         defaultSheet: true,
       );
       expect(CounterState.debugCreated, 1);
+    });
+
+    test('nomes que nenhum content cita não custam por elemento', () {
+      int changes(int names, int elements) {
+        CounterState.debugChanges = 0;
+        final list = [for (var i = 0; i < names; i++) 'c$i'].join(' ');
+        final texts = _generated(
+          '<p></p>' * elements,
+          css:
+              'p{counter-reset:$list;counter-increment:$list} '
+              'p::before{content:counter(c0)}',
+        );
+        expect(texts, List.filled(elements, '1'));
+        return CounterState.debugChanges;
+      }
+
+      // Cada lista é lida uma vez; por elemento, só as duas mudanças de `c0`.
+      expect(changes(500, 1000), 2 * 500 + 2 * 1000);
+      expect(changes(500, 2000), 2 * 500 + 2 * 2000);
+    });
+
+    test('nome repetido vale uma mudança; citados, até o limite', () {
+      CounterState.debugChanges = 0;
+      expect(
+        _generated(
+          '<p></p>' * 100,
+          css:
+              'p{counter-reset:n 1 n 5;counter-increment:${'n ' * 300}} '
+              'p::before{content:counter(n)}',
+        ),
+        List.filled(100, '305'),
+      );
+      expect(CounterState.debugChanges, 302 + 2 * 100);
+
+      CounterState.debugChanges = 0;
+      final names = [for (var i = 0; i < 400; i++) 'c$i'];
+      final texts = _generated(
+        '${'<p></p>' * 100}<b></b>',
+        css:
+            'p{counter-reset:${names.join(' 7 ')} 7} '
+            'b::before{content:${names.map((n) => 'counter($n)').join()}}',
+      );
+      expect(
+        texts.single,
+        '${'7' * kMaxCounters}${'0' * (400 - kMaxCounters)}',
+      );
+      expect(CounterState.debugChanges, 400 + kMaxCounters * 100);
     });
 
     test('só list-item também não cria', () {
