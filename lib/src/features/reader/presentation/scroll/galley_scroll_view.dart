@@ -881,7 +881,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     try {
       source = pictures.pictureFor(snapshot, _context);
     } on Object catch (e) {
-      _report(snapshot, e, 'gravação');
+      _report(snapshot, e, 'recording');
     }
     final layer = entry.handle.layer!;
     if (source != null &&
@@ -910,7 +910,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       _paintOverlays(canvas, snapshot, geometry, above: true);
       _paintMarks(canvas, snapshot, below: false);
     } on Object catch (e) {
-      _report(snapshot, e, 'faixa');
+      _report(snapshot, e, 'band');
     }
     final picture = recorder.endRecording();
     final pictureLayer = PictureLayer(Offset.zero & size)
@@ -940,7 +940,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       try {
         o.paint(canvas, s.pageSize, geometry);
       } on Object catch (e) {
-        _report(s, e, 'camada ${o.runtimeType}');
+        _report(s, e, 'layer ${o.runtimeType}');
       } finally {
         canvas.restoreToCount(depth);
       }
@@ -957,7 +957,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       if (range == null) return;
       marks.paint(canvas, s.content, range.start, range.end, below: below);
     } on Object catch (e) {
-      _report(s, e, 'marcações');
+      _report(s, e, 'marks');
     } finally {
       canvas.restoreToCount(depth);
     }

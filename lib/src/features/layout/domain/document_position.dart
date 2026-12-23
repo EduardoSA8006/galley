@@ -31,24 +31,24 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
   /// Throws [InvalidPositionException] otherwise.
   static DocumentPosition fromJson(Object? json) {
     if (json is! Map) {
-      throw const InvalidPositionException('posição salva não é um objeto');
+      throw const InvalidPositionException('saved position is not an object');
     }
     if (json['v'] is! int || json['v'] != jsonVersion) {
       throw InvalidPositionException(
-        'versão de posição não suportada: ${json['v']}',
+        'unsupported position version: ${json['v']}',
       );
     }
     int field(String key) {
       final v = json[key];
       if (v is! int || v < 0) {
-        throw InvalidPositionException('campo "$key" inválido: $v');
+        throw InvalidPositionException('invalid field "$key": $v');
       }
       return v;
     }
 
     final href = json['href'];
     if (href != null && href is! String) {
-      throw InvalidPositionException('campo "href" inválido: $href');
+      throw InvalidPositionException('invalid field "href": $href');
     }
     return DocumentPosition(
       field('spine'),

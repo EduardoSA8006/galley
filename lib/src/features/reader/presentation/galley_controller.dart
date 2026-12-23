@@ -502,7 +502,7 @@ class GalleyController extends ChangeNotifier
         if (!_stale(token)) {
           _fail(
             token,
-            WorkerFailedException('O worker não pôde ser criado: $e'),
+            WorkerFailedException('Failed to create the worker: $e'),
           );
         }
         return;
@@ -927,7 +927,7 @@ class GalleyController extends ChangeNotifier
     if (_disposed || b == null) return;
     final first = start <= end ? start : end;
     if (first.spineIndex < 0 || first.spineIndex >= b.book.spine.items.length) {
-      throw ArgumentError.value(first, 'start', 'capítulo fora do spine');
+      throw ArgumentError.value(first, 'start', 'chapter outside the spine');
     }
     b.session.select(start, end);
   }
@@ -967,7 +967,7 @@ class GalleyController extends ChangeNotifier
   Future<String> textBetween(DocumentPosition start, DocumentPosition end) {
     if (start.spineIndex != end.spineIndex) {
       throw ArgumentError(
-        'textBetween: início e fim em capítulos diferentes ($start, $end)',
+        'textBetween: start and end in different chapters ($start, $end)',
       );
     }
     final b = _book;
@@ -976,7 +976,7 @@ class GalleyController extends ChangeNotifier
     }
     final spine = start.spineIndex;
     if (spine < 0 || spine >= b.book.spine.items.length) {
-      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+      throw ArgumentError.value(start, 'start', 'chapter outside the spine');
     }
     return _textBetween(b, start, end);
   }
@@ -991,8 +991,8 @@ class GalleyController extends ChangeNotifier
     if (range.adjusted) {
       _warn(
         DiagnosticCodes.readingPositionOutOfText,
-        'textBetween($start, $end) não cabe no texto do capítulo '
-        '${reading.spine}; cortado em ${range.start}..${range.end}.',
+        'textBetween($start, $end) does not fit in the text of chapter '
+        '${reading.spine}; cut to ${range.start}..${range.end}.',
       );
     }
     return reading.text.textBetween(range.start, range.end);
@@ -1093,7 +1093,7 @@ class GalleyController extends ChangeNotifier
     if (error != null) return Future.error(error);
     final spine = start.spineIndex;
     if (spine < 0 || spine >= b!.book.spine.items.length) {
-      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+      throw ArgumentError.value(start, 'start', 'chapter outside the spine');
     }
     return _anchorBetween(b, start, end);
   }
@@ -1154,7 +1154,7 @@ class GalleyController extends ChangeNotifier
     if (error != null) return Future.error(error);
     final spine = start.spineIndex;
     if (spine < 0 || spine >= b!.book.spine.items.length) {
-      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+      throw ArgumentError.value(start, 'start', 'chapter outside the spine');
     }
     return _positionAfter(b, start, length);
   }
@@ -1297,7 +1297,7 @@ class GalleyController extends ChangeNotifier
     final count = b.book.spine.items.length;
     if (spine < 0 || spine >= count) {
       throw InvalidPositionException(
-        'sentencesFrom: capítulo $spine fora do spine (0..${count - 1})',
+        'sentencesFrom: chapter $spine outside the spine (0..${count - 1})',
       );
     }
     // Capítulos envenenados na sessão: a fala os pula.
@@ -1601,7 +1601,7 @@ class GalleyController extends ChangeNotifier
             _fail(
               b.token,
               WorkerFailedException(
-                'Falha interna ao aplicar preferências ou layout: $e',
+                'Internal failure applying preferences or layout: $e',
               ),
             );
           }
@@ -1625,8 +1625,8 @@ class GalleyController extends ChangeNotifier
         _fail(
           b.token,
           WorkerFailedException(
-            'Preferências ou layout não aplicados depois de '
-            '$kMaxChangeAttempts tentativas: ${e.message}',
+            'Preferences or layout not applied after '
+            '$kMaxChangeAttempts attempts: ${e.message}',
           ),
         );
         return;

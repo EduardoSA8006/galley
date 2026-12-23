@@ -599,7 +599,7 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       throwsA(
         isA<WorkerFailedException>()
             .having((e) => e.fatal, 'fatal', false)
-            .having((e) => e.message, 'message', 'capítulo 1 indisponível'),
+            .having((e) => e.message, 'message', 'chapter 1 unavailable'),
       ),
     );
     expect((await source.chapter(3)).document.path, readerChapterPath(3));

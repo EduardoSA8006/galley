@@ -287,7 +287,7 @@ final class PagePictureCache {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.readerPaintFailed,
           message:
-              'falha ao pintar a página ${page.local} do capítulo '
+              'failed to paint page ${page.local} of chapter '
               '${page.spine} ($where): $error',
         ),
       );
@@ -335,7 +335,7 @@ final class PagePictureCache {
       // A página inteira falhou: `Picture` vazio (o fundo vem do render).
       if (recorder.isRecording) recorder.endRecording().dispose();
       drawn.clear();
-      reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
+      reportPaintFailure(s.key, s.colorGeneration, e, where: 'recording');
       return _emptyPicture();
     }
   }
@@ -1027,13 +1027,13 @@ final class RenderGalleyPage extends RenderBox {
       try {
         canvas.drawPicture(_pictures.pictureFor(s, _context));
       } on Object catch (e) {
-        _report(s, e, 'gravação');
+        _report(s, e, 'recording');
       }
       _layers(canvas, s, geometry, above: true);
       _paintMarks(canvas, s, below: false);
     } on Object catch (e) {
       // Nada escapa do `paint`.
-      if (s != null) _report(s, e, 'página');
+      if (s != null) _report(s, e, 'page');
     } finally {
       canvas.restoreToCount(base);
     }
@@ -1052,7 +1052,7 @@ final class RenderGalleyPage extends RenderBox {
       try {
         o.paint(canvas, s.pageSize, geometry);
       } on Object catch (e) {
-        _report(s, e, 'camada ${o.runtimeType}');
+        _report(s, e, 'layer ${o.runtimeType}');
       } finally {
         canvas.restoreToCount(depth);
       }
@@ -1069,7 +1069,7 @@ final class RenderGalleyPage extends RenderBox {
       if (range == null) return;
       marks.paint(canvas, s.content, range.start, range.end, below: below);
     } on Object catch (e) {
-      _report(s, e, 'marcações');
+      _report(s, e, 'marks');
     } finally {
       canvas.restoreToCount(depth);
     }

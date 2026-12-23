@@ -1846,8 +1846,8 @@ final class TableFragmenter {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message:
-                'linha de tabela mais alta que $_kMaxRowPages páginas: '
-                'limitada',
+                'table row taller than $_kMaxRowPages pages: '
+                'limited',
             location: _locationOf(r),
           ),
         );
@@ -1990,7 +1990,7 @@ final class TableFragmenter {
             Diagnostic(
               severity: DiagnosticSeverity.info,
               code: DiagnosticCodes.layoutOversizedContent,
-              message: 'item de célula mais alto que a página: recortado',
+              message: 'cell item taller than the page: clipped',
               location: cellLocation?.call(cell) ?? location,
             ),
           );
@@ -2038,8 +2038,8 @@ final class TableFragmenter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutContentLimited,
           message:
-              'margem negativa que punha o conteúdo da célula acima do topo '
-              'da página: reduzida',
+              'negative margin that put cell content above the top of the '
+              'page: reduced',
           location: cellLocation?.call(cell) ?? location,
         ),
       );
@@ -2102,9 +2102,9 @@ final class TableFragmenter {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
         message: row >= 0
-            ? 'linha de tabela maior que a página partida entre os itens '
-                  'das células'
-            : 'legenda de tabela maior que a página recortada',
+            ? 'table row larger than the page split between the items '
+                  'of its cells'
+            : 'table caption larger than the page clipped',
         location: _locationOf(row),
       ),
     );
@@ -2117,7 +2117,7 @@ final class TableFragmenter {
       Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
-        message: 'fragmentação de tabela sem progresso encerrada',
+        message: 'table fragmentation without progress stopped',
         location: location,
       ),
     );

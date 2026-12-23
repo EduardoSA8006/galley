@@ -1842,10 +1842,6 @@ Pendências da branch `chore/beta-0.1.0` (spec
 
 ### Documentação e site
 
-- **Mensagens das exceções em português:** o `message` das `GalleyException`
-  (e o `toString()`) segue em português para quem usa o pacote em inglês
-  (ex.: `opf_parser.dart`, "OPF não é um XML válido"). Traduzir as mensagens
-  públicas numa versão seguinte, com cuidado com testes que casam texto.
 - **Spec da beta §7.4 desatualizado:** diz "`ReaderEvent` e `ReaderState` são
   `sealed`" e "`case _` sempre"; o código e o guia `stability` dizem
   `ReaderStatus`, `ReaderEvent` e `GalleyException` `sealed`, `ReaderState`
@@ -1884,8 +1880,6 @@ Pendências da branch `chore/beta-0.1.0` (spec
   em `third_party_notices.dart`; fixar `eol=lf` para esses arquivos.
 - **Guarda de jargão:** vale só para os dois READMEs da raiz; estender aos
   guias e ao `example/README.md`.
-- **Mensagens e `toString()` das exceções:** em português (ver "Documentação
-  e site"); somar ao mesmo trabalho de tradução.
 - **`.pubignore`:** tem linhas redundantes (já cobertas por outras regras ou
   pelo padrão do pub), e o `dart_test.yaml` é publicado sem necessidade.
 - **`site.yml`:** declarar permissões por job (hoje no nível do workflow) e

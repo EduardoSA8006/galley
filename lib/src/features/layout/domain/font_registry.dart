@@ -167,7 +167,7 @@ final class FontRegistry {
         if (_faces.length >= maxFaces) {
           if (!_reportedFaceCap) {
             _reportedFaceCap = true;
-            _report('mais de $maxFaces faces @font-face; as demais ignoradas');
+            _report('more than $maxFaces @font-face faces; the rest ignored');
           }
           continue;
         }
@@ -216,7 +216,7 @@ final class FontRegistry {
 
   void _reportPath(String path, String why) {
     if (_reportedPaths.add(path)) {
-      _report('fonte descartada: $why', location: path);
+      _report('font discarded: $why', location: path);
     }
   }
 
@@ -239,14 +239,14 @@ final class FontRegistry {
           }
           final declared = digest == null ? null : _sizeOfDigest(digest);
           if (declared != null && declared > maxFontBytes) {
-            _reportPath(source.path, 'arquivo maior que 32 MiB');
+            _reportPath(source.path, 'file larger than 32 MiB');
             continue;
           }
         }
         final bytes = await _read(source.path);
         if (bytes == null) continue;
         if (bytes.length > maxFontBytes) {
-          _reportPath(source.path, 'arquivo maior que 32 MiB');
+          _reportPath(source.path, 'file larger than 32 MiB');
           continue;
         }
         if (!_isLoadableKind(sniffFont(bytes))) continue;
@@ -259,7 +259,7 @@ final class FontRegistry {
         rethrow;
       } on Object catch (e) {
         transient = true;
-        _reportPath(source.path, 'erro ao ler/carregar ($e)');
+        _reportPath(source.path, 'failed to read/load ($e)');
       }
     }
     reportUnusable(face);
@@ -273,9 +273,7 @@ final class FontRegistry {
   /// Reporta (uma vez por família) que [face] não pôde ser usada.
   void reportUnusable(FontFaceRule face) {
     if (_reportedFamilies.add(face.internalFamily)) {
-      _report(
-        'nenhuma fonte utilizável para "${face.family}"; vale o fallback',
-      );
+      _report('no usable font for "${face.family}"; the fallback is used');
     }
   }
 }

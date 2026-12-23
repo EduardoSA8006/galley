@@ -318,7 +318,7 @@ final class SchedulerFrameDriver implements FrameDriver {
             exception: e,
             stack: s,
             library: 'galley',
-            context: ErrorDescription('numa fatia do agendador do leitor'),
+            context: ErrorDescription('in a slice of the reader scheduler'),
           ),
         );
         _finish(work, lane: lane, more: false, gen: generation);

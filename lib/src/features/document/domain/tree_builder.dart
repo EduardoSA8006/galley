@@ -356,7 +356,7 @@ final class TreeBuilder {
     final n = _flags.length;
     if (n >= maxNodes) {
       throw ArchiveLimitExceededException(
-        'O documento passa de $maxNodes nós.',
+        'The document exceeds $maxNodes nodes.',
       );
     }
     _flags.add(flags);

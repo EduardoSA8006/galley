@@ -172,7 +172,7 @@ ChapterLinks linkPass(
         DiagnosticCodes.readingLinkTargetMissing,
         href,
         a,
-        'link para fora do livro ($href)',
+        'link to outside the book ($href)',
       );
       continue;
     }
@@ -198,14 +198,14 @@ ChapterLinks linkPass(
           DiagnosticCodes.readingNoteUnresolved,
           id,
           a,
-          'chamada de nota para id inexistente (#$id)',
+          'note reference to a missing id (#$id)',
         );
       } else {
         report(
           DiagnosticCodes.readingLinkTargetMissing,
           id,
           a,
-          'link para id inexistente (#$id)',
+          'link to a missing id (#$id)',
         );
       }
       continue;
@@ -225,7 +225,7 @@ ChapterLinks linkPass(
         DiagnosticCodes.readingNoteUnresolved,
         id,
         a,
-        'nota sem conteúdo legível (#$id)',
+        'note without readable content (#$id)',
       );
       continue;
     }

@@ -60,8 +60,8 @@ final class HyphenationContext {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutHyphenationUnavailable,
             message:
-                'sem padrões de hifenização para "$languageTag"; '
-                'hyphens: auto vale como manual',
+                'no hyphenation patterns for "$languageTag"; '
+                'hyphens: auto behaves as manual',
             location: location,
           ),
         );

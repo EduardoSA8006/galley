@@ -296,7 +296,7 @@ void main() {
           .toList();
       // 20 repassados + o aviso único do limite do livro.
       expect(unsupported, hasLength(21));
-      expect(unsupported.last.message, contains('limite de 20'));
+      expect(unsupported.last.message, contains('limit of 20'));
       expect(unsupported.where((d) => d.message.contains('total')), isEmpty);
     },
   );

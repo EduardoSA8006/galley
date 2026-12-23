@@ -128,8 +128,8 @@ void main() {
     }
 
     String chapterTimeout(int spine) =>
-        'O pedido ChapterRequest do capítulo $spine passou do prazo; o '
-        'worker de capítulos foi derrubado.';
+        'Request ChapterRequest for chapter $spine timed out; the chapter '
+        'worker was killed.';
 
     test('resposta aos 50 s com prazo de 60 s, num avanço só de 70 s: sem '
         'timeout', () async {
@@ -263,8 +263,8 @@ void main() {
       expect(timedOut.severity, DiagnosticSeverity.warning);
       expect(
         timedOut.message,
-        'O pedido RestyleRequest passou do prazo; o worker de capítulos foi '
-        'derrubado.',
+        'Request RestyleRequest timed out; the chapter worker was '
+        'killed.',
       );
       expect(plan.spawns, 2);
       await expectLater(f, throwsA(nonFatal));
@@ -470,8 +470,8 @@ void main() {
         diags
             .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
             .message,
-        'O worker de capítulos caiu mais vezes do que a sessão aguenta; o '
-        'leitor não pode continuar.',
+        'The chapter worker crashed more times than the session allows; the '
+        'reader cannot continue.',
       );
       await expectLater(src.chapter(0), throwsA(fatal));
     });
@@ -569,8 +569,8 @@ void main() {
         diags
             .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
             .message,
-        '12 capítulos ficaram indisponíveis (o livro parece corrompido); o '
-        'leitor não pode continuar.',
+        '12 chapters became unavailable (the book seems corrupted); the '
+        'reader cannot continue.',
       );
       await expectLater(src.chapter(12), throwsA(fatal));
     });
@@ -903,8 +903,8 @@ void main() {
     ]);
     expect(
       diags.first.message,
-      'O pedido ChapterRequest do capítulo 0 passou do prazo; o worker de '
-      'capítulos foi derrubado.',
+      'Request ChapterRequest for chapter 0 timed out; the chapter worker '
+      'was killed.',
     );
     // Cada prazo estourado dá exatamente uma recriação (o `kill` não
     // chama `onDeath` de novo), e nenhuma é fatal.
@@ -1398,7 +1398,7 @@ void main() {
 
 Matcher unavailable(int spine) => isA<WorkerFailedException>()
     .having((e) => e.fatal, 'fatal', isFalse)
-    .having((e) => e.message, 'message', 'capítulo $spine indisponível');
+    .having((e) => e.message, 'message', 'chapter $spine unavailable');
 
 final Matcher nonFatal = isA<WorkerFailedException>().having(
   (e) => e.fatal,

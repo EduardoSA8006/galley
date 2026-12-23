@@ -203,7 +203,7 @@ void main() {
       expect(x.r.pages.length, lessThan(3 * 64));
       expect(_pagesWith(x.c, x.r, 'verso 29 '), hasLength(1));
       expect(_pagesWith(x.c, x.r, 'depois'), hasLength(1));
-      expect(_oversized(x.r), contains(contains('o resto é pulado')));
+      expect(_oversized(x.r), contains(contains('the rest is skipped')));
     });
 
     test('caixa com borda enorme dentro do átomo partido: a parte pulada '
@@ -223,7 +223,7 @@ void main() {
         '</ul></div>',
         h: 100,
       );
-      expect(_oversized(x.r), [contains('mais alto que 64 páginas')]);
+      expect(_oversized(x.r), [contains('taller than 64 pages')]);
       expect(x.report.exceptions, isNotEmpty);
     });
 
@@ -319,10 +319,7 @@ void main() {
         '<p>rótulo <span style="display:inline-block">${_verses(60)}'
         '</span></p>',
       );
-      expect(
-        _oversized(x.r),
-        contains(contains('linha mais alta que a página')),
-      );
+      expect(_oversized(x.r), contains(contains('line taller than the page')));
     });
   });
 }

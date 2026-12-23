@@ -810,7 +810,7 @@ final class BookPaginator {
       throw ArgumentError.value(
         pagesPerChapter.length,
         'pagesPerChapter',
-        'esperado um valor por capítulo ($chapterCount)',
+        'expected one value per chapter ($chapterCount)',
       );
     }
     _estimates = [for (final n in pagesPerChapter) math.max(0, n)];
@@ -1383,7 +1383,7 @@ final class BookPaginator {
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.layoutChapterUnavailable,
-          message: 'capítulo $spine indisponível (${e.runtimeType})',
+          message: 'chapter $spine unavailable (${e.runtimeType})',
           location: 'spine[$spine]',
         ),
       );
@@ -1531,7 +1531,7 @@ final class BookPaginator {
     } on GalleyException catch (e) {
       error = e;
     }
-    if (!await _retryEach(ch, 'fontes', error, [
+    if (!await _retryEach(ch, 'fonts', error, [
       ...wanted.keys,
     ], (key) => fonts.ensure([wanted[key]!], used))) {
       return false;
@@ -1558,7 +1558,7 @@ final class BookPaginator {
     List<String> wanted,
     GalleyException error,
   ) async {
-    if (!await _retryEach(ch, 'imagens', error, wanted, _readSize)) {
+    if (!await _retryEach(ch, 'images', error, wanted, _readSize)) {
       return false;
     }
     for (final path in wanted) {
@@ -1639,7 +1639,7 @@ final class BookPaginator {
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.layoutChapterUnavailable,
         message:
-            '$what do capítulo ${ch.spine} indisponíveis '
+            '$what of chapter ${ch.spine} unavailable '
             '(${e.runtimeType})',
         location: ch.input.document.path,
       ),
@@ -1725,10 +1725,10 @@ final class BookPaginator {
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.layoutInternalError,
         message: simple
-            ? 'erro interno no layout do capítulo $spine '
-                  '(${e.runtimeType}); capítulo no layout simples'
-            : 'erro interno ao obter o capítulo $spine (${e.runtimeType}); '
-                  'capítulo sem páginas',
+            ? 'internal error laying out chapter $spine '
+                  '(${e.runtimeType}); chapter in plain layout'
+            : 'internal error getting chapter $spine (${e.runtimeType}); '
+                  'chapter without pages',
         location: location,
       ),
     );
@@ -2242,8 +2242,8 @@ final class BookPaginator {
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.layoutInternalError,
           message:
-              'erro interno no layout simples do capítulo ${ch.spine} '
-              '(${e.runtimeType}); capítulo sem páginas',
+              'internal error in the plain layout of chapter ${ch.spine} '
+              '(${e.runtimeType}); chapter without pages',
           location: ch.input.document.path,
         ),
       );

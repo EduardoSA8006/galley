@@ -368,7 +368,7 @@ final class ChapterWorkerCore {
       error = e;
     } on Object catch (e) {
       error = WorkerFailedException(
-        'erro interno no worker (${e.runtimeType}) ao atender '
+        'internal error in the worker (${e.runtimeType}) while handling '
         '${request.runtimeType}',
         fatal: false,
       );

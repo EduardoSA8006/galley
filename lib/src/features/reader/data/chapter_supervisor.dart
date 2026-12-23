@@ -978,7 +978,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _workerQuoteSet = null;
         job.fail(
           WorkerFailedException(
-            'falha ao falar com o worker (${e.runtimeType})',
+            'failed to talk to the worker (${e.runtimeType})',
             fatal: false,
           ),
         );
@@ -1155,10 +1155,10 @@ abstract class SupervisedChapterSource implements ChapterSource {
       DiagnosticCodes.readerWorkerTimedOut,
       DiagnosticSeverity.warning,
       spine == null
-          ? 'O pedido ${request.runtimeType} passou do prazo; o worker de '
-                'capítulos foi derrubado.'
-          : 'O pedido ${request.runtimeType} do capítulo $spine passou do '
-                'prazo; o worker de capítulos foi derrubado.',
+          ? 'Request ${request.runtimeType} timed out; the chapter '
+                'worker was killed.'
+          : 'Request ${request.runtimeType} for chapter $spine timed '
+                'out; the chapter worker was killed.',
     );
     channel.kill();
     _onDeath(channel);
@@ -1221,7 +1221,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       wait = budget;
       inFlight?.fail(
         WorkerFailedException(
-          'O worker caiu ao atender ${inFlight.request.runtimeType}.',
+          'The worker crashed while handling ${inFlight.request.runtimeType}.',
           fatal: false,
         ),
       );
@@ -1269,7 +1269,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _report(
           DiagnosticCodes.readerWorkerRestarted,
           DiagnosticSeverity.warning,
-          'O worker de capítulos caiu e foi recriado.',
+          'The chapter worker crashed and was restarted.',
         );
         _pump();
       },
@@ -1291,18 +1291,18 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _poisoned.add(spine);
     if (_poisoned.length < kPoisonedChapterLimit) return false;
     _fail(
-      '$kPoisonedChapterLimit capítulos ficaram indisponíveis (o livro '
-      'parece corrompido); o leitor não pode continuar.',
+      '$kPoisonedChapterLimit chapters became unavailable (the book '
+      'seems corrupted); the reader cannot continue.',
     );
     return true;
   }
 
   WorkerFailedException _unavailable(int spine) =>
-      WorkerFailedException('capítulo $spine indisponível', fatal: false);
+      WorkerFailedException('chapter $spine unavailable', fatal: false);
 
   static const String _budgetSpent =
-      'O worker de capítulos caiu mais vezes do que a sessão aguenta; o '
-      'leitor não pode continuar.';
+      'The chapter worker crashed more times than the session allows; the '
+      'reader cannot continue.';
 
   /// Encerra o leitor; [reason] é a mensagem do `reader.workerFailed` (vira
   /// o erro do `ReaderFailed`).
@@ -1328,7 +1328,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
   }
 
   WorkerFailedException _fatal() =>
-      WorkerFailedException('O worker de capítulos falhou.');
+      WorkerFailedException('The chapter worker failed.');
 
   void _report(String code, DiagnosticSeverity severity, String message) {
     if (_diagnostics.isClosed) return;

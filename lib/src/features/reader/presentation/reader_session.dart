@@ -1134,8 +1134,8 @@ final class ReaderSession {
       reading.text,
       (h) => _report(
         DiagnosticCodes.readingPositionOutOfText,
-        'A marcação ${h.id} (${h.start}..${h.end}) não cabe no texto do '
-        'capítulo ${reading.spine}; desenhada no trecho mais próximo.',
+        'Highlight ${h.id} (${h.start}..${h.end}) does not fit in the text '
+        'of chapter ${reading.spine}; drawn on the nearest range.',
       ),
     );
   }
@@ -1376,7 +1376,7 @@ final class ReaderSession {
           if (_missingTargets.add(href)) {
             _report(
               DiagnosticCodes.readingLinkTargetMissing,
-              'link para item fora do spine ($href)',
+              'link to an item outside the spine ($href)',
             );
           }
           return false;
@@ -1747,8 +1747,8 @@ final class ReaderSession {
     if (clamped.adjusted) {
       _report(
         DiagnosticCodes.readingPositionOutOfText,
-        'A seleção ($a..$b) não cabe no texto do capítulo ${reading.spine}; '
-        'cortada em ${clamped.start}..${clamped.end}.',
+        'Selection ($a..$b) does not fit in the text of chapter '
+        '${reading.spine}; cut to ${clamped.start}..${clamped.end}.',
       );
     }
     _selectionText = text.textBetween(clamped.start, clamped.end);
@@ -2186,8 +2186,8 @@ final class ReaderSession {
         // Nó além do capítulo (Revisão 4, §8.14.9): início do capítulo.
         _report(
           DiagnosticCodes.readerPositionMismatch,
-          'O nó ${pos.node} não existe no capítulo $spine ($nodes nós); '
-          'voltando ao início do capítulo.',
+          'Node ${pos.node} does not exist in chapter $spine ($nodes nodes); '
+          'going back to the start of the chapter.',
         );
         pos = _withHref(DocumentPosition(spine, 0, 0));
         request.base = pos;

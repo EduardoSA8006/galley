@@ -272,9 +272,9 @@ void main() {
     }
     final unsupported = withCode(DiagnosticCodes.cssUnsupportedProperty);
     expect(unsupported, hasLength(21));
-    expect(unsupported.last.message, contains('serão omitidos neste livro'));
+    expect(unsupported.last.message, contains('are omitted for this book'));
     expect(
-      unsupported.where((d) => d.message.contains('omitid')),
+      unsupported.where((d) => d.message.contains('omitted')),
       hasLength(1),
     );
   });
@@ -296,7 +296,7 @@ void main() {
     expect(end.diagnostics, hasLength(1));
     final summary = end.diagnostics.single;
     expect(summary.code, DiagnosticCodes.cssUnsupportedProperty);
-    expect(summary.message, contains('10 ocorrência(s)'));
+    expect(summary.message, contains('10 occurrence(s)'));
     expect(summary.message, contains('total 30'));
     // Sem nada novo, flush não repete.
     final again = CollectingDiagnosticSink();

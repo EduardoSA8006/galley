@@ -236,7 +236,7 @@ void main() {
         final d = _diag(book, DiagnosticCodes.navFallbackToNcx);
         expect(d.severity, DiagnosticSeverity.info);
         expect(d.location, 'OEBPS/toc.ncx');
-        expect(d.message, contains('sem entrada utilizável'));
+        expect(d.message, contains('no usable table of contents entry'));
         await book.close();
       });
     }
@@ -922,7 +922,7 @@ void main() {
       final book = await EpubBook.fromBytes(bytes);
       final d = _diag(book, DiagnosticCodes.mimetypeInvalid);
       expect(d.severity, DiagnosticSeverity.warning);
-      expect(d.message, contains('ler'));
+      expect(d.message, contains('Failed to read'));
       expect(book.spine.items, hasLength(1));
       await book.close();
     },

@@ -254,8 +254,8 @@ void main() {
       final dropped = doc.diagnostics.singleWhere(
         (d) => d.code == DiagnosticCodes.droppedNodes,
       );
-      expect(dropped.message, contains('3 comentário'));
-      expect(dropped.message, contains('1 instrução'));
+      expect(dropped.message, contains('3 comment'));
+      expect(dropped.message, contains('1 processing instruction'));
       expect(dropped.message, contains('1 doctype'));
       final body = _single(doc.tree, Namespaces.xhtml, 'body');
       expect(doc.tree.firstChildOf(body), -1);

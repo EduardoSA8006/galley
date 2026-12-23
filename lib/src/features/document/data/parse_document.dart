@@ -41,7 +41,7 @@ Future<ParsedDocument> parseDocument(
     throw ArgumentError.value(
       mediaType,
       'mediaType',
-      'o documento "$path" não é XHTML, HTML nem SVG',
+      'the document "$path" is not XHTML, HTML or SVG',
     );
   }
   checkContentSize(book, path);
@@ -66,7 +66,7 @@ void checkContentSize(EpubBook book, String path) {
   final max = book.limits.maxContentDocumentSize;
   if (size > max) {
     throw ArchiveLimitExceededException(
-      'O documento "$path" declara $size bytes; o limite é $max.',
+      'The document "$path" declares $size bytes; the limit is $max.',
     );
   }
 }
@@ -169,7 +169,7 @@ ParsedDocument guardParse(String path, ParsedDocument Function() body) {
     // Contrato "nunca lança": um defeito inesperado também vira capítulo
     // vazio, em vez de exceção crua, marcado como erro interno.
     final type = '${e.runtimeType}';
-    return _unparseable(path, 'erro inesperado ($type)', internalError: type);
+    return _unparseable(path, 'unexpected error ($type)', internalError: type);
   }
 }
 
@@ -191,8 +191,8 @@ ParsedDocument _assemble(
         severity: DiagnosticSeverity.warning,
         code: DiagnosticCodes.recovered,
         message:
-            'documento malformado (${failure.message}); '
-            'lido pelo modo tolerante',
+            'malformed document (${failure.message}); '
+            'read in lenient mode',
         location: line == null ? path : '$path:$line',
       ),
     );
@@ -239,7 +239,7 @@ ParsedDocument _unparseable(
       Diagnostic(
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.unparseable,
-        message: 'documento irrecuperável: $reason',
+        message: 'unrecoverable document: $reason',
         location: path,
       ),
     ],

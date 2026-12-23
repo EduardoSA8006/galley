@@ -123,8 +123,8 @@ MatchedDocument guardMatch(
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.cssInternalError,
         message:
-            'erro inesperado no casamento de estilos ($type); '
-            'usada só a folha padrão',
+            'unexpected error while matching styles ($type); '
+            'using only the default stylesheet',
         location: document.path,
       ),
     );
@@ -262,7 +262,7 @@ List<Declaration> _parseStyleAttribute(
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.cssUnsupportedProperty,
-            message: 'propriedade não suportada em style=: ${d.name}',
+            message: 'unsupported property in style=: ${d.name}',
             location: path,
           ),
         );
@@ -273,7 +273,7 @@ List<Declaration> _parseStyleAttribute(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.cssInvalidValue,
             message:
-                'valor inválido em style= para ${d.name}: '
+                'invalid value in style= for ${d.name}: '
                 '${source.substring(d.valueStart, d.valueEnd)}',
             location: path,
           ),
