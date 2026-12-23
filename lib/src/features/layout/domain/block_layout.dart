@@ -2896,6 +2896,9 @@ final class FlowLayouter {
     return pending;
   }
 
+  // Embutida: um caso a mais no `switch` tirava a chamada de [_emitPage] do
+  // que o compilador embute, por item de toda página.
+  @pragma('vm:prefer-inline')
   static PaintItem _moved(PaintItem item, double dx, double dy, int base) =>
       switch (item) {
         TextLinesItem() => TextLinesItem(
