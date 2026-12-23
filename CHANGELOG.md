@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+* `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
+
 ### Changed
 
 * **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
@@ -9,10 +13,6 @@
 ### Changed
 
 * The text of exception messages (`GalleyException`, `FormatException` from the `fromJson` constructors, `ArgumentError`, `RangeError` and `StateError`) and of diagnostic messages changed from Portuguese to English. Message text is meant for people and is not a stable API: do not match on it, use the exception types, their fields and the diagnostic `code`s, which are unchanged.
-
-### Added
-
-* `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
 
 ### Fixed
 
