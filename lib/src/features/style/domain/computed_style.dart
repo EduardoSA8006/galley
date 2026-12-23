@@ -258,10 +258,11 @@ final class StableHasher {
       case ContentAttr(:final name):
         addByte(3);
         addString(name);
-      case ContentCounter(:final name, :final style):
-        addByte(4);
+      case ContentCounter(:final name, :final style, :final separator):
+        addByte(separator == null ? 4 : 5);
         addString(name);
         addInt32(style);
+        if (separator != null) addString(separator);
     }
   }
 }

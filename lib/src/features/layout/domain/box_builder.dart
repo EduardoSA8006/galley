@@ -13,6 +13,7 @@ import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/svg_size.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
+import 'package:galley/src/features/style/domain/counter_text.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/selector.dart'
@@ -1635,63 +1636,11 @@ final class _BoxBuilder {
 String? listMarker(CssValue type, int n) {
   if (type is CssString) return type.value;
   final id = type is CssKeyword ? type.id : CssKeywords.decimal;
-  switch (id) {
-    case CssKeywords.none:
-      return null;
-    case CssKeywords.disc:
-      return '•';
-    case CssKeywords.circle:
-      return '◦';
-    case CssKeywords.square:
-      return '▪';
-    case CssKeywords.lowerAlpha || CssKeywords.lowerLatin when n > 0:
-      return '${_alpha(n)}.';
-    case CssKeywords.upperAlpha || CssKeywords.upperLatin when n > 0:
-      return '${_alpha(n).toUpperCase()}.';
-    case CssKeywords.lowerRoman when n > 0 && n < 4000:
-      return '${_roman(n).toLowerCase()}.';
-    case CssKeywords.upperRoman when n > 0 && n < 4000:
-      return '${_roman(n)}.';
-    default:
-      return '$n.';
-  }
-}
-
-String _alpha(int n) {
-  final out = <int>[];
-  var v = n;
-  while (v > 0) {
-    v--;
-    out.add(0x61 + v % 26);
-    v ~/= 26;
-  }
-  return String.fromCharCodes(out.reversed);
-}
-
-String _roman(int n) {
-  const values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-  const symbols = [
-    'M',
-    'CM',
-    'D',
-    'CD',
-    'C',
-    'XC',
-    'L',
-    'XL',
-    'X',
-    'IX',
-    'V',
-    'IV',
-    'I',
-  ];
-  final out = StringBuffer();
-  var v = n;
-  for (var i = 0; i < values.length; i++) {
-    while (v >= values[i]) {
-      out.write(symbols[i]);
-      v -= values[i];
-    }
-  }
-  return out.toString();
+  return switch (id) {
+    CssKeywords.none => null,
+    CssKeywords.disc ||
+    CssKeywords.circle ||
+    CssKeywords.square => counterText(id, n),
+    _ => '${counterText(id, n)}.',
+  };
 }

@@ -322,11 +322,12 @@ final class ContentAttr extends ContentItem {
   String toString() => 'ContentAttr($name)';
 }
 
-/// Valor de um contador (`counter(nome, estilo)`).
+/// Valor de um contador: `counter(nome, estilo)` ou, com [separator],
+/// `counters(nome, separador, estilo)`.
 final class ContentCounter extends ContentItem {
   /// Cria o item; [style] é o id em [CssKeywords] de um estilo de
   /// `list-style-type` (padrão `decimal`).
-  const ContentCounter(this.name, this.style);
+  const ContentCounter(this.name, this.style, {this.separator});
 
   /// Nome do contador.
   final String name;
@@ -334,15 +335,25 @@ final class ContentCounter extends ContentItem {
   /// Estilo de numeração (id em [CssKeywords]).
   final int style;
 
+  /// Texto entre os valores de `counters()`, do nível mais externo ao mais
+  /// interno; `null` em `counter()`, que só dá o mais interno.
+  final String? separator;
+
   @override
   bool operator ==(Object other) =>
-      other is ContentCounter && other.name == name && other.style == style;
+      other is ContentCounter &&
+      other.name == name &&
+      other.style == style &&
+      other.separator == separator;
 
   @override
-  int get hashCode => Object.hash(ContentCounter, name, style);
+  int get hashCode => Object.hash(ContentCounter, name, style, separator);
 
   @override
-  String toString() => 'ContentCounter($name, ${CssKeywords.nameOf(style)})';
+  String toString() {
+    final between = separator == null ? '' : '"$separator", ';
+    return 'ContentCounter($name, $between${CssKeywords.nameOf(style)})';
+  }
 }
 
 /// Valor de `content` feito de itens.

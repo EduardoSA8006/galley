@@ -38,10 +38,12 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 ///   with no listener the error is kept and does not escape.
 /// - Nobody has to listen to [done]: its error does not become an unhandled
 ///   error.
-/// - A **non-fatal** worker crash (`reader.workerRestarted`) may lose the
-///   results of the chapter being scanned at that moment: the search carries on
-///   with the next chapters and the [SearchSummary] arrives without an error,
-///   but it may be incomplete.
+/// - A chapter that cannot be read (its file is missing or over the
+///   `ZipLimits`, or it brought the worker down repeatedly) does not stop the
+///   search: it carries on with the next chapters, and
+///   [SearchSummary.skippedChapters] lists the ones left out. A request lost
+///   in the first **non-fatal** worker crash (`reader.workerRestarted`) of a
+///   chapter is repeated, and nothing is lost.
 final class GalleySearch {
   GalleySearch._(int chaptersTotal)
     : _progress = ValueNotifier(
@@ -64,6 +66,10 @@ final class GalleySearch {
   bool _finished = false;
   int _found = 0;
 
+  /// Os capítulos que não puderam ser lidos até aqui, em ordem de spine;
+  /// `null` sem nenhum.
+  List<int>? _skipped;
+
   /// The results in book order (single-subscription, buffered).
   Stream<SearchHit> get results => _results.stream;
 
@@ -79,11 +85,18 @@ final class GalleySearch {
   /// error. Does nothing after the search has ended.
   void cancel() {
     if (_finished) return;
-    _complete(SearchSummary(total: _found, truncated: false, cancelled: true));
+    _complete(cancelled: true);
   }
 
-  void _complete(SearchSummary summary) {
+  void _complete({bool truncated = false, bool cancelled = false}) {
     if (_finished) return;
+    final skipped = _skipped;
+    final summary = SearchSummary(
+      total: _found,
+      truncated: truncated,
+      cancelled: cancelled,
+      skippedChapters: skipped == null ? const [] : List.unmodifiable(skipped),
+    );
     _finished = true;
     final chapters = _chapters;
     _chapters = null;
@@ -152,9 +165,7 @@ SearchRun startSearch({
     foldDiacritics: !options.matchDiacritics,
   );
   if (normalized.isEmpty || chapterCount == 0) {
-    search._complete(
-      const SearchSummary(total: 0, truncated: false, cancelled: false),
-    );
+    search._complete();
     return run;
   }
   final max = options.maxResults;
@@ -163,6 +174,7 @@ SearchRun startSearch({
     final hits = <SearchHit>[];
     var truncated = false;
     final spine = result.spine;
+    if (result.failed) (search._skipped ??= []).add(spine);
     for (final m in result.matches) {
       if (search._found == max) {
         // O resultado `max + 1`: há mais além do teto.
@@ -191,9 +203,7 @@ SearchRun startSearch({
       truncated: truncated,
     );
     if (truncated) {
-      search._complete(
-        SearchSummary(total: search._found, truncated: true, cancelled: false),
-      );
+      search._complete(truncated: true);
     }
   }
 
@@ -202,15 +212,9 @@ SearchRun startSearch({
       .listen(
         onChapter,
         onError: (Object e) => search._failWith(
-          e is GalleyException ? e : WorkerFailedException('Busca: $e'),
+          e is GalleyException ? e : WorkerFailedException('Search failed: $e'),
         ),
-        onDone: () => search._complete(
-          SearchSummary(
-            total: search._found,
-            truncated: false,
-            cancelled: false,
-          ),
-        ),
+        onDone: search._complete,
         cancelOnError: true,
       );
   return run;
