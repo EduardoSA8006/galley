@@ -1,0 +1,589 @@
+/// A base das vistas que mostram um fragmento do livro fora do leitor (a
+/// nota; a tabela): trabalho em fatias no agendador do livro, troca de tema
+/// e de largura sem piscar, imagens, links, semântica e a devolução do
+/// fragmento. O que muda de uma para outra é a [FragmentSource].
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/fragment/fragment_job.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/notes.dart'
+    show textContentOf;
+import 'package:galley/src/features/reading/presentation/marks_painter.dart'
+    show drawnRangeOf;
+
+/// De onde vem o fragmento e com que largura é montado.
+///
+/// Quem a cria (o `State` da vista pública) guarda a mesma fonte enquanto o
+/// que ela mostra não muda.
+@internal
+abstract interface class FragmentSource {
+  /// O que a fonte mostra; mudou (`==`), a vista larga tudo e recarrega.
+  Object get identity;
+
+  /// O capítulo do fragmento (paleta, links, `PageKey`, hifenização); vale
+  /// depois que [cached] devolve um.
+  int get spine;
+
+  /// O fragmento em mãos, ou `null` se ainda não veio ou deixou de valer.
+  /// Chamado a cada `build`: o mesmo fragmento é sempre o mesmo objeto.
+  ///
+  /// [kit] muda quando o controller troca de livro, sem [release] antes: a
+  /// fonte que guarda o próprio fragmento confere que ele veio deste [kit],
+  /// senão mostraria o do livro antigo.
+  ChapterInput? cached(NoteLayoutKit kit);
+
+  /// Pede o fragmento, que passa a sair de [cached]; `null` se não há o que
+  /// mostrar ou se o pedido falhou (não lança).
+  Future<ChapterInput?> load(NoteLayoutKit kit);
+
+  /// A vista não precisa mais do fragmento. Chamado também sem nenhum em
+  /// mãos, inclusive com um [load] em andamento: a fonte que guarda o
+  /// próprio fragmento devolve o que chegar depois. Trocar ou fechar o livro
+  /// não chama [release] no livro antigo, que solta tudo ao fechar.
+  void release(NoteLayoutKit kit);
+
+  /// A configuração do layout de [input] dentro de [constraints]. Chamado a
+  /// cada `build`; só fragmento ou largura novos refazem o layout.
+  LayoutConfig configFor(
+    NoteLayoutKit kit,
+    BoxConstraints constraints,
+    ChapterInput input,
+  );
+
+  /// O link [entry] do capítulo [spine] foi ativado (toque ou leitor de
+  /// tela); a interação já foi informada.
+  void onLink(NoteLayoutKit kit, int spine, LinkEntry entry);
+}
+
+/// Monta, pinta e dá semântica ao fragmento de [source]; o tamanho é o do
+/// conteúdo. O toque é todo da vista: fora de link, não chega ao app.
+@internal
+class FragmentView extends StatefulWidget {
+  /// Mostra o fragmento de [source] do livro aberto em [controller].
+  const FragmentView({
+    super.key,
+    required this.controller,
+    required this.source,
+    required this.placeholder,
+  });
+
+  /// O controller do livro.
+  final GalleyController controller;
+
+  /// O que mostrar.
+  final FragmentSource source;
+
+  /// O que mostrar enquanto o conteúdo não está pronto (`null`: nada).
+  final Widget? placeholder;
+
+  @override
+  State<FragmentView> createState() => _FragmentViewState();
+}
+
+class _FragmentViewState extends State<FragmentView> {
+  static int _serials = 0;
+
+  ReaderEngine? _engine;
+  NoteLayoutKit? _kit;
+  ReaderSession? _session;
+
+  /// O pedido do fragmento em andamento.
+  int _loadToken = 0;
+  bool _loading = false;
+
+  /// O último pedido não trouxe fragmento (não há o que mostrar, ou o worker
+  /// falhou): não pede de novo até a fonte, o controller ou o livro mudar.
+  bool _gaveUp = false;
+
+  FragmentJob? _job;
+  FragmentShown? _shown;
+
+  /// O que saiu da tela no último quadro (liberado na próxima troca).
+  FragmentShown? _retired;
+  final List<FragmentLayout> _retiredLayouts = [];
+
+  PagePictureCache? _pictures;
+  bool _rebuildQueued = false;
+
+  /// O texto de leitura do capítulo do fragmento foi pedido (links).
+  int? _readingAsked;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(FragmentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controllerChanged = !identical(
+      oldWidget.controller,
+      widget.controller,
+    );
+    if (controllerChanged ||
+        oldWidget.source.identity != widget.source.identity) {
+      // O fragmento antigo é do controller antigo: é no livro dele que ele
+      // está.
+      _release(oldWidget.controller, oldWidget.source);
+      _reset();
+      if (controllerChanged) {
+        _unlisten();
+        _listen();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    // Primeiro sai dos avisos: liberar o fragmento pode avisar a vista.
+    _unlisten();
+    _release(widget.controller, widget.source);
+    _reset();
+    _disposeRetired();
+    _pictures?.dispose();
+    _pictures = null;
+    super.dispose();
+  }
+
+  /// Ouve o motor do controller; um controller já descartado não avisa
+  /// mais nada (a vista fica no `placeholder`).
+  void _listen() {
+    if (readerControllerDisposed(widget.controller)) return;
+    final engine = _engine = readerEngineOf(widget.controller);
+    engine.addListener(_onChange);
+  }
+
+  void _unlisten() {
+    _engine?.removeListener(_onChange);
+    _engine = null;
+    _session?.notesChanged.removeListener(_onChange);
+    _session = null;
+  }
+
+  /// Devolve o fragmento de [source] ao livro aberto em [controller].
+  static void _release(GalleyController controller, FragmentSource source) {
+    try {
+      final kit = readerNoteKitOf(controller);
+      if (kit != null) source.release(kit);
+    } on Object {
+      // Liberar não derruba a vista.
+    }
+  }
+
+  /// Larga tudo do fragmento atual (trabalho, layout, tela).
+  void _reset() {
+    _loadToken++;
+    _loading = false;
+    _gaveUp = false;
+    _readingAsked = null;
+    _job?.cancel();
+    final jobLayout = _job?.layout;
+    _job = null;
+    if (jobLayout != null && !identical(jobLayout, _shown?.layout)) {
+      jobLayout.dispose();
+    }
+    final shown = _shown;
+    _shown = null;
+    if (shown != null) _retire(shown);
+  }
+
+  void _retire(FragmentShown shown) {
+    _disposeRetired();
+    _retired = shown;
+    _retiredLayouts.add(shown.layout);
+  }
+
+  void _disposeRetired() {
+    _retired?.disposeParagraphs();
+    _retired = null;
+    for (final l in _retiredLayouts) {
+      if (!identical(l, _shown?.layout) && !identical(l, _job?.layout)) {
+        l.dispose();
+      }
+    }
+    _retiredLayouts.clear();
+  }
+
+  /// O livro, o tema ou o cache de notas mudou (talvez no meio do `build`
+  /// de outro widget ou do descarte da árvore: reconstrói depois do
+  /// quadro).
+  void _onChange() {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_rebuildQueued) return;
+      _rebuildQueued = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _rebuildQueued = false;
+        _onChange();
+      });
+      SchedulerBinding.instance.scheduleFrame();
+      return;
+    }
+    setState(() {});
+  }
+
+  /// Confere o livro, o fragmento, a largura e o tema e começa o trabalho
+  /// que falta. Chamado no `build` (só agenda; nada é medido aqui).
+  void _sync(BoxConstraints constraints) {
+    final kit = readerNoteKitOf(widget.controller);
+    if (!identical(kit, _kit)) {
+      // Livro trocado, fechado ou controller descartado.
+      _session?.notesChanged.removeListener(_onChange);
+      _session = null;
+      _reset();
+      _kit = kit;
+      _pictures?.dispose();
+      _pictures = null;
+      if (kit != null) {
+        _session = kit.session..notesChanged.addListener(_onChange);
+        _pictures = PagePictureCache(sink: kit.sink);
+      }
+    }
+    if (kit == null) return;
+    final source = widget.source;
+    final input = source.cached(kit);
+    if (input == null) {
+      _load(kit);
+      return;
+    }
+    _askReading(kit, source.spine);
+    final context = _engine?.paintContext;
+    if (context == null) return;
+    final config = source.configFor(kit, constraints, input);
+    final width = config.viewportWidth;
+    final job = _job;
+    if (job != null && !job.cancelled) {
+      if (_serves(job.layout, input, width) &&
+          identical(job.context, context)) {
+        return;
+      }
+    }
+    final shown = _shown;
+    if (shown != null &&
+        _serves(shown.layout, input, width) &&
+        identical(shown.context, context) &&
+        (shown.colorGeneration == kit.colorGeneration ||
+            kit.colorGeneration == 0)) {
+      _cancelJob();
+      return;
+    }
+    _start(kit, input, config, context);
+  }
+
+  static bool _serves(FragmentLayout l, ChapterInput input, double width) =>
+      identical(l.input, input) && l.width == width;
+
+  void _cancelJob() {
+    final job = _job;
+    if (job == null) return;
+    job.cancel();
+    _job = null;
+    if (!identical(job.layout, _shown?.layout)) job.layout.dispose();
+  }
+
+  void _start(
+    NoteLayoutKit kit,
+    ChapterInput input,
+    LayoutConfig config,
+    PagePaintContext context,
+  ) {
+    final width = config.viewportWidth;
+    final spine = widget.source.spine;
+    final previous = _job;
+    final shown = _shown;
+    // O layout na tela serve (só o tema mudou): monta de novo só a pintura.
+    FragmentLayout? layout;
+    if (shown != null && _serves(shown.layout, input, width)) {
+      layout = shown.layout;
+    } else if (previous != null && _serves(previous.layout, input, width)) {
+      layout = previous.layout;
+    }
+    previous?.cancel();
+    if (previous != null &&
+        !identical(previous.layout, layout) &&
+        !identical(previous.layout, shown?.layout)) {
+      previous.layout.dispose();
+    }
+    layout ??= FragmentLayout(
+      input,
+      spine,
+      width,
+      kit.paginatorFor(input, spine, config),
+    );
+    final job = _job = FragmentJob(
+      kit: kit,
+      layout: layout,
+      context: context,
+      serial: ++_serials,
+      onDone: _onJobDone,
+    );
+    kit.scheduler.addUrgentWork(job.slice);
+  }
+
+  void _onJobDone(FragmentJob job, List<PageSnapshot> snapshots) {
+    if (!mounted || !identical(job, _job)) {
+      for (final s in snapshots) {
+        s.paragraphs.dispose();
+      }
+      return;
+    }
+    _job = null;
+    final old = _shown;
+    _shown = FragmentShown(
+      job.layout,
+      snapshots,
+      job.context,
+      job.colorGeneration,
+    );
+    if (old != null) _retire(old);
+    _onChange();
+  }
+
+  /// Pede o fragmento (ainda não veio, ou deixou de valer: troca de estilo,
+  /// LRU das notas); o conteúdo antigo fica até o novo ficar pronto.
+  void _load(NoteLayoutKit kit) {
+    if (_loading || _gaveUp) return;
+    _loading = true;
+    final token = ++_loadToken;
+    final source = widget.source;
+    unawaited(
+      source.load(kit).then<void>((input) {
+        if (token != _loadToken) {
+          // Pedido superado (outra fonte, outro livro, vista fora da
+          // árvore): o fragmento que ele guardou não é de ninguém.
+          final current =
+              mounted &&
+              widget.source.identity == source.identity &&
+              identical(_kit, kit);
+          if (input != null && !current) source.release(kit);
+          return;
+        }
+        _loading = false;
+        if (input == null) _gaveUp = true;
+        _onChange();
+      }, onError: (Object _) {}),
+    );
+  }
+
+  /// Pede o texto de leitura do capítulo do fragmento (os links dele).
+  void _askReading(NoteLayoutKit kit, int spine) {
+    if (_readingAsked == spine) return;
+    _readingAsked = spine;
+    if (kit.readings.peek(spine) != null) return;
+    unawaited(
+      kit.readings
+          .get(spine)
+          .then<void>((_) => _onChange(), onError: (Object _) {}),
+    );
+  }
+
+  // ------------------------------------------------------------- toque
+
+  /// O link sob [local] (coordenadas do conteúdo), ou `null`.
+  (int, LinkEntry)? _linkAt(Offset local) {
+    final shown = _shown;
+    final kit = _kit;
+    if (shown == null || kit == null) return null;
+    final spine = shown.layout.spine;
+    final links = kit.readings.peek(spine)?.links;
+    if (links == null) return null;
+    local = local.translate(0, shown.layout.top);
+    var top = 0.0;
+    for (final s in shown.snapshots) {
+      final h = s.pageSize.height;
+      if (local.dy >= top && local.dy < top + h) {
+        final point = local - Offset(0, top);
+        final geometry = pageGeometryOf(s.content);
+        final p = geometry.positionAt(point);
+        if (p == null) return null;
+        final entry = links.linkAt(p.node);
+        if (entry == null) return null;
+        final rects = geometry.rectsFor(
+          DocumentPosition(0, entry.element, 0),
+          DocumentPosition(0, entry.subtreeEnd, 0),
+        );
+        if (!rects.any((r) => r.contains(point))) return null;
+        return (spine, entry);
+      }
+      top += h;
+    }
+    return null;
+  }
+
+  void _onTapUp(TapUpDetails details) {
+    final hit = _linkAt(details.localPosition);
+    final kit = _kit;
+    if (hit == null || kit == null) return;
+    kit.session.reportInteraction(InteractionKind.tap);
+    widget.source.onLink(kit, hit.$1, hit.$2);
+  }
+
+  // --------------------------------------------------------- semântica
+
+  /// O texto do fragmento (as faixas em ordem) e a direção dominante.
+  (String, TextDirection) _semanticsOf(FragmentShown shown) {
+    final texts = <String>[];
+    var direction = TextDirection.ltr;
+    var first = true;
+    for (final s in shown.snapshots) {
+      final data = pageSemanticsDataOf(s.content);
+      if (data == null || data.text.isEmpty) continue;
+      texts.add(data.text);
+      if (first) direction = data.textDirection;
+      first = false;
+    }
+    return (texts.join('\n'), direction);
+  }
+
+  /// Os links de cada faixa: rótulo, caixa (coordenadas do conteúdo) e ação.
+  List<Widget> _linkNodes(FragmentShown shown, Locale? locale) {
+    final kit = _kit;
+    if (kit == null) return const [];
+    final spine = shown.layout.spine;
+    final links = kit.readings.peek(spine)?.links;
+    if (links == null || links.entries.isEmpty) return const [];
+    final tree = shown.layout.input.document.tree;
+    final out = <Widget>[];
+    var top = 0.0;
+    for (final s in shown.snapshots) {
+      final range = drawnRangeOf(s.content);
+      if (range != null) {
+        final geometry = pageGeometryOf(s.content);
+        for (final entry in links.entries) {
+          if (entry.subtreeEnd <= range.start.node ||
+              entry.element > range.end.node) {
+            continue;
+          }
+          final rects = geometry.rectsFor(
+            DocumentPosition(0, entry.element, 0),
+            DocumentPosition(0, entry.subtreeEnd, 0),
+          );
+          if (rects.isEmpty) continue;
+          final label = _linkLabel(tree, entry);
+          if (label.isEmpty) continue;
+          final rect = rects
+              .reduce((a, b) => a.expandToInclude(b))
+              .shift(Offset(0, top - shown.layout.top));
+          out.add(
+            Positioned.fromRect(
+              rect: rect,
+              child: Semantics(
+                container: true,
+                link: true,
+                linkUrl: entry.kind == LinkKind.external
+                    ? entry.external
+                    : null,
+                attributedLabel: attributedInLocale(label, locale),
+                onTap: () {
+                  kit.session.reportInteraction(InteractionKind.accessibility);
+                  widget.source.onLink(kit, spine, entry);
+                },
+                child: const SizedBox.expand(),
+              ),
+            ),
+          );
+        }
+      }
+      top += s.pageSize.height;
+    }
+    return out;
+  }
+
+  /// O texto do link; sem texto (só imagem), os `alt` das imagens dele.
+  static String _linkLabel(DocumentTree tree, LinkEntry entry) {
+    final text = textContentOf(tree, entry.element).trim();
+    if (text.isNotEmpty) return text;
+    final alts = <String>[];
+    for (var n = entry.element + 1; n < entry.subtreeEnd; n++) {
+      if (tree.kindOf(n) != NodeKind.element) continue;
+      if (tree.localNameOf(n) != 'img') continue;
+      final alt = tree.attribute(n, Namespaces.none, 'alt')?.trim();
+      if (alt != null && alt.isNotEmpty) alts.add(alt);
+    }
+    return alts.join(' ');
+  }
+
+  // -------------------------------------------------------------- build
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final engine = _engine;
+      _sync(constraints);
+      final shown = _shown;
+      final kit = _kit;
+      final pictures = _pictures;
+      if (shown == null || kit == null || pictures == null || engine == null) {
+        return widget.placeholder ?? const SizedBox.shrink();
+      }
+      final locale = localeOfLanguageTag(kit.bookLanguage);
+      final (text, direction) = _semanticsOf(shown);
+      final layout = shown.layout;
+      return Semantics(
+        container: true,
+        explicitChildNodes: true,
+        textDirection: direction,
+        attributedLabel: attributedInLocale(text, locale),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTapUp: _onTapUp,
+          child: SizedBox(
+            width: layout.width,
+            height: layout.height,
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                Positioned(
+                  left: 0,
+                  top: -layout.top,
+                  width: layout.width,
+                  height: layout.extent,
+                  child: ExcludeSemantics(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final s in shown.snapshots)
+                          SizedBox(
+                            width: layout.width,
+                            height: s.pageSize.height,
+                            child: GalleyPage(
+                              snapshot: s,
+                              pictures: pictures,
+                              images: kit.images,
+                              paint: shown.context,
+                              language: kit.bookLanguage,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                ..._linkNodes(shown, locale),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
