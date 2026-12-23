@@ -218,6 +218,355 @@ void main() {
     });
   });
 
+  group('table border', () {
+    // (largura e estilo dos quatro lados) do primeiro [name].
+    (double, String) border(String body, String name, {String css = ''}) {
+      final style = _style(body, name, css: css);
+      final sides = {
+        for (final (w, s) in const [
+          (PropertyId.borderTopWidth, PropertyId.borderTopStyle),
+          (PropertyId.borderRightWidth, PropertyId.borderRightStyle),
+          (PropertyId.borderBottomWidth, PropertyId.borderBottomStyle),
+          (PropertyId.borderLeftWidth, PropertyId.borderLeftStyle),
+        ])
+          ((style[w] as CssLength).px, _keyword(style, s)),
+      };
+      return sides.single;
+    }
+
+    String table(String attributes, {String inner = 'a'}) =>
+        '<table $attributes><tr><td>$inner</td></tr></table>';
+
+    for (final (value, px) in [
+      ('1', 1.0),
+      ('3', 3.0),
+      ('3.5', 3.0),
+      ('+2', 2.0),
+      (' 2px', 2.0),
+      ('', 1.0),
+      ('abc', 1.0),
+      ('-5', 1.0),
+      ('border', 1.0),
+    ]) {
+      test('"$value" → $px px na tabela e 1 px nas células', () {
+        final body = table('border="$value"');
+        expect(border(body, 'table'), (px, 'outset'));
+        expect(border(body, 'td'), (1.0, 'inset'));
+      });
+    }
+
+    test('0 e -0 não desenham nada', () {
+      for (final value in ['0', '-0', '0px']) {
+        final body = table('border="$value"');
+        expect(border(body, 'table'), (0.0, 'none'), reason: value);
+        expect(border(body, 'td'), (0.0, 'none'), reason: value);
+      }
+    });
+
+    test('só as células da própria tabela', () {
+      final body = table('border="1"', inner: table('class="in"'));
+      final (tree, s) = _styled(body);
+      final cells = elementsNamed(tree, 'td');
+      final tables = elementsNamed(tree, 'table');
+      double top(int e) =>
+          (styleOfElement(s, e)[PropertyId.borderTopWidth] as CssLength).px;
+      expect(top(tables[0]), 1);
+      expect(top(cells[0]), 1);
+      expect(top(tables[1]), 0);
+      expect(top(cells[1]), 0);
+      // E a de dentro não muda a célula seguinte da de fora.
+      final after = _styled(
+        '<table border="1"><tr><td>${table('cellpadding="9"')}</td>'
+        '<td>b</td></tr></table>',
+      );
+      final last = elementsNamed(after.$1, 'td').last;
+      final style = styleOfElement(after.$2, last);
+      expect((style[PropertyId.borderTopWidth] as CssLength).px, 1);
+      expect((style[PropertyId.paddingTop] as CssLength).px, 1);
+    });
+
+    test('célula em grupo, th e nome em maiúsculas', () {
+      for (final g in ['thead', 'tbody', 'tfoot']) {
+        final body = '<table border="1"><$g><tr><th>a</th></tr></$g></table>';
+        expect(border(body, 'th'), (1.0, 'inset'), reason: g);
+      }
+      const upper = '<TABLE BORDER="2"><TR><TD>a</TD></TR></TABLE>';
+      expect(border(upper, 'TABLE'), (2.0, 'outset'));
+      expect(border(upper, 'TD'), (1.0, 'inset'));
+    });
+
+    test('perde para o CSS do livro', () {
+      final body = table('border="3"');
+      for (final css in ['td{border:none}', '*{border:none}']) {
+        expect(border(body, 'td', css: css), (0.0, 'none'), reason: css);
+      }
+      expect(border(body, 'table', css: 'table{border:none}'), (0.0, 'none'));
+      expect(border(body, 'table', css: 'td{border:none}'), (3.0, 'outset'));
+    });
+
+    test('número enorme fica no limite do CSS, e só em table', () {
+      final body = table('border="${'9' * 400}"');
+      expect(border(body, 'table'), (kCssMaxMagnitude, 'outset'));
+      expect(border('<p border="1">a</p>', 'p'), (0.0, 'none'));
+    });
+  });
+
+  group('cellpadding e cellspacing', () {
+    List<double> padding(String table, {String css = '', int index = 0}) {
+      final style = _style(table, 'td', css: css, index: index);
+      return [
+        for (final p in const [
+          PropertyId.paddingTop,
+          PropertyId.paddingRight,
+          PropertyId.paddingBottom,
+          PropertyId.paddingLeft,
+        ])
+          (style[p] as CssLength).px,
+      ];
+    }
+
+    String table(String attributes, {String inner = 'a'}) =>
+        '<table $attributes><tr><td>$inner</td></tr></table>';
+
+    List<double> spacing(String attributes, {String css = ''}) => [
+      for (final v
+          in (_style(
+                    table(attributes),
+                    'table',
+                    css: css,
+                  )[PropertyId.borderSpacing]
+                  as CssList)
+              .items)
+        (v as CssLength).px,
+    ];
+
+    test('os valores lidos; o resto deixa o da folha padrão', () {
+      for (final (value, pad, gap) in [
+        ('4', 4.0, 4.0),
+        ('0', 0.0, 0.0),
+        ('3.5', 3.0, 3.0),
+        (' 5px', 5.0, 5.0),
+        ('-5', 1.0, 2.0),
+        ('abc', 1.0, 2.0),
+        ('', 1.0, 2.0),
+        // A norma leria 50; `%` é ignorado de propósito.
+        ('50%', 1.0, 2.0),
+        ('5.5%', 1.0, 2.0),
+        ('0%', 1.0, 2.0),
+        ('9' * 400, kCssMaxMagnitude, kCssMaxMagnitude),
+      ]) {
+        final p = padding(table('cellpadding="$value"'));
+        expect(p, List.filled(4, pad), reason: '"$value"');
+        expect(spacing('cellspacing="$value"'), [gap, gap], reason: '"$value"');
+      }
+    });
+
+    test('cellpadding só nas células da própria tabela', () {
+      final body = table('cellpadding="6"', inner: table(''));
+      expect(padding(body), List.filled(4, 6.0));
+      expect(padding(body, index: 1), List.filled(4, 1.0));
+    });
+
+    test('perdem para o CSS do livro', () {
+      final body = table('cellpadding="6"');
+      expect(padding(body, css: 'td{padding:2px}'), List.filled(4, 2.0));
+      expect(padding(body, css: 'td{padding-left:2px}'), [6, 6, 6, 2]);
+      expect(padding(body, css: '*{padding:0}'), List.filled(4, 0.0));
+      expect(spacing('cellspacing="9"', css: 'table{border-spacing:3px 4px}'), [
+        3,
+        4,
+      ]);
+    });
+
+    test('border-collapse do livro continua valendo', () {
+      final style = _style(
+        table('cellspacing="9" border="1"'),
+        'table',
+        css: 'table{border-collapse:collapse}',
+      );
+      expect(_keyword(style, PropertyId.borderCollapse), 'collapse');
+    });
+  });
+
+  group('width de tabela, célula e coluna', () {
+    CssValue width(String attributes, String name, {String css = ''}) {
+      final body = switch (name) {
+        'col' => '<table><col $attributes/><tr><td>a</td></tr></table>',
+        'table' => '<table $attributes><tr><td>a</td></tr></table>',
+        _ => '<table><tr><$name $attributes>a</$name></tr></table>',
+      };
+      return _style(body, name, css: css)[PropertyId.width];
+    }
+
+    const auto = CssKeyword(CssKeywords.auto);
+    for (final name in ['table', 'td', 'th', 'col']) {
+      test(name, () {
+        CssValue of(String value) => width('width="$value"', name);
+        expect(of('200'), const CssLength(px: 200));
+        expect(of('600px'), const CssLength(px: 600));
+        expect(of('12.5'), const CssLength(px: 12.5));
+        expect(of('50%'), const CssLength(percent: 50));
+        expect(of('99999999999'), const CssLength(px: kCssMaxMagnitude));
+        for (final value in ['-5', '', 'abc', '*', '%']) {
+          expect(of(value), auto, reason: '"$value"');
+        }
+        // Zero só vale em `col` (HTML §15.3.8).
+        expect(of('0'), name == 'col' ? const CssLength() : auto);
+        expect(of('0%'), name == 'col' ? const CssLength() : auto);
+        expect(
+          width('width="200"', name, css: '$name{width:auto}'),
+          auto,
+          reason: 'o CSS do livro vence',
+        );
+      });
+    }
+
+    test('não é lido em colgroup, tr, p nem hr; height, só em img', () {
+      const body =
+          '<table height="99"><colgroup width="50"><col/></colgroup>'
+          '<tr width="50" height="99"><td height="99">a</td></tr></table>'
+          '<p width="50">b</p><hr width="50"/><img width="1" height="1"/>';
+      for (final name in ['colgroup', 'tr', 'p', 'hr']) {
+        expect(_style(body, name)[PropertyId.width], auto, reason: name);
+      }
+      for (final name in ['table', 'tr', 'td']) {
+        expect(_style(body, name)[PropertyId.height], auto, reason: name);
+      }
+      expect(
+        _style(body, 'img')[PropertyId.width],
+        const CssLength(px: 1),
+        reason: 'controle positivo',
+      );
+    });
+  });
+
+  group('table align', () {
+    (CssValue, CssValue, String) of(String value, {String css = ''}) {
+      final style = _style(
+        '<table align="$value"><tr><td>a</td></tr></table>',
+        'table',
+        css: css,
+      );
+      return (
+        style[PropertyId.marginLeft],
+        style[PropertyId.marginRight],
+        _keyword(style, PropertyId.float),
+      );
+    }
+
+    const auto = CssKeyword(CssKeywords.auto);
+    const zero = CssLength();
+
+    test('center → margens auto; left e right → float', () {
+      expect(of('center'), (auto, auto, 'none'));
+      expect(of('CENTER'), (auto, auto, 'none'));
+      expect(of('left'), (zero, zero, 'left'));
+      expect(of('right'), (zero, zero, 'right'));
+      for (final value in ['justify', 'middle', '', 'x']) {
+        expect(of(value), (zero, zero, 'none'), reason: '"$value"');
+      }
+    });
+
+    test('perde para o CSS do livro', () {
+      expect(of('right', css: 'table{float:none}'), (zero, zero, 'none'));
+      expect(of('center', css: '*{margin:0}'), (zero, zero, 'none'));
+    });
+
+    test('não alinha o texto das células', () {
+      const body = '<table align="right"><tr><td>a</td></tr></table>';
+      expect(_align(body, 'table'), 'start');
+      expect(_align(body, 'td'), 'start');
+    });
+  });
+
+  group('img width e height', () {
+    (CssValue, CssValue, String) of(String attributes, {String css = ''}) {
+      final style = _style('<p><img $attributes/></p>', 'img', css: css);
+      return (
+        style[PropertyId.width],
+        style[PropertyId.height],
+        _keyword(style, PropertyId.objectFit),
+      );
+    }
+
+    const auto = CssKeyword(CssKeywords.auto);
+    const none = (auto, auto, 'fill');
+
+    test('px e %; com os dois, a imagem não distorce', () {
+      expect(of('width="300"'), (const CssLength(px: 300), auto, 'fill'));
+      expect(of('height="300"'), (auto, const CssLength(px: 300), 'fill'));
+      expect(of('width="300px" height="50%"'), (
+        const CssLength(px: 300),
+        const CssLength(percent: 50),
+        'contain',
+      ));
+      expect(of('width="x" height="-1"'), none);
+      expect(of('width="0"').$1, const CssLength());
+      expect(
+        of('width="1" height="2"', css: 'img{object-fit:cover}').$3,
+        'cover',
+      );
+    });
+
+    test('width ou height do livro descarta os dois', () {
+      const both = 'class="c" width="300" height="400"';
+      for (final css in [
+        'img{width:100%}',
+        '*{width:100%}',
+        '.c{width:100%!important}',
+      ]) {
+        expect(of(both, css: css), (
+          const CssLength(percent: 100),
+          auto,
+          'fill',
+        ), reason: css);
+      }
+      expect(of('$both style="width:100%"'), (
+        const CssLength(percent: 100),
+        auto,
+        'fill',
+      ));
+      expect(of(both, css: 'img{height:auto}'), none);
+      // Também quando o atributo é só o outro lado.
+      expect(of('width="300"', css: 'img{height:10px}'), (
+        auto,
+        const CssLength(px: 10),
+        'fill',
+      ));
+      // O mesmo valor do atributo ainda é o do livro.
+      expect(of(both, css: 'img{width:300px}'), (
+        const CssLength(px: 300),
+        auto,
+        'fill',
+      ));
+    });
+
+    test('max-width do livro não descarta', () {
+      expect(of('width="300" height="400"', css: 'img{max-width:100%}'), (
+        const CssLength(px: 300),
+        const CssLength(px: 400),
+        'contain',
+      ));
+    });
+
+    test('a regra é só da imagem: tabela com width e height do livro', () {
+      final style = _style(
+        '<table width="300"><tr><td>a</td></tr></table>',
+        'table',
+        css: 'table{height:10px}',
+      );
+      expect(style[PropertyId.width], const CssLength(px: 300));
+    });
+
+    test('svg e image do SVG ficam como estão', () {
+      const body =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
+          '<image width="300" height="400"/></svg><img width="1"/>';
+      expect(_style(body, 'svg')[PropertyId.width], auto);
+      expect(_style(body, 'image')[PropertyId.width], auto);
+    });
+  });
+
   test('valor inválido não vale e não lança', () {
     for (final value in [
       '',
@@ -367,7 +716,8 @@ void main() {
       const body =
           '<div align="right"><p>a <font size="+1" color="red">b</font></p>'
           '<table><tr valign="top"><th>c</th><td align="center">d</td></tr>'
-          '<tr align="right"><th>e</th><td>f</td></tr></table></div>';
+          '<tr align="right"><th>e</th><td>f</td></tr></table>'
+          '<table border="2"><tr><td>g</td></tr></table></div>';
       final kept = matchCss(body, css: 'p{color:blue}', defaultSheet: true);
       for (final p in [...all, ...all.reversed]) {
         final again = restyleChecked(kept, p);
@@ -389,6 +739,112 @@ void main() {
           remap.textColor(a.elementStyles[n]),
           full.textColor(b.elementStyles[n]),
         );
+        expect(
+          remap.borderColor(a.elementStyles[n], 0),
+          full.borderColor(b.elementStyles[n], 0),
+        );
+      }
+    });
+  });
+
+  group('cor da borda do atributo', () {
+    const gray = 0xFF808080;
+    const text = 0xFF101010;
+
+    // As cores pintadas nos quatro lados do [name] de índice [index].
+    int color(
+      String body,
+      String name, {
+      int index = 0,
+      String css = '',
+      ReaderPreferences preferences = ReaderPreferences.none,
+    }) {
+      final (tree, s) = _styled(
+        body,
+        css: 'body{color:#101010} $css',
+        preferences: preferences,
+      );
+      final colors = ChapterColors.of(s, tree: tree);
+      final ref = s.elementStyles[elementsNamed(tree, name)[index]];
+      return {for (var i = 0; i < 4; i++) colors.borderColor(ref, i)}.single;
+    }
+
+    const body =
+        '<table border="1"><tbody><tr><td>a</td><th>b</th></tr></tbody>'
+        '</table>';
+
+    test('tabela e células em cinza, com a linha e o grupo no meio ou não', () {
+      for (final b in [
+        body,
+        '<table border="1"><tr><td>a</td><th>b</th></tr></table>',
+        '<table border=""><thead><tr><td>a</td><th>b</th></tr></thead></table>',
+      ]) {
+        for (final name in ['table', 'td', 'th']) {
+          expect(color(b, name), gray, reason: '$b $name');
+        }
+      }
+    });
+
+    test('sem o atributo, ou com 0, a borda do livro segue a cor do texto', () {
+      const css = 'table,td{border-style:solid}';
+      for (final a in ['', 'border="0"', 'cellpadding="4"']) {
+        final b = '<table $a><tr><td>a</td></tr></table>';
+        expect(color(b, 'table', css: css), text, reason: a);
+        expect(color(b, 'td', css: css), text, reason: a);
+      }
+    });
+
+    test('o CSS do livro vence, e a célula herda a cor dada à tabela', () {
+      const red = 0xFFFF0000;
+      for (final (css, table, cell) in [
+        ('table{border-color:red}', red, red),
+        ('tr{border-color:red}', gray, red),
+        ('tbody{border-color:red}', gray, red),
+        ('td{border-color:red}', gray, red),
+        ('td{border:1px solid}', gray, text),
+        ('td{border:1px solid red}', gray, red),
+        ('table{border:1px solid}', text, text),
+        ('*{border-color:red}', red, red),
+      ]) {
+        expect(color(body, 'table', css: css), table, reason: css);
+        expect(color(body, 'td', css: css), cell, reason: css);
+      }
+    });
+
+    test('tabela de dentro sem o atributo não fica cinza', () {
+      const nested =
+          '<table border="1"><tr><td><table><tr><td>a</td></tr></table>'
+          '</td></tr></table>';
+      const css = 'table table,table table td{border-style:solid}';
+      expect(color(nested, 'table', index: 1, css: css), text);
+      expect(color(nested, 'td', index: 1, css: css), text);
+    });
+
+    test('o tema do leitor mantém o cinza, e só o do atributo', () {
+      for (final (background, themeText) in const [
+        (0xFFFFFFFF, 0xFF1A1A1A),
+        (0xFFF4ECD8, 0xFF5B4636),
+        (0xFF121212, 0xFFD6D6D6),
+      ]) {
+        final p = ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: background,
+              text: themeText,
+              link: 0xFF8AB4F8,
+            ),
+          ),
+        );
+        expect(color(body, 'table', preferences: p), gray);
+        expect(color(body, 'td', preferences: p), gray);
+        for (final css in [
+          'table{border-color:red}',
+          'table{border:1px solid gray}',
+          '*{border:1px solid #808080}',
+        ]) {
+          expect(color(body, 'table', css: css, preferences: p), themeText);
+          expect(color(body, 'td', css: css, preferences: p), themeText);
+        }
       }
     });
   });
@@ -408,6 +864,42 @@ void main() {
         presentationalHints(matchCss('<p align="left">a</p>').tree),
         isNotNull,
       );
+    });
+
+    test('tamanho e borda em quem não os lê: nenhuma camada', () {
+      for (final body in [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+        '<p width="1" height="1" border="1">a</p>',
+        '<table height="1"><tr><td>a</td></tr></table>',
+        '<img border="1" alt="a"/>',
+      ]) {
+        expect(presentationalHints(matchCss(body).tree), isNull, reason: body);
+      }
+    });
+
+    test('1.000 células de uma tabela com atributos: um conjunto', () {
+      final cells = '<td align="right" width="20">a</td>' * 1000;
+      final m = matchCss(
+        '<table border="1" cellpadding="4"><tr>$cells</tr></table>',
+        defaultSheet: true,
+      );
+      expect({
+        for (final e in elementsNamed(m.tree, 'td')) m.elementSets[e],
+      }, hasLength(1));
+    });
+
+    test('duas tabelas com os mesmos atributos dividem os conjuntos', () {
+      const table =
+          '<table border="2" cellpadding="4" cellspacing="0" width="50%">'
+          '<tr><td>a</td></tr></table>';
+      final m = matchCss('$table$table', defaultSheet: true);
+      for (final name in ['table', 'td']) {
+        expect(
+          {for (final e in elementsNamed(m.tree, name)) m.elementSets[e]},
+          hasLength(1),
+          reason: name,
+        );
+      }
     });
 
     test('1.000 células iguais: um conjunto a mais', () {

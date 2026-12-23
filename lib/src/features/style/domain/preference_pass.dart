@@ -322,6 +322,8 @@ final class PreferencePass {
         isRoot || isBody ? theme.background : 0,
       );
       for (final p in _currentColorProperties) {
+        // O cinza do atributo `border` não é cor do livro e se lê nos temas.
+        if (values[p] == _attributeBorder) continue;
         values[p] = const CssKeyword(CssKeywords.currentcolor);
       }
     }
@@ -429,6 +431,8 @@ int _alignKeyword(ReaderTextAlign align) => switch (align) {
   ReaderTextAlign.center => CssKeywords.center,
   ReaderTextAlign.justify => CssKeywords.justify,
 };
+
+const CssValue _attributeBorder = CssKeyword(CssKeywords.attributeBorder);
 
 /// Cores que o tema faz seguir a cor do texto.
 const List<int> _currentColorProperties = [

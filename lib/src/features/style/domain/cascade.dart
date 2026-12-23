@@ -17,8 +17,8 @@ import 'value_computer.dart';
 /// Declarações de `style=` do [element]; `null` se não houver.
 typedef InlineStyleOf = List<Declaration>? Function(int element);
 
-/// Declarações que os atributos de apresentação do HTML (`align`, `valign`,
-/// `font size`) dão ao [element]; `null` se não houver.
+/// Declarações que os atributos de apresentação do HTML (`align`, `width`,
+/// `border`…) dão ao [element]; `null` se não houver.
 ///
 /// A cascata interna os conjuntos pela identidade das declarações: o mesmo
 /// par atributo-valor tem de dar sempre os mesmos objetos.
@@ -93,11 +93,26 @@ MatchedDocument cascadeDocument({
     if (matched.length > 1) matched.sort(cascade.compare);
 
     final hint = hints == null ? null : hints(n);
+    // Só elemento XHTML recebe [hints].
+    final image = hint != null && asciiLower(tree.localNameOf(n)) == 'img';
     if (align == null) {
-      elementSets[n] = cascade.run(matched, null, inlineStyle(n), hint);
+      elementSets[n] = cascade.run(
+        matched,
+        null,
+        inlineStyle(n),
+        hint,
+        sizesImage: image,
+      );
     } else {
       final kind = align.kindOf(n, parent);
-      final set = cascade.run(matched, null, inlineStyle(n), hint, kind);
+      final set = cascade.run(
+        matched,
+        null,
+        inlineStyle(n),
+        hint,
+        align: kind,
+        sizesImage: image,
+      );
       elementSets[n] = set;
       align.close(n, parent, kind, cascade, hint);
     }
@@ -460,19 +475,41 @@ final class _Cascade {
     }
   }
 
+  /// Descarta [hints] (os de um `<img>`) se o livro declara `width` ou
+  /// `height`: vale só o que ele diz, e a proporção da imagem.
+  void _dropImageSize(List<Declaration> hints) {
+    Declaration? width;
+    Declaration? height;
+    for (final d in hints) {
+      if (d.property == PropertyId.width) width = d;
+      if (d.property == PropertyId.height) height = d;
+    }
+    if (identical(_slots[PropertyId.width], width) &&
+        identical(_slots[PropertyId.height], height)) {
+      return;
+    }
+    for (final d in hints) {
+      if (!identical(_slots[d.property], d)) continue;
+      _slots[d.property] = null;
+      _touched.remove(d.property);
+    }
+  }
+
   /// Cascata das regras [sorted] (já em ordem crescente de prioridade) que
   /// têm o pseudo-elemento [pseudo], mais [hints] e [inline]; devolve o
   /// índice do conjunto internado.
   ///
   /// Com [align], aplica a regra dele ao `text-align` e deixa o vencedor em
-  /// [alignWinner] e o da folha padrão em [agentAlign].
+  /// [alignWinner] e o da folha padrão em [agentAlign]. Com [sizesImage], os
+  /// [hints] são o tamanho de um `<img>` ([_dropImageSize]).
   int run(
     List<int> sorted,
     PseudoElement? pseudo,
     List<Declaration>? inline,
-    List<Declaration>? hints, [
+    List<Declaration>? hints, {
     _AlignKind? align,
-  ]) {
+    bool sizesImage = false,
+  }) {
     _skipped = false;
     _pass(sorted, pseudo, userAgent: true, important: false);
     if (align != null) {
@@ -492,6 +529,7 @@ final class _Cascade {
       _inline(inline, important: true);
       _pass(sorted, pseudo, userAgent: true, important: true);
     }
+    if (hints != null && sizesImage) _dropImageSize(hints);
     if (align != null) {
       final winner = _slots[PropertyId.textAlign];
       if (align == _AlignKind.resetTable &&

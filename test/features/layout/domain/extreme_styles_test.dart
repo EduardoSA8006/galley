@@ -47,6 +47,64 @@ List<String> _negativeLines(PaginatedChapter r) => [
 ];
 
 void main() {
+  group('atributos do HTML com valores extremos', () {
+    String table(String attributes, String cell, {String inner = 'fim'}) =>
+        '<p>antes</p><table $attributes><tr><td $cell>uma palavra</td>'
+        '<td>$inner</td></tr><tr><td colspan="1000" $cell>outra linha</td>'
+        '</tr></table><p>depois</p>';
+
+    test('tabela: nada some e nada sai da página', () {
+      for (final attributes in [
+        'border="1" cellpadding="4" cellspacing="0" width="50%"',
+        'border="99999999"',
+        'cellpadding="99999999"',
+        'cellspacing="99999999"',
+        'width="99999999999"',
+        'border="99999999" cellpadding="99999999" cellspacing="99999999"',
+        'align="right" border="99999999" width="99999999999"',
+        'align="left" cellpadding="99999999"',
+        'align="center" width="1"',
+      ]) {
+        for (final cell in ['', 'width="99999999999"', 'width="100%"']) {
+          final body = table(attributes, cell, inner: table(attributes, cell));
+          final (:r, c: _) = _check(body, w: 250, h: 320);
+          // Bordas enormes gastam páginas até o teto, como as do CSS.
+          expect(r.pages.length, lessThan(400), reason: '$attributes $cell');
+        }
+      }
+    });
+
+    test('imagem legível e ilegível de qualquer tamanho cabe na página', () {
+      for (final size in [
+        'width="99999999999" height="99999999999"',
+        'width="99999999999" height="1"',
+        'width="1" height="99999999999"',
+        'width="0" height="0"',
+        'width="100%" height="5000"',
+      ]) {
+        for (final src in ['a.png', 'x.png']) {
+          final (:r, c: _) = _check(
+            '<p>antes <img src="$src" $size/> depois</p>'
+            '<div><img src="$src" $size style="display:block"/></div>',
+            w: 250,
+            h: 320,
+            sizes: const {
+              'OEBPS/text/a.png': ImageSize(600, 800),
+              'OEBPS/text/x.png': null,
+            },
+          );
+          expect(r.pages.length, lessThan(6), reason: '$src $size');
+          for (final page in r.pages) {
+            for (final i in page.items.whereType<ImageItem>()) {
+              expect(i.rect.width, lessThanOrEqualTo(250.01), reason: size);
+              expect(i.rect.height, lessThanOrEqualTo(320.01), reason: size);
+            }
+          }
+        }
+      }
+    });
+  });
+
   group('spacing negativo: nenhum avanço abaixo de 0', () {
     test('word-spacing: -500px', () {
       final x = _check(

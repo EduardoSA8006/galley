@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 
 import 'css_value.dart';
 import 'properties.dart';
+import 'value_computer.dart';
 
 /// Estilo calculado de um elemento (ou pseudo-elemento): o valor calculado
 /// de cada uma das [kPropertyCount] propriedades (spec §8.5, §8.6).
@@ -27,10 +28,27 @@ final class ComputedStyle {
   /// Os valores, por id de `PropertyId` (lista imutável).
   List<CssValue> get values => _values;
 
-  /// Hash de 32 bits sobre a codificação canônica dos valores
-  /// ([StableHasher]); não depende de `Object.hash` nem de
+  /// Hash de 32 bits por valor; não depende de `Object.hash` nem de
   /// `String.hashCode`, que mudam entre isolates e execuções.
+  ///
+  /// É a soma, módulo 2^32, de um hash por propriedade ([_termOf]: o id e a
+  /// codificação canônica do valor, no [StableHasher]). A soma deixa partir
+  /// da do estilo inicial e trocar só o que difere dele: dos ~100 valores de
+  /// um estilo, quase todos são o próprio objeto inicial.
   final int stableHash;
+
+  /// [stableHash] sem as propriedades [ignored] (ids distintos): igual entre
+  /// estilos que só diferem nelas.
+  int hashWithout(List<int> ignored) {
+    var sum = stableHash;
+    for (final p in ignored) {
+      final value = _values[p];
+      sum -= identical(value, ValueComputer.initialValues[p])
+          ? _initialTerms[p]
+          : _termOf(p, value);
+    }
+    return sum & 0xFFFFFFFF;
+  }
 
   @override
   int get hashCode => stableHash;
@@ -50,12 +68,31 @@ final class ComputedStyle {
   @override
   String toString() => 'ComputedStyle(#$stableHash)';
 
+  /// A parcela de cada propriedade no estilo inicial, e a soma delas.
+  static final List<int> _initialTerms = List.unmodifiable([
+    for (var p = 0; p < kPropertyCount; p++)
+      _termOf(p, ValueComputer.initialValues[p]),
+  ]);
+  static final int _initialSum =
+      _initialTerms.fold(0, (a, b) => a + b) & 0xFFFFFFFF;
+
+  static int _termOf(int property, CssValue value) =>
+      (StableHasher()
+            ..addInt32(property)
+            ..addValue(value))
+          .value;
+
   static int _hashValues(List<CssValue> values) {
-    final h = StableHasher();
-    for (final v in values) {
-      h.addValue(v);
+    final initial = ValueComputer.initialValues;
+    var sum = _initialSum;
+    for (var p = 0; p < values.length; p++) {
+      final value = values[p];
+      // Só atalho: um valor igual que não seja o mesmo objeto dá a mesma
+      // parcela.
+      if (identical(value, initial[p])) continue;
+      sum += _termOf(p, value) - _initialTerms[p];
     }
-    return h.value;
+    return sum & 0xFFFFFFFF;
   }
 }
 

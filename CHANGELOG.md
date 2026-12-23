@@ -2,24 +2,26 @@
 
 ### Added
 
-* Added BookEndReached, emitted once per opened book when the reader reaches its end.
 * `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
 * `GalleyController.progressOf(position)` and `GalleyController.chapterOf(position)` give the reading progress and the chapter (with its table-of-contents entry) of any position, such as a bookmark, a highlight or a search result, without going there. `progressOf` uses the calculation of `ReaderState.progress` and returns `null`, never a guess, until the page estimate of the book arrives; `chapterOf` answers as soon as the book is open. The `href` of the position wins over its index, and one that is not in the book gives `null` (#39).
+* Added BookEndReached, emitted once per opened book when the reader reaches its end.
 
 ### Changed
 
 * Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
 * **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
 * The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers. The alignment of `<center>` and of the `align` attribute of the elements around a table no longer applies to the text inside the table, also as in browsers.
+* The HTML attributes `border`, `width`, `cellpadding`, `cellspacing` and `align` of tables, and `width` and `height` of images, are now applied, with less weight than any CSS of the book. Books that use them can change in appearance and number of pages. The border of the `border` attribute is gray, also under a reader theme. An image is never stretched: it keeps its proportions inside the declared size, and the attributes are ignored if the CSS of the book sets its `width` or `height`. An image that cannot be read and has no `alt` now keeps the space of its declared size, instead of disappearing.
+* A table that does not fit the page now gives up the side padding of its cells, only as much as needed and never below 1 px next to a border or 0.2em without one, before it breaks words, as Kindle does. It applies to `cellpadding` and to CSS `padding`. Tables that fit do not change; the others can take fewer pages.
 
 ### Fixed
 
 * Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. The space at the start of an element is limited to half of the text column, and the space at its end to the whole column.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
-* Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
-* Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
+* Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
+* Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
 
 ## 0.2.5
 
