@@ -606,9 +606,6 @@ Robustez (Task 17):
 - Legenda num `div` decorado em página minúscula infla o número de páginas
   (148 em página de 1 px contra 12 sem o `div`; 34 contra 12 em 5 px). Sem
   perda nem laço; páginas normais não mudam (Task 20).
-- `<img width="100" height="100">` ilegível não reserva espaço (o
-  navegador reserva) e o bloco colapsa; tem `layout.imageUnreadable` e o
-  `alt` entra no fluxo (revisão da T17, minor 7).
 - `<br style="clear:…">` no fim de parágrafo não tem `PositionSpan` próprio,
   como todo `<br>` final; a posição cai no ponto visível seguinte.
 - `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
@@ -2717,16 +2714,20 @@ de código; relatórios em `.superpowers/openreadera/v26.11/`). As quatro
 pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
 ruby e sem chamada) já entraram.
 
-- **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
-  **Feito em parte (0.3.0):** `align` (célula, linha, grupo, `div`, `p`,
-  títulos), `valign` e `font size`. Faltam `border`, `width`, `height`,
-  `cellpadding`, `cellspacing` e `table align` (PR 9b).
-  Limites: `align` em `div`, célula, linha e grupo alinha só o texto, não os
-  blocos de dentro (a norma pede os dois); por isso `<center><table>` e
-  `<div align="center"><table>` não centralizam a tabela em si.
-  Não são lidos (nenhum aparece no corpus): `align="char"`, `col align`,
-  `caption align`, `img align` (float), `hr align`, `td nowrap`, `font color`,
-  `font face`, `bgcolor`, `hspace` e `vspace`.
+- **Atributos de apresentação do HTML:** lidos desde a 0.3.0. Limites:
+  - `align` em `div`, célula, linha e grupo alinha só o texto, não os blocos de
+    dentro (a norma pede os dois); por isso `<center><table>` e
+    `<div align="center"><table>` não centralizam a tabela em si.
+  - Não são lidos (nenhum aparece no corpus): `align="char"`, `col align`,
+    `caption align`, `img align` (float), `hr align`, `td nowrap`, `td height`,
+    `rules`, `frame`, `font color`, `font face`, `bgcolor`, `hspace` e `vspace`.
+  - A borda de `<table border>` sai na cor do texto; os navegadores a pintam em
+    cinza (falta `border-color` cinza em tabelas na folha padrão).
+  - `cellpadding` e `cellspacing` em `%` são ignorados (a norma lê `50%` como 50).
+  - Com `cellpadding="0"`, colunas vizinhas podem ficar encostadas em livros que
+    as separam por `padding` lateral num `span`, que o Galley não aplica em
+    texto em linha (PG 46711).
+  - Numa tabela espremida, o `cellpadding` tira espaço das letras (PG 26688).
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
