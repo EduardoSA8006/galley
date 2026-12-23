@@ -2640,3 +2640,15 @@ deles do Project Gutenberg, que quase não usam estes recursos):
 - **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
 
 Antes da spec: medir SVG e layout fixo nos três corpora.
+
+### Conteúdo fora da tela (PR 1)
+
+`position: absolute` com `left` ou `top` de −900 px ou menos esconde o
+elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
+
+- **Perda aceita:** o leitor de tela deixa de ouvir o título de colofão e da
+  página de imprint dos livros do Standard Ebooks. O nome da seção continua no
+  sumário.
+- **Destaque salvo** no trecho escondido deixa de aparecer.
+- **Não são pegos:** `position: fixed`, `right` ou `bottom`,
+  `text-indent: -9999px`, `left: -100%` e `left: -100vw`.
