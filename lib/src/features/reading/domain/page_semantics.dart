@@ -18,14 +18,15 @@
 /// à leitura em que aparecem ([TextPart.continued]): o rótulo
 /// ([semanticsText]) não muda.
 ///
-/// Partes: as linhas seguidas do mesmo parágrafo medido vão juntas pela
-/// faixa do texto (`LineInfo.start`/`end`, que já inclui os espaços
-/// finais); um parágrafo medido novo continua a parte se a anterior parou
-/// num espaço ou num hífen inserido (o layout parte um bloco em vários
-/// parágrafos medidos: hífen, pedaço longo, faixa de float) ou se os dois
-/// têm o mesmo `SourceMap`, e abre outra caso contrário (fim de bloco). Só
-/// contam as linhas dentro do recorte ([spanShownOnPage]): um float cortado
-/// repete linhas de páginas anteriores acima dele.
+/// Partes: as linhas do mesmo parágrafo de layout vão juntas pela faixa do
+/// texto (`LineInfo.start`/`end`, que já inclui os espaços finais). O
+/// layout parte um bloco em vários parágrafos medidos (hífen, palavra que
+/// não cabe, pedaço longo, faixa de float), todos com o mesmo mapa
+/// ([ParagraphSource.map]). Um de outro mapa, ou sem mapa, continua a parte
+/// se a anterior parou num espaço ou num hífen inserido e abre outra caso
+/// contrário (fim de bloco). Só contam as linhas dentro do recorte
+/// ([spanShownOnPage]): um float cortado repete linhas de páginas
+/// anteriores acima dele.
 ///
 /// Marcadores de lista (o texto visível, `3.`, `•`): lidos na frente da
 /// linha com a mesma linha de base (a primeira do item), abrindo uma
@@ -42,10 +43,11 @@
 /// ("imagem") em cada ilustração só atrapalha a leitura corrida.
 library;
 
+import 'dart:math' as math;
+
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
-import 'package:galley/src/features/layout/domain/inline_paragraph.dart'
-    show SourceMap;
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
@@ -166,7 +168,7 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     if (runs != null) runs.addAll(p.docRuns);
   }
 
-  for (var i = 0; i < page.items.length; i++) {
+  for (final i in _inReadingOrder(page)) {
     final item = page.items[i];
     switch (item) {
       case TextLinesItem():
@@ -191,12 +193,9 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
           final continues =
               marker == null &&
               p != null &&
-              (p.paragraph == paragraph
-                  ? p.nextLine == l
-                  : p.rtl == rtl &&
-                        (p.open ||
-                            (p.openMap != null &&
-                                identical(p.openMap, source?.map))));
+              (p.paragraph == paragraph && p.nextLine == l ||
+                  source != null && identical(p.map, source.map) ||
+                  p.paragraph != paragraph && p.open && p.rtl == rtl);
           if (!continues) {
             flush();
             pending = _Pending(rtl: rtl, collect: runs != null);
@@ -207,7 +206,8 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
           }
           pending!
             ..paragraph = paragraph
-            ..nextLine = l + 1;
+            ..nextLine = l + 1
+            ..resumeAt(line.start, source);
           if (owner == null) {
             pending!.append(text, line.start, line.end, source);
           } else {
@@ -228,6 +228,39 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     }
   }
   flush();
+  return out;
+}
+
+/// Os itens de [page] com os de cada parágrafo de layout juntos, no lugar do
+/// primeiro: um parágrafo é uma leitura só, e o que está nas caixas das
+/// linhas dele (ruby, `sup`, imagem, `inline-block`) vem depois, como quando
+/// nenhuma linha é remontada. Sem parágrafo interrompido, os próprios itens.
+List<int> _inReadingOrder(PageContent page) {
+  final items = page.items;
+  SourceMap? mapOf(PaintItem item) =>
+      item is TextLinesItem ? page.sourceOf(item.paragraph)?.map : null;
+  final last = Map<SourceMap, int>.identity();
+  var interrupted = false;
+  for (var i = 0; i < items.length; i++) {
+    final map = mapOf(items[i]);
+    if (map == null) continue;
+    final before = last[map];
+    if (before != null && before != i - 1) interrupted = true;
+    last[map] = i;
+  }
+  if (!interrupted) return [for (var i = 0; i < items.length; i++) i];
+  final out = <int>[];
+  final done = Set<SourceMap>.identity();
+  for (var i = 0; i < items.length; i++) {
+    final map = mapOf(items[i]);
+    if (map == null) {
+      out.add(i);
+    } else if (done.add(map)) {
+      for (var j = i; j <= last[map]!; j++) {
+        if (identical(mapOf(items[j]), map)) out.add(j);
+      }
+    }
+  }
   return out;
 }
 
@@ -368,11 +401,13 @@ final class _ShiftedItems {
     }
     // A linha acaba num trecho deslocado: o último caractere dele não diz se
     // o bloco acabou. A leitura só continua no mesmo parágrafo de layout.
-    if (inShifted) {
-      out
-        ..open = false
-        ..openMap = owner.source?.map;
-    }
+    if (inShifted) out.open = false;
+    out
+      ..map = owner.source?.map
+      .._end = owner.source == null
+          ? -1
+          : math.min(line.end, owner.source!.textEnd ?? line.end) -
+                owner.source!.delta;
   }
 
   /// Leva [c] até o próximo U+FFFC de um trecho deslocado que está na
@@ -482,14 +517,16 @@ final class _Pending {
   int paragraph = -1;
   int nextLine = 0;
 
+  /// O mapa do parágrafo de layout da última linha: as linhas dele são uma
+  /// leitura só, seja qual for o parágrafo medido em que estão.
+  SourceMap? map;
+
+  /// Onde a última linha parou, no texto do parágrafo de layout (−1 sem mapa).
+  int _end = -1;
+
   /// A última linha parou num espaço ou num hífen inserido: um parágrafo
   /// medido novo continua esta leitura.
   bool open = false;
-
-  /// O mapa da última linha: um parágrafo medido com ele é o resto do mesmo
-  /// parágrafo de layout e continua esta leitura mesmo sem [open] (a linha
-  /// pode acabar logo antes ou logo depois de um `sup`, sem espaço).
-  SourceMap? openMap;
 
   /// Os trechos contíguos do texto do documento (para a conservação).
   final List<_DocRun> docRuns = [];
@@ -528,13 +565,35 @@ final class _Pending {
     _runs.last.$2.writeCharCode(u);
   }
 
+  /// Antes de uma linha que começa em [start]: devolve o espaço do fim da anterior.
+  void resumeAt(int start, ParagraphSource? source) {
+    if (source != null && identical(source.map, map) && !open) {
+      final at = start - source.delta;
+      if (at > _end && _end >= 0 && _end < source.map.length) {
+        final fromDocument = source.map.fromDocument(_end);
+        _unit(0x20, fromDocument);
+        if (collect && fromDocument) {
+          _docUnit(
+            0x20,
+            source.map.nodeAt(_end),
+            source.map.nodeOffsetAt(_end),
+          );
+        }
+      }
+    }
+  }
+
   /// Acrescenta `text[start, end)` sem o que não se vê (U+00AD, U+FFFC) e
   /// sem o `-` de uma linha hifenizada ([ParagraphSource.hyphen]), cada
   /// caractere com a origem dada por [source] (sem mapa: fora do
   /// documento).
+  ///
+  /// Uma linha remontada perde os espaços do fim: se [source] continua o
+  /// parágrafo depois deles, volta um.
   void append(String text, int start, int end, ParagraphSource? source) {
     final a = start.clamp(0, text.length);
     final b = end.clamp(a, text.length);
+    map = source?.map;
     var hyphen = false;
     var space = false;
     // As marcas de direção no fim do texto medido (a da linha remontada)
@@ -575,7 +634,12 @@ final class _Pending {
       space = _isSpace(u);
     }
     open = hyphen || space;
-    openMap = source?.map;
+    _end = source == null
+        ? -1
+        : (source.textEnd != null && b > source.textEnd!
+                  ? source.textEnd!
+                  : b) -
+              source.delta;
   }
 
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura

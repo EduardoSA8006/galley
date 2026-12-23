@@ -5,6 +5,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../../../core/text/windows_1252.dart';
 import '../../layout/domain/document_position.dart';
 import 'reading_text.dart';
 import 'text_fold.dart';
@@ -226,7 +227,12 @@ NormalizedText normalizeForSearch(
 /// - U+FFFC (imagem em linha) é descartado sem emitir nada e sem encerrar
 ///   uma sequência de brancos;
 /// - um branco não é emitido se a última unidade emitida já é `' '`;
-/// - controles e U+00AD são descartados, como em [normalizeQuote].
+/// - um controle U+0080–U+009F vale o caractere windows-1252 do mesmo byte
+///   (U+0093 → `“`; U+0085 → `…`, não branco), porque as citações salvas
+///   até a 0.2.3 em livros iso-8859-1 e windows-1252 os guardam no lugar
+///   dele;
+/// - os outros controles (com os cinco daquela faixa sem caractere) e
+///   U+00AD são descartados, como em [normalizeQuote].
 ///
 /// O mapa [NormalizedText.toOriginal] continua não decrescente e exato
 /// para as unidades descartadas.
@@ -312,11 +318,11 @@ NormalizedText _normalize(
   final single = table.singleUnitFolds(
     foldCase: foldCase,
     foldDiacritics: foldDiacritics,
-    searchQuotes: !quote,
+    quote: quote,
   );
   var i = 0;
   while (i < n) {
-    final c = text.codeUnitAt(i);
+    var c = text.codeUnitAt(i);
     // O caso comum primeiro, com uma consulta só e sem olhar as opções (a
     // tabela já as resolve e marca com 0xFFFF tudo o que vem abaixo).
     if (c < 0x2000) {
@@ -333,6 +339,9 @@ NormalizedText _normalize(
       while (i < n) {
         final s = text.codeUnitAt(i);
         if (!isFoldSpace(s)) break;
+        // Na citação, U+0085 é `…` (ver [normalizeForQuote]). No começo ele
+        // sai pela tabela; `i > start` garante que o laço sempre avança.
+        if (quote && s == 0x85 && i > start) break;
         // Só o `\n` é quebra de bloco (ver `ReadingText.isBlockBreak`).
         if (!block && s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
           block = true;
@@ -375,8 +384,14 @@ NormalizedText _normalize(
       }
     }
     if (dropControls && isFoldControl(c)) {
-      i++;
-      continue;
+      // Na citação, os que valem uma letra que a dobra expande (`Š`, `Ž`,
+      // `Ÿ`); os de uma unidade já saíram pela tabela.
+      final letter = quote ? windows1252OfControl(c) : c;
+      if (letter == c) {
+        i++;
+        continue;
+      }
+      c = letter;
     }
     if (foldDiacritics &&
         (c == kCyrillicI || c == kCyrillicCapitalI) &&

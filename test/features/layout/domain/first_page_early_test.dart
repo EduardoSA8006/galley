@@ -61,8 +61,8 @@ void main() {
   test('paginado: a 1ª página entra no índice com ≤ 2× as medições dos '
       'parágrafos dela (60.000 palavras, medidor falso)', () async {
     // Passos de 1.000 µs no FakeClock.
-    // Teto: hoje a 1ª página sai em 377 passos; sem ela em 2.000, falha
-    // com mensagem em vez de travar até o timeout.
+    // Teto: sem a 1ª página em 2.000 passos, falha com mensagem em vez de
+    // travar até o timeout.
     const maxSteps = 2000;
     var callsAtFirst = -1;
     for (var steps = 0; callsAtFirst < 0; steps++) {
@@ -79,5 +79,5 @@ void main() {
       lessThanOrEqualTo(2 * first.paragraphs.length),
       reason: 'medições até a 1ª página: $callsAtFirst',
     );
-  }, skip: 'até a correção do PR 5');
+  });
 }

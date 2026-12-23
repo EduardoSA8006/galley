@@ -42,14 +42,19 @@ final class _RecordingCanvas implements Canvas {
   final List<Paint> rectPaints = [];
   int saves = 0;
 
+  /// As formas em ordem de pintura ([Rect] ou [RRect]).
+  final List<Object> shapes = [];
+
   @override
   void drawRRect(RRect rrect, Paint paint) {
+    shapes.add(rrect);
     rrects.add(rrect);
     paints.add(paint);
   }
 
   @override
   void drawRect(Rect rect, Paint paint) {
+    shapes.add(rect);
     rects.add(rect);
     rectPaints.add(paint);
   }
@@ -89,6 +94,38 @@ const PagePaintContext _light = PagePaintContext(
   imageOf: _noImage,
   onItemError: _ignore,
 );
+
+/// A cor do texto de [theme] a [alpha] sobre o fundo dele, já misturada.
+Color _over(PagePaintContext theme, double alpha) => Color.alphaBlend(
+  Color(theme.fallbackText).withValues(alpha: alpha),
+  Color(theme.fallbackBackground),
+);
+
+PagePaintContext _theme(int background, int text) => PagePaintContext(
+  fallbackBackground: background,
+  fallbackText: text,
+  imageOf: _noImage,
+  onItemError: _ignore,
+);
+
+/// Os pixels de [paint] sobre [background], na densidade [dpr].
+Future<List<int>> _pixels(
+  int background,
+  double dpr,
+  void Function(Canvas canvas) paint,
+) async {
+  final recorder = PictureRecorder();
+  final canvas = Canvas(recorder)
+    ..drawPaint(Paint()..color = Color(background))
+    ..scale(dpr);
+  paint(canvas);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage((400 * dpr).round(), (300 * dpr).round());
+  final data = (await image.toByteData())!;
+  image.dispose();
+  picture.dispose();
+  return data.buffer.asUint8List();
+}
 
 Image? _noImage(ImageItem _) => null;
 void _ignore(Object _, int _) {}
@@ -133,12 +170,18 @@ void main() {
         rr[i].center.dy,
         inInclusiveRange(dy + l.top, dy + l.top + l.height),
       );
-      expect(rec.paints[i].color.a, inInclusiveRange(0.08, 0.16));
-      expect(rec.paints[i].color.withValues(alpha: 1).toARGB32(), 0xFF202020);
+      expect(
+        rec.paints[i].color,
+        isSameColorAs(_over(_light, kSkeletonLineAlpha)),
+      );
     }
     // Imagem: retângulo cheio, mais claro.
     expect(rec.rects.single, const Rect.fromLTWH(24, 120, 200, 100));
-    expect(rec.rectPaints.single.color.a, inInclusiveRange(0.03, 0.09));
+    expect(
+      rec.rectPaints.single.color,
+      isSameColorAs(_over(_light, kSkeletonImageAlpha)),
+    );
+    expect(kSkeletonImageAlpha, lessThan(kSkeletonLineAlpha));
     expect(rec.saves, 0, reason: 'save e restore pareados');
   });
 
@@ -209,7 +252,10 @@ void main() {
     expect(rec.rrects.first.top, greaterThanOrEqualTo(m.top));
     expect(rec.rrects.last.bottom, lessThanOrEqualTo(strip.height - m.bottom));
     expect(rec.rrects[0].height / 20, inInclusiveRange(0.5, 0.7));
-    expect(rec.paints.first.color.a, inInclusiveRange(0.08, 0.16));
+    expect(
+      rec.paints.first.color,
+      isSameColorAs(_over(_light, kSkeletonLineAlpha)),
+    );
   });
 
   test('genérico RTL: a barra curta presa à direita', () {
@@ -296,6 +342,152 @@ void main() {
     );
     expect(bodyLineHeightOf(titled), 20);
     expect(bodyLineHeightOf(content), 20);
+  });
+
+  // #117: uma barra translúcida faz o rasterizador misturar cada pixel dela
+  // com o fundo em todo quadro composto, mesmo sem repintura. A cor já
+  // misturada dá os mesmos pixels sem essa conta.
+  group('cor já misturada ao fundo', () {
+    const area = Rect.fromLTWH(0, 0, 400, 300);
+
+    LineInfo box(
+      double top,
+      double height, {
+      double left = 0,
+      double w = 300,
+    }) => LineInfo(
+      start: 0,
+      end: 1,
+      top: top,
+      height: height,
+      baseline: top + height * 0.8,
+      left: left,
+      width: w,
+      hardBreak: false,
+    );
+
+    PageContent of(List<LineInfo> lines, [List<PaintItem> more = const []]) =>
+        PageContent(
+          paragraphs: [_Lines(lines)],
+          items: [TextLinesItem(0, 0, lines.length, 24, 10), ...more],
+          positions: const [],
+          clip: const LayoutRect(24, 0, 352, 300),
+          start: const DocumentPosition(0, 0, 0),
+        );
+
+    final contents = <String, PageContent?>{
+      'genérico': null,
+      'exato': of([for (var i = 0; i < 8; i++) box(i * 23.7, 23.7)]),
+      'imagem depois das linhas': of(
+        [box(0, 24), box(24, 24)],
+        const [ImageItem('a.png', LayoutRect(24, 80, 200, 100), 0)],
+      ),
+      'imagem na linha': of(
+        [box(0, 60), box(60, 24)],
+        const [ImageItem('a.png', LayoutRect(100, 12, 40, 50), 0)],
+      ),
+      'linhas sobrepostas': of([
+        for (var i = 0; i < 8; i++) box(i * 9.3, 24, left: i * 5),
+      ]),
+      'linhas lado a lado': of([
+        box(0, 24, w: 100),
+        box(24, 24, w: 100),
+        box(0, 24, left: 150, w: 100),
+        box(24, 24, left: 150, w: 100),
+      ]),
+      'barras no mesmo pixel': of([box(0, 20), box(12.3, 20), box(24.9, 20)]),
+    };
+
+    void paint(Canvas c, PageContent? content, PagePaintContext theme) =>
+        paintStripSkeleton(
+          c,
+          area.shift(const Offset(0, 0.37)),
+          content,
+          theme: theme,
+          margins: const PageInsets(left: 24, right: 24),
+          lineHeight: 23.7,
+        );
+
+    test('genérico e exato sem sobreposição: nenhuma tinta translúcida', () {
+      for (final name in ['genérico', 'exato', 'imagem depois das linhas']) {
+        final rec = _RecordingCanvas();
+        paint(rec, contents[name], _light);
+        expect(rec.shapes, isNotEmpty);
+        expect(
+          [...rec.paints, ...rec.rectPaints].where((p) => p.color.a < 1),
+          isEmpty,
+          reason: name,
+        );
+      }
+    });
+
+    test(
+      'mesmos pixels da cor translúcida, em cada tema e densidade',
+      () async {
+        const themes = [
+          (0xFFFFFFFF, 0xFF202020),
+          (0xFFF4ECD8, 0xFF5B4636),
+          (0xFF000000, 0xFFFFFFFF),
+          (0xFF121212, 0xFFE0E0E0),
+          (0xFF103050, 0xFFFFD0A0),
+        ];
+        for (final MapEntry(key: name, value: content) in contents.entries) {
+          for (final (background, text) in themes) {
+            final theme = _theme(background, text);
+            for (final dpr in [1.0, 2.75]) {
+              final rec = _RecordingCanvas();
+              paint(rec, content, theme);
+              final expected = await _pixels(background, dpr, (c) {
+                final color = Color(text);
+                for (final shape in rec.shapes) {
+                  switch (shape) {
+                    case final RRect r:
+                      c.drawRRect(
+                        r,
+                        Paint()
+                          ..color = color.withValues(alpha: kSkeletonLineAlpha),
+                      );
+                    case final Rect r:
+                      c.drawRect(
+                        r,
+                        Paint()
+                          ..color = color.withValues(
+                            alpha: kSkeletonImageAlpha,
+                          ),
+                      );
+                  }
+                }
+              });
+              final actual = await _pixels(
+                background,
+                dpr,
+                (c) => paint(c, content, theme),
+              );
+              var different = 0;
+              for (var i = 0; i < expected.length; i++) {
+                if (expected[i] != actual[i]) different++;
+              }
+              expect(
+                different,
+                0,
+                reason: '$name, fundo ${background.toRadixString(16)}, $dpr×',
+              );
+            }
+          }
+        }
+      },
+    );
+
+    test('tema de fundo translúcido: a cor continua a do texto a 12%', () {
+      final rec = _RecordingCanvas();
+      paint(rec, null, _theme(0x80FFFFFF, 0xFF202020));
+      expect(
+        rec.paints.first.color,
+        isSameColorAs(
+          const Color(0xFF202020).withValues(alpha: kSkeletonLineAlpha),
+        ),
+      );
+    });
   });
 
   test('nenhum ui.Paragraph criado', () {
