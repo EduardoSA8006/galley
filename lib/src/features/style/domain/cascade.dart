@@ -16,15 +16,22 @@ import 'value_computer.dart';
 /// Declarações de `style=` do [element]; `null` se não houver.
 typedef InlineStyleOf = List<Declaration>? Function(int element);
 
+/// Declarações que os atributos de apresentação do HTML (`align`, `valign`,
+/// `font size`) dão ao [element]; `null` se não houver.
+///
+/// A cascata interna os conjuntos pela identidade das declarações: o mesmo
+/// par atributo-valor tem de dar sempre os mesmos objetos.
+typedef HintsOf = List<Declaration>? Function(int element);
+
 /// Casa as regras de [index] em todos os elementos de [tree] e monta a
 /// cascata da editora (spec §8.3, §8.5, §8.6).
 ///
 /// A árvore é percorrida em ordem de documento **sem recursão** (os nós já
 /// estão em pré-ordem; uma pilha guarda os ancestrais abertos), mantendo o
 /// filtro de ancestrais do [matcher]. Ordem da cascata, crescente: agente
-/// normal < editora normal (folhas, depois `style=`) < editora `!important`
-/// (folhas, depois `style=`) < agente `!important`; dentro do nível,
-/// especificidade e depois a posição no índice.
+/// normal < [hints] < editora normal (folhas, depois `style=`) < editora
+/// `!important` (folhas, depois `style=`) < agente `!important`; dentro do
+/// nível, especificidade e depois a posição no índice.
 ///
 /// [media] já traz as condições avaliadas por quem montou o [index]; os
 /// conjuntos são internados pela identidade das declarações vencedoras.
@@ -41,6 +48,7 @@ MatchedDocument cascadeDocument({
   required List<FontFaceRule> fontFaces,
   required PageMargins? pageMargins,
   required MediaChecks media,
+  HintsOf? hints,
   String? internalError,
   Int32List? hiddenNodes,
 }) {
@@ -77,7 +85,12 @@ MatchedDocument cascadeDocument({
     }
     if (matched.length > 1) matched.sort(cascade.compare);
 
-    elementSets[n] = cascade.run(matched, null, inlineStyle(n));
+    elementSets[n] = cascade.run(
+      matched,
+      null,
+      inlineStyle(n),
+      hints: hints?.call(n),
+    );
     if (pseudoMask != 0) {
       for (var k = 0; k < pseudoCount; k++) {
         if (pseudoMask & (1 << k) == 0) continue;
@@ -293,10 +306,17 @@ final class _Cascade {
   }
 
   /// Cascata das regras [sorted] (já em ordem crescente de prioridade) que
-  /// têm o pseudo-elemento [pseudo], mais [inline]; devolve o índice do
-  /// conjunto internado.
-  int run(List<int> sorted, PseudoElement? pseudo, List<Declaration>? inline) {
+  /// têm o pseudo-elemento [pseudo], mais [hints] e [inline]; devolve o
+  /// índice do conjunto internado.
+  int run(
+    List<int> sorted,
+    PseudoElement? pseudo,
+    List<Declaration>? inline, {
+    List<Declaration>? hints,
+  }) {
     _pass(sorted, pseudo, userAgent: true, important: false);
+    // Atributos do HTML: nunca são `!important`.
+    _inline(hints, important: false);
     _pass(sorted, pseudo, userAgent: false, important: false);
     _inline(inline, important: false);
     _pass(sorted, pseudo, userAgent: false, important: true);
