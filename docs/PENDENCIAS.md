@@ -2722,7 +2722,9 @@ ruby e sem chamada) já entraram.
   - Com `cellpadding="0"`, colunas vizinhas podem ficar encostadas em livros que
     as separam por `padding` lateral num `span`, que o Galley não aplica em
     texto em linha (PG 46711).
-  - Numa tabela espremida, o `cellpadding` tira espaço das letras (PG 26688).
+  - Tabela que não cabe cede o padding lateral das células até 1 px; sem borda,
+    colunas vizinhas podem ficar a 2 px uma da outra (PG 77789, número do item
+    e título).
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
@@ -2808,8 +2810,11 @@ se não entrarem, vêm para cá:
 
 Da comparação com o Kindle (0.2.5):
 
-- **Tabela larga que encolhe a letra até caber, com botão de ampliar:** é o que
-  o Kindle faz; o Galley deixa a tabela avançar até a página.
+- **Tabela larga que encolhe a letra até caber, até um piso de tamanho, com
+  botão de ampliar:** é o que o Kindle faz; o Galley cede o padding lateral das
+  células e, se não basta, ainda parte palavras (PG 26688). Contraria a letra
+  escolhida pelo leitor: decisão do usuário. Pesquisa:
+  `.superpowers/release-0.3.0/pesquisa-tabela-larga.md`.
 
 Do SP8, a reavaliar depois (livros que usam, em público 20 / Gutenberg 300 /
 reais 30; os reais são poucos e parecidos entre si, então zero ali não garante
