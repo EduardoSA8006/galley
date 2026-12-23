@@ -212,7 +212,8 @@ final class FlowEnd extends FlowStep {
 /// intrínseca; `width`/`height` CSS valem (um só dado → proporção); depois
 /// reduzidas, mantendo a proporção, para caber na largura disponível e na
 /// altura do fragmentador; sem tamanho legível → `layout.imageUnreadable`
-/// e o `alt` como texto. `inline-block`: largura shrink-to-fit
+/// e o `alt` como texto (sem `alt`, o espaço de `width` e `height` em px).
+/// `inline-block`: largura shrink-to-fit
 /// (`min(max(mínima, disponível), máxima)`), layout interno, vira
 /// placeholder no parágrafo. Áreas ≤ 0 (ou não finitas) viram 1 px.
 final class FlowLayouter {
@@ -3007,8 +3008,33 @@ final class FlowLayouter {
 
   // -------------------------------------------------------------- imagens
 
+  /// Tamanho de [box] para o layout: o do arquivo ou, se ilegível, o do
+  /// espaço que ela ainda ocupa ([_reservedSize]); `null` se nenhum.
+  ImageSize? _sizeOf(ImageBox box) => _readableSize(box) ?? _reservedSize(box);
+
+  /// Espaço de uma `<img>` ilegível sem `alt`, com `width` e `height` em px
+  /// (do CSS ou dos atributos). Com `alt`, sai o texto dele; com `alt=""`,
+  /// nada, porque o livro diz que ela é só enfeite.
+  ImageSize? _reservedSize(ImageBox box) {
+    if (box.alt != null || box.svgCover || box.path == document.path) {
+      return null;
+    }
+    final s = _own(box);
+    if (s == null) return null;
+    double px(int property) {
+      final v = s[property];
+      return v is CssLength && v.percent == 0 && v.vw == 0 && v.vh == 0
+          ? v.px
+          : 0;
+    }
+
+    final width = px(PropertyId.width);
+    final height = px(PropertyId.height);
+    return width > 0 && height > 0 ? ImageSize(width, height) : null;
+  }
+
   /// Tamanho intrínseco de [box] (o do `<svg>` prevalece), ou `null`.
-  ImageSize? _sizeOf(ImageBox box) {
+  ImageSize? _readableSize(ImageBox box) {
     final s = box.intrinsicSize ?? context.imageSizes[box.path];
     if (s == null) return null;
     if (!(s.width > 0) || !(s.height > 0)) return null;
@@ -3157,7 +3183,10 @@ final class FlowLayouter {
     );
     if (decoration != null) out.entries.add(decoration);
     final paintable = box.svgCover || box.path != document.path;
-    if (paintable) {
+    if (_readableSize(box) == null) {
+      // Só o espaço ([_reservedSize]).
+      _reportUnreadable(box);
+    } else if (paintable) {
       var fit = _keyword(s, PropertyId.objectFit, CssKeywords.fill);
       final par = box.svgCover ? box.intrinsicSize?.preserveAspectRatio : null;
       if (par != null) {
@@ -5991,8 +6020,10 @@ final class FlowLayouter {
     for (final i in t.limitedCells) {
       _reportLimited(
         t.cellAt(i).node,
-        'cell padding/border larger than the column: reduced to keep the '
-        'content on the page',
+        t.paddingYielded
+            ? 'table wider than the area: side padding of the cell reduced'
+            : 'cell padding/border larger than the column: reduced to keep the '
+                  'content on the page',
       );
     }
     if (t.overflowing) {
