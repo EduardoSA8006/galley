@@ -540,9 +540,10 @@ class _FragmentViewState extends State<FragmentView> {
     } else {
       final old = _shown;
       if (shown.layout.pages.isEmpty &&
-          (old?.layout.pages.isNotEmpty ?? false)) {
-        // O layout falhou (o paginador deixa o fragmento vazio e relata): fica
-        // o que estava.
+          (widget.onlyVisible || (old?.layout.pages.isNotEmpty ?? false))) {
+        // O layout falhou (o paginador deixa o fragmento vazio e relata), ou a
+        // tabela não tem nada: fica o que estava, ou o `placeholder`. A nota
+        // vazia na primeira abertura fica vazia.
         job
           ..cancel()
           ..failed = true;

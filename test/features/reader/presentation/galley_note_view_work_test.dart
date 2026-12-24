@@ -35,9 +35,13 @@ final class _Measurer implements TextMeasurer {
   late final FakeTextMeasurer inner;
   bool broken = false;
 
+  /// Falha no layout: o paginador relata e deixa a nota sem faixa.
+  bool brokenLayout = false;
+
   @override
-  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
-      _Measured(inner.layout(spec, width), this);
+  MeasuredParagraph layout(ParagraphSpec spec, double width) => brokenLayout
+      ? throw StateError('quebrou')
+      : _Measured(inner.layout(spec, width), this);
 
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
@@ -252,6 +256,19 @@ void main() {
     await r.settle();
     expect(r.strips.first, same(shown.first));
     expect(r.h.diagnostics(DiagnosticCodes.readerLayoutFailed), hasLength(2));
+    await r.close();
+  });
+
+  testWidgets('o layout falha na primeira abertura: a nota fica vazia, sem '
+      'laço', (tester) async {
+    final r = await _Rig.open(tester);
+    r.measurer.brokenLayout = true;
+    await r.show('r1', 300);
+    await r.settle();
+    expect(find.byKey(_placeholder), findsNothing);
+    expect(tester.getSize(find.byType(GalleyNoteView)).height, 0);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    r.measurer.brokenLayout = false;
     await r.close();
   });
 

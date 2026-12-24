@@ -515,6 +515,56 @@ void main() {
     });
   });
 
+  for (final own in [true, false]) {
+    testWidgets('o layout falha na primeira abertura, com a medida boa: '
+        '${own ? 'o placeholder do app fica' : 'o indicador some'}, sem laço; '
+        'a próxima troca tenta de novo', (tester) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      final table = await r.table('t');
+      r.measurer.brokenLayout = true;
+      await r.show(
+        own
+            ? r.view(table)
+            : GalleyTableView(controller: r.h.controller, table: table),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(r.waiting, own);
+      expect(find.byType(TableWaiting), findsOneWidget);
+      expect(find.byType(TableSpinner), findsNothing);
+      expect(
+        tester.getSize(find.byType(GalleyTableView)).height,
+        greaterThan(0),
+      );
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(r.h.source.tableCalls, hasLength(1), reason: 'sem laço');
+      // A falha do layout e a do layout simples: uma tentativa.
+      expect(
+        r.h.diagnostics(DiagnosticCodes.layoutInternalError),
+        hasLength(2),
+      );
+
+      r.measurer.brokenLayout = false;
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.25),
+      );
+      await r.settle();
+      expect(find.byType(TableWaiting), findsNothing);
+      expect(r.strips(), isNotEmpty);
+      await r.close();
+    });
+  }
+
+  testWidgets('tabela sem nada: o placeholder fica, sem diagnóstico', (
+    tester,
+  ) async {
+    final r = await _Rig.open(tester, '<p>Antes.</p><table id="t"></table>');
+    await r.show(r.view(await r.table('t')));
+    expect(r.waiting, isTrue);
+    expect(r.h.diagnostics(DiagnosticCodes.readerLayoutFailed), isEmpty);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await r.close();
+  });
+
   testWidgets('duas vistas da mesma tabela: cada uma com o seu fragmento, '
       'devolvido ao fechar', (tester) async {
     final r = await _Rig.open(tester, _wide(12, 12), raw: true);
