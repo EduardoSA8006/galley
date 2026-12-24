@@ -413,6 +413,12 @@ const double _kMinBorderedPadding = 1;
 /// textos de duas colunas a 16 px, para não parecerem um só.
 const double _kMinOpenPadding = 0.2;
 
+/// Até quantas tabelas, uma dentro da outra, [TableLayouter] olha numa célula
+/// para saber quanto o padding dela pode ceder; com mais, a tabela não cede.
+/// Cada tabela olha as de dentro: sem limite, o trabalho cresceria com o
+/// quadrado da profundidade, que o livro escolhe.
+const int _kMaxNestedTables = 8;
+
 /// Tentativas de devolver padding às células depois de a tabela caber.
 const int _kYieldSteps = 3;
 
@@ -1171,7 +1177,9 @@ final class TableLayouter {
     // O que o conteúdo usa do padding, por lado.
     Float64List? used;
     for (var i = 0; i < _cells.length; i++) {
-      final (outL, outR) = _overhang(_cells[i], target, squeezed: squeezed);
+      final overhang = _overhang(_cells[i], target, squeezed: squeezed);
+      if (overhang == null) return null;
+      final (outL, outR) = overhang;
       if (outL <= 0 && outR <= 0) continue;
       final l = i * 4 + _left;
       final r = i * 4 + _right;
@@ -1253,7 +1261,9 @@ final class TableLayouter {
   /// [squeezed]: as palavras não vão caber, e o layout da célula reduz as
   /// margens e o padding dos blocos dela; o espaço que eles dão não conta. O
   /// `%` negativo é sobre [width], a maior largura que a célula pode ter.
-  (double, double) _overhang(
+  ///
+  /// `null` se há tabelas demais uma dentro da outra ([_kMaxNestedTables]).
+  (double, double)? _overhang(
     TableCellBox cell,
     double width, {
     required bool squeezed,
@@ -1272,21 +1282,32 @@ final class TableLayouter {
       return v > 0 && v.isFinite ? v : 0;
     }
 
-    // Cada bloco com o começo e o fim do conteúdo dele na célula.
-    final stack = <(LayoutBox, double, double)>[(cell, 0, 0)];
+    // Cada bloco com o começo e o fim do conteúdo dele na célula, e em
+    // quantas tabelas de dentro está.
+    final stack = <(LayoutBox, double, double, int)>[(cell, 0, 0, 0)];
     while (stack.isNotEmpty) {
-      final (box, l, r) = stack.removeLast();
+      final (box, l, r, tables) = stack.removeLast();
+      debugOverhangVisits++;
       if (l < -left) left = -l;
       if (r < -right) right = -r;
       if (box is TableBox) {
         // O padding das células de dentro cede por conta própria.
+        if (tables == _kMaxNestedTables) return null;
         for (final row in box.rows) {
-          if (row.cells.isEmpty) continue;
+          final cells = row.cells;
+          if (cells.isEmpty) continue;
+          // Uma vez só, com os dois lados: duas dobrariam a cada tabela.
+          if (cells.length == 1) {
+            stack.add((cells.first, l, r, tables + 1));
+            continue;
+          }
           stack
-            ..add((row.cells.first, l, double.infinity))
-            ..add((row.cells.last, double.infinity, r));
+            ..add((cells.first, l, double.infinity, tables + 1))
+            ..add((cells.last, double.infinity, r, tables + 1));
         }
-        if (box.caption case final caption?) stack.add((caption, l, r));
+        if (box.caption case final caption?) {
+          stack.add((caption, l, r, tables + 1));
+        }
         continue;
       }
       if (box is! BlockBox) continue;
@@ -1309,7 +1330,7 @@ final class TableLayouter {
         if (inner is InlineContentBox) continue;
         final c = styles.own(inner);
         if (c == null) {
-          stack.add((inner, l, r));
+          stack.add((inner, l, r, tables));
           continue;
         }
         var cl =
@@ -1324,7 +1345,7 @@ final class TableLayouter {
           cl += positive(c, PropertyId.paddingLeft);
           cr += positive(c, PropertyId.paddingRight);
         }
-        stack.add((inner, cl, cr));
+        stack.add((inner, cl, cr, tables));
       }
     }
     return (left, right);
@@ -2066,6 +2087,10 @@ final class TableLayouter {
   /// `false` mede a tabela sem [_yieldPadding], para comparar.
   @visibleForTesting
   static bool debugYieldsPadding = true;
+
+  /// Caixas que [_overhang] visitou, somando todas as tabelas.
+  @visibleForTesting
+  static int debugOverhangVisits = 0;
 
   /// Passadas de [_bounds].
   @visibleForTesting

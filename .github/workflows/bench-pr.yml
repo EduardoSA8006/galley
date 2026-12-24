@@ -7,11 +7,12 @@
 # `bench-flutter-layout.yml`. O envio ao Bencher fica no
 # `bench-pr-upload.yml` (workflow_run), que nunca executa código do PR.
 #
-# Regressão ou checksum divergente intencional: o rótulo
-# `perf-regression-accepted` (só quem tem acesso de escrita aplica) faz os
-# agregadores aprovarem com aviso, listando o que foi aceito no resumo. O
-# rótulo vem do evento `pull_request` (via env), nunca do código do PR.
-# Aplicar ou tirar o rótulo roda o workflow de novo.
+# Mudança intencional: dois rótulos (só quem tem acesso de escrita aplica)
+# fazem os agregadores aprovarem com aviso, listando no resumo o que cada um
+# aceitou. `output-change-accepted` aceita só checksum divergente (o
+# resultado mudou); `perf-regression-accepted` aceita regressão e checksum.
+# Os rótulos vêm do evento `pull_request` (via env), nunca do código do PR.
+# Aplicar ou tirar um rótulo roda o workflow de novo.
 name: bench-pr
 
 on:
@@ -71,7 +72,7 @@ jobs:
       # o heap noutro formato não pode mudar a contagem. Teste `slow`, fora
       # do `dart test -x slow` do ci.yml; só na 1ª fatia (~1-2 min) e antes
       # do gate: se falhar, a fatia fica sem artefato e o gate reprova
-      # sempre (o rótulo de regressão aceita não o cobre).
+      # sempre (nenhum rótulo o cobre).
       - name: Controle do settleHeap (só na 1ª fatia)
         if: strategy.job-index == 0
         working-directory: benchmark
@@ -133,8 +134,9 @@ jobs:
         continue-on-error: true
       - name: Juntar as fatias e decidir
         env:
-          # Rótulo lido do evento (metadado do PR), nunca do código.
+          # Rótulos lidos do evento (metadado do PR), nunca do código.
           ACCEPT_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-accepted') }}
+          ACCEPT_OUTPUT_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'output-change-accepted') }}
           NEEDS_RESULT: ${{ needs.instructions-shard.result }}
         run: bash .github/scripts/bench-aggregate.sh shards out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,8 +232,9 @@ jobs:
         continue-on-error: true
       - name: Juntar as fatias e decidir
         env:
-          # Rótulo lido do evento (metadado do PR), nunca do código.
+          # Rótulos lidos do evento (metadado do PR), nunca do código.
           ACCEPT_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-accepted') }}
+          ACCEPT_OUTPUT_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'output-change-accepted') }}
           NEEDS_RESULT: ${{ needs.ab-shard.result }}
         run: bash .github/scripts/bench-aggregate.sh shards out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

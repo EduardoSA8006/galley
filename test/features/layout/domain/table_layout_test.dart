@@ -1282,6 +1282,27 @@ void main() {
       expect(l, closeTo(r, 0.01));
     });
 
+    test('uma célula com tabelas aninhadas conta os dois lados do conteúdo', () {
+      final t = _layouter(
+        '<table><tr><td>$word<table><tr><td><p style="margin:0 -9px 0 -5px">b</p>'
+        '</td></tr></table></td><td>$word</td></tr></table>',
+        css: '$_css td{padding:0 21px}',
+        width: 90,
+      );
+      near([insets(t).first], [(8.2, 12.2)]);
+    });
+
+    test('com mais de 8 tabelas uma dentro da outra, a de fora não cede', () {
+      TableLayouter at(int inner) => _layouter(
+        '<table><tr><td>$word${'<table><tr><td>' * inner}b'
+        '${'</td></tr></table>' * (inner + 1)}',
+        css: '$_css td{padding:0 21px}',
+        width: 60,
+      );
+      expect(at(8).paddingYielded, isTrue);
+      expect(at(9).paddingYielded, isFalse);
+    });
+
     test('resolver outra vez, noutra largura: parte do padding do livro', () {
       for (final css in [
         'td{padding:0 20px;width:100px}',
