@@ -160,13 +160,14 @@ InlineParagraph paragraphOf(
   int index = 0,
   AtomicSize? atomicSize,
   double viewportWidth = 448,
+  double containingWidth = kTestContentWidth,
 }) {
   final c = chapter(body, css: css, prefs: prefs);
   return buildInlineParagraph(
     inlineBoxes(c)[index],
     c.styled,
     c.document.tree,
-    containingWidth: kTestContentWidth,
+    containingWidth: containingWidth,
     viewportWidth: viewportWidth,
     viewportHeight: 624,
     fonts: fonts,
