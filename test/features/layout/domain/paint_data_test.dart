@@ -199,7 +199,7 @@ void main() {
     test('borda transparente ou não, a tabela que não cabe é a mesma', () {
       for (final collapse in ['separate', 'collapse']) {
         TestChapter of(String color) => chapter(
-          '<table>${'<tr>${'<td>casa de campo</td>' * 6}</tr>' * 40}</table>',
+          '<table>${'<tr>${'<td>casa de campo</td>' * 7}</tr>' * 40}</table>',
           css:
               'body{margin:0} table{border-collapse:$collapse} '
               'td{border:1px solid $color;padding:4px 21px}',
