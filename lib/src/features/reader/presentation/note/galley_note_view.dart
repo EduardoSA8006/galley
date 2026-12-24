@@ -74,7 +74,10 @@ class GalleyNoteView extends StatefulWidget {
 
   /// Content of the note that answers a long press with a [LinkLongPressed],
   /// with `fromNote: true` and its rectangle in the coordinates of this widget.
-  /// Empty by default.
+  /// Empty by default. A screen reader can also long press these links.
+  ///
+  /// Nothing is emitted with two fingers on the note, or if the note moves on
+  /// the screen under the finger.
   final Set<LongPressTarget> longPressTargets;
 
   @override

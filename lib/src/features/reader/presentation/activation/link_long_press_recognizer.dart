@@ -12,7 +12,11 @@ import 'package:meta/meta.dart' show internal;
 final class LinkLongPressRecognizer<T extends Object>
     extends LongPressGestureRecognizer {
   /// Cria o reconhecedor; [hitAt] dá o link num ponto local.
-  LinkLongPressRecognizer({required this.hitAt, super.debugOwner}) {
+  LinkLongPressRecognizer({
+    required this.hitAt,
+    this.alone = false,
+    super.debugOwner,
+  }) {
     onLongPressStart = (details) {
       final hit = _hit;
       if (hit != null) onHold?.call(hit, details.localPosition);
@@ -23,15 +27,46 @@ final class LinkLongPressRecognizer<T extends Object>
   /// vez por `down` do botão principal.
   T? Function(ui.Offset localPosition) hitAt;
 
+  /// Só vale com um dedo na vista: com dois, o gesto é o de ampliar, do app.
+  /// Sem isto, o segundo dedo não tira o link do primeiro.
+  final bool alone;
+
+  /// Os dedos na vista, com [alone].
+  final Set<int> _down = {};
+
   /// O link foi segurado até o prazo, com o dedo ainda na tela.
   void Function(T hit, ui.Offset localPosition)? onHold;
 
   T? _hit;
 
   @override
+  void addPointer(PointerDownEvent event) {
+    super.addPointer(event);
+    if (alone && _down.add(event.pointer)) {
+      GestureBinding.instance.pointerRouter.addRoute(event.pointer, _track);
+    }
+  }
+
+  void _track(PointerEvent event) {
+    if (event is! PointerUpEvent && event is! PointerCancelEvent) return;
+    _down.remove(event.pointer);
+    GestureBinding.instance.pointerRouter.removeRoute(event.pointer, _track);
+  }
+
+  @override
+  void dispose() {
+    for (final pointer in _down) {
+      GestureBinding.instance.pointerRouter.removeRoute(pointer, _track);
+    }
+    _down.clear();
+    super.dispose();
+  }
+
+  @override
   bool isPointerAllowed(PointerDownEvent event) {
     // Com um dedo já no link, o segundo é dos outros gestos.
     if (state != GestureRecognizerState.ready ||
+        _down.isNotEmpty ||
         event.buttons != kPrimaryButton ||
         !super.isPointerAllowed(event)) {
       return false;
@@ -42,8 +77,9 @@ final class LinkLongPressRecognizer<T extends Object>
 
   @override
   void handleNonAllowedPointer(PointerDownEvent event) {
-    // O `super` desistiria do dedo que já segura o link, e a seleção ficaria
-    // com ele.
+    // O `super` desiste do dedo que já segura o link. No leitor, a seleção
+    // ficaria com ele.
+    if (alone) super.handleNonAllowedPointer(event);
   }
 
   @override

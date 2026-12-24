@@ -55,10 +55,11 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 /// translucent blue). [enableSelection] turns the selection gestures on; when
 /// it is off, `GalleyController.select` still works, without handles.
 /// Pressing and holding selects the word (dragging without releasing extends
-/// it), except on a link when [longPressTargets] asks for links, and the handles, in a `Stack` over the pages, adjust the ends; a
-/// handle held at the edge turns the page (or scrolls) without leaving the
-/// chapter. A tap while a selection is active only clears it: it does not
-/// reach the highlights, the edges or [onTap].
+/// it), except on a link when [longPressTargets] asks for links. The handles,
+/// in a `Stack` over the pages, adjust the ends; a handle held at the edge
+/// turns the page (or scrolls) without leaving the chapter. A tap while a
+/// selection is active only clears it: it does not reach the highlights, the
+/// edges or [onTap].
 class GalleyReader extends StatefulWidget {
   /// Creates a reader that shows the book opened in [controller].
   const GalleyReader({
@@ -137,6 +138,8 @@ class GalleyReader extends StatefulWidget {
   ///
   /// A link wins over the [doubleTapTargets] around it and over the [edgeTaps]
   /// zones. A link that leads nowhere in the book is not a target.
+  ///
+  /// A screen reader can also long press the links on screen.
   final Set<LongPressTarget> longPressTargets;
 
   /// The name a screen reader gives to a table that can be activated and has

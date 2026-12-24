@@ -447,6 +447,86 @@ void main() {
       }
     });
 
+    /// Uma nota que é só links, um por palavra.
+    Future<EpubBook> many() async => (await notesBook({
+      'cap1.xhtml':
+          '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a>.</p>'
+          '<aside epub:type="footnote" id="n1"><p>${[for (var i = 0; i < 80; i++) '<a href="http://h$i">elo$i</a>'].join(' ')}</p></aside>',
+    })).book;
+
+    testWidgets('a vista se move com o dedo parado: nada; parada, sai', (
+      tester,
+    ) async {
+      for (final move in [true, false]) {
+        final r = await _open(tester, many, longPressTargets: links);
+        final note = await r.tapNote('r1');
+        final top = ValueNotifier<double>(100);
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ValueListenableBuilder(
+                valueListenable: top,
+                builder: (_, y, child) =>
+                    Transform.translate(offset: Offset(0, y), child: child),
+                child: SizedBox(
+                  width: _noteWidth,
+                  child: GalleyNoteView(
+                    controller: r.c,
+                    note: note,
+                    longPressTargets: links,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await r.settle();
+        r.h.events.clear();
+        final g = await tester.startGesture(_linkInNote(r, 'elo9'));
+        await tester.pump(const Duration(milliseconds: 100));
+        if (move) top.value = 60;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await g.up();
+        await r.settle();
+        expect(r.events<LinkLongPressed>(), hasLength(move ? 0 : 1));
+        await r.close();
+        top.dispose();
+      }
+    });
+
+    testWidgets('a letra muda com o dedo na tela e outro link fica sob ele: '
+        'nada; sem mudar, sai', (tester) async {
+      for (final change in [true, false]) {
+        final r = await _open(tester, many, longPressTargets: links);
+        await r.show(await r.tapNote('r1'));
+        r.h.events.clear();
+        final p = _linkInNote(r, 'elo9');
+        final g = await tester.startGesture(p);
+        await tester.pump(const Duration(milliseconds: 50));
+        if (change) {
+          r.c.preferences = const ReaderPreferences(fontSize: Preference(1.5));
+          for (var i = 0; i < 20; i++) {
+            await r.settle();
+          }
+          expect(_linkInNote(r, 'elo9'), isNot(p));
+          final now = [
+            for (var i = 0; i < 80; i++)
+              if (_linkBoxInNote(r, 'elo$i').contains(p)) i,
+          ];
+          expect(now, isNot(contains(9)));
+          expect(now, isNotEmpty, reason: 'controle: outro link ali');
+        }
+        await tester.pump(const Duration(milliseconds: 600));
+        await g.up();
+        await r.settle();
+        expect(r.events<LinkLongPressed>(), hasLength(change ? 0 : 1));
+        await r.close();
+      }
+    });
+
     testWidgets('link sem destino: nada', (tester) async {
       final r = await _open(
         tester,

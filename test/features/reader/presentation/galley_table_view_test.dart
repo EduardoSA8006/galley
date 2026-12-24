@@ -1433,6 +1433,113 @@ void main() {
       });
     }
 
+    /// Uma linha de links, um por célula, bem mais larga que a tela.
+    final many =
+        '<table id="t"><tr>${[for (var i = 0; i < 40; i++) '<td><a href="http://h$i">elo$i</a></td>'].join()}</tr></table>';
+
+    testWidgets('a vista ampliada ainda corre do arremesso: nada; parada, '
+        'sai', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, many);
+      final zoom = TransformationController();
+      addTearDown(zoom.dispose);
+      await r.pump(
+        InteractiveViewer(
+          constrained: false,
+          boundaryMargin: const EdgeInsets.all(double.infinity),
+          transformationController: zoom,
+          child: r.view(await r.table('t'), longPressTargets: links),
+        ),
+      );
+      await r.settle();
+      double dx() => zoom.value.getTranslation().x;
+      await tester.flingFrom(
+        global(tester, boxOf('elo15').center),
+        const Offset(-100, 0),
+        1500,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      final p = global(tester, boxOf('elo15').center);
+      r.h.events.clear();
+      final before = dx();
+      final g = await tester.startGesture(p);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(dx(), lessThan(before - 5), reason: 'controle: a vista andou');
+      await r.settle();
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.h.events.whereType<LinkLongPressed>(), isEmpty);
+
+      // Controle: parada, segurar um link emite.
+      await (await press(tester, global(tester, boxOf('elo15').center))).up();
+      await r.settle();
+      expect(r.h.events.whereType<LinkLongPressed>(), hasLength(1));
+      semantics.dispose();
+      await r.close();
+    });
+
+    testWidgets('dois dedos parados: nada, em qualquer ordem; um só, sai', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+      await r.show(r.view(await r.table('t'), longPressTargets: links));
+      final link = global(tester, boxOf('elo').center);
+      final beside = link + const Offset(100, 0);
+      r.h.events.clear();
+      for (final (first, second) in [(link, beside), (beside, link)]) {
+        final a = await tester.startGesture(first, pointer: 71);
+        await tester.pump(const Duration(milliseconds: 100));
+        final b = await tester.startGesture(second, pointer: 72);
+        await tester.pump(const Duration(milliseconds: 600));
+        await a.up();
+        await b.up();
+        await r.settle();
+        expect(r.h.events.whereType<LinkLongPressed>(), isEmpty);
+      }
+      // Os dedos subiram: um só volta a valer.
+      await (await press(tester, link)).up();
+      await r.settle();
+      expect(r.h.events.whereType<LinkLongPressed>(), hasLength(1));
+      semantics.dispose();
+      await r.close();
+    });
+
+    testWidgets('a letra muda com o dedo na tela e outro link fica sob ele: '
+        'nada; sem mudar, sai', (tester) async {
+      final semantics = tester.ensureSemantics();
+      for (final change in [true, false]) {
+        final r = await _Rig.open(tester, many);
+        await r.show(r.view(await r.table('t'), longPressTargets: links));
+        final box = boxOf('elo6');
+        final g = await tester.startGesture(global(tester, box.center));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (change) {
+          r.h.controller.preferences = const ReaderPreferences(
+            fontSize: Preference(1.5),
+          );
+          await r.until(() => boxOf('elo6') != box);
+          await r.settle();
+          final now = [
+            for (var i = 0; i < 6; i++)
+              if (boxOf('elo$i').contains(box.center)) i,
+          ];
+          expect(now, hasLength(1), reason: 'controle: outro link ali');
+        }
+        await tester.pump(const Duration(milliseconds: 600));
+        await g.up();
+        await r.settle();
+        expect(
+          r.h.events.whereType<LinkLongPressed>(),
+          hasLength(change ? 0 : 1),
+        );
+        await r.close();
+      }
+      semantics.dispose();
+    });
+
     testWidgets('fora do link e num link sem destino, o gesto é do app', (
       tester,
     ) async {

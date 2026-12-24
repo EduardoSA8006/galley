@@ -182,6 +182,13 @@ final _moves = <String, Future<void> Function(ActivationRig r)>{
   ),
 };
 
+/// O que, num livro de uma página só, não muda nada na tela.
+final _stays = <String, Future<void> Function(GalleyController c)>{
+  'next no fim do livro': (c) => c.next(),
+  'previous no começo': (c) => c.previous(),
+  'goTo para a mesma página': (c) => c.goToSpine(0),
+};
+
 void main() {
   group('sessão', () {
     testWidgets('externo: a interação e o evento, na hora, sem worker', (
@@ -295,45 +302,114 @@ void main() {
       await r.close();
     });
 
-    for (final MapEntry(key: name, value: move) in _moves.entries) {
-      testWidgets('$name na espera: nada; o toque simples sai como hoje', (
-        t,
-      ) async {
-        for (final long in [true, false]) {
-          final r = await _open(t);
-          final hold = r.h.source.holdNote = Completer<void>();
-          if (long) {
-            r.hold('r1');
-          } else {
-            r.session.tapLink(r.pointOf('r1'));
+    for (final layout in [_paged, _scroll]) {
+      final mode = layout.mode.name;
+      for (final MapEntry(key: name, value: move) in _moves.entries) {
+        testWidgets('$name na espera ($mode): nada; o toque simples sai como '
+            'hoje', (t) async {
+          for (final long in [true, false]) {
+            final r = await _open(t, layout: layout);
+            final hold = r.h.source.holdNote = Completer<void>();
+            if (long) {
+              r.hold('r1');
+            } else {
+              r.session.tapLink(r.pointOf('r1'));
+            }
+            await move(r);
+            hold.complete();
+            await r.answer();
+            expect(r.held, isEmpty);
+            expect(r.tapped, hasLength(long ? 0 : 1));
+            expect(t.takeException(), isNull);
+            await r.close();
           }
-          await move(r);
+        });
+      }
+
+      for (final MapEntry(key: name, value: stay) in _stays.entries) {
+        testWidgets('$name na espera ($mode): a tela não muda, e o evento '
+            'sai', (t) async {
+          final r = await _open(
+            t,
+            layout: layout,
+            chapters: 1,
+            body: (_) =>
+                '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a> '
+                'corria.</p>'
+                '<aside epub:type="footnote" id="n1"><p>Nota.</p></aside>',
+          );
+          final box = r.boxOf('r1');
+          final hold = r.h.source.holdNote = Completer<void>();
+          r.hold('r1');
+          await r.h.run(() => stay(r.c));
+          expect(r.boxOf('r1'), box, reason: 'controle: nada mudou');
           hold.complete();
           await r.answer();
-          expect(r.held, isEmpty);
-          expect(r.tapped, hasLength(long ? 0 : 1));
-          expect(t.takeException(), isNull);
+          expect(r.held.single.anchorRect, box);
+          await r.close();
+        });
+      }
+
+      testWidgets('goTo pedido antes do toque longo e pousado na espera '
+          '($mode): nada; sem ele, um evento', (t) async {
+        for (final jump in [true, false]) {
+          final r = await _open(t, layout: layout);
+          final hold = r.h.source.holdNote = Completer<void>();
+          if (jump) {
+            unawaited(r.c.goToSpine(2));
+            expect(r.session.hasPendingRequest, isTrue);
+          }
+          r.hold('r1');
+          if (jump) await r.h.until(() => r.h.currentPage?.spine == 2);
+          hold.complete();
+          await r.answer();
+          expect(r.held, hasLength(jump ? 0 : 1));
           await r.close();
         }
       });
+
+      testWidgets('a resposta chega com um salto ainda por pousar ($mode): '
+          'nada; o externo, que não espera, sai', (t) async {
+        final r = await _open(t, layout: layout);
+        final hold = r.h.source.holdNote = Completer<void>();
+        r.hold('r1');
+        unawaited(r.c.goToSpine(2));
+        hold.complete();
+        await t.runAsync(() => Future<void>.delayed(Duration.zero));
+        await t.idle();
+        expect(r.session.hasPendingRequest, isTrue);
+        r.hold('ext');
+        await t.idle();
+        expect(r.held.map((e) => e.link), [isA<ExternalLink>()]);
+        await r.answer();
+        expect(r.held, hasLength(1));
+        await r.close();
+      });
     }
 
-    testWidgets('goTo pedido antes do toque longo e pousado na espera: nada; '
-        'sem ele, um evento', (t) async {
-      for (final jump in [true, false]) {
-        final r = await _open(t);
-        final hold = r.h.source.holdNote = Completer<void>();
-        if (jump) {
-          unawaited(r.c.goToSpine(2));
-          expect(r.session.hasPendingRequest, isTrue);
-        }
-        r.hold('r1');
-        if (jump) await r.h.until(() => r.h.currentPage?.spine == 2);
-        hold.complete();
-        await r.answer();
-        expect(r.held, hasLength(jump ? 0 : 1));
-        await r.close();
+    testWidgets('rolagem, pelo leitor de tela: o link fora da tela não emite; '
+        'à vista, sai', (t) async {
+      final r = await _open(t, layout: _scroll);
+      final (start, end) = r.rangeOf('ext');
+      final box = r.boxOf('ext');
+      final key = r.session.viewGeometry.first.$1;
+      final action = r.session.linkLongPressActionOf(key, r.byId('ext'))!;
+      for (final (by, count) in [(10.0, 1), (300.0, 0), (6000.0, 0)]) {
+        r.scroll.jumpTo(by);
+        await r.settle();
+        // Controle: à vista; acima da tela, com a faixa ainda montada; e sem
+        // caixa nenhuma.
+        expect(r.c.rectsFor(start, end), switch (by) {
+          10 => [box.shift(const Offset(0, -10))],
+          300 => [box.shift(const Offset(0, -300))],
+          _ => isEmpty,
+        });
+        r.h.events.clear();
+        action();
+        await t.idle();
+        expect(r.held, hasLength(count), reason: '$by');
       }
+      await r.close();
     });
 
     testWidgets('fala à vista na espera: o evento sai', (t) async {
@@ -604,6 +680,46 @@ void main() {
         await r.close();
       });
 
+      testWidgets('a letra muda com o dedo na tela e outro link fica sob '
+          'ele: nada; sem mudar, sai', (t) async {
+        for (final change in [true, false]) {
+          final r = await _open(
+            t,
+            layout: layout,
+            reader: _reader(),
+            body: (_) =>
+                [for (var i = 0; i < 300; i++) '<a href="http://h$i">elo$i</a>']
+                    .join(' '),
+          );
+          const p = Offset(150, 200);
+          var at = p;
+          while (r.session.linkHitAt(at) == null) {
+            at += const Offset(0, 3);
+            expect(at.dy, lessThan(260));
+          }
+          final before = r.session.linkHitAt(at)!;
+          final g = await t.startGesture(at);
+          await t.pump(const Duration(milliseconds: 50));
+          if (change) {
+            final style = r.session.styleGeneration;
+            r.c.preferences = const ReaderPreferences(
+              fontSize: Preference(1.5),
+            );
+            await r.h.until(() => r.session.styleGeneration != style);
+            await r.settle();
+            final now = r.session.linkHitAt(at);
+            expect(now, isNotNull, reason: 'controle: há um link ali');
+            expect(before.isSameAs(now), isFalse, reason: 'e é outro');
+          }
+          expect(r.held, isEmpty);
+          await t.pump(const Duration(milliseconds: 600));
+          await g.up();
+          await r.answer();
+          expect(r.held, hasLength(change ? 0 : 1));
+          await r.close();
+        }
+      });
+
       testWidgets('desligado: nenhum reconhecedor, e segurar o link '
           'seleciona', (t) async {
         final r = await _open(t, layout: layout);
@@ -684,19 +800,30 @@ void main() {
   });
 
   testWidgets('páginas: o dedo desce durante a virada: nada', (t) async {
-    final r = await _open(t, reader: _reader());
-    final p = r.pointOf('ext');
+    // Um link só, por várias páginas: o mesmo sob o dedo do começo ao fim.
+    final r = await _open(
+      t,
+      reader: _reader(),
+      body: (i) => i > 0
+          ? _body(i)
+          : '<p><a href="http://x">'
+                '${List.filled(900, 'elo').join(' ')}</a></p>',
+    );
+    var p = const Offset(150, 200);
+    while (r.session.linkHitAt(p) == null) {
+      p += const Offset(0, 3);
+      expect(p.dy, lessThan(260));
+    }
     await r.h.run(r.c.next);
-    await t.pumpAndSettle();
-    await r.h.run(r.c.previous);
+    await t.pump();
     await t.pump(const Duration(milliseconds: 200));
+    expect(r.session.linkHitAt(p), isNotNull, reason: 'controle');
     await (await r.press(p)).up();
     await t.pumpAndSettle();
     await r.answer();
     expect(r.held, isEmpty);
-    // Controle: parada na mesma página, o evento sai.
+    // Controle: parada, o evento sai.
     r.c.clearSelection();
-    expect(r.pointOf('ext'), p);
     await (await r.press(p)).up();
     await r.answer();
     expect(r.held, hasLength(1));

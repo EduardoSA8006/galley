@@ -87,12 +87,18 @@ abstract interface class FragmentSource {
   });
 }
 
-/// O link sob o dedo que o segura, e de que conteúdo ele é.
+/// Quanto a vista pode andar na tela, com o dedo parado, sem perder o toque
+/// longo: só o que não se vê.
+const double _stillSlop = 0.5;
+
+/// O link sob o dedo que o segura, de que conteúdo ele é e onde o ponto está
+/// na tela.
 typedef _HeldLink = ({
   NoteLayoutKit kit,
   Object identity,
   int spine,
   LinkEntry entry,
+  Offset screen,
 });
 
 /// Monta, pinta e dá semântica ao fragmento de [source]; o tamanho é o do
@@ -685,17 +691,25 @@ class _FragmentViewState extends State<FragmentView> {
       identity: widget.source.identity,
       spine: hit.$1,
       entry: hit.$2,
+      screen: _onScreen(local),
     );
   }
 
+  /// Onde o ponto [local] da vista está na tela agora.
+  Offset _onScreen(Offset local) =>
+      (context.findRenderObject()! as RenderBox).localToGlobal(local);
+
   void _onHold(_HeldLink held, Offset local) {
-    // O conteúdo ou o pedido do app pode ter mudado com o dedo na tela.
+    // O conteúdo, o pedido do app ou o lugar da vista (a inércia de um
+    // `InteractiveViewer`) pode ter mudado com o dedo na tela. O [local] é o de
+    // quando o dedo desceu: só vale se a vista não andou.
     final now = _holdsLinks ? _heldAt(local) : null;
     if (now == null ||
         !identical(now.kit, held.kit) ||
         now.identity != held.identity ||
         now.spine != held.spine ||
-        now.entry.element != held.entry.element) {
+        now.entry.element != held.entry.element ||
+        (now.screen - held.screen).distance > _stillSlop) {
       return;
     }
     _longPress(now.kit, now.spine, now.entry, InteractionKind.tap);
@@ -906,6 +920,7 @@ class _FragmentViewState extends State<FragmentView> {
                   >(
                     () => LinkLongPressRecognizer(
                       hitAt: _heldAt,
+                      alone: true,
                       debugOwner: this,
                     ),
                     (recognizer) => recognizer.onHold = _onHold,

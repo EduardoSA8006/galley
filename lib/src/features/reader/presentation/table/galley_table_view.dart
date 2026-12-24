@@ -103,6 +103,10 @@ class GalleyTableView extends StatefulWidget {
   /// Content of the table that answers a long press with a [LinkLongPressed],
   /// with `fromTable: true` and its rectangle in the coordinates of this widget.
   /// Empty by default. A long press outside a link is left to the app.
+  /// A screen reader can also long press these links.
+  ///
+  /// Nothing is emitted with two fingers on the table, which is how the app
+  /// zooms, or if the table moves on the screen under the finger.
   final Set<LongPressTarget> longPressTargets;
 
   @override

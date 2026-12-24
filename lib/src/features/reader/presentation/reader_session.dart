@@ -479,8 +479,9 @@ final class ReaderSession {
   bool _again = false;
   bool _disposed = false;
 
-  /// Conta as viradas, os saltos e as repaginações, pedidos ou atendidos: a
-  /// resposta de um toque longo não sai sobre outra página.
+  /// Conta as páginas que chegaram à tela por virada, salto ou repaginação: a
+  /// resposta de um toque longo não sai sobre outra. O pedido que não muda nada
+  /// (a borda do livro, a mesma página) não conta.
   int _viewChanges = 0;
 
   ReaderState _state = const ReaderState(status: ReaderOpening());
@@ -582,7 +583,6 @@ final class ReaderSession {
   /// se outro pedido o superou, ou se a sessão acabou.
   Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
-    _viewChanges++;
     // Virada por gesto ou acessibilidade: a resposta de link pendente não
     // sai sobre a página nova. A virada por teclado cancela pelo relato do
     // app (`reportInteraction(key)` antes de `next()`), não pela origem.
@@ -647,7 +647,6 @@ final class ReaderSession {
   /// [turn].
   Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
-    _viewChanges++;
     _urged = null;
     _window = kRestingWindow;
     _dropDemands();
@@ -1408,8 +1407,8 @@ final class ReaderSession {
   // ------------------------------------------------------- links e notas
 
   /// Descarta a resposta de link pendente: o `NoteTapped`, o
-  /// `InternalLinkTapped` ou o `LinkLongPressed` anterior não sai mais (o pedido que
-  /// já está no worker termina, e o fragmento vai ao cache).
+  /// `InternalLinkTapped` ou o `LinkLongPressed` anterior não sai mais (o
+  /// pedido que já está no worker termina, e o fragmento vai ao cache).
   void cancelPendingLink() {
     _linkToken++;
     _nextNote = null;
@@ -1501,7 +1500,7 @@ final class ReaderSession {
 
   /// O link [hit] da página foi segurado: [longPressLink] com o texto e a
   /// caixa dele na área do leitor. Nada sai se a página mudar antes da
-  /// resposta. Nunca lança.
+  /// resposta, ou se o link está fora da tela. Nunca lança.
   void longPressHit(LinkHit hit, {required InteractionKind via}) {
     if (_disposed || !identical(hit.owner, this)) return;
     try {
@@ -1509,14 +1508,21 @@ final class ReaderSession {
       if (reading == null) return;
       final (start, end) = _linkRange(hit.spine, hit.entry);
       final view = _viewChanges;
+      final internal = hit.entry.kind == LinkKind.internal;
       longPressLink(
         hit.spine,
         hit.entry,
         text: _linkLabel(reading.text, start, end),
         anchorRect: () {
-          if (view != _viewChanges) return null;
+          // Outra página já chegou, ou está por vir. O externo não espera
+          // resposta: vale o que está na tela.
+          if (view != _viewChanges || internal && _request != null) return null;
+          final config = _paginator.config;
+          final area =
+              ui.Offset.zero &
+              ui.Size(config.viewportWidth, config.viewportHeight);
           final rect = unionRect(start, end);
-          return rect.isEmpty ? null : rect;
+          return rect.overlaps(area) ? rect : null;
         },
         via: via,
       );
@@ -2574,7 +2580,6 @@ final class ReaderSession {
   /// tela passa a partir da posição de leitura.
   void beginReconfigure() {
     if (_disposed) return;
-    _viewChanges++;
     _paused = true;
     _urged = null;
     // Os capítulos pedidos são da configuração velha: soltos já.
@@ -2811,7 +2816,6 @@ final class ReaderSession {
   ) {
     final previous = _current;
     final wasReady = _status is ReaderReady;
-    // Também aqui: o salto pode ter sido pedido antes do toque longo.
     _viewChanges++;
     _request = null;
     _topUnknown = false;
