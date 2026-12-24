@@ -2859,6 +2859,9 @@ zero no público dos apps):
   196 a 290 ms com uma caixa tracejada em volta de 24 mil parágrafos. Um
   capítulo comum de 100 mil parágrafos teve pior fatia de 14 a 22 ms (antes,
   com o corte no fim, de 608 a 730 ms).
+- **Lista de 24 mil itens, sem float:** pior fatia de 37 a 39 ms na mesma
+  medição, com 4 a 6 fatias acima de 16,6 ms em cerca de 550. Não é a última
+  fatia, e a causa não foi investigada.
 
 ## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
 
