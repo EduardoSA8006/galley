@@ -1602,8 +1602,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     return start + from < top + render.viewportExtent && start + to > top;
   }
 
-  /// O deslocamento do salto pedido (a linha da âncora no topo da área
-  /// descoberta, [scrollLanding]), ou `null` sem salto (ou sem a página da
+  /// O deslocamento do salto pedido (a linha da âncora na área
+  /// descoberta, [scrollTargetLanding]), ou `null` sem salto (ou sem a página da
   /// âncora ainda).
   double? _takeJump() {
     if (!_jump) return null;
@@ -1626,16 +1626,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _scrolled = false;
     final top = strips.topOf(key);
     final insets = _insets.within(strips.stripHeight);
-    // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
-    // vão entre duas faixas): o topo dela, com a margem de cima.
     final anchor = session.anchor;
-    final leads = leadsStrip(
-      content,
-      anchor,
-      shownHere: _shows(key, content, anchor),
-    );
-    final line = leads ? null : scrollLineOf(content, anchor);
-    return scrollLanding(top + (line?.top ?? 0), insets);
+    return top +
+        scrollTargetLanding(
+          content,
+          anchor,
+          insets,
+          shownHere: _shows(key, content, anchor),
+          alignment: session.alignment,
+          viewport: strips.stripHeight,
+          chapterTop: -key.local * strips.stripHeight,
+        );
   }
 
   /// [key], de conteúdo [page], é a faixa que mostra [p] (a da próxima posição

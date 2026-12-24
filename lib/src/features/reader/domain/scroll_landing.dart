@@ -6,6 +6,8 @@
 /// `isInView`) usam as mesmas contas: as daqui.
 library;
 
+import 'dart:math' as math;
+
 import 'package:meta/meta.dart';
 
 /// Folga (px) ao decidir em que faixa ou capítulo está uma borda da tela.
@@ -60,14 +62,36 @@ final class ScrollInsets {
   String toString() => 'ScrollInsets($top, $bottom)';
 }
 
+/// O alinhamento de um salto, limitado de 0 (o topo da área descoberta) a 1 (a
+/// base); `NaN` vale 0.
+double normalizeAlignment(double value) =>
+    value.isNaN ? 0 : value.clamp(0.0, 1.0);
+
 /// O deslocamento de rolagem de um salto que leva a linha que começa em
-/// [lineTop] (no mesmo sistema do deslocamento) à vista: a linha fica logo
-/// abaixo do recuo de cima de [insets]. Quem aplica limita o resultado à
-/// extensão da rolagem.
+/// [lineTop] (no mesmo sistema do deslocamento) à vista: com [alignment] 0, ela
+/// fica logo abaixo do recuo de cima de [insets]; com 1, encostada no de baixo.
+/// Quem aplica limita o resultado à extensão da rolagem.
 ///
-/// É o único lugar da conta: um alinhamento do alvo na área descoberta
-/// (0.3.0, #88) entra aqui, como
-/// `lineTop - insets.top - a × (altura descoberta - altura da linha)`, e
-/// a vista e a sessão o seguem juntas.
-double scrollLanding(double lineTop, ScrollInsets insets) =>
-    lineTop - insets.top;
+/// [lineHeight] é a altura da linha e [viewport], a da vista. Uma linha mais
+/// alta que a área descoberta fica no topo. O alinhamento não sobe a vista além
+/// de [chapterTop], o começo do capítulo dela: o anterior pode ainda não estar
+/// montado.
+///
+/// É o único lugar da conta: a vista e a sessão a seguem juntas.
+double scrollLanding(
+  double lineTop,
+  ScrollInsets insets, {
+  double alignment = 0,
+  double lineHeight = 0,
+  double viewport = 0,
+  double chapterTop = double.negativeInfinity,
+}) {
+  final top = lineTop - insets.top;
+  if (alignment == 0) return top;
+  final free = viewport - insets.top - insets.bottom - lineHeight;
+  if (!(free > 0)) return top;
+  return math.min(
+    top,
+    math.max(top - alignment * free, chapterTop - insets.top),
+  );
+}

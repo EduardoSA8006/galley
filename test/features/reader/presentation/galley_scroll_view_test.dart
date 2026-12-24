@@ -2105,9 +2105,12 @@ void main() {
       DocumentPosition target,
       PageKey key, {
       double cover = 0,
+      double alignment = 0,
     }) async {
       var done = false;
-      final f = h.controller.goTo(target).whenComplete(() => done = true);
+      final f = h.engine.session!
+          .request(target, PageChangeOrigin.program, alignment: alignment)
+          .whenComplete(() => done = true);
       var blank = 0;
       var shown = 0;
       var complete = false;
@@ -2259,6 +2262,46 @@ void main() {
       expect(sliver(tester).visibleStrips, [PageKey(2, last - 1, g), key]);
       await _close(tester, h);
     });
+
+    for (final a in [1 / 3, 0.5, 1.0]) {
+      testWidgets('alinhamento $a (#88): outro capítulo, faixa vizinha e a '
+          'da tela: 0 quadros em branco', (tester) async {
+        // A vista inteira, com a altura da faixa (a tela padrão a cortaria).
+        tester.view
+          ..physicalSize = const Size(800, 800)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final book = await _book(tester, lines: 300);
+        final h = await _open(tester, book);
+        final p = _paginator(h);
+        final g = _gen(h);
+        final first = p.index.firstPageOfChapter(1);
+        for (final (name, local, offset) in [
+          ('outro capítulo', 5, 3),
+          ('a da tela', 5, 260),
+          ('vizinha', 6, 3),
+          ('longe, no mesmo capítulo', 2, 3),
+        ]) {
+          final s = p.positionOf(first + local);
+          final target = DocumentPosition(1, s.node, s.offset + offset);
+          final key = PageKey(1, local, g);
+          expect(
+            await blankFrames(tester, h, target, key, alignment: a),
+            0,
+            reason: name,
+          );
+          if (offset == 3) {
+            // Controle: a faixa de cima entrou na tela.
+            expect(
+              sliver(tester).visibleStrips.first,
+              PageKey(1, local - 1, g),
+              reason: name,
+            );
+          }
+        }
+        await _close(tester, h);
+      });
+    }
 
     testWidgets('com a barra de status (#88): alvo na 1ª linha de uma faixa, '
         'a faixa de cima entra na tela, 0 quadros em branco', (tester) async {

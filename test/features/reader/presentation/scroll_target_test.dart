@@ -141,6 +141,43 @@ final class _Rig {
     await settle();
   }
 
+  /// Salta para [p] com o alinhamento [a].
+  Future<void> aim(DocumentPosition p, double a) async {
+    unawaited(
+      h.engine.session!.request(p, PageChangeOrigin.program, alignment: a),
+    );
+    await settle();
+  }
+
+  /// Uma posição [offset] caracteres adiante do começo da faixa [global].
+  DocumentPosition inside(int global, [int offset = 130]) {
+    final p = paginator.positionOf(global);
+    return DocumentPosition(p.spineIndex, p.node, p.offset + offset);
+  }
+
+  /// A linha de [p] está a [a] da área descoberta (entre os recuos [top] e
+  /// [bottom], numa tela de [height]).
+  void expectAt(
+    DocumentPosition p,
+    double a, {
+    double top = 0,
+    double bottom = 0,
+    double height = _short,
+    String? reason,
+  }) {
+    final rects = c.rectsFor(
+      p,
+      DocumentPosition(p.spineIndex, p.node, p.offset + 1),
+    );
+    expect(rects, isNotEmpty, reason: 'fora da tela: $reason');
+    final line = rects.first;
+    expect(
+      line.top,
+      closeTo(top + a * (height - top - bottom - line.height), 0.5),
+      reason: reason,
+    );
+  }
+
   /// Salta para [last] e confere o cenário: o alvo abaixo do topo.
   Future<DocumentPosition> goToLast() async {
     final target = last;
@@ -885,6 +922,61 @@ void main() {
       );
       expect(r.scroll.isScrollingNotifier.value, isTrue);
       await r.settle();
+      await r.close();
+    });
+  });
+
+  group('alinhamento', () {
+    for (final (top, bottom) in [(0.0, 0.0), (48.0, 24.0)]) {
+      testWidgets('a linha na altura pedida, com recuos $top e $bottom', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester);
+        tester.view.padding = FakeViewPadding(top: top, bottom: bottom);
+        await r.settle();
+        final near = r.inside(2);
+        final far = r.inside(r.paginator.index.firstPageOfChapter(1) + 2);
+        for (final a in [0.0, 1 / 3, 0.5, 1.0]) {
+          for (final target in [near, far]) {
+            final before = r.h.pageChanges.length;
+            await r.aim(target, a);
+            final reason = '$target a $a';
+            r.expectAt(target, a, top: top, bottom: bottom, reason: reason);
+            expect(r.state.resumePosition, target, reason: reason);
+            final changes = r.h.pageChanges.sublist(before);
+            expect(changes, hasLength(1), reason: reason);
+            expect(changes.single.position, r.state.position, reason: reason);
+            expect(changes.single.page, r.state.page, reason: reason);
+            expect(
+              r.state.position! < target,
+              a > 0,
+              reason: 'position é o topo da tela: $reason',
+            );
+          }
+        }
+        await r.close();
+      });
+    }
+
+    testWidgets('o mesmo alvo com 0 e depois 1/2 rola de novo; e de volta', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = r.inside(2);
+      for (final a in [0.0, 0.5, 0.0, 1.0]) {
+        await r.aim(target, a);
+        r.expectAt(target, a, reason: 'a $a');
+      }
+      await r.close();
+    });
+
+    testWidgets('começo da faixa, sem linha antes dele: a 1ª linha a 1/3', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = r.paginator.positionOf(2);
+      await r.aim(target, 1 / 3);
+      r.expectAt(target, 1 / 3);
       await r.close();
     });
   });
