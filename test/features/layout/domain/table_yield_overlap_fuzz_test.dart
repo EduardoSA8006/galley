@@ -112,7 +112,23 @@ final Map<String, _Cell> _contents = {
   'margem negativa': (r, t) => '<p style="margin:0 -${r.nextInt(20)}px">$t</p>',
   'margem negativa em %': (r, t) =>
       '<p style="margin-left:-${r.nextInt(30)}%">$t</p>',
+  'espaço em linha': (r, t) => _spaced(r, t),
+  'espaço em linha com recuo pendurado': (r, t) =>
+      '<p style="padding:0 2em;text-indent:-2em">${_spaced(r, t)}</p>',
+  'espaço em linha em lista': (r, t) =>
+      _list('ol', 'margin:0;padding:0', _spaced(r, t)),
 };
+
+/// [text] num `span` com espaço dos dois lados, às vezes dentro de outro.
+String _spaced(Random r, String text) {
+  final style =
+      'padding:0 ${r.nextInt(40)}px;margin-left:${r.nextInt(80) - 20}px;'
+      'margin-right:${r.nextInt(12)}%';
+  final span = '<span style="$style">$text</span>';
+  return r.nextInt(4) == 0
+      ? '$text <b style="padding-left:1em">$span</b> $text'
+      : span;
+}
 
 void _fuzz(_Cell content, {required bool rtl, required int tables}) {
   final r = Random(5);
@@ -165,6 +181,30 @@ void main() {
             '<table cellpadding="$padding" style="$style">'
             '<tr>${cell * 4}</tr><tr>${cell * 4}</tr></table>',
           );
+        }
+      }
+    }
+  });
+
+  test('span recuado em tabela que não cabe: nada na coluna ao lado', () {
+    for (final style in [
+      'padding-left:3em',
+      'padding:0 3em',
+      'margin-left:120px',
+      'margin-left:240px',
+      'padding-right:200px',
+      'margin-left:-2em;padding-right:2em',
+    ]) {
+      for (final table in ['', 'direction:rtl', 'border-collapse:collapse']) {
+        for (final padding in [0, 12, 24]) {
+          final cell =
+              '<td><span style="$style">desenvolvimento</span> sustentável '
+              '<i style="$style">hoje</i></td>';
+          final body =
+              '<table cellpadding="$padding" style="$table">'
+              '<tr>${cell * 3}</tr><tr>${cell * 3}</tr></table>';
+          final faults = _faults(_run(body, yields: true));
+          expect(faults, (over: 0, outside: 0), reason: body);
         }
       }
     }
