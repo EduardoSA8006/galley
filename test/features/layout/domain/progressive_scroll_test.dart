@@ -24,7 +24,13 @@ import '../../../support/strip_matcher.dart';
 
 /// Conta os parágrafos medidos e os vivos, e recusa o uso de um descartado.
 final class _Measurer implements TextMeasurer {
-  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  /// Com [clock], medir leva 1 µs por caractere.
+  _Measurer({FakeClock? clock})
+    : _inner = clock == null
+          ? FakeTextMeasurer()
+          : FakeTextMeasurer(clock: clock, microsPerChar: 1);
+
+  final FakeTextMeasurer _inner;
   int calls = 0;
   int live = 0;
 
@@ -543,6 +549,47 @@ void main() {
     });
   });
 
+  test('uma publicação por fatia, com tudo o que ficou pronto nela; só quem '
+      'espera uma faixa a recebe no meio da fatia', () async {
+    (BookPaginator, FakeTextMeasurer) open() {
+      final clock = FakeClock();
+      final m = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      return (scrollPaginator([_paras(2000)], measurer: m, clock: clock), m);
+    }
+
+    // As faixas prontas com os mesmos parágrafos medidos, uma a uma.
+    final reference = <int, int>{};
+    final (single, measured) = open();
+    while (await single.stepChapter(0, budgetMicros: 1) !=
+        LayoutStep.complete) {
+      reference[measured.layoutCalls] = single.index.pageCountOf(0);
+    }
+
+    final (p, m) = open();
+    var cuts = 0;
+    p.debugOnCut = () => cuts++;
+    var slices = 0;
+    for (var before = 0; ; slices++) {
+      cuts = 0;
+      final r = await p.stepChapter(0, budgetMicros: 4000);
+      expect(cuts, lessThanOrEqualTo(1), reason: 'fatia $slices');
+      if (r == LayoutStep.complete) break;
+      final now = p.index.pageCountOf(0);
+      // A primeira fatia ainda não enche as duas telas que a 1ª faixa pede.
+      if (slices > 0) expect(now, greaterThan(before + 1), reason: 'controle');
+      expect(now, reference[m.layoutCalls], reason: '$slices');
+      before = now;
+    }
+    expect(slices, greaterThan(5), reason: 'controle');
+
+    // Esperando a janela do começo: para assim que ela fica pronta.
+    final (q, _) = open();
+    const start = DocumentPosition(0, 0, 0);
+    while (await q.step(target: start, budgetMicros: 1 << 40) ==
+        LayoutStep.progressed) {}
+    expect(q.index.pageCountOf(0), inInclusiveRange(2, 5));
+  });
+
   for (final failAt in [1, 4]) {
     test('erro no corte $failAt: layout simples, um diagnóstico e no máximo '
         'um recomeço', () async {
@@ -636,6 +683,46 @@ void main() {
       expect(live.live, 0);
     });
 
+    // A rolagem publica uma vez por fatia: o erro pega faixas prontas que
+    // ainda não saíram. `null`: tudo numa fatia, e nenhuma saiu.
+    for (final slice in <int?>[4000, null]) {
+      test('no meio de uma fatia ${slice == null ? 'única' : 'de $slice µs'}, '
+          'com faixas prontas por publicar', () async {
+        /// Quantas faixas já saíram quando o layout lança, e o que fica.
+        Future<(int, List<List<String>>)> run(int budget) async {
+          final clock = FakeClock();
+          live = _Measurer(clock: clock);
+          resetsSeen = [];
+          sink = CollectingDiagnosticSink();
+          broken = BreakingMeasurer(live);
+          final p = scrollPaginator(
+            [bad(200)],
+            measurer: broken,
+            sink: sink,
+            clock: clock,
+          );
+          var published = -1;
+          broken.onBreak = () => published = p.index.pageCountOf(0);
+          p.onPublishedReset = resetsSeen.add;
+          await finishChapterByUnits(p, budgetMicros: budget);
+          happened(resets: [if (published > 0) 0], errors: 1, broke: 1);
+          expect(p.hadInternalError(0), isTrue);
+          expect(live.live, p.memory.paragraphCount);
+          final strips = (await stripsOf(p)).map(describeStrip).toList();
+          p.dispose();
+          await pumpEventQueue();
+          expect(live.live, 0);
+          return (published, strips);
+        }
+
+        final (ready, simple) = await run(1);
+        final (published, strips) = await run(slice ?? 1 << 40);
+        expect(ready, greaterThan(published), reason: 'controle');
+        expect(published, slice == null ? 0 : greaterThan(0));
+        expect(strips, simple);
+      });
+    }
+
     test('sem nada publicado: nenhum aviso', () async {
       final p = open([bad(0)]);
       await finishChapterByUnits(p);
@@ -677,7 +764,10 @@ void main() {
       ];
       final p = open(book(kBreakingCss));
       const there = DocumentPosition(1, 0, 0);
-      await p.stepChapter(1, budgetMicros: 1 << 40);
+      // Uma unidade por vez: há faixas publicadas quando o layout lança.
+      while (!p.index.isComplete(1)) {
+        await p.stepChapter(1, budgetMicros: 1);
+      }
       await _untilReady(p, const DocumentPosition(6, 0, 0));
       final next = book('$kBreakingCss p{padding-left:9px}');
       expect(

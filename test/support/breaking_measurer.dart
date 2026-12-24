@@ -16,12 +16,16 @@ final class BreakingMeasurer implements TextMeasurer {
   int broke = 0;
   int brokePlain = 0;
 
+  /// Chamado antes de lançar com o estilo do livro.
+  void Function()? onBreak;
+
   @override
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
     if (spec.text.contains(kBreakingText)) {
       final plain = spec.baseStyle.fontFamilies.first == 'serif';
       if (!plain) {
         broke++;
+        onBreak?.call();
         throw StateError('medida');
       }
       if (plainToo) {

@@ -215,9 +215,11 @@ final class StripCutter {
     final x = item.dx + dx;
     final y = item.dy + dy;
     final end = item.firstLine + item.lineCount;
+    // Pode estar em mais de uma faixa ([_lastStrip]).
+    var split = item.lineCount < m.lineCount;
     void put(int k, int first, int count) {
       final s = _at(k);
-      if (tracked && k > (_lastStrip[m] ?? -1)) _lastStrip[m] = k;
+      if (tracked && split && k > (_lastStrip[m] ?? -1)) _lastStrip[m] = k;
       s.add(
         order,
         TextLinesItem(s.indexOf(m, source), first, count, x, y - k * h),
@@ -245,6 +247,7 @@ final class StripCutter {
       return;
     }
     // Senão, por faixa, as linhas seguidas que caem nela.
+    split = true;
     final runs = <_Run>[
       if (l > item.firstLine) _Run(only, item.firstLine, l - item.firstLine),
     ];
@@ -419,12 +422,15 @@ final class StripCutter {
         : (node: s.restNode, offset: s.restOffset);
   }
 
-  /// A última faixa que usa cada parágrafo ([tracked]).
+  /// A última faixa que usa cada parágrafo entregue aos pedaços ou em mais de
+  /// uma ([tracked]). O que coube inteiro numa só (quase todos) fica de fora:
+  /// nenhuma outra o usa.
   final Map<MeasuredParagraph, int> _lastStrip = Map.identity();
 
   /// Dos parágrafos de [lists], todos de faixas já entregues, os que as
   /// abertas também usam, uma vez cada. Os outros são esquecidos.
   List<MeasuredParagraph> stillOpen(Iterable<List<MeasuredParagraph>> lists) {
+    if (_lastStrip.isEmpty) return const [];
     final out = Set<MeasuredParagraph>.identity();
     for (final list in lists) {
       for (final p in list) {
