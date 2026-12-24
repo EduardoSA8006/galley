@@ -180,4 +180,32 @@ void main() {
     ]);
     expect(sink.diagnostics, isEmpty);
   });
+
+  group('XML malformado: elemento sem filhos e sem fechamento', () {
+    test('<content> não engole o navPoint seguinte', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        '<ncx><navMap><navPoint><navLabel><text>A</text></navLabel>'
+        '<content src="a"><navPoint><navLabel><text>B</text></navLabel>'
+        '<content src="b"/></navPoint></navPoint></navMap></ncx>',
+        ncxPath: 'toc.ncx',
+        sink: sink,
+      )!;
+      expect(nav.toc.single.path, 'a');
+      expect(nav.toc.single.children.single.path, 'b');
+      expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+    });
+
+    test('<text> termina na abertura de outro elemento', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        '<ncx><navMap><navPoint><navLabel><text>A<b/>B</navLabel>'
+        '<content src="a"/></navPoint></navMap></ncx>',
+        ncxPath: 'toc.ncx',
+        sink: sink,
+      )!;
+      expect(nav.toc.single.label, 'A');
+      expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+    });
+  });
 }
