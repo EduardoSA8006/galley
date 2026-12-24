@@ -11,8 +11,11 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 /// Com [byLine], um item de texto entra linha a linha, com o trecho do
 /// parágrafo de layout que ela mostra, e não o pedaço medido em que está. É
 /// para comparar uma faixa publicada com uma refeita (`BookPaginator.page`):
-/// o refazer mede o parágrafo em pedaços de outro tamanho e o resto é igual.
-/// Só a divisão em pedaços fica de fora.
+/// o refazer mede o parágrafo em pedaços de outro tamanho. Só a divisão em
+/// pedaços fica de fora; o resto devia ser igual, e quase sempre é. A exceção
+/// é um defeito anterior à publicação em partes: com margem negativa enorme
+/// depois de um float, o tamanho do pedaço muda a quebra das linhas
+/// (docs/PENDENCIAS.md, "Tamanho do pedaço").
 ///
 /// Os números entram inteiros; comparar com [firstDifference].
 List<String> describeStrip(PageContent strip, {bool byLine = false}) {
