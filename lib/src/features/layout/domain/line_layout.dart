@@ -971,18 +971,21 @@ final class _LineLayouter {
       shown--;
     }
     if (shown == end) return null;
+    var info = _measureLine(start, shown, map);
+    // No resto da linha não cabe nem uma letra: o motor força uma.
+    if (info.width > width + _epsilon) return null;
     if (_breaksInside(to)) {
       final other = _rebreak(piece, index, start, to, left, width, map);
       if (other != null) return other;
     }
-    var info = _measureLine(start, to, map);
-    if (info.width <= width + _epsilon) {
-      shown = text.codeUnitAt(to - 1) == 0x0A ? to - 1 : to;
-    } else {
-      // Os espaços do fim que não cabem ficam pendurados.
-      info = _measureLine(start, shown, map);
-      // No resto da linha não cabe nem uma letra: o motor força uma.
-      if (info.width > width + _epsilon) return null;
+    // Os espaços do fim que não cabem ficam pendurados.
+    final whole = text.codeUnitAt(to - 1) == 0x0A ? to - 1 : to;
+    if (whole > shown) {
+      final all = _measureLine(start, whole, map);
+      if (all.width <= width + _epsilon) {
+        info = all;
+        shown = whole;
+      }
     }
     _remount(
       piece,

@@ -483,6 +483,27 @@ void main() {
       );
     });
 
+    test('sem lugar nem para uma letra, a linha não é refeita', () {
+      // Recuo de 56 numa coluna de 60: sobram 4 px.
+      for (final word in ['a', 'aaaa', 'a-a']) {
+        final laid = layoutParagraph(
+          paragraphOf(
+            '<p style="text-indent:56px"><i style="padding-right:20px">$word'
+            '</i> bb</p>',
+            css: _css,
+            containingWidth: 60,
+          ),
+          measurer: FakeTextMeasurer(),
+          slots: (_, _) => const LineSlot(0, 60),
+          overflow: (_) => (hyphenator: null),
+        );
+        addTearDown(laid.dispose);
+        for (final line in laid.lines) {
+          expect(line.width, lessThanOrEqualTo(60), reason: word);
+        }
+      }
+    });
+
     for (final rtl in [false, true]) {
       test('sorteados, ${rtl ? 'rtl' : 'ltr'}: nenhuma a mais', () {
         for (var seed = 0; seed < 3000; seed++) {
