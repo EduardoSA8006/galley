@@ -180,3 +180,64 @@ StreamSubscription<ReaderEvent> openImages(
   });
 }
 // #enddocregion image-activated
+
+// #docregion table-activated
+Widget readerWithTables(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image, ActivationTarget.table},
+    tableSemanticLabel: 'Table',
+  );
+}
+
+StreamSubscription<ReaderEvent> openTables(
+  GalleyController controller, {
+  required void Function(ReaderTable table) showTable,
+  required VoidCallback closeTable,
+}) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case TableActivated(:final table):
+        showTable(table);
+      case InternalLinkTapped(:final target, :final fromTable):
+        if (fromTable) closeTable();
+        unawaited(controller.goTo(target));
+      case _:
+    }
+  });
+}
+// #enddocregion table-activated
+
+// #docregion table-view
+Widget enlargedTable(GalleyController controller, ReaderTable table) {
+  return LayoutBuilder(
+    builder: (context, viewport) {
+      final content = ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: viewport.maxWidth,
+          minHeight: viewport.maxHeight,
+        ),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: GalleyTableView(
+              controller: controller,
+              table: table,
+              errorBuilder: (_) => const Text('This table cannot be shown.'),
+            ),
+          ),
+        ),
+      );
+      if (MediaQuery.accessibleNavigationOf(context)) {
+        return SingleChildScrollView(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: content,
+          ),
+        );
+      }
+      return InteractiveViewer(constrained: false, maxScale: 8, child: content);
+    },
+  );
+}
+// #enddocregion table-view

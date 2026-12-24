@@ -324,13 +324,50 @@ void main() {
         ),
         anchorRect: rect,
       ),
+      const TableActivated(
+        table: ReaderTable(position: a, naturalWidth: 900, isSqueezed: true),
+        anchorRect: rect,
+      ),
+      InternalLinkTapped(target: b, fromTable: true),
     ];
-    expect(events, hasLength(6));
+    expect(events, hasLength(8));
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');
     expect(InteractionKind.speech.name, 'speech');
     expect(InteractionKind.key.name, 'key');
+  });
+
+  testWidgets('GalleyTableView só pela API pública: sem livro aberto, o '
+      'errorBuilder; o GalleyReader com a tabela como alvo', (tester) async {
+    final controller = GalleyController();
+    addTearDown(controller.dispose);
+    const table = ReaderTable(
+      position: DocumentPosition(0, 3, 0, href: 'a.xhtml'),
+      naturalWidth: 900,
+      isSqueezed: false,
+    );
+    const failed = Key('failed');
+    await tester.pumpWidget(
+      GalleyTableView(
+        controller: controller,
+        table: table,
+        placeholder: const SizedBox(),
+        errorBuilder: (_) => const SizedBox(key: failed),
+      ),
+    );
+    expect(find.byKey(failed), findsOneWidget);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: GalleyReader(
+          controller: controller,
+          doubleTapTargets: const {ActivationTarget.table},
+          tableSemanticLabel: 'Table',
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('GalleyNoteView só pela API pública: sem livro aberto, o '

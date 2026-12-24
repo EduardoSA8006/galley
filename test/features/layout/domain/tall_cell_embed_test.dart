@@ -3,7 +3,8 @@
 // pé da página, e o resto não saía em nenhuma outra. Agora ele é aberto nas
 // linhas de dentro ([_CellFlow] em `block_layout.dart`), e cada linha vai
 // inteira para uma página — também as de colunas desalinhadas, que não têm
-// um corte horizontal comum.
+// um corte horizontal comum. O mesmo vale para a linha só de `inline-block`
+// altos (#133).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -11,6 +12,7 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
@@ -25,6 +27,9 @@ String _float(String content, [String style = '']) =>
 
 String _cell(String content, [String style = '']) =>
     '<table style="$style"><tr><td>$content</td></tr></table>';
+
+String _block(String content, [String style = '']) =>
+    '<span style="display:inline-block;width:64px;$style">$content</span>';
 
 /// Quantas vezes cada palavra de `w000`… aparece, em todas as páginas.
 Map<String, int> _seen(TestChapter c, List<PageContent> pages) {
@@ -60,12 +65,29 @@ List<String> _clipped(TestChapter c, List<PageContent> pages) {
   ];
 }
 
+/// As palavras inteiras dentro do recorte de cada página.
+List<List<String>> _visible(TestChapter c, List<PageContent> pages) {
+  final t = c.document.tree;
+  return [
+    for (final page in pages)
+      [
+        for (final p in page.positions)
+          if (p.end > p.start &&
+              t.kindOf(p.node) == NodeKind.text &&
+              p.rect.top >= page.clip.top - 0.01 &&
+              p.rect.bottom <= page.clip.bottom + 0.01)
+            ...t.textOf(p.node).substring(p.start, p.end).trim().split(' '),
+      ],
+  ];
+}
+
 /// Pagina com pedaços de [chunk] caracteres.
 ({List<PageContent> pages, int work, List<String> oversized}) _run(
   TestChapter c, {
   int chunk = 6000,
   double w = 100,
   double h = 200,
+  Map<String, ImageSize?> images = const {},
 }) {
   final sink = CollectingDiagnosticSink();
   final flow = FlowLayouter(
@@ -75,7 +97,7 @@ List<String> _clipped(TestChapter c, List<PageContent> pages) {
     LayoutContext(
       measurer: FakeTextMeasurer(),
       fonts: const FontContext(),
-      imageSizes: const {},
+      imageSizes: images,
       viewportWidth: 448,
       viewportHeight: 624,
       sink: sink,
@@ -169,6 +191,52 @@ final Map<String, String> _cases = {
     '${[for (var i = 0; i < 120; i++) '<div style="float:left;clear:left;width:44px;font-size:11px;margin-top:1px">w${'$i'.padLeft(3, '0')}</div>'].join()}'
     '<p>${_words(60, 'x')}</p>',
   ),
+  ..._blockCases,
+};
+
+/// Os da linha só de `inline-block` altos (#133).
+final Map<String, String> _blockCases = {
+  'inline-block na célula': _cell(_block(_words(120))),
+  'inline-block com moldura': _cell(
+    _block(
+      _words(120),
+      'border:2px solid;padding:5px;margin:7px 0;background-color:#eee',
+    ),
+  ),
+  'inline-block da direita para a esquerda':
+      '<div dir="rtl">${_cell(_block(_words(120)))}</div>',
+  'inline-block centralizado entre parágrafos': _cell(
+    '<p>${_words(12, 'x')}</p><div style="text-align:center">'
+    '${_block(_words(120))}</div><p>${_words(30, 'y')}</p>',
+  ),
+  'inline-block lado a lado': _cell(
+    '${_block(_words(120), 'width:44px')} '
+    '${_block(_words(70, 'x'), 'width:44px;font-size:7px')}',
+  ),
+  'inline-block alto ao lado de um baixo': _cell(
+    '${_block(_words(120), 'width:44px;vertical-align:top')} '
+    '${_block(_words(2, 'x'), 'width:44px;vertical-align:top')}',
+  ),
+  'inline-block em linhas seguidas': _cell(
+    '${_block(_words(60))}<br/>'
+    '${_block(_words(120).split(' ').skip(60).join(' '))}',
+  ),
+  'inline-block numa tabela aninhada': _cell(_cell(_block(_words(120)))),
+  'inline-block com tabela dentro': _cell(_block(_cell(_words(120)))),
+  'inline-block com float dentro': _cell(
+    _block('${_float(_words(120), 'width:44px')}<b>${_words(9, 'x')}</b>'),
+  ),
+  'inline-block com parágrafos': _cell(
+    _block(
+      [
+        for (var i = 0; i < 120; i++)
+          '<span style="display:block;margin:3px 0">w${'$i'.padLeft(3, '0')}</span>',
+      ].join(),
+    ),
+  ),
+  'inline-block em elemento com espaço lateral': _cell(
+    '<span style="padding:0 6px">${_block(_words(120))}</span>',
+  ),
 };
 
 /// O aviso da linha de tabela partida: nada se perde (o texto direto na
@@ -229,6 +297,7 @@ void main() {
       for (final body in [
         _cell(_words(1000)),
         _cell(_float(_words(1000))),
+        _cell(_block(_words(1000))),
         _cell(_cell(_words(1000))),
       ]) {
         final c = chapter(body, css: 'body{margin:0}');
@@ -343,5 +412,265 @@ void main() {
     final seen = _seen(c, _run(c).pages);
     expect(seen, hasLength(120));
     expect(seen.values.toSet(), {1});
+  });
+
+  group('linha só de inline-block altos (#133)', () {
+    String? idOf(TestChapter c, int node) {
+      final t = c.document.tree;
+      return node >= 0 && t.kindOf(node) == NodeKind.element
+          ? t.attribute(node, Namespaces.none, 'id')
+          : null;
+    }
+
+    TestChapter chapterOf(String body) =>
+        chapter(body, css: 'body{margin:0} p{margin:0}');
+
+    test('moldura e fundo em todas as páginas', () {
+      final c = chapterOf(
+        _cell(
+          '<span id="b" style="display:inline-block;width:64px;'
+          'border:1px solid;background-color:#eee;padding:3px">'
+          '${_words(56)}</span>',
+        ),
+      );
+      final pages = _run(c).pages;
+      expect(pages.length, greaterThanOrEqualTo(3));
+      for (var i = 0; i < pages.length; i++) {
+        final d = pages[i].items
+            .whereType<BoxDecorationItem>()
+            .where((d) => idOf(c, d.node) == 'b')
+            .single;
+        expect(d.hasBackground, isTrue);
+        expect(d.sides[0].width, i == 0 ? 1 : 0, reason: 'cima, página $i');
+        expect(d.sides[1].width, 1);
+        expect(d.sides[2].width, i == pages.length - 1 ? 1 : 0);
+        expect(d.sides[3].width, 1);
+        expect(d.rect.bottom, lessThanOrEqualTo(200.01));
+      }
+    });
+
+    test('a região da tabela de dentro aparece em cada página', () {
+      final c = chapterOf(
+        _cell(
+          _block(
+            '<table id="t">'
+                '${[for (var i = 0; i < 60; i++) '<tr><td>w${'$i'.padLeft(3, '0')}</td><td>b b b b b b b b b b</td></tr>'].join()}'
+                '</table>',
+            'width:90px',
+          ),
+        ),
+      );
+      final r = _run(c);
+      expect(_seen(c, r.pages)..remove('b'), hasLength(60));
+      expect(r.pages.length, greaterThan(3));
+      for (final page in r.pages) {
+        final region = page.items
+            .whereType<TableRegionItem>()
+            .where((t) => idOf(c, t.node) == 't')
+            .single
+            .rect;
+        final text = page.positions.where(
+          (p) =>
+              p.end > p.start &&
+              c.document.tree.kindOf(p.node) == NodeKind.text,
+        );
+        expect(text, isNotEmpty);
+        for (final p in text) {
+          expect(p.rect.top, greaterThanOrEqualTo(region.top - 0.01));
+          expect(p.rect.bottom, lessThanOrEqualTo(region.bottom + 0.01));
+        }
+        expect(region.bottom, lessThanOrEqualTo(200.01));
+      }
+    });
+
+    for (final dir in const ['ltr', 'rtl']) {
+      test('imagens dentro e ao lado, $dir', () {
+        final c = chapterOf(
+          '<div dir="$dir">${_cell('${_block('${_words(40)} <img src="i.png"/> '
+              '${_words(40, 'x')} <img src="i.png"/> ${_words(40, 'y')}', 'width:44px')} '
+          '<img src="i.png"/>')}</div>',
+        );
+        final r = _run(
+          c,
+          images: const {'OEBPS/text/i.png': ImageSize(20, 24)},
+        );
+        final images = [
+          for (final page in r.pages) ...page.items.whereType<ImageItem>(),
+        ];
+        expect(images, hasLength(3));
+        for (final i in images) {
+          expect(i.rect.top, greaterThanOrEqualTo(-0.01));
+          expect(i.rect.bottom, lessThanOrEqualTo(200.01));
+          expect(i.rect.left, greaterThanOrEqualTo(-0.01));
+          expect(i.rect.right, lessThanOrEqualTo(100.01));
+        }
+        final seen = _seen(c, r.pages);
+        expect(seen, hasLength(120));
+        expect(seen.values.toSet(), {1});
+        expect(_clipped(c, r.pages), isEmpty);
+      });
+    }
+
+    test('conteúdo que passa da borda direita é trazido para a página sem '
+        'mover o resto da célula', () {
+      // O float sai 50 px do segundo `inline-block`, no fim da linha.
+      final c = chapterOf(
+        _cell(
+          '${_block(_words(400, 'y'), 'width:220px;vertical-align:top')} '
+              '${_block('${_float(_words(60), 'width:90px')}<b>x</b>', 'width:40px;vertical-align:top')}',
+          'margin-left:20px',
+        ),
+      );
+      final r = _run(c, w: 300);
+      final seen = _seen(c, r.pages);
+      expect(seen.keys.where((w) => w.startsWith('w')), hasLength(60));
+      final t = c.document.tree;
+      final lefts = <int>{};
+      for (final page in r.pages) {
+        for (final p in page.positions) {
+          if (p.end <= p.start || t.kindOf(p.node) != NodeKind.text) continue;
+          expect(p.rect.right, lessThanOrEqualTo(300.01));
+          if (t.textOf(p.node).startsWith('y')) lefts.add(_px(p.rect.left));
+        }
+      }
+      // Margem de 20, espaço de 2 e padding de 1.
+      expect(lefts, {2300});
+    });
+
+    group('com texto em outra linha, inline-table e vertical-align: uma '
+        'página, igual em qualquer pedaço, com aviso', () {
+      final long = _words(600);
+      for (final MapEntry(key: name, value: body) in {
+        'texto antes do br': _cell('oi<br/>${_block(long)}'),
+        'texto depois do br': _cell('${_block(long)}<br/>oi'),
+        'texto que quebra para a linha de cima': _cell(
+          'oi ola ${_block(long, 'width:90px')}',
+        ),
+        'texto na mesma linha': _cell('oi ${_block(long)}'),
+        'marcador inside': _cell(
+          '<ul style="list-style-position:inside;margin:0;padding:0">'
+          '<li>${_block(long)}</li></ul>',
+        ),
+        'inline-table': _cell(
+          '<table style="display:inline-table;width:64px">'
+          '<tr><td>$long</td></tr></table>',
+        ),
+        'inline-table ao lado de inline-block': _cell(
+          '${_block(_words(3, 'x'), 'width:32px')}'
+          '<table style="display:inline-table;width:48px">'
+          '<tr><td>$long</td></tr></table>',
+        ),
+        'vertical-align': _cell(
+          '<span style="vertical-align:5px">${_block(long)}</span>',
+        ),
+      }.entries) {
+        test(name, () {
+          final c = chapterOf(body);
+          final whole = _run(c, chunk: 1 << 30);
+          final shown = _visible(c, whole.pages);
+          final words = shown.expand((p) => p).where((w) => w.startsWith('w'));
+          expect(words, isNotEmpty);
+          expect(words.length, lessThan(40));
+          for (final chunk in const [100, 700, 1500, 6000]) {
+            final r = _run(c, chunk: chunk);
+            expect(_visible(c, r.pages), shown, reason: 'pedaço $chunk');
+            expect(
+              r.oversized.where((m) => !_rowSplit(m)),
+              isNotEmpty,
+              reason: 'pedaço $chunk',
+            );
+            // O teto de uma página, conferido entre pedaços.
+            if (chunk < 1000) {
+              expect(
+                r.oversized,
+                contains(startsWith('atomic box content taller')),
+              );
+            }
+          }
+        });
+      }
+    });
+
+    test('numa tabela em float o teto continua de uma página', () {
+      final c = chapterOf(_cell(_block(_words(600)), 'float:left'));
+      expect(
+        _run(c, chunk: 100).oversized,
+        contains(startsWith('atomic box content taller')),
+      );
+    });
+
+    test('o texto da linha fica só na primeira página, dentro dela', () {
+      final c = chapterOf(
+        _cell(
+          '${_block(_words(60), 'width:44px')} '
+          '${_block(_words(9, 'x'), 'width:40px')}',
+        ),
+      );
+      final pages = _run(c).pages;
+      final td = [
+        for (var n = 0; n < c.document.tree.nodeCount; n++)
+          if (c.document.tree.kindOf(n) == NodeKind.element &&
+              c.document.tree.localNameOf(n) == 'td')
+            n,
+      ].single;
+      final blank = [
+        for (var i = 0; i < pages.length; i++)
+          for (final p in pages[i].positions)
+            if (p.end > p.start &&
+                c.document.tree.kindOf(p.node) == NodeKind.text &&
+                c.document.tree.parentOf(p.node) == td)
+              (i, p.rect),
+      ];
+      expect(blank, hasLength(1));
+      expect(blank.single.$1, 0);
+      expect(blank.single.$2.bottom, lessThanOrEqualTo(200.01));
+    });
+
+    test('o que cabe na página continua indivisível', () {
+      final c = chapterOf(
+        _cell('<p>${_words(9, 'x')}</p>${_block(_words(6))}'),
+      );
+      final pages = _run(c, w: 80).pages;
+      final whole = [
+        for (final page in pages)
+          _seen(c, [page]).keys.where((w) => w.startsWith('w')).length,
+      ];
+      expect(whole.where((n) => n > 0), [6]);
+    });
+
+    test('na rolagem a linha continua inteira', () {
+      final c = chapterOf(_cell(_block(_words(120))));
+      final r = _run(c, h: double.infinity);
+      expect(r.pages, hasLength(1));
+      expect(_seen(c, r.pages), hasLength(120));
+      expect(r.oversized, isEmpty);
+    });
+
+    test('custo linear no texto', () {
+      int work(int n) =>
+          _run(chapterOf(_cell(_block(_words(n)))), h: 6000).work;
+      expect(work(12000), lessThanOrEqualTo(12 * work(1200)));
+    });
+
+    test('custo linear na profundidade', () {
+      // Tabelas e `inline-block` alternados, e só um dentro do outro.
+      for (final wrap in <String Function(String)>[
+        (s) => _cell(_block(s)),
+        (s) => _block(s),
+        _cell,
+      ]) {
+        int work(int depth) {
+          var body = _words(120);
+          for (var i = 0; i < depth; i++) {
+            body = wrap(body);
+          }
+          return _run(chapterOf(_cell(_block(body)))).work;
+        }
+
+        final base = work(10);
+        expect(work(40), lessThanOrEqualTo(5 * base));
+        expect(work(80), lessThanOrEqualTo(10 * base));
+      }
+    });
   });
 }

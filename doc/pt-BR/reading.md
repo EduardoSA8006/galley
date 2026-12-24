@@ -134,7 +134,7 @@ class ZoomTransition extends PageTransition {
 
 ## Ampliar imagens e tabelas
 
-No celular, um mapa ou um diagrama costuma ficar pequeno demais na página. O leitor pode avisar do toque duplo numa imagem, e o app a mostra numa tela própria, com zoom e botão de fechar:
+No celular, um mapa ou um diagrama costuma ficar pequeno demais na página. O leitor pode avisar do toque duplo na imagem, e o app a mostra numa tela própria, com zoom e botão de fechar:
 
 <!-- snippet: reading.dart#image-activated -->
 ```dart
@@ -159,14 +159,93 @@ StreamSubscription<ReaderEvent> openImages(
 }
 ```
 
-- `doubleTapTargets` é vazio por padrão, e aí nada muda nos toques. Por enquanto só imagens são alvo; as tabelas vêm depois.
+- `doubleTapTargets` é vazio por padrão, e aí nada muda nos toques. Ponha nele `ActivationTarget.image`, `ActivationTarget.table` ou os dois.
 - `ImageActivated` traz a `image` (o `href` no livro, o texto `alt`, o `naturalSize` e a `position`) e o `anchorRect`, a parte da imagem na tela, nas coordenadas do leitor, para animar a partir dela.
 - Com um alvo ligado, o toque simples numa imagem espera um possível segundo toque, cerca de 300 ms, antes de chegar ao `onTap`. Se a página muda nesse meio-tempo, o toque é descartado. Os toques no resto da página nunca esperam.
 - As faixas de `edgeTaps` vencem: o toque ali vira a página na hora, mesmo sobre uma imagem. Uma imagem dentro de um link continua sendo link. Imagens com menos de 48 px no lado maior e as marcadas como enfeite (`alt=""`) não são alvo.
 - O leitor de tela consegue ativar uma imagem que tem texto `alt`, com o mesmo evento.
 - `load()` lê os bytes originais quando é chamado, e o Galley não guarda cópia. Eles não passam pelo `GalleyImageDecoder` nem por limite de tamanho: decodifique uma imagem grande no tamanho de que precisa (`ResizeImage`). Com o livro fechado, lança `BookClosedException`.
 
-O app de exemplo tem um visualizador completo em `image_viewer_page.dart`.
+### Tabelas
+
+Uma tabela larga demais para a página fica esmagada, com as palavras partidas. O toque duplo pode abri-la na largura natural, com a formatação do livro:
+
+<!-- snippet: reading.dart#table-activated -->
+```dart
+Widget readerWithTables(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image, ActivationTarget.table},
+    tableSemanticLabel: 'Table',
+  );
+}
+
+StreamSubscription<ReaderEvent> openTables(
+  GalleyController controller, {
+  required void Function(ReaderTable table) showTable,
+  required VoidCallback closeTable,
+}) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case TableActivated(:final table):
+        showTable(table);
+      case InternalLinkTapped(:final target, :final fromTable):
+        if (fromTable) closeTable();
+        unawaited(controller.goTo(target));
+      case _:
+    }
+  });
+}
+```
+
+O `GalleyTableView` desenha a tabela. Ele não tem zoom, não anda e não fecha: ponha-o numa rota sua, com um botão de fechar.
+
+<!-- snippet: reading.dart#table-view -->
+```dart
+Widget enlargedTable(GalleyController controller, ReaderTable table) {
+  return LayoutBuilder(
+    builder: (context, viewport) {
+      final content = ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: viewport.maxWidth,
+          minHeight: viewport.maxHeight,
+        ),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: GalleyTableView(
+              controller: controller,
+              table: table,
+              errorBuilder: (_) => const Text('This table cannot be shown.'),
+            ),
+          ),
+        ),
+      );
+      if (MediaQuery.accessibleNavigationOf(context)) {
+        return SingleChildScrollView(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: content,
+          ),
+        );
+      }
+      return InteractiveViewer(constrained: false, maxScale: 8, child: content);
+    },
+  );
+}
+```
+
+- Só é alvo a tabela que ganha com isso: a que ficou esmagada na página e a que teria menos quebras de linha com mais largura. A que já cabe não é alvo, nem a que tem link em metade das linhas ou mais, como um sumário.
+- `TableActivated` traz a `table` e o `anchorRect`, como na imagem. O que foi dito acima sobre os toques vale também para as tabelas. Uma imagem dentro da tabela é um alvo à parte, e um link dentro da tabela continua sendo link.
+- Os links funcionam na vista e emitem os mesmos eventos da página, com `fromTable: true`. Num link para outro ponto do livro, feche a sua tela antes do `goTo`. Se o app tratar `onDoubleTap` em volta da vista, para dar zoom, por exemplo, o toque num link espera cerca de 300 ms, como o Flutter faz com qualquer toque.
+- Seleção de texto, destaques e resultados de busca não aparecem na vista.
+- O `placeholder` aparece enquanto a tabela é preparada, e o `errorBuilder`, quando ela não pode ser mostrada. Sem `errorBuilder`, o placeholder fica.
+- Mantenha a folga em volta, para o texto não encostar na borda da tela, e o tamanho mínimo: um `InteractiveViewer` com um filho menor que ele salta de escala na primeira pinça. A folga dos lados não deve passar da margem lateral do leitor: com margem 8 e folga 16, uma tabela pequena, que cabe na página, anda de lado.
+- O leitor de tela consegue ativar a tabela. O nome dela é a legenda; sem legenda, o `tableSemanticLabel`; sem os dois, o começo do texto. O leitor de tela não move um `InteractiveViewer`, por isso o trecho usa duas rolagens quando `accessibleNavigationOf` é verdadeiro; por elas ele chega a todos os links.
+
+Uma tabela muito grande demora um pouco a aparecer: veja [Desempenho](performance.md#tabelas-ampliadas).
+
+O app de exemplo tem visualizadores completos, com zoom por toque duplo, em `image_viewer_page.dart` e `table_viewer_page.dart`.
 
 ## Abertura e falhas
 

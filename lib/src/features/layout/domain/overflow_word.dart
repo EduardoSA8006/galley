@@ -67,6 +67,15 @@ bool _isSpace(int cp) =>
     cp == 0x2028 ||
     cp == 0x2029;
 
+/// Espaço, em branco ou sem largura, em que a linha pode quebrar.
+bool isBreakingSpace(int unit) => _isSpace(unit);
+
+/// Pontuação que nunca começa uma linha, também a de largura total.
+bool neverStartsLine(int unit) =>
+    unit > _space &&
+    (_neverStarts.contains(String.fromCharCode(unit)) ||
+        _closesWide.contains(String.fromCharCode(unit)));
+
 /// Espaço que não quebra (U+00A0, U+202F): separa palavras, mas o motor junta
 /// as duas numa só ao decidir se cabem.
 bool _isGlue(int cp) => cp == 0xA0 || cp == 0x202F;
@@ -167,13 +176,18 @@ const String _joinsAfter =
 /// Pontuação que nunca começa uma linha (UAX #14, sem espaço antes dela).
 const String _neverStarts = ')]}!?.,:;/\u2019\u201D';
 
+/// O mesmo, na escrita CJK.
+const String _closesWide = '、。，．：；！？）］｝」』】〉》〕…·・';
+
 /// Uma linha que termina em [end] parte uma palavra (ou endereço, número,
 /// código) de [text]: ali não há quebra possível, só o corte do motor quando
 /// a palavra não cabe.
 bool cutsWord(String text, int end) {
   if (end <= 0 || end >= text.length) return false;
   final before = text.codeUnitAt(end - 1);
-  if (before == _space) return false;
+  // Depois de uma quebra forçada, a palavra começa a linha dela, mesmo com
+  // um caractere que nunca começa linha (`<br/>’Tis`).
+  if (before == _space || before == 0x0A) return false;
   final next = _codePointAt(text, end);
   if (_isSpace(next) || next == _objectReplacement || _breaksAnywhere(next)) {
     return false;
@@ -318,24 +332,37 @@ bool holdsOnlyOpening(String text, int start, int end) {
       beforeOpening(text, end) <= start;
 }
 
+/// A palavra que contém [at], numa linha que começa em [start], até onde há
+/// quebra possível.
+(int, int) _wordAround(String text, int start, int at) {
+  var from = at;
+  while (from > start &&
+      at - from < _maxReach &&
+      (from == at || !_opportunity(text, from))) {
+    from--;
+  }
+  var to = at;
+  while (to < text.length &&
+      to - at < _maxReach &&
+      (to == at || !_opportunity(text, to))) {
+    to++;
+  }
+  return (from, to);
+}
+
+/// Cortar em [cut] a linha que começa em [start] deixa uma letra (ou só a
+/// pontuação) sozinha de um dos lados.
+bool strandsLetter(String text, int start, int cut) {
+  final (from, to) = _wordAround(text, start, cut);
+  return _alnumUpTo2(text, from, cut) < 2 || _strandsAfter(text, cut, to);
+}
+
 /// Corte por caractere da linha `[start, end)`, que parte uma palavra em
 /// [end]: o do motor, recuado quando uma letra (ou só a pontuação) ficaria
 /// sozinha de um dos lados. Devolve [end] se não há corte melhor; sempre
 /// maior que [start].
 int characterCut(String text, int start, int end) {
-  // A palavra, até onde há quebra possível.
-  var from = end;
-  while (from > start &&
-      end - from < _maxReach &&
-      (from == end || !_opportunity(text, from))) {
-    from--;
-  }
-  var to = end;
-  while (to < text.length &&
-      to - end < _maxReach &&
-      (to == end || !_opportunity(text, to))) {
-    to++;
-  }
+  final (from, to) = _wordAround(text, start, end);
   // Só um começo de palavra no fim da linha: vai inteiro com o resto.
   int wholeWord() {
     final word = beforeOpening(text, from);

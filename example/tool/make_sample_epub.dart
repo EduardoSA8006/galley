@@ -119,8 +119,29 @@ String _figure(int i) => i == 1
           'ampliar.</figcaption></figure>'
     : '';
 
+/// O terceiro capítulo traz uma tabela larga demais para a página, com uma
+/// nota e um link, para experimentar o toque duplo que a abre em tela cheia.
+String _table(int i) {
+  if (i != 2) return '';
+  const cell = 'style="border:1px solid;padding:0.4em;text-align:start"';
+  String row(String tag, List<String> cells) =>
+      '<tr>${[for (final c in cells) '<$tag $cell>$c</$tag>'].join()}</tr>';
+  return '<table style="border-collapse:collapse;margin:1em 0">'
+      '<caption>Modos de leitura. Toque duas vezes para ampliar.</caption>'
+      '${row('th', const [
+        'Modo', 'O que aparece', 'Como avançar', 'Onde fica melhor', 'O que muda', //
+      ])}'
+      '${row('td', const ['Página única<sup><a epub:type="noteref" href="#n2">2</a></sup>', 'Uma página inteira por vez', 'Arrastar para o lado ou tocar na borda', 'Celular na vertical', 'Nada se mexe enquanto se lê'])}'
+      '${row('td', const ['Página dupla', 'Duas páginas lado a lado, como num livro aberto', 'Arrastar para o lado ou tocar na borda', 'Tablet na horizontal e computador', 'As linhas ficam curtas e fáceis de seguir'])}'
+      '${row('td', const ['Rolagem', 'As <a href="cap2.xhtml">figuras do livro</a> inteiras, sem quebras '
+          'de página', 'Arrastar para cima', 'Qualquer tela, com uma só mão', 'O texto corre sem parar'])}'
+      '${row('td', const ['Leitura em voz alta', 'A frase falada, em destaque', 'Sozinha, ao fim de cada página', 'Longe da tela', 'O texto acompanha a voz'])}'
+      '</table>';
+}
+
 /// Só o primeiro capítulo leva uma nota de rodapé e um link externo, para o
-/// exemplo mostrar o popup de nota e o aviso de link.
+/// exemplo mostrar o popup de nota e o aviso de link. A do terceiro é a da
+/// tabela.
 String _intro(int i) => i == 0
     ? '<p>${_chapters[i].$2}'
           '<sup><a epub:type="noteref" id="r1" href="#n1">1</a></sup> '
@@ -131,11 +152,14 @@ String _intro(int i) => i == 0
 String _notes(int i) => i == 0
     ? '<aside epub:type="footnote" id="n1"><p>Uma nota de rodapé: o texto '
           'que aparece no popup, com o mesmo tema do livro.</p></aside>'
+    : i == 2
+    ? '<aside epub:type="footnote" id="n2"><p>É o modo com que o livro '
+          'abre.</p></aside>'
     : '';
 
 String _chapter(int i) => _xhtml(
   _chapters[i].$1,
-  '<h1>${_chapters[i].$1}</h1>${_intro(i)}${_figure(i)}'
+  '<h1>${_chapters[i].$1}</h1>${_intro(i)}${_figure(i)}${_table(i)}'
   '<h2 id="s1">Seção ${i + 1}.1</h2>${_paragraphs(i, 0)}'
   '<h2 id="s2">Seção ${i + 1}.2</h2>${_paragraphs(i, 1)}${_notes(i)}',
 );

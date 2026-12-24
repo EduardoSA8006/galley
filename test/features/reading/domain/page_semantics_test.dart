@@ -465,7 +465,8 @@ void main() {
         var all = '';
         for (final page in pages) {
           final text = semanticsText(pageSemanticsParts(page))
-              .replaceAll('\nlado', '')
+              // Depois de um parágrafo que segue na outra página, um espaço.
+              .replaceAll(RegExp(r'[\n ]lado'), '')
               .replaceAll(' ', '');
           var overlap = min(all.length, text.length);
           while (overlap >= 4 && !all.endsWith(text.substring(0, overlap))) {

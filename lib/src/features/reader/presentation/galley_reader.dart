@@ -16,7 +16,7 @@ import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart'
-    show ImageActivated;
+    show ImageActivated, TableActivated;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
@@ -73,6 +73,7 @@ class GalleyReader extends StatefulWidget {
     this.enableSelection = true,
     this.showTextPlaceholders = true,
     this.doubleTapTargets = const {},
+    this.tableSemanticLabel,
   });
 
   /// The controller that owns the book and the reading state.
@@ -107,8 +108,8 @@ class GalleyReader extends StatefulWidget {
   /// Paged modes ignore it.
   final bool showTextPlaceholders;
 
-  /// Content that answers a double tap with [ImageActivated]. Empty by
-  /// default.
+  /// Content that answers a double tap with [ImageActivated] or
+  /// [TableActivated]. Empty by default.
   ///
   /// A single tap on such content waits for a possible second tap (about
   /// 300 ms) before it reaches [onTap]. Taps elsewhere never wait. If the
@@ -122,6 +123,11 @@ class GalleyReader extends StatefulWidget {
   ///
   /// The targets can also be activated by a screen reader.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// The name a screen reader gives to a table that can be activated and has
+  /// no caption, in the language of the app: "Table", for example. Without it,
+  /// the first words of the table are used.
+  final String? tableSemanticLabel;
 
   @override
   State<GalleyReader> createState() => _GalleyReaderState();
@@ -339,6 +345,7 @@ class _GalleyReaderState extends State<GalleyReader>
               selection: _selection,
               showTextPlaceholders: widget.showTextPlaceholders,
               doubleTapTargets: widget.doubleTapTargets,
+              tableSemanticLabel: widget.tableSemanticLabel,
             ),
           ),
         );
@@ -353,6 +360,7 @@ class _GalleyReaderState extends State<GalleyReader>
         turnDuration: widget.turnDuration,
         selection: _selection,
         doubleTapTargets: widget.doubleTapTargets,
+        tableSemanticLabel: widget.tableSemanticLabel,
       );
     },
   );

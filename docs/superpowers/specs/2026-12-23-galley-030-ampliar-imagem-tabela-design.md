@@ -349,6 +349,8 @@ contrato.
   sem imagem. Quem quer ver a imagem grande amplia ou dá toque duplo nela.
 - `tela` é sempre a largura da área da página do leitor. O `InteractiveViewer(constrained: false)` não informa largura
   nenhuma: impõe mínimo zero.
+- **Ajuste à fórmula (PR 6b, 2026-12-24):** o piso é a área de texto da página, sem as margens; o teto continua em 2,5
+  páginas. Com a folga que o app dá em volta, a tabela que cabe na página passava da tela por essa folga e andava de lado.
 - Contêiner com largura máxima finita limita `L`.
 - **Quem mede:** a vista, numa passada própria antes do layout, uma célula por unidade de trabalho no agendador. O
   `naturalWidth` do evento não serve: vale para o momento do toque e não traz o mínimo. A passada se repete quando
@@ -368,6 +370,12 @@ ou fonte mantém o conteúdo antigo até o novo ficar pronto. **(Coordenador, 20
 da área visível. Sem ele, um indicador na cor do tema aparece depois de 300 ms e some se a tabela não puder ser mostrada.
 Enquanto o conteúdo novo não vem, ou se ele falhar, o antigo pode ser arrastado sem buraco; a próxima troca de letra,
 página ou tema tenta de novo.
+
+**Falha (PR 6b, 2026-12-24).** `errorBuilder` dá ao app o que mostrar quando a tabela não vem (falha, outro livro, sem
+livro aberto); sem ele, o `placeholder` fica. Com o livro abrindo, ainda é espera.
+
+**Leitor de tela (PR 6b, 2026-12-24).** O `InteractiveViewer` não anda pelo leitor de tela. Com
+`MediaQuery.accessibleNavigationOf`, a receita troca-o por duas rolagens, uma em cada direção.
 
 **Contêiner (coordenador, 2026-12-24).** Um `InteractiveViewer` com filho menor que ele salta para uma escala maior na
 primeira pinça. A receita do dartdoc dá ao filho no mínimo o tamanho da área visível e centra a tabela; o exemplo e o guia

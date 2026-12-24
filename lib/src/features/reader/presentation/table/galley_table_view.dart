@@ -11,6 +11,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart'
@@ -37,7 +38,10 @@ import 'package:galley/src/features/reading/domain/chapter_links.dart';
 ///         minHeight: viewport.maxHeight,
 ///       ),
 ///       child: Center(
-///         child: GalleyTableView(controller: controller, table: table),
+///         child: Padding(
+///           padding: const EdgeInsets.all(16),
+///           child: GalleyTableView(controller: controller, table: table),
+///         ),
 ///       ),
 ///     ),
 ///   ),
@@ -47,10 +51,16 @@ import 'package:galley/src/features/reading/domain/chapter_links.dart';
 /// The minimum size matters: an `InteractiveViewer` whose child is smaller
 /// than itself jumps to a larger scale at the first pinch.
 ///
+/// A screen reader cannot move an `InteractiveViewer`, so it would only reach
+/// the links on screen. When `MediaQuery.accessibleNavigationOf` is true, use
+/// two nested `SingleChildScrollView`s, one for each direction, instead.
+///
 /// The width comes from the table and from the page of the reader, not from the
 /// space around this widget; a finite maximum width limits it.
 ///
-/// Only taps on links are handled here; any other gesture is left to the app.
+/// Only taps on links are handled here, and they emit the same events as in the
+/// reader, with `fromTable: true`. Any other gesture is left to the app. Text
+/// selection, highlights and search results are not shown.
 class GalleyTableView extends StatefulWidget {
   /// Shows [table] from the book in [controller].
   const GalleyTableView({
@@ -58,6 +68,7 @@ class GalleyTableView extends StatefulWidget {
     required this.controller,
     required this.table,
     this.placeholder,
+    this.errorBuilder,
   });
 
   /// The controller of the book the table is in.
@@ -70,9 +81,18 @@ class GalleyTableView extends StatefulWidget {
   /// this widget. Without it, a small indicator in the colors of the reader's
   /// theme appears if the wait is long.
   ///
-  /// It stays if the table cannot be shown (the book is closed, the table is
-  /// not in it, or preparing it failed); the indicator goes away.
+  /// Without an [errorBuilder] it stays if the table cannot be shown; the
+  /// indicator goes away.
   final Widget? placeholder;
+
+  /// Builds what to show, at the same size as the [placeholder], when the table
+  /// cannot be shown: no book is open, the table is not in the open book, or
+  /// preparing it failed.
+  ///
+  /// The view tries again at the next change of text size, page or theme, with
+  /// the [placeholder] in the meantime. A table already on screen stays there
+  /// if an update fails.
+  final WidgetBuilder? errorBuilder;
 
   @override
   State<GalleyTableView> createState() => _GalleyTableViewState();
@@ -88,14 +108,30 @@ class _GalleyTableViewState extends State<GalleyTableView> {
   }
 
   Widget _waiting(bool loading) {
+    final controller = widget.controller;
+    if (readerControllerDisposed(controller)) return _wait(false);
+    if (loading) return _wait(true);
+    // O livro abrindo ainda não tem de onde a tabela venha, mas vai ter.
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (_, _) => _wait(
+        !readerControllerDisposed(controller) &&
+            controller.value.status is ReaderOpening,
+      ),
+    );
+  }
+
+  Widget _wait(bool loading) {
     final paint = readerControllerDisposed(widget.controller)
         ? null
         : readerEngineOf(widget.controller).paintContext;
     return TableWaiting(
-      loading: loading && paint != null,
+      loading: loading,
       color: Color(paint?.fallbackText ?? 0xFF000000),
       background: Color(paint?.fallbackBackground ?? kDefaultPageBackground),
-      placeholder: widget.placeholder,
+      placeholder: loading
+          ? widget.placeholder
+          : widget.errorBuilder?.call(context) ?? widget.placeholder,
     );
   }
 
@@ -211,6 +247,7 @@ final class _TableSource implements FragmentSource {
       page,
       tableViewWidth(
         page: page.pageWidth,
+        area: page.contentAreaFor(page.margins).width,
         min: measures.min,
         max: measures.max,
         maxConstraint: constraints.maxWidth,

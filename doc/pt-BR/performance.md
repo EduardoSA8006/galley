@@ -39,6 +39,15 @@ O Galley traz padrões embutidos para português, inglês (os padrões dos EUA, 
 
 Uma palavra mais larga que a linha tem de ser partida de qualquer modo, então quebra numa sílaba, com hífen, sejam quais forem o `hyphens` e a preferência. Sem padrões para o idioma, e em endereços da web, e-mails, números e código, ela é partida entre caracteres, sem hífen e sem deixar uma letra sozinha quando a linha permite. O hífen inserido não faz parte do texto: seleção, cópia, busca, fala e leitores de tela não o veem.
 
+## Tabelas ampliadas
+
+O `GalleyTableView` prepara a tabela em fatias entre os quadros, como o leitor. Medido num computador, em build de profile (AOT), não num celular:
+
+- **1.800 células**: de 1,3 a 3,2 s para aparecer, quase tudo de espera entre os quadros. Montar o quadro mais lento levou no máximo 7,3 ms, e a memória cresceu até 13 MiB.
+- **12.000 células**: cerca de 10 s para aparecer, com um passo de 63 a 70 ms, que pode engasgar uma animação uma vez. Pela nossa estimativa, um passo deixa de caber num quadro a partir de umas 3.000 células.
+
+Mostre um indicador de progresso no `placeholder`.
+
 ## Medições
 
 Os benchmarks, os números deles (abertura, viradas de página, rolagem, troca de tema, memória) e a medição de tamanho estão descritos no [`benchmark/README.md`](../../benchmark/README.md).

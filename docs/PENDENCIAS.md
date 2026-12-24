@@ -366,9 +366,9 @@ Decisões de escopo (spec do SP5):
   e a linha com texto, ruby ou `vertical-align` ao lado do átomo alto (o
   texto fica na linha de base, uma faixa que os cortes entre os itens não
   conhecem); o
-  `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
-  com teto de uma página; e o item interno mais alto que a página (uma
-  tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
+  `inline-block` aninhado (em outro átomo, float ou legenda), ainda com teto
+  de uma página (na célula, a linha só de átomos é partida desde a #133); e o
+  item interno mais alto que a página (uma tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
   órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
   O item interno recortado (tabela, float ou `inline-block` aninhado mais
   alto que a página) relata `layout.oversizedContent` com a faixa da
@@ -621,16 +621,33 @@ Robustez (Task 17):
   larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
   300 medições (2 antes da correção das margens). Raro; levar a medição para
   as unidades do aquecimento, como nos outros átomos.
-- **`inline-block` mais alto que a página dentro de uma célula** é cortado no
-  pé e o resto se perde: #133. O teto dele, de uma página, ainda é conferido
-  por pedaço de parágrafo, então a altura muda com a fatia do paginador. O
-  float e a tabela aninhada foram resolvidos na #127.
+- **`inline-block` mais alto que a página dentro de uma célula** (#133): só é
+  partido, com teto de 64 páginas como o float, quando o parágrafo inteiro é
+  feito de `inline-block`, imagens, branco e `<br>`. Continuam cortados no pé,
+  numa página só e com aviso: o de parágrafo com texto ou ruby, mesmo em outra
+  linha (`oi<br/>` antes dele) ou só o do marcador `inside`; o que está num
+  trecho com `vertical-align` de `super`, `sub` ou comprimento, ou no mesmo
+  parágrafo de um `inline-table`; o próprio `inline-table`; e o que está em
+  outro `inline-block`, em float, em tabela com float ou em legenda. O teto
+  deles é conferido por pedaço de parágrafo: o que aparece é igual em qualquer
+  pedaço, com duas exceções, que já eram assim e dão aviso: dois átomos altos
+  lado a lado em parágrafo com texto; e o texto seguinte de um átomo com mais
+  de 64 páginas posto num pedaço só, que se perde. Correção: teto por linha
+  também neles, e abri-los.
+- **`inline-block` mais alto que a página em parágrafo com texto em outra
+  linha, no fluxo principal** (revisão da #133, defeito antigo): em
+  `<p>oi<br/><inline-block alto></p>` a linha é partida, mas o teto do átomo é
+  o de uma página, conferido por pedaço. As páginas mudam com o pedaço do
+  paginador (600 palavras: 3 páginas com 100 caracteres, 15 com 700, 61 com
+  6000) e o resto se perde, com aviso. Causa: `_partitionable` decide por
+  linha e `_atomsOnly`, por parágrafo. Só com átomos no parágrafo, tudo aparece
+  e nada muda com o pedaço.
 - **Borda e `<hr>` direto numa célula partida** (fuzz e revisão da #127,
   defeito antigo): a partição só conhece as linhas de texto. Quando a linha de
   um bloco começa no topo da página, a borda e o padding de cima ficam acima
   dela; no pé, a borda de baixo passa da página; e um `<hr>` ali some inteiro.
-  Nenhum texto se perde. Nas células abertas pela #127 (float ou tabela
-  aninhada altos) as bordas vão com a linha. Correção: usar a mesma partição
+  Nenhum texto se perde. Nas células abertas (float, tabela aninhada ou
+  linha de `inline-block` altos, #127 e #133) as bordas vão com a linha. Correção: usar a mesma partição
   (`_CellFlow`) em toda célula partida, o que muda cortes de página em livros
   que hoje saem certos.
 - **Página final só com fundo** (revisão da #127): numa célula aberta, com uma
@@ -2679,19 +2696,23 @@ renderizar não pode sentir nada:
 - **Toque duplo em imagem: feito** (`doubleTapTargets` e `ImageActivated`;
   spec 2026-12-23-galley-030-ampliar-imagem-tabela-design.md). Falta:
   - conferir em aparelho a ativação pelo TalkBack e pelo VoiceOver, antes do
-    release da 0.3.0;
-  - a tabela (PR 6b), que entra como outro valor de `ActivationTarget`.
+    release da 0.3.0.
   - Limite aceito: um toque numa imagem seguido, em menos de 300 ms, de um
     arraste ou toque longo começado na mesma imagem não chega ao `onTap` (o
     gesto seguinte funciona). É o comportamento do toque duplo do Flutter.
   - `object-fit` com um `GalleyImageDecoder` do app: o gancho recebe o tamanho
     da caixa, sem saber do `object-fit`; se decodificar nesse tamanho exato, a
     imagem ainda sai esticada. `object-position` não é aplicado (centrada).
-- **`TableTapped`** (toque longo numa tabela espremida ou larga): o leitor
-  de celular não lê bem a tabela reduzida. O evento traz o retângulo e um
-  meio de o app mostrá-la na largura natural com rolagem lateral
-  (ex.: `GalleyTableView` pronto ou o fragmento estilizado, como o
-  `GalleyNoteView` das notas). Desenho a decidir na spec.
+- **Tabela: feita** (`ActivationTarget.table`, `TableActivated` e
+  `GalleyTableView`, com toque duplo no lugar do toque longo pensado antes).
+  Falta conferir em aparelho, com a imagem: ordem de foco, ação de ativar e
+  vista aberta. Limites:
+  - antes de o texto do capítulo chegar do worker, o toque num link de texto
+    dentro da tabela conta como toque na tabela e espera; a tabela também só
+    ganha o nó do leitor de tela depois dele, como os links;
+  - na rolagem, a tabela que cruza faixas tem um nó por faixa à vista, como a
+    imagem;
+  - tabela só com imagens sem `alt` não ganha nó: não há o que ler.
 - **`LinkLongPressed`**: interno → prévia do alvo (o mesmo fragmento das
   notas, sem saltar); externo → o app oferece copiar/abrir. Hoje o toque
   longo num link inicia seleção.
@@ -2706,14 +2727,15 @@ renderizar não pode sentir nada:
 mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
 própria.
 
-## Vista da tabela ampliada (0.3.0, PR 6a)
+## Vista da tabela ampliada (0.3.0, PRs 6a e 6b)
 
-`GalleyTableView`, ainda fora da API (o PR 6b publica). Limites conhecidos:
+Limites conhecidos do `GalleyTableView`:
 
-- **Leitor de tela:** o texto é o da tabela inteira, mas um link só existe
-  quando a linha dele está à vista: o Flutter tira da semântica o que o
-  `InteractiveViewer` recorta, e ele não anda pelo leitor de tela. Requisito
-  do PR 6b.
+- **Leitor de tela:** dentro de um `InteractiveViewer`, um link só existe quando
+  a linha dele está à vista: o Flutter tira da semântica o que ele recorta, e
+  ele não anda pelo leitor de tela. O dartdoc, o guia e o exemplo usam, com
+  `MediaQuery.accessibleNavigationOf`, duas rolagens, uma em cada direção: por
+  elas o leitor de tela chega a todos os links. Falta conferir em aparelho.
 - **`toImage` da vista inteira** sai com buracos fora da parte à vista: só ela
   e a vizinhança ficam montadas.
 - **Tabela de mais de umas 3.000 células (aceito nesta versão, 2026-12-24):** a
@@ -2731,10 +2753,8 @@ própria.
   `TextPainter` levou 27 ms para 10 mil palavras e 352 ms para 100 mil (PC,
   JIT). É do motor, anterior à vista: o parágrafo gigante fora de tabela tem o
   mesmo custo. A saída seria medir o parágrafo por trechos.
-- **Falha igual à espera para o app:** se a tabela não pode ser mostrada, o
-  `placeholder` do app fica, como na `GalleyNoteView`, e só sai um diagnóstico;
-  o indicador padrão some. Proposta para o PR 6b: `errorBuilder` na vista (e na
-  da nota), chamado quando a tabela não vem.
+- **Falha igual à espera na `GalleyNoteView`:** a vista da tabela tem
+  `errorBuilder`; a da nota segue só com o `placeholder` e o diagnóstico.
 - **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
   refeito, e a vista segue com a largura da página antiga até ele voltar.
 
@@ -2797,7 +2817,7 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
 - **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
   o que falta está em "Contadores do CSS".
 - **Tabelas:** largura de célula em `%` (feito; ver "`%` em célula e coluna") e
-  o `TableTapped` dos eventos novos.
+  o toque duplo que a amplia (feito; ver "Vista da tabela ampliada").
 
 O resto está em "Fora da 0.3.0".
 
@@ -2898,6 +2918,26 @@ públicos. Fora:
   não têm o espaço garantido.
 - **`%` nas larguras mínima e máxima da coluna** vale 0, como nos blocos.
 
+## Nota colada à palavra (0.3.0)
+
+A palavra e a nota (`palavra<sup>1</sup>`) só se separam onde um texto comum
+quebraria. Ficam de fora, por raros:
+
+- **Não cabem juntas na linha:** a palavra é partida, menos quando é curta
+  demais para isso (até três letras) ou em `white-space: pre` e `nowrap`. Aí a
+  nota desce sozinha, como antes. Várias notas seguidas mais largas que a
+  coluna também se separam entre si.
+- **U+00A0 em coluna de tabela muito estreita** (poucas letras): quando nem a
+  palavra cabe, ele pode ficar sozinho na linha, que parece vazia. Acontece
+  também sem nota.
+- **Parêntese aberto e espaço depois da nota** (`palavra<sup>1</sup>( outra`):
+  a linha ainda pode acabar na nota. Um texto comum não quebraria ali, mas a
+  medida para no primeiro espaço.
+- **CJK:** a nota pode começar a linha, como o mesmo texto sem `vertical-align`
+  no motor. Não foi comparado com o Chrome nem com o Kindle.
+- **Custo:** linear, mas uma palavra só com milhares de notas, em coluna muito
+  estreita, mede até cerca de 60 vezes os caracteres do texto comum.
+
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
@@ -2918,6 +2958,14 @@ se não entrarem, vêm para cá:
   acerto da C é descartado. Só acontece quando outra âncora pediu o capítulo.
 - **Capítulo com tipo errado e ilegível na sondagem:** é entregue vazio, sem
   erro, e não entra em `skippedChapters`.
+
+Da ampliação de tabelas (spec
+`2026-12-23-galley-030-ampliar-imagem-tabela-design.md`):
+
+- **Seleção, busca e destaques no `GalleyTableView`:** decisão do usuário para
+  a primeira versão.
+- **Tabela com `table-layout: fixed` não é alvo:** as células dela não são
+  medidas, e medir custaria em todo livro (3 tabelas de 1 livro em 300).
 
 Da comparação com o Kindle (0.2.5):
 
