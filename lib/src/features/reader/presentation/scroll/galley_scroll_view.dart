@@ -1434,6 +1434,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Trocando de modo (paginado → rolagem): espera a geração da rolagem.
     if (paginator.config.mode != ReadingMode.scroll) return;
     var strips = _strips;
+    // A sessão ainda mostra a página antiga: as faixas antigas ficam na tela
+    // até a posição de leitura ter texto novo (#115), sem esqueleto no meio.
+    final shown = session.currentPage;
+    if (strips != null &&
+        shown != null &&
+        shown.generation == strips.generation &&
+        shown.generation != session.generation) {
+      return;
+    }
     var changed = false;
     var fresh = false;
     if (strips == null || strips.generation != session.generation) {

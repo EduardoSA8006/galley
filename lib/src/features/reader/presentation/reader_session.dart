@@ -2138,7 +2138,14 @@ final class ReaderSession {
     // da memória (refazê-lo atrasaria o salto do sumário).
     var wait = view;
     if (_paginator.config.mode == ReadingMode.scroll) {
-      final (all, shown) = _scrollView(key, target);
+      final (all, shown, partial) = _scrollView(key, target);
+      if (partial) {
+        // O resto da tela é do mesmo capítulo e ainda não foi montado.
+        _focus(target, _wantOf(shown));
+        _mount(target: shown);
+        _startRepaginating();
+        return;
+      }
       view = all;
       wait = shown;
     }
@@ -2206,15 +2213,18 @@ final class ReaderSession {
   /// inteira. Sem a linha (a página ainda não montada, ou um nó de
   /// elemento), conta com ela em qualquer ponto da faixa: pode sobrar faixa
   /// montada fora da tela, nunca faltar. Para numa faixa ainda fora do
-  /// índice (`_Move.unknown`). `shown` são as que cruzam a área descoberta
+  /// índice (`_Move.unknown`); `partial` diz que ela é, para baixo, do
+  /// capítulo de [key]: a troca a espera. Um capítulo vizinho, ou a faixa
+  /// de cima, não segura a troca (o sumário não espera o capítulo
+  /// anterior). `shown` são as que cruzam a área descoberta
   /// (as que a troca espera): fora delas, só as de cima inteiras sob o
   /// recuo de cima em qualquer pouso possível.
-  (List<PageKey> all, List<PageKey> shown) _scrollView(
+  (List<PageKey> all, List<PageKey> shown, bool partial) _scrollView(
     PageKey key,
     DocumentPosition target,
   ) {
     final global = _globalOf(key);
-    if (global == null) return ([key], [key]);
+    if (global == null) return ([key], [key], false);
     double height(PageKey k) =>
         _paginator.scrollStripHeightOf(_globalOf(k) ?? global);
     final screen = _paginator.config.pageHeight;
@@ -2256,11 +2266,17 @@ final class ReaderSession {
     var first = key;
     // O pé de cada faixa de cima de [key].
     final bottoms = <PageKey, double>{};
+    var partial = false;
     // Desce até [to]; devolve se parou no fim do livro.
     bool down(double to) {
       while (bottom < to) {
         final (move, next) = _move(last, 1);
-        if (move != _Move.ok) return move == _Move.edge;
+        if (move != _Move.ok) {
+          partial =
+              last.spine == key.spine &&
+              !_paginator.index.isComplete(key.spine);
+          return move == _Move.edge;
+        }
         keys.add(next!);
         bottom += height(next);
         last = next;
@@ -2298,7 +2314,7 @@ final class ReaderSession {
       for (final k in keys)
         if ((bottoms[k] ?? double.infinity) > cover) k,
     ];
-    return (keys, shown);
+    return (keys, shown, partial);
   }
 
   /// A vista de destino de [request]: a da base (ou da página na tela) e

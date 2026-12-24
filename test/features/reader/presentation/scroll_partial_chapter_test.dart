@@ -341,6 +341,34 @@ void main() {
       await r.close();
     });
 
+    // O alvo cai em qualquer ponto do que cada fatia publica, inclusive na
+    // última faixa pronta: o salto espera o resto da tela, do mesmo capítulo.
+    testWidgets('goTo a qualquer distância: no quadro do salto a tela já está '
+        'cheia', (tester) async {
+      for (var i = 20; i < 40; i++) {
+        final r = await _Reader.open(tester, [300, 5]);
+        final step = r.paginator.positionOf(1).node / 4;
+        final target = DocumentPosition(0, (step * i).round(), 0);
+        final done = r.h.controller.goTo(target);
+        await r.until(
+          () => !r.h.engine.session!.hasPendingRequest,
+          background: 0,
+        );
+        await done;
+        await r.frame();
+        final reason = 'nó ${target.node}';
+        expect(r.scroll.pixels, greaterThan(0), reason: reason);
+        expect(r.sliver.debugUncoveredPaint, isNull, reason: reason);
+        expect(
+          r.sliver.debugStripPaint.values,
+          everyElement(StripPaint.ink),
+          reason: reason,
+        );
+        expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+        await r.close();
+      }
+    });
+
     testWidgets('com o topo no esqueleto, goTo à posição de antes volta a '
         'ela', (tester) async {
       final r = await _Reader.open(tester, [800, 5]);
