@@ -526,6 +526,26 @@ void main() {
     }
   });
 
+  test('custo: o espaço lateral de elemento em linha, da direita para a '
+      'esquerda, também não', () async {
+    final c = chapter(
+      '<p>${'שלום לכולם וברוכים הבאים אל <i>הספר</i> הזה. ' * 12}</p>',
+      css:
+          'body{margin:0; font-family:"Serif","ArabicF"; font-size:18px} '
+          'p{margin:0; direction:rtl; text-align:justify} i{padding:0 9px}',
+    );
+    final before = FlutterMeasuredParagraph.justifiedBuilds;
+    final page = (await realPages(c)).first;
+    expect(FlutterMeasuredParagraph.justifiedBuilds - before, 0);
+    final item = page.items.whereType<TextLinesItem>().first;
+    final m = page.paragraphs[item.paragraph];
+    expect(m.lineCount, greaterThan(2));
+    expect(m.spec.placeholders.map((p) => p.kind).toSet(), {
+      PlaceholderKind.spaceStart,
+      PlaceholderKind.spaceEnd,
+    });
+  });
+
   test('custo: só o parágrafo com ruby em linha esticada monta o '
       'justificado na paginação (uma vez)', () async {
     final c = chapter(

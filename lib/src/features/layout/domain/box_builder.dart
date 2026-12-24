@@ -2,6 +2,8 @@
 /// (SP3) e do `StyledDocument` (SP4).
 library;
 
+import 'dart:typed_data';
+
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -184,7 +186,16 @@ final class _RowFrame extends _Frame {
 }
 
 /// O que fazer ao sair de um elemento visitado.
-enum _ExitKind { none, inline, inlineFlat, block, table, group, row }
+enum _ExitKind {
+  none,
+  inline,
+  inlineSpaced,
+  inlineFlat,
+  block,
+  table,
+  group,
+  row,
+}
 
 final class _Exit {
   _Exit(this.kind, this.pushed, {this.element = -1, this.frame});
@@ -202,7 +213,8 @@ final class _Exit {
 final class _BoxBuilder {
   _BoxBuilder(this.document, this.styled, this.sink, this.fragment)
     : tree = document.tree,
-      styles = styled.styles {
+      styles = styled.styles,
+      _spaces = Uint8List(styled.styles.length) {
     final f = fragment;
     if (f == null) return;
     for (final cut in f.skip) {
@@ -383,9 +395,13 @@ final class _BoxBuilder {
           exit.element,
           PseudoElement.after,
         );
-      case _ExitKind.inline:
+      case _ExitKind.inline || _ExitKind.inlineSpaced:
         final block = _frames.last as _BlockFrame;
         _generated(block, exit.element, PseudoElement.after);
+        if (exit.kind == _ExitKind.inlineSpaced) {
+          final style = styled.elementStyles[exit.element];
+          _addInline(block, InlineSpace(exit.element, style, end: true));
+        }
         _addInline(block, InlineEnd(exit.element));
         for (var i = block.open.length - 1; i >= 0; i--) {
           if (block.open[i].element == exit.element) {
@@ -624,8 +640,14 @@ final class _BoxBuilder {
         final start = InlineStart(e, s);
         _addInline(block, start);
         block.open.add(start);
+        final spaced = _hasSpace(s);
+        if (spaced) _addInline(block, InlineSpace(e, s, end: false));
         _generated(block, e, PseudoElement.before);
-        return _Exit(_ExitKind.inline, pushed, element: e);
+        return _Exit(
+          spaced ? _ExitKind.inlineSpaced : _ExitKind.inline,
+          pushed,
+          element: e,
+        );
     }
   }
 
@@ -925,6 +947,32 @@ final class _BoxBuilder {
     );
   }
 
+  /// Por estilo: 0 = não visto; 1 = sem `padding` nem `margin` lateral; 2 =
+  /// com.
+  final Uint8List _spaces;
+
+  bool _hasSpace(int style) {
+    var known = _spaces[style];
+    if (known == 0) {
+      final s = styles[style];
+      known = 1;
+      for (final p in const [
+        PropertyId.paddingLeft,
+        PropertyId.paddingRight,
+        PropertyId.marginLeft,
+        PropertyId.marginRight,
+      ]) {
+        final v = s[p];
+        if (v is CssLength &&
+            (v.px != 0 || v.percent != 0 || v.vw != 0 || v.vh != 0)) {
+          known = 2;
+        }
+      }
+      _spaces[style] = known;
+    }
+    return known == 2;
+  }
+
   void _generated(_BlockFrame target, int element, PseudoElement kind) {
     final text = styled.generatedTextOf(element, kind);
     if (text == null) return;
@@ -940,7 +988,20 @@ final class _BoxBuilder {
     final after = kind == PseudoElement.after;
     if (clears && !after) _clearance(target, element, style);
     if (text.isNotEmpty) {
+      final spaced = _hasSpace(style);
+      if (spaced) {
+        _addInline(
+          target,
+          InlineSpace(element, style, end: false, pseudo: true),
+        );
+      }
       _addInline(target, GeneratedTextSegment(text, style, element));
+      if (spaced) {
+        _addInline(
+          target,
+          InlineSpace(element, style, end: true, pseudo: true),
+        );
+      }
     }
     if (clears && after) _clearance(target, element, style);
   }
@@ -1504,6 +1565,7 @@ final class _BoxBuilder {
               return false;
             }
             base.add(InlineStart(n, s));
+            if (_hasSpace(s)) base.add(InlineSpace(n, s, end: false));
             exits.add(2);
             return true;
         }
@@ -1513,10 +1575,17 @@ final class _BoxBuilder {
           case 1:
             inAnnotation--;
           case 2:
+            final s = styled.elementStyles[n];
+            if (_hasSpace(s)) base.add(InlineSpace(n, s, end: true));
             base.add(InlineEnd(n));
         }
       },
     );
+    if (_hasSpace(rubyStyle)) {
+      base
+        ..insert(0, InlineSpace(ruby, rubyStyle, end: false))
+        ..add(InlineSpace(ruby, rubyStyle, end: true));
+    }
     final pushed = _pushBlockTarget();
     final block = _frames.last as _BlockFrame;
     if (annotation.isEmpty) {
@@ -1556,7 +1625,7 @@ final class _BoxBuilder {
       style,
     ),
     AtomicSegment() || RubySegment() || LineBreakSegment() => true,
-    InlineStart() || InlineEnd() => false,
+    InlineStart() || InlineEnd() || InlineSpace() => false,
   };
 
   /// Se `text[start, end)` tem algo além de espaço colapsável no
@@ -1600,7 +1669,7 @@ final class _BoxBuilder {
   void _applyFirstLetter(List<InlineSegment> run, int style) {
     for (var i = 0; i < run.length; i++) {
       final s = run[i];
-      if (s is InlineStart || s is InlineEnd) continue;
+      if (s is InlineStart || s is InlineEnd || s is InlineSpace) continue;
       if (s is! TextSegment) {
         if (_isMeaningful(s)) return;
         continue;
