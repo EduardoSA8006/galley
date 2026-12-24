@@ -2806,6 +2806,9 @@ públicos. Fora:
   descartado inteiro, com `layout.contentLimited`; o do fim vai até a largura do
   bloco. O Chromium aplica os dois e deixa o texto passar da página
   (`margin-left: 21em` numa tela de telefone).
+- **Estrofe com recuos dos dois lados do limite:** a regra vale para cada
+  espaço, então versos com recuos de 23 e 24em numa coluna de 46em ficam uns
+  recuados e outros na margem. Decidir por parágrafo evitaria isso.
 - **Palavras coladas que não cabem na linha** (`<span>a</span><span
   style="padding-left:12em">b</span>`): a linha quebra antes do espaço; o
   Chromium passa da borda.
