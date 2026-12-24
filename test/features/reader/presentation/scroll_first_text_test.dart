@@ -440,6 +440,31 @@ void main() {
     }
   });
 
+  // O topo da tela ainda na faixa 5; a linha de leitura, sob a barra de
+  // status, já na 6.
+  testWidgets('next sob a barra de status, num capítulo sem texto: anda a '
+      'partir da linha de leitura', (tester) async {
+    final r = await _Reader.open(
+      tester,
+      [5, 5, 5, 800, 5],
+      at: const DocumentPosition(0, 0, 0),
+      inset: 47,
+    );
+    await r.toText(0);
+    r.scroll.jumpTo(r.sliver!.strips!.model.offsetOf(3) + 700 * 6 - 30);
+    await r.frame();
+    expect(r.session.topUnknown, isTrue, reason: 'controle');
+    var done = false;
+    unawaited(r.controller.next().then((_) => done = true));
+    await r.until(() => done && r.inked);
+    for (var i = 0; i < 5; i++) {
+      await r.frame();
+    }
+    final line = r.session.viewGeometry.firstWhere((g) => g.$2.bottom > 48);
+    expect((line.$1.spine, line.$1.local), (3, 7));
+    await r.close();
+  });
+
   testWidgets('segurar e arrastar para o esqueleto: a seleção para no fim do '
       'texto pronto e não muda quando o resto chega', (tester) async {
     final r = await _Reader.open(tester, [5, 800, 5], paintFactor: 30);
