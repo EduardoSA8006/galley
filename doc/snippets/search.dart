@@ -71,7 +71,7 @@ Future<void> summarize(
 
 Future<void> showHit(GalleyController controller, SearchHit hit) async {
   // #docregion show
-  await controller.showSearchHit(hit);
+  await controller.showSearchHit(hit, alignment: 1 / 3);
   // #enddocregion show
 }
 

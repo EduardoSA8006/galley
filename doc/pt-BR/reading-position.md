@@ -6,6 +6,8 @@ Um `DocumentPosition` aponta um lugar do livro. Guarde a posição em JSON e dev
 
 Dois valores guardam uma posição, para dois fins. `controller.value.resumePosition` é o lugar para retomar: a posição pedida no `open` ou no `goTo` até o leitor se mexer, depois o início da página (no modo `scroll`, o topo da tela). Ele continua firme quando a página é repaginada, então uma troca de fonte ou de tamanho nunca o joga de volta ao início de uma página. Lido na pausa, dá o lugar atual; o `PositionSettled` é o momento de salvá-lo. `controller.value.position` é o que está na tela agora (o início da página; no modo `scroll`, o topo da área visível), para exibir. Salve `resumePosition` para retomar a leitura; `position` é para exibir.
 
+Depois de um `goTo` com [`alignment`](reading.md#virar-a-página), no modo `scroll`, os dois diferem até o leitor se mexer: `resumePosition` é a posição pedida, e `position`, o topo da tela, acima dela. A altura na tela não faz parte da posição: abrir o livro em `resumePosition` põe a linha no topo.
+
 ## Salvar
 
 Salve no evento `PositionSettled`. Ele sai quando a posição de leitura assenta: no fim de uma virada de página, 200 ms depois de a rolagem parar e quando um salto (`goTo`, uma entrada do sumário, a fala chegando a outra página) pousa. Traz a `position` a salvar e o `progress` do livro, de 0 a 1. Guarde junto o `contentFingerprint` do livro, para nunca aplicar uma posição a outra edição.

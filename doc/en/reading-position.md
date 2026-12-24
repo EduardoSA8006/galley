@@ -6,6 +6,8 @@ A `DocumentPosition` points to a place in the book. Store it as JSON and pass it
 
 Two values hold a position, for two different jobs. `controller.value.resumePosition` is the place to resume: the position requested on `open` or `goTo` until the reader moves, then the start of the page (in `scroll` mode, the top of the screen). It stays put when the page is repaginated, so a change of font or size never throws it back to a page start. Read on pause, it gives the current place; `PositionSettled` is the moment to save it. `controller.value.position` is what is on screen right now (the start of the page; in `scroll` mode, the top of the viewport), for display. Save `resumePosition` to resume reading; `position` is for display.
 
+After a `goTo` with an [`alignment`](reading.md#turning-pages), in `scroll` mode, the two differ until the reader moves: `resumePosition` is the requested position, and `position` is the top of the screen, above it. The height on the screen is not part of the position: opening the book at `resumePosition` puts the line at the top.
+
 ## Save
 
 Save on the `PositionSettled` event. It is emitted when the reading position comes to rest: at the end of a page turn, 200 ms after a scroll stops, and when a jump (`goTo`, a table-of-contents entry, speech reaching another page) lands. It carries the `position` to save and the `progress` of the book, from 0 to 1. Store the book's `contentFingerprint` with them, so a position is never applied to another edition.

@@ -70,7 +70,8 @@ class _SearchSheetState extends State<SearchSheet> {
 
   void _choose(SearchHit hit) {
     _chosen = true;
-    unawaited(widget.controller.showSearchHit(hit));
+    // A um terço da tela, com o texto de antes à vista.
+    unawaited(widget.controller.showSearchHit(hit, alignment: 1 / 3));
     Navigator.of(context).pop();
   }
 

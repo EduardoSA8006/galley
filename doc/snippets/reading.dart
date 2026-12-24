@@ -37,6 +37,16 @@ Future<void> navigate(
   // #enddocregion navigation
 }
 
+Future<void> goToHighlight(
+  GalleyController controller,
+  DocumentPosition highlight,
+) async {
+  // #docregion alignment
+  // A third of the way down the screen, with the text before it in view.
+  await controller.goTo(highlight, alignment: 1 / 3);
+  // #enddocregion alignment
+}
+
 // #docregion page-number
 Widget pageNumber(GalleyController controller) {
   return ValueListenableBuilder<ReaderState>(

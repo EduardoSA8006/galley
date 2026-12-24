@@ -9,6 +9,7 @@
 * Added `TableActivated` and `GalleyTableView`: with `ActivationTarget.table` in `doubleTapTargets`, a double tap on a table that is squeezed or wraps on the page can open it at its natural width, with the book's formatting and links. The app provides the screen around it, zoom and the close button; `errorBuilder` shows its own message when the table cannot be shown. Tables with a link in half of their rows or more, such as a table of contents, are not targets. Screen readers can activate the table, named by its caption or by `GalleyReader.tableSemanticLabel`. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 * Added `fromTable` to `NoteTapped`, `InternalLinkTapped` and `ExternalLinkTapped`: `true` when the tap came from a `GalleyTableView`.
 * Added `longPressTargets` to `GalleyReader`, `GalleyNoteView` and `GalleyTableView`: with `LongPressTarget.link`, a long press on a link emits `LinkLongPressed`, with the kind of link (`ExternalLink`, `InternalLink` or `NoteLink`), its text, its range and its rectangle, instead of selecting the word. Off by default. A `switch` that lists every `ReaderEvent` subtype needs the new case.
+* `GalleyController.goTo` and `showSearchHit` take an `alignment`, from 0 (the default, the top of the screen) to 1 (the bottom), so that a highlight or a search result can appear with some text above it. Scroll mode only; paged modes ignore it (#88).
 
 ### Changed
 
@@ -19,6 +20,7 @@
 * A table that does not fit the page now gives up the side padding of its cells, only as much as needed and never below 1 px next to a border or 0.2em without one, before it breaks words, as Kindle does. It applies to `cellpadding` and to CSS `padding`. The space used by list markers and hanging indents is kept. Tables that fit do not change; the others can take fewer pages.
 * Percentage widths of table cells and columns are now respected in every table, as in browsers; before, they only had an effect with `table-layout: fixed`. In these tables, a column with a width in px gives way to the percentages, down to its longest word, when the table does not fit. Tables that use them can change in appearance and number of pages. They are ignored in a table where the content of a cell can stick out of it (a list marker, a hanging indent, a negative margin, or a block with `width: 100%` plus padding or margins), so that it does not cover the next column because of them.
 * In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
+* **Breaking** only for a class that implements or extends `GalleyController`, such as a fake in a test: `goTo` and `showSearchHit` need the new `alignment` parameter.
 
 ### Fixed
 
