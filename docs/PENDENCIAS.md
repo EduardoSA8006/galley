@@ -625,14 +625,26 @@ Robustez (Task 17):
   larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
   300 medições (2 antes da correção das margens). Raro; levar a medição para
   as unidades do aquecimento, como nos outros átomos.
-- **`inline-block` mais alto que a página dentro de uma célula** (#133): só a
-  linha feita de `inline-block` e branco é partida, com teto de 64 páginas por
-  átomo, como o float. Continuam cortados no pé, com teto de uma página
-  conferido por pedaço de parágrafo (a altura muda com a fatia do paginador):
-  o que tem texto ou ruby ao lado, o que está num trecho com
-  `vertical-align` de `super`, `sub` ou comprimento, e o que está em outro
-  `inline-block`, em float, em tabela com float ou em legenda. Num
-  `inline-table` dentro da célula, a célula de dentro tem o mesmo teto.
+- **`inline-block` mais alto que a página dentro de uma célula** (#133): só é
+  partido, com teto de 64 páginas como o float, quando o parágrafo inteiro é
+  feito de `inline-block`, imagens, branco e `<br>`. Continuam cortados no pé,
+  numa página só e com aviso: o de parágrafo com texto ou ruby, mesmo em outra
+  linha (`oi<br/>` antes dele) ou só o do marcador `inside`; o que está num
+  trecho com `vertical-align` de `super`, `sub` ou comprimento, ou no mesmo
+  parágrafo de um `inline-table`; o próprio `inline-table`; e o que está em
+  outro `inline-block`, em float, em tabela com float ou em legenda. O teto
+  deles é conferido por pedaço de parágrafo: o que aparece é igual em qualquer
+  pedaço, menos o texto seguinte de um átomo com mais de 64 páginas posto num
+  pedaço só, que se perde, com aviso (já era assim). Correção: teto por linha
+  também neles, e abri-los.
+- **`inline-block` mais alto que a página em parágrafo com texto em outra
+  linha, no fluxo principal** (revisão da #133, defeito antigo): em
+  `<p>oi<br/><inline-block alto></p>` a linha é partida, mas o teto do átomo é
+  o de uma página, conferido por pedaço. As páginas mudam com o pedaço do
+  paginador (600 palavras: 3 páginas com 100 caracteres, 15 com 700, 61 com
+  6000) e o resto se perde, com aviso. Causa: `_partitionable` decide por
+  linha e `_atomsOnly`, por parágrafo. Só com átomos no parágrafo, tudo aparece
+  e nada muda com o pedaço.
 - **Borda e `<hr>` direto numa célula partida** (fuzz e revisão da #127,
   defeito antigo): a partição só conhece as linhas de texto. Quando a linha de
   um bloco começa no topo da página, a borda e o padding de cima ficam acima
