@@ -29,7 +29,6 @@ const ImageSize _imageSize = ImageSize(120, 80);
 /// Paginador de rolagem de [book].
 BookPaginator scrollPaginator(
   List<TestChapter> book, {
-  bool progressive = true,
   bool cutOnce = false,
   LayoutConfig config = kScrollTestConfig,
   TextMeasurer? measurer,
@@ -45,7 +44,6 @@ BookPaginator scrollPaginator(
   imageSizes: (paths, _) async => {for (final p in paths) p: _imageSize},
   sink: sink,
   clock: clock ?? FakeClock(),
-  progressiveScroll: progressive,
 )..debugCutOnce = cutOnce;
 
 /// Completa o capítulo 0 de [p] uma unidade por vez (a fatia de medição é a
@@ -149,7 +147,6 @@ List<PageContent> _indexed(
 typedef ScrollComparison = ({int strips, int early, int publications});
 
 /// Confere, no capítulo [c]:
-/// - sem a opção, as faixas são as do caminho antigo;
 /// - em partes, são as de uma vez só (com o mesmo limite de subida), nenhuma
 ///   muda depois de publicada, e a altura nunca fica a menos de uma tela
 ///   abaixo delas;
@@ -161,14 +158,6 @@ Future<ScrollComparison> compareScroll(
   LayoutConfig config = kScrollTestConfig,
   String reason = '',
 }) async {
-  final off = scrollPaginator([c], progressive: false, config: config);
-  await finishChapterByUnits(off, budgetMicros: 1 << 40);
-  final old = _indexed(c, off, referenceStripsOf(c, config: config));
-  expectSameStrips(await stripsOf(off), old, reason: '$reason off');
-  off.memory.dropChapter(0);
-  expectSameStrips(await stripsOf(off), old, reason: '$reason off, redone');
-  expect(off.hadInternalError(0), isFalse, reason: reason);
-
   // Medido em pedaços do tamanho dos do refazer, para o resto ter de ser
   // igual. A referência não passa pelo cortador nem pelo refazer.
   final whole = scrollPaginator([c], config: config);

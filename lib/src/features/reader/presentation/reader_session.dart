@@ -2581,6 +2581,10 @@ final class ReaderSession {
   /// Monta na loja a vista na tela (e [target], a pedida) como atuais e as
   /// vizinhas da tela.
   void _mount({List<PageKey> target = const []}) {
+    _scheduler.showing({
+      for (final k in _view)
+        if (k.generation == _generation) k.spine,
+    });
     // A vizinha puxada por um arrasto ([urgeNeighbor]) entra com a vista,
     // enquanto a página na tela é a de onde ele partiu e ela ainda é
     // vizinha.

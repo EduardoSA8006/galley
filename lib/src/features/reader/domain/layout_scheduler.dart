@@ -268,14 +268,38 @@ final class LayoutScheduler {
         !_paginator.index.isComplete(c);
   }
 
+  /// Os capítulos com faixa na tela agora, que podem não ser os pedidos (a
+  /// tela antiga fica enquanto um salto espera).
+  void showing(Set<int> spines) {
+    if (_disposed || _sameSet(spines, _shown)) return;
+    final gone = _shown.any(
+      (c) => !spines.contains(c) && !_paginator.index.isComplete(c),
+    );
+    _shown = spines;
+    _keepChapters();
+    // O paginador só larga um capítulo ao mirar de novo.
+    if (gone && _target != null) {
+      _stepReady = false;
+      _driver.urgent(_urgentSlice);
+    }
+  }
+
+  Set<int> _shown = const {};
+
   /// Os capítulos que o paginador guarda além do alvo: os pedidos, o do
-  /// resto e, na rolagem em partes, os das faixas pedidas (nunca se larga um
-  /// capítulo com faixa na tela).
-  void _keepChapters() => _paginator.keepChapters({
-    ..._demandSpines(),
-    ?_rest,
-    if (_paginator.publishesInParts) ..._wantSpines(),
-  });
+  /// resto e, na rolagem em partes, os incompletos com faixa pedida ou na
+  /// tela (largar um deles tiraria o texto dela). O do alvo ele já guarda.
+  void _keepChapters() {
+    final parts = _paginator.publishesInParts;
+    final target = _target?.spineIndex;
+    _paginator.keepChapters({
+      ..._demandSpines(),
+      ?_rest,
+      if (parts)
+        for (final c in {..._wantSpines(), ..._shown})
+          if (c != target && !_paginator.index.isComplete(c)) c,
+    });
+  }
 
   /// As demandas de agora ([demandChapters]; testes).
   @visibleForTesting
@@ -398,6 +422,7 @@ final class LayoutScheduler {
     _idleWork.clear();
     _demands = const [];
     _rest = null;
+    _shown = const {};
     _paginator.keepChapters(const {});
     unawaited(_changes.close());
   }

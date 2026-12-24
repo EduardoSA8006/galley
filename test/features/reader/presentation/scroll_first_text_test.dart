@@ -152,9 +152,6 @@ GalleyLayout _margins(double side) => GalleyLayout(
 );
 
 void main() {
-  setUp(() => BookPaginator.debugProgressiveScroll = true);
-  tearDown(() => BookPaginator.debugProgressiveScroll = false);
-
   testWidgets('do começo do capítulo ao texto: os mesmos quadros em qualquer '
       'tamanho, abrindo e trocando margem, fonte e tela', (tester) async {
     final all = <String, List<int>>{};

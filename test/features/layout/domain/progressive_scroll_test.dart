@@ -1,5 +1,5 @@
 // Rolagem com as faixas publicadas conforme ficam prontas
-// (`BookPaginator.progressiveScroll`): quando o alvo fica pronto, memória,
+// (`BookPaginator.publishesInParts`): quando o alvo fica pronto, memória,
 // refazer e erro. A igualdade com o corte de uma vez vai em `compareScroll`.
 import 'dart:math' as math;
 
@@ -141,15 +141,11 @@ void main() {
 
   group('até o alvo', () {
     test('o começo custa o mesmo com qualquer tamanho de capítulo', () async {
-      Future<int> cost(int n, {bool progressive = true}) async {
+      Future<int> cost(int n, {bool cutOnce = false}) async {
         final m = _Measurer();
-        final p = scrollPaginator(
-          [_paras(n)],
-          measurer: m,
-          progressive: progressive,
-        );
+        final p = scrollPaginator([_paras(n)], measurer: m, cutOnce: cutOnce);
         await _untilReady(p, start);
-        expect(p.index.isComplete(0), !progressive);
+        expect(p.index.isComplete(0), cutOnce);
         expect(p.index.pageCountOf(0), greaterThanOrEqualTo(3));
         return m.calls;
       }
@@ -160,8 +156,8 @@ void main() {
       for (final n in [800, 1600, 3000]) {
         expect(await cost(n), few);
       }
-      // Controle: sem a opção, o capítulo inteiro.
-      expect(await cost(800, progressive: false), greaterThanOrEqualTo(800));
+      // Controle: cortando só no fim, o capítulo inteiro.
+      expect(await cost(800, cutOnce: true), greaterThanOrEqualTo(800));
     });
 
     test('o meio custa até ele, mais seis telas', () async {
@@ -182,8 +178,8 @@ void main() {
       expect(p.index.pageCountOf(0), greaterThanOrEqualTo(k + 3));
     });
 
-    test('sem a opção nada sai antes do fim', () async {
-      final p = scrollPaginator([_paras(300)], progressive: false);
+    test('cortando só no fim nada sai antes dele', () async {
+      final p = scrollPaginator([_paras(300)], cutOnce: true);
       final seen = <int>[];
       await finishChapterByUnits(p, onPublished: (a, b) => seen.add(a));
       expect(seen, [0]);
@@ -193,11 +189,11 @@ void main() {
 
   for (final budget in [1, 200, 4000, 1 << 40]) {
     test('com fatias de $budget µs: igual ao capítulo de uma vez', () async {
-      Future<List<PageContent>> strips({required bool progressive}) async {
+      Future<List<PageContent>> strips({required bool cutOnce}) async {
         final clock = FakeClock();
         final p = scrollPaginator(
           [_paras(300, 3)],
-          progressive: progressive,
+          cutOnce: cutOnce,
           clock: clock,
           measurer: FakeTextMeasurer(clock: clock, microsPerChar: 1),
         );
@@ -206,8 +202,8 @@ void main() {
       }
 
       expectSameStrips(
-        await strips(progressive: true),
-        await strips(progressive: false),
+        await strips(cutOnce: false),
+        await strips(cutOnce: true),
       );
     });
   }
@@ -279,12 +275,12 @@ void main() {
     const slack = 4 * 34;
 
     test('até o teto: tudo preso, como de uma vez', () async {
-      Future<int> live({required bool progressive}) async {
+      Future<int> live({required bool cutOnce}) async {
         final m = _Measurer();
         final p = scrollPaginator(
           [_paras(kScrollHoldMaxParagraphs)],
           measurer: m,
-          progressive: progressive,
+          cutOnce: cutOnce,
         );
         await finishChapterByUnits(p);
         expect(p.memory.heldChapters, [0]);
@@ -292,7 +288,7 @@ void main() {
         return m.live;
       }
 
-      expect(await live(progressive: true), await live(progressive: false));
+      expect(await live(cutOnce: false), await live(cutOnce: true));
     });
 
     for (final n in [kScrollHoldMaxParagraphs + 1, 4000]) {

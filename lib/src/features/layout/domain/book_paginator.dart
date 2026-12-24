@@ -309,9 +309,7 @@ final class BookPaginator {
     this._fonts,
     HyphenatorLookup? hyphenators,
     this._summaries,
-    bool? progressiveScroll,
-  }) : progressiveScroll = progressiveScroll ?? debugProgressiveScroll,
-       _sink = sink ?? const NullDiagnosticSink(),
+  }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
        index = PageIndex(chapterCount),
@@ -327,20 +325,8 @@ final class BookPaginator {
   /// Quantidade de itens do spine.
   final int chapterCount;
 
-  /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
-  /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
-  /// conteúdo com margem negativa sobe no máximo uma tela acima do ponto mais
-  /// baixo já posto ([FlowLayouter.riseLimit]).
-  final bool progressiveScroll;
-
-  /// O padrão de [progressiveScroll], ligável nos testes até a opção sair.
-  @visibleForTesting
-  static bool debugProgressiveScroll = const bool.fromEnvironment(
-    'GALLEY_PROGRESSIVE_SCROLL',
-  );
-
-  /// Com [progressiveScroll], corta o capítulo só no fim, com o mesmo limite
-  /// de subida: a referência dos testes para as faixas em partes.
+  /// Rolagem: corta o capítulo só no fim, com o mesmo limite de subida: a
+  /// referência dos testes para as faixas em partes.
   @visibleForTesting
   bool debugCutOnce = false;
 
@@ -349,11 +335,11 @@ final class BookPaginator {
   @visibleForTesting
   void Function()? debugOnCut;
 
-  /// Um capítulo da rolagem pode ter faixas prontas antes de completar
-  /// ([partialScrollOf]).
-  bool get publishesInParts => _scroll && _inParts;
-
-  bool get _inParts => progressiveScroll && !debugCutOnce;
+  /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
+  /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
+  /// conteúdo com margem negativa sobe no máximo uma tela acima do ponto mais
+  /// baixo já posto ([FlowLayouter.riseLimit]).
+  bool get publishesInParts => _scroll && !debugCutOnce;
 
   /// Direção de progressão das páginas (ordem do lado a lado).
   final PageProgressionDirection direction;
@@ -546,7 +532,7 @@ final class BookPaginator {
     return index.scrollExtentOf(spine);
   }
 
-  /// Rolagem em partes ([progressiveScroll]): as faixas já prontas do
+  /// Rolagem em partes ([publishesInParts]): as faixas já prontas do
   /// capítulo [spine], ainda em montagem, e a altura somada delas; `null` se
   /// nenhuma, ou com o capítulo completo ([scrollExtentOf]). O capítulo tem
   /// ainda pelo menos uma tela depois delas.
@@ -1245,7 +1231,7 @@ final class BookPaginator {
     // Rolagem (#52): sem as faixas em partes, a vista só desenha (e só salta
     // para) capítulo completo.
     if (!index.isComplete(c) &&
-        (_scroll && !_inParts || !index.isDetermined(c, t))) {
+        (_scroll && debugCutOnce || !index.isDetermined(c, t))) {
       return (job: c, chapters: chapters);
     }
     // À frente: as páginas depois da do alvo no capítulo dele, depois os
@@ -1771,9 +1757,7 @@ final class BookPaginator {
         unpagedBreakGap: _scroll
             ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
             : 0,
-        riseLimit: _scroll && progressiveScroll
-            ? _config.pageHeight
-            : double.infinity,
+        riseLimit: _scroll ? _config.pageHeight : double.infinity,
         toStrips: _scroll,
       );
     } on GalleyException {
@@ -1952,7 +1936,7 @@ final class BookPaginator {
   /// Rolagem: passa ao cortador o que [flow] pôs, se já há faixa nova pronta
   /// (ou no fim, [ended]), e publica as prontas; `true` se publicou.
   bool _cutSettled(_Chapter ch, FlowLayouter flow, _ScrollCut cut, bool ended) {
-    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    if (!ended && (debugCutOnce || flow.reachedY < cut.next)) return false;
     debugOnCut?.call();
     final spine = ch.spine;
     final first = index.pageCountOf(spine);
@@ -2444,7 +2428,7 @@ final class BookPaginator {
     int want,
     bool ended,
   ) {
-    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    if (!ended && (debugCutOnce || flow.reachedY < cut.next)) return false;
     final parts = cut.parts..addAll(_takeSettled(ch, flow, cut, ended));
     if (parts.isEmpty) return ended;
     final paragraphs = cut.paragraphs(flow);

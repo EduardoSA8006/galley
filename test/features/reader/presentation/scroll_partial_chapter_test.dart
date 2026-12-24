@@ -137,9 +137,6 @@ class _Reader {
 }
 
 void main() {
-  setUp(() => BookPaginator.debugProgressiveScroll = true);
-  tearDown(() => BookPaginator.debugProgressiveScroll = false);
-
   group('altura', () {
     testWidgets('o texto aparece com o capítulo em montagem e não se move até '
         'ele completar', (tester) async {
@@ -400,7 +397,14 @@ void main() {
       final extent = model.extentOf(1);
       expect(model.publishedOf(1), greaterThan(0));
       final away = r.h.controller.goTo(const DocumentPosition(6, 0, 0));
-      await r.until(() => !r.h.engine.session!.hasPendingRequest);
+      // Enquanto o salto espera, a tela fica com o texto de antes.
+      await r.until(
+        () => !r.h.engine.session!.hasPendingRequest,
+        each: () => expect(
+          r.sliver.debugStripPaint.values,
+          allOf(isNotEmpty, everyElement(StripPaint.ink)),
+        ),
+      );
       await away;
       await r.until(() => r.paginator.partialScrollOf(1) == null);
       await r.frame();

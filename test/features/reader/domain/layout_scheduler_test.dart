@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
-import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
@@ -922,6 +921,12 @@ void main() {
         await rig.untilTargetReady();
         await rig.driver.urgentOnly();
         final index = rig.paginator.index;
+        // O resto do capítulo na tela, que as fatias urgentes não montam.
+        rig.scheduler.demandRest(0, urgent: false);
+        for (var i = 0; i < 100 && !index.isComplete(0); i++) {
+          await rig.driver.backgroundOnly();
+        }
+        rig.scheduler.demandRest(null, urgent: false);
         const frames = 5;
         // A janela do alvo não chega ao capítulo 3 em nenhum dos quadros.
         expect(index.isComplete(0), isTrue);
@@ -1165,9 +1170,6 @@ void main() {
 
   // Rolagem que publica em partes: o resto do capítulo na tela.
   group('rolagem em partes', () {
-    setUp(() => BookPaginator.debugProgressiveScroll = true);
-    tearDown(() => BookPaginator.debugProgressiveScroll = false);
-
     String paragraphs(int n) => '<p>${wordsForLines(1)}</p>' * n;
 
     Future<void> open(List<int> sizes, {LayoutConfig config = _scroll}) async {

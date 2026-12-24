@@ -62,6 +62,13 @@ Future<void> _frames(
     await tester.pump(const Duration(milliseconds: 16));
     if (urgent) {
       await h.driver.urgentOnly();
+      // As fatias urgentes só montam até a tela: o capítulo dela completa
+      // aqui, e os outros ficam estimados.
+      final paginator = readerPaginatorOf(h.controller)!;
+      final spine = h.currentPage!.spine;
+      while (!paginator.index.isComplete(spine)) {
+        await paginator.stepChapter(spine);
+      }
     } else {
       await h.drain();
     }
@@ -312,7 +319,8 @@ void main() {
     );
     Future<({int slices, int measured, int before})> run(int changes) async {
       final h = await _open(tester, book, side: 8, spine: 2);
-      await _scrollBy(tester, h, 3000);
+      // Fundo no capítulo: a troca monta até a posição, em várias fatias.
+      await _scrollBy(tester, h, 18000);
       Future<void> tick() async {
         await tester.pump(const Duration(milliseconds: 16));
         await h.driver.pump();

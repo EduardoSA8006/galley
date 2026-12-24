@@ -829,6 +829,10 @@ void main() {
       // O capítulo 0 precisa de faixas além da janela dos testes.
       s.rig.scheduler.focus(const DocumentPosition(0, 0, 0));
       await s.rig.driver.urgentOnly();
+      // As fatias urgentes só montam até a janela do alvo.
+      while (!s.rig.paginator.index.isComplete(0)) {
+        await s.rig.paginator.stepChapter(0);
+      }
       expect(s.rig.paginator.index.pageCountOf(0), greaterThan(4));
       return s;
     }

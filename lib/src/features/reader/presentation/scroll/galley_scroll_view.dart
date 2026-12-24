@@ -1460,6 +1460,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _reportedKeys = const [];
       _topUnknown = false;
       _heldMove = null;
+      _rest = null;
       changed = true;
       fresh = true;
       _render?.strips = strips;
@@ -1477,9 +1478,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         final partial = paginator.partialScrollOf(c);
         if (partial != null) strips.setCount(c, partial.strips);
         // Sem faixa e com alguma antes: o capítulo foi solto.
-        if (partial != null || model.publishedOf(c) > 0) {
+        final before = model.publishedOf(c);
+        if (partial != null || before > 0) {
+          final extent = model.extentOf(c);
+          final ready = partial?.extent ?? 0.0;
+          // Texto novo só abaixo da tela não pede quadro.
           changed =
-              model.setPartial(c, partial?.extent ?? 0, estimate) || changed;
+              model.setPartial(c, ready, estimate) &&
+                  (model.extentOf(c) != extent ||
+                      _onScreen(model, c, math.min(before, ready))) ||
+              changed;
         } else if (estimate > 0) {
           changed = model.setEstimate(c, estimate) || changed;
         }
@@ -1498,13 +1506,29 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _jump = true;
       _topUnknown = false;
       _heldMove = null;
+      _rest = null;
       _reported = session.anchor;
       _reportedKeys = const [];
       // O salto não é arraste: a velocidade medida até aqui não vale mais.
       _resetVelocity();
       changed = true;
     }
-    if (changed) _render?.markNeedsLayout();
+    if (changed) {
+      _render?.markNeedsLayout();
+    } else {
+      _refreshRest();
+    }
+  }
+
+  /// O que muda no capítulo [spine] a partir de [from] px do começo dele
+  /// alcança a tela do último layout.
+  bool _onScreen(ScrollExtentModel model, int spine, double from) {
+    final render = _render;
+    if (render == null) return true;
+    final start = model.offsetOf(spine);
+    final top = render.layoutScrollOffset;
+    return start + from < top + render.viewportExtent &&
+        start + model.extentOf(spine) > top;
   }
 
   /// O deslocamento do salto pedido (a linha da âncora no topo da área
@@ -1689,15 +1713,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       first,
       model.locate(math.max(offset, offset + extent - 1e-6)).spine,
     );
-    _demandRest(
-      session,
-      strips,
-      paginator,
-      first,
-      last,
-      offset + extent,
-      velocity,
-    );
+    _rest = (first, last, offset + extent, velocity);
+    _demandRest(session, strips, paginator);
     session.demandChapters(
       chapterDemandsInView(
         top: offset,
@@ -1720,19 +1737,31 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     );
   }
 
-  /// Pede o resto do primeiro capítulo da tela ([first] a [last]) ainda em
-  /// montagem. Urgente quando o fim do que está pronto fica a até uma tela
-  /// do pé da vista ([bottom]) ou a [kChapterUrgentHorizonSeconds] de
-  /// movimento.
+  /// O primeiro e o último capítulo da tela, o pé dela e a velocidade, no
+  /// último relatório.
+  (int first, int last, double bottom, double velocity)? _rest;
+
+  /// Chegou texto sem mudar a tela: o prazo do resto do capítulo é outro.
+  void _refreshRest() {
+    final session = _session;
+    final strips = _strips;
+    final paginator = _engine.paginator;
+    if (session == null || strips == null || paginator == null) return;
+    if (session.generation != strips.generation) return;
+    _demandRest(session, strips, paginator);
+  }
+
+  /// Pede o resto do primeiro capítulo da tela ainda em montagem. Urgente
+  /// quando o fim do que está pronto fica a até uma tela do pé da vista ou
+  /// a [kChapterUrgentHorizonSeconds] de movimento.
   void _demandRest(
     ReaderSession session,
     ScrollStrips strips,
     BookPaginator paginator,
-    int first,
-    int last,
-    double bottom,
-    double velocity,
   ) {
+    final rest = _rest;
+    if (rest == null) return;
+    final (first, last, bottom, velocity) = rest;
     if (!paginator.publishesInParts) return;
     final model = strips.model;
     for (var c = first; c <= last && c < paginator.chapterCount; c++) {
