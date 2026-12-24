@@ -1201,6 +1201,7 @@ class GalleyScrollView extends StatefulWidget {
     this.selection,
     this.showTextPlaceholders = true,
     this.doubleTapTargets = const {},
+    this.longPressTargets = const {},
     this.tableSemanticLabel,
   });
 
@@ -1223,6 +1224,9 @@ class GalleyScrollView extends StatefulWidget {
 
   /// O que responde ao toque duplo.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// O que responde ao toque longo.
+  final Set<LongPressTarget> longPressTargets;
 
   /// O nome de uma tabela-alvo sem legenda, para o leitor de tela.
   final String? tableSemanticLabel;
@@ -1263,14 +1267,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// animação): o toque dele só para, não chega ao `onTap`.
   bool _stoppedFling = false;
 
-  /// O toque duplo nos alvos. O detector dele fica por fora do `Listener`
+  /// O toque duplo nos alvos e o toque longo nos links. O detector dele fica por fora do `Listener`
   /// que atualiza [_stoppedFling]: o toque que para a rolagem não é alvo.
   late final ActivationTaps _activation = ActivationTaps(
     session: () => _session,
     targets: () => widget.doubleTapTargets,
+    longPressTargets: () => widget.longPressTargets,
     moving: () => _scrolling,
     mounted: () => mounted,
     blockedAt: (_) => _stoppedFling,
+    stopped: () => _stoppedFling,
   );
 
   /// Uma rolagem em andamento acabou na entrega do evento de ponteiro em

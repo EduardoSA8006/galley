@@ -2,6 +2,7 @@
 // caixa do link; o interno espera o worker, e nada sai sobre outra página.
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -11,12 +12,15 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/link_long_press_recognizer.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/note/galley_note_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/reading/domain/notes.dart' show subtreeEnd;
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -47,6 +51,24 @@ String _body(int spine) => spine > 0
 
 Widget _plain(ActivationRig r) =>
     GalleyReader(controller: r.c, onTap: r.taps.add);
+
+const _links = {LongPressTarget.link};
+const _off = <LongPressTarget>{};
+
+Widget Function(ActivationRig) _reader({
+  Set<LongPressTarget> targets = _links,
+  Set<ActivationTarget> doubles = const {},
+  EdgeTapZones? edges,
+  bool select = true,
+}) =>
+    (r) => GalleyReader(
+      controller: r.c,
+      onTap: r.taps.add,
+      longPressTargets: targets,
+      doubleTapTargets: doubles,
+      edgeTaps: edges,
+      enableSelection: select,
+    );
 
 Future<ActivationRig> _open(
   WidgetTester tester, {
@@ -105,6 +127,35 @@ extension on ActivationRig {
     ...events<InternalLinkTapped>(),
     ...events<ExternalLinkTapped>(),
   ];
+
+  /// O dedo (ou [kind]) desce em [p] e passa do prazo, sem soltar.
+  Future<TestGesture> press(
+    Offset p, {
+    PointerDeviceKind kind = PointerDeviceKind.touch,
+    int buttons = kPrimaryButton,
+  }) async {
+    final g = await tester.startGesture(p, kind: kind, buttons: buttons);
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await tester.pump();
+    return g;
+  }
+
+  /// O texto logo antes do link `ext`.
+  Offset get besideLink => boxOf('ext').centerLeft - const Offset(20, 0);
+
+  int get recognizers => tester
+      .widgetList<RawGestureDetector>(find.byType(RawGestureDetector))
+      .where((d) => d.gestures.containsKey(LinkLongPressRecognizer<LinkHit>))
+      .length;
+
+  ScrollPosition get scroll => tester
+      .state<ScrollableState>(
+        find.descendant(
+          of: find.byType(GalleyScrollView),
+          matching: find.byType(Scrollable),
+        ),
+      )
+      .position;
 
   /// Quadros e fatias até a resposta do worker chegar.
   Future<void> answer() async {
@@ -383,5 +434,303 @@ void main() {
       expect(link.text, 'último elo');
       await r.close();
     });
+  });
+
+  for (final layout in [_paged, _scroll]) {
+    group('gesto, ${layout.mode.name}:', () {
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        testWidgets('${kind.name}: o evento sai antes de soltar; arrastar e '
+            'soltar não fazem mais nada', (t) async {
+          final r = await _open(t, layout: layout, reader: _reader());
+          final p = r.pointOf('ext');
+          final g = await r.press(p, kind: kind);
+          expect(r.h.events, [
+            const ReaderInteraction(kind: InteractionKind.tap),
+            isA<LinkLongPressed>().having(
+              (e) => e.anchorRect,
+              'caixa',
+              r.boxOf('ext'),
+            ),
+          ]);
+          expect(r.c.selection.value, isNull);
+          await g.moveBy(const Offset(120, 60));
+          await t.pump();
+          await g.up();
+          await r.answer();
+          expect(r.h.events, hasLength(2));
+          expect(r.c.selection.value, isNull);
+          expect(r.taps, isEmpty);
+          // O toque simples segue igual.
+          await t.tapAt(p, kind: kind);
+          await t.pump();
+          expect(r.events<ExternalLinkTapped>(), hasLength(1));
+          await r.close();
+        });
+      }
+
+      testWidgets('soltar antes da resposta: o evento sai quando ela chega', (
+        t,
+      ) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        final hold = r.h.source.holdNote = Completer<void>();
+        final g = await r.press(r.pointOf('r1'));
+        await g.up();
+        await r.answer();
+        expect(r.held, isEmpty);
+        hold.complete();
+        await r.answer();
+        expect(r.held.single.link, isA<NoteLink>());
+        expect(r.tapped, isEmpty);
+        await r.close();
+      });
+
+      testWidgets('fora do link e com seleção ativa, seleciona', (t) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        await (await r.press(r.besideLink)).up();
+        await r.answer();
+        expect(r.c.selection.value!.text, 'Veja');
+        await (await r.press(r.boxOf('sec').centerLeft + const Offset(8, 0)))
+            .up();
+        await r.answer();
+        expect(r.c.selection.value!.text, 'seção');
+        expect(r.held, isEmpty);
+        await r.close();
+      });
+
+      testWidgets('link sem destino no livro: seleciona a palavra', (t) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        await (await r.press(r.boxOf('out').centerLeft + const Offset(4, 0)))
+            .up();
+        await r.answer();
+        expect(r.c.selection.value!.text, 'lá');
+        expect(r.held, isEmpty);
+        await r.close();
+      });
+
+      testWidgets('o link vence a imagem e a tabela do toque duplo', (t) async {
+        const doubles = {ActivationTarget.image, ActivationTarget.table};
+        String row(String cell) =>
+            '<tr><td>${List.filled(30, 'uma').join(' ')}</td><td>$cell</td>'
+            '</tr>';
+        final wide = List.filled(30, 'outra').join(' ');
+        final r = await _open(
+          t,
+          layout: layout,
+          reader: _reader(doubles: doubles),
+          body: (_) =>
+              '<div><a href="http://y" id="fig"><img src="m.png"/></a></div>'
+              '<table>${row(wide)}${row(wide)}'
+              '${row('<a href="http://t" id="cell">um elo</a> $wide')}</table>',
+        );
+        final cell = r.pointOf('cell');
+        expect(
+          r.session.activationAt(cell + const Offset(0, 40), doubles)?.target,
+          ActivationTarget.table,
+          reason: 'controle: a tabela é alvo',
+        );
+        for (final id in ['fig', 'cell']) {
+          await (await r.press(r.pointOf(id))).up();
+          await r.answer();
+        }
+        expect(r.held.map((e) => (e.link as ExternalLink).uri.host), [
+          'y',
+          't',
+        ]);
+        expect(r.events<ImageActivated>(), isEmpty);
+        expect(r.events<TableActivated>(), isEmpty);
+        await r.close();
+      });
+
+      testWidgets('sem seleção: o evento no link; fora, segurar e soltar é um '
+          'toque', (t) async {
+        final r = await _open(
+          t,
+          layout: layout,
+          reader: _reader(select: false),
+        );
+        await (await r.press(r.pointOf('ext'))).up();
+        await r.answer();
+        expect(r.held, hasLength(1));
+        expect(r.tapped, isEmpty);
+        final p = r.besideLink;
+        await (await r.press(p)).up();
+        await r.answer();
+        expect(r.taps, [p]);
+        expect(r.held, hasLength(1));
+        await r.close();
+      });
+
+      testWidgets('botão direito: nada', (t) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        final g = await r.press(
+          r.pointOf('ext'),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryButton,
+        );
+        await g.up();
+        await r.answer();
+        expect(r.held, isEmpty);
+        await r.close();
+      });
+
+      testWidgets('um segundo dedo fora do link não tira o gesto dele', (
+        t,
+      ) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        final g = await t.startGesture(r.pointOf('ext'));
+        await t.pump(const Duration(milliseconds: 100));
+        final other = await t.startGesture(const Offset(200, 500), pointer: 77);
+        await t.pump(const Duration(milliseconds: 450));
+        expect(r.held, hasLength(1));
+        await other.up();
+        await g.up();
+        await r.answer();
+        expect(r.held, hasLength(1));
+        expect(t.takeException(), isNull);
+        await r.close();
+      });
+
+      testWidgets('o app vira a página com o dedo na tela: nada', (t) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        final g = await t.startGesture(r.pointOf('ext'));
+        await t.pump(const Duration(milliseconds: 100));
+        await r.h.run(r.c.next);
+        await t.pump(const Duration(milliseconds: 600));
+        await g.up();
+        await t.pump(const Duration(seconds: 1));
+        await r.answer();
+        expect(r.held, isEmpty);
+        expect(t.takeException(), isNull);
+        await r.close();
+      });
+
+      testWidgets('desligado: nenhum reconhecedor, e segurar o link '
+          'seleciona', (t) async {
+        final r = await _open(t, layout: layout);
+        expect(r.recognizers, 0);
+        final p = r.boxOf('sec').centerLeft + const Offset(8, 0);
+        await (await r.press(p)).up();
+        await r.answer();
+        expect(r.c.selection.value!.text, 'seção');
+        expect(r.held, isEmpty);
+        // Controle: ligado, o reconhecedor está lá.
+        await r.pumpReader(_reader());
+        expect(r.recognizers, 1);
+        await r.close();
+      });
+
+      testWidgets('desligar com o dedo na tela: nada, sem exceção', (t) async {
+        final r = await _open(t, layout: layout, reader: _reader());
+        final g = await t.startGesture(r.pointOf('ext'));
+        await t.pump(const Duration(milliseconds: 100));
+        await r.pumpReader(_reader(targets: _off));
+        await t.pump(const Duration(milliseconds: 600));
+        await g.up();
+        await r.answer();
+        expect(r.held, isEmpty);
+        expect(t.takeException(), isNull);
+        await r.close();
+      });
+
+      testWidgets('ligar e desligar no meio do capítulo não mexe na leitura', (
+        t,
+      ) async {
+        final r = await _open(
+          t,
+          layout: layout,
+          reader: _reader(targets: _off),
+        );
+        ScrollPosition? before;
+        if (layout == _scroll) {
+          before = r.scroll..jumpTo(700);
+        } else {
+          await r.h.run(r.c.next);
+          await t.pumpAndSettle();
+        }
+        await r.settle();
+        await t.pump(const Duration(seconds: 1));
+        final position = r.c.value.resumePosition;
+        final pixels = before?.pixels;
+        r.h.events.clear();
+        for (final targets in [_links, _off, _links]) {
+          await r.pumpReader(_reader(targets: targets));
+          await r.settle();
+          await t.pump(const Duration(seconds: 1));
+          expect(r.recognizers, targets.length);
+          expect(r.c.value.resumePosition, position);
+          if (before != null) {
+            expect(r.scroll, same(before));
+            expect(r.scroll.pixels, pixels);
+          }
+        }
+        expect(r.h.events, isEmpty);
+        await r.close();
+      });
+    });
+  }
+
+  testWidgets('páginas: segurar um link na borda de virar é do link', (
+    t,
+  ) async {
+    const edges = EdgeTapZones(fraction: 0.4);
+    final r = await _open(t, reader: _reader(edges: edges));
+    final p = r.pointOf('ext');
+    expect(p.dx, lessThan(448 * 0.4));
+    await (await r.press(p)).up();
+    await r.answer();
+    expect(r.held, hasLength(1));
+    expect(r.events<PageChanged>(), isEmpty);
+    await r.close();
+  });
+
+  testWidgets('páginas: o dedo desce durante a virada: nada', (t) async {
+    final r = await _open(t, reader: _reader());
+    final p = r.pointOf('ext');
+    await r.h.run(r.c.next);
+    await t.pumpAndSettle();
+    await r.h.run(r.c.previous);
+    await t.pump(const Duration(milliseconds: 200));
+    await (await r.press(p)).up();
+    await t.pumpAndSettle();
+    await r.answer();
+    expect(r.held, isEmpty);
+    // Controle: parada na mesma página, o evento sai.
+    r.c.clearSelection();
+    expect(r.pointOf('ext'), p);
+    await (await r.press(p)).up();
+    await r.answer();
+    expect(r.held, hasLength(1));
+    await r.close();
+  });
+
+  testWidgets('rolagem: o toque que para o arremesso: nada', (t) async {
+    final r = await _open(
+      t,
+      layout: _scroll,
+      reader: _reader(),
+      body: (_) => List.filled(
+        80,
+        '<p><a href="http://x">um elo que ocupa a linha quase toda</a></p>',
+      ).join(),
+    );
+    await t.fling(find.byType(GalleyScrollView), const Offset(0, -300), 1500);
+    await t.pump(const Duration(milliseconds: 16));
+    expect(r.scroll.isScrollingNotifier.value, isTrue);
+    const p = Offset(150, 300);
+    await (await r.press(p)).up();
+    await r.answer();
+    expect(r.scroll.isScrollingNotifier.value, isFalse);
+    expect(r.held, isEmpty);
+    // Controle: parada, o link sob o mesmo ponto responde.
+    r.c.clearSelection();
+    var at = p;
+    while (r.session.linkHitAt(at) == null) {
+      at += const Offset(0, 4);
+      expect(at.dy, lessThan(340));
+    }
+    await (await r.press(at)).up();
+    await r.answer();
+    expect(r.held, hasLength(1));
+    await r.close();
   });
 }

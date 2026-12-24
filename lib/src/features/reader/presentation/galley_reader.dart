@@ -16,7 +16,7 @@ import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart'
-    show ImageActivated, TableActivated;
+    show ImageActivated, LinkLongPressed, TableActivated;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
@@ -73,6 +73,7 @@ class GalleyReader extends StatefulWidget {
     this.enableSelection = true,
     this.showTextPlaceholders = true,
     this.doubleTapTargets = const {},
+    this.longPressTargets = const {},
     this.tableSemanticLabel,
   });
 
@@ -123,6 +124,20 @@ class GalleyReader extends StatefulWidget {
   ///
   /// The targets can also be activated by a screen reader.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// Content that answers a long press with [LinkLongPressed]. Empty by
+  /// default.
+  ///
+  /// With [LongPressTarget.link], pressing and holding a link no longer selects
+  /// its word: the event comes with the finger still down, and releasing it
+  /// does not open the link. To select the text of a link, start from a word
+  /// next to it and drag the handle, or call `GalleyController.select` with the
+  /// range in the event. While a selection is active, a long press selects, as
+  /// everywhere else.
+  ///
+  /// A link wins over the [doubleTapTargets] around it and over the [edgeTaps]
+  /// zones. A link that leads nowhere in the book is not a target.
+  final Set<LongPressTarget> longPressTargets;
 
   /// The name a screen reader gives to a table that can be activated and has
   /// no caption, in the language of the app: "Table", for example. Without it,
@@ -345,6 +360,7 @@ class _GalleyReaderState extends State<GalleyReader>
               selection: _selection,
               showTextPlaceholders: widget.showTextPlaceholders,
               doubleTapTargets: widget.doubleTapTargets,
+              longPressTargets: widget.longPressTargets,
               tableSemanticLabel: widget.tableSemanticLabel,
             ),
           ),
@@ -360,6 +376,7 @@ class _GalleyReaderState extends State<GalleyReader>
         turnDuration: widget.turnDuration,
         selection: _selection,
         doubleTapTargets: widget.doubleTapTargets,
+        longPressTargets: widget.longPressTargets,
         tableSemanticLabel: widget.tableSemanticLabel,
       );
     },
