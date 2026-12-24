@@ -21,66 +21,29 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   up-to-date dependencies"), mas a 7.2.0 exige Dart ^3.14.0 e o Flutter
   estável usa Dart 3.13.4: a migração espera um Flutter estável com Dart
   ≥ 3.14.
-- **Velocidade do `package:xml`:** o perfil (2026-11-25) mostra ~25 % do tempo
-  em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
-  nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
-  próprio que guarde posições em vez de strings curtas chegaria a 5–10× o
-  `parseEvents`. **Virou gargalo medido (2026-12-14):** o XML responde por
-  ~65% das instruções da abertura do livro e ~43% do parse de cada
-  documento. Prioridade para depois (esforço G, spec próprio): o leitor de
-  documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
-  troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
-  não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
-  - **O que o tokenizador da abertura (spec de 2026-12-15, parte A) deve
-    preservar do modo tolerante do container** (fix/opf-tolerante): hoje
-    `container.xml`, OPF, NCX e nav recusados pelo `XmlDocument.parse`
-    estrito são lidos de novo por `parseTolerantXml`
-    (`lib/src/features/container/data/parsers/tolerant_xml.dart`), com
-    `document.recovered` (warning) na linha do erro do estrito. A troca
-    tem de manter:
-    - o mesmo conjunto aceito pelo estrito (o diferencial do spec) e, só
-      depois da falha dele, o tolerante, com o diagnóstico na mesma linha;
-    - os reparos e a árvore recuperada (os testes de `tolerant_xml_test` e os
-      grupos "XML malformado: modo tolerante" dos parsers): fechamento que
-      fecha até o de mesmo nome (sem caixa, se preciso), fechamento sem
-      abertura descartado, `leaves` (OPF: `item`, `itemref`, `reference`,
-      `meta`, `link`; container: `rootfile`; NCX: `content`, `text`; nav:
-      vazios do HTML) e `siblings` (`li` no nav), tag com valor sem aspas ou
-      com `<` no valor, `<` solto no texto, comentário/CDATA/PI sem fim
-      viram texto, elemento depois da raiz a reabre;
-    - as regras de aceite: OPF recuperado exige raiz `package` com
-      `manifest` e `spine` (senão `MissingPackageDocumentException`, com a
-      mensagem do estrito); NCX e nav recuperados só valem com sumário não
-      vazio (senão `ncx.invalid`/`nav.invalid` e `null`, e o nav cai no
-      NCX); container recuperado só vale com rootfile (senão
-      `container.xmlInvalid`);
-    - o custo linear em entrada patológica. O fechamento acha o par por
-      mapa de nome → posições na pilha (como o `_positions` da recuperação
-      dos capítulos). No preparo, todo `<` ou abre uma unidade que a leitura
-      consome inteira (tag canônica, fechamento, CDATA) ou vira `&lt;`;
-      comentário, PI e doctype terminados saem. A leitura nunca falha nem
-      volta a um trecho que o preparo tratou como conteúdo. A lógica é a
-      mesma da `recovery.dart` dos capítulos, mas só a gramática de nomes e
-      espaços é comum (`core/xml/xml_grammar.dart`, desde
-      fix/recovery-quadratico). O resto não se reaproveita sem reestruturar:
-      o container reescreve as tags na forma canônica e tira comentários e
-      instruções; o dos capítulos só escapa `<`, apaga doctypes trocando-os
-      por espaços (as linhas dos diagnósticos valem) e trata `<script>` e
-      `<style>` como texto bruto. O tokenizador é o lugar de unificar.
-    - **O tokenizador precisa passar no produto cruzado** de
-      `tolerant_xml_test` (cada abertura: `<!--`, `<![CDATA[`, `<?x `,
-      `<!DOCTYPE x [`, `<a b="`, `<a b='`, `</a`, dentro de cada trecho que
-      o preparo pula: PI com alvo inválido, valor de tag que não fecha,
-      comentário, CDATA) e no teste de razão `t(4n)/t(n) < 8`, no modo
-      tolerante dele e no dos capítulos.
-    Hoje o tolerante ainda monta o parser de eventos do `package:xml` (só
-    quando o estrito falha); o tokenizador pode ganhar um modo tolerante
-    próprio e apagar o `tolerant_xml.dart`. Ficou de fora desta correção: um
-    diagnóstico por reparo (como `document.unclosedElement` nos capítulos;
-    sai só o `document.recovered`), o `encryption.xml` (malformado continua
-    ignorado com `encryption.invalid`) e a reescrita de tag não preserva as
-    linhas dentro da tag (sem efeito hoje: a linha do diagnóstico vem do
-    estrito).
+- **Velocidade do `package:xml` (parte B, capítulos):** o leitor de documento,
+  a recuperação dos capítulos e o `docdiff` ainda usam os eventos e a árvore
+  do `xml`, ~43% do parse de cada documento (medido em 2026-12-14). A parte A
+  (abertura) está feita: os parsers do container usam o leitor de
+  `lib/src/core/xml`, e a abertura a frio caiu de 5,32 para 2,86 M de
+  instruções no `hm/epub2-ncx` e de 5,73 para 3,14 M no `hm/typography`
+  (`epub_plus`: 3,88 M). A parte B pede spec próprio. O `xml` 7.2.0 não
+  resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
+  - **Os dois modos tolerantes têm a mesma lógica e dois preparos:** o do
+    container (`features/container/data/parsers/tolerant_xml.dart`) reescreve
+    as tags na forma canônica e tira comentários e instruções; o dos capítulos
+    (`recovery.dart`) só escapa `<`, troca doctypes por espaços (as linhas dos
+    diagnósticos valem) e trata `<script>` e `<style>` como texto bruto. Só a
+    gramática de nomes e espaços é comum. O tokenizador é o lugar de unificar,
+    mantendo o produto cruzado e o tempo linear de `tolerant_xml_test` nos
+    dois.
+  - Fora do tolerante do container: um diagnóstico por reparo (sai só o
+    `document.recovered`) e o `encryption.xml` (malformado continua ignorado,
+    com `encryption.invalid`).
+- **Metadados do OPF em tempo quadrático com entrada forjada** (já era assim
+  no `package:xml`): `reconcileSeries` compara cada `calibre:series` com cada
+  coleção EPUB 3 (mil de cada levam segundos), e elementos com o mesmo `id`
+  recebem cada um a lista inteira de refinamentos dele.
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -139,11 +102,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
   `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
   processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
-  `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
-  parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
-  compilação de regex no primeiro uso (o `_latin1Declaration` do
-  `decodeText` já virou leitura à mão no fix do windows-1252). Otimizar
-  antes da 1.0.
+  `epub_plus` 3,7 M. Em 2026-12-24, sem o parser do `package:xml`: Galley
+  2,86 e 3,14 M, `epub_plus` 3,88 M; o tempo ainda não foi medido de novo. Do
+  que resta, a compilação de regex no primeiro uso é a próxima (PR 6 do
+  tokenizador).
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
