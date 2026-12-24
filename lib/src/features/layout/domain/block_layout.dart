@@ -212,7 +212,8 @@ final class FlowEnd extends FlowStep {
 /// intrínseca; `width`/`height` CSS valem (um só dado → proporção); depois
 /// reduzidas, mantendo a proporção, para caber na largura disponível e na
 /// altura do fragmentador; sem tamanho legível → `layout.imageUnreadable`
-/// e o `alt` como texto. `inline-block`: largura shrink-to-fit
+/// e o `alt` como texto (sem `alt`, o espaço de `width` e `height` em px).
+/// `inline-block`: largura shrink-to-fit
 /// (`min(max(mínima, disponível), máxima)`), layout interno, vira
 /// placeholder no parágrafo. Áreas ≤ 0 (ou não finitas) viram 1 px.
 final class FlowLayouter {
@@ -235,12 +236,7 @@ final class FlowLayouter {
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
            ? double.infinity
-           : _area(fragmentainerHeight),
-       _tableStyles = TableStyles(
-         styled,
-         viewportWidth: context.viewportWidth,
-         viewportHeight: context.viewportHeight,
-       ) {
+           : _area(fragmentainerHeight) {
     _rootCtx = _Ctx(_Out(), paged: true);
     final root = tree.root;
     final wrapper = root is BlockBox
@@ -321,7 +317,16 @@ final class FlowLayouter {
   /// custo observado). Vale a partir do próximo pedaço.
   int chunkChars;
 
-  final TableStyles _tableStyles;
+  late final TableStyles _tableStyles = TableStyles(
+    styled,
+    viewportWidth: context.viewportWidth,
+    viewportHeight: context.viewportHeight,
+    markerWidth: (item) => _markerWidths[(item.style, item.markerText!)] ??=
+        _markerMetrics(item, item.markerText!).width,
+  );
+
+  /// Largura dos marcadores já medidos, por estilo e texto.
+  final Map<(int, String), double> _markerWidths = {};
   late final _Ctx _rootCtx;
 
   final List<_Frame> _stack = [];
@@ -2021,7 +2026,7 @@ final class FlowLayouter {
     final s = f.style;
     if (s == null) return false;
     if (!f.suppressBackground && _backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -2952,7 +2957,7 @@ final class FlowLayouter {
     f.marker = null;
     f.ctx.pendingMarkers--;
     if (f.markerInside) f.ctx.pendingInside--;
-    final m = _markerMetrics(f, text);
+    final m = _markerMetrics(f.box, text);
     final rtl =
         _keyword(f.style, PropertyId.direction, CssKeywords.ltr) ==
         CssKeywords.rtl;
@@ -2978,13 +2983,13 @@ final class FlowLayouter {
   /// Largura do marcador com o espaço que o separa do texto, largura só do
   /// texto e ascent, medidos com o estilo do item ([style], o do texto).
   ({double width, double textWidth, double ascent, TextStyleSpec style})
-  _markerMetrics(_BlockFrame f, String text) {
+  _markerMetrics(BlockBox item, String text) {
     TextStyleSpec? style;
     (double, double) measure(String s) {
       final p = _build(
         InlineContentBox(
-          node: f.box.node,
-          segments: [GeneratedTextSegment(s, f.box.style, f.box.node)],
+          node: item.node,
+          segments: [GeneratedTextSegment(s, item.style, item.node)],
           startsBlock: false,
         ),
         0,
@@ -3007,8 +3012,33 @@ final class FlowLayouter {
 
   // -------------------------------------------------------------- imagens
 
+  /// Tamanho de [box] para o layout: o do arquivo ou, se ilegível, o do
+  /// espaço que ela ainda ocupa ([_reservedSize]); `null` se nenhum.
+  ImageSize? _sizeOf(ImageBox box) => _readableSize(box) ?? _reservedSize(box);
+
+  /// Espaço de uma `<img>` ilegível sem `alt`, com `width` e `height` em px
+  /// (do CSS ou dos atributos). Com `alt`, sai o texto dele; com `alt=""`,
+  /// nada, porque o livro diz que ela é só enfeite.
+  ImageSize? _reservedSize(ImageBox box) {
+    if (box.alt != null || box.svgCover || box.path == document.path) {
+      return null;
+    }
+    final s = _own(box);
+    if (s == null) return null;
+    double px(int property) {
+      final v = s[property];
+      return v is CssLength && v.percent == 0 && v.vw == 0 && v.vh == 0
+          ? v.px
+          : 0;
+    }
+
+    final width = px(PropertyId.width);
+    final height = px(PropertyId.height);
+    return width > 0 && height > 0 ? ImageSize(width, height) : null;
+  }
+
   /// Tamanho intrínseco de [box] (o do `<svg>` prevalece), ou `null`.
-  ImageSize? _sizeOf(ImageBox box) {
+  ImageSize? _readableSize(ImageBox box) {
     final s = box.intrinsicSize ?? context.imageSizes[box.path];
     if (s == null) return null;
     if (!(s.width > 0) || !(s.height > 0)) return null;
@@ -3157,7 +3187,10 @@ final class FlowLayouter {
     );
     if (decoration != null) out.entries.add(decoration);
     final paintable = box.svgCover || box.path != document.path;
-    if (paintable) {
+    if (_readableSize(box) == null) {
+      // Só o espaço ([_reservedSize]).
+      _reportUnreadable(box);
+    } else if (paintable) {
       var fit = _keyword(s, PropertyId.objectFit, CssKeywords.fill);
       final par = box.svgCover ? box.intrinsicSize?.preserveAspectRatio : null;
       if (par != null) {
@@ -5991,8 +6024,10 @@ final class FlowLayouter {
     for (final i in t.limitedCells) {
       _reportLimited(
         t.cellAt(i).node,
-        'cell padding/border larger than the column: reduced to keep the '
-        'content on the page',
+        t.paddingYielded
+            ? 'table wider than the area: side padding of the cell reduced'
+            : 'cell padding/border larger than the column: reduced to keep the '
+                  'content on the page',
       );
     }
     if (t.overflowing) {
@@ -7418,7 +7453,7 @@ final class FlowLayouter {
   bool _decorated(ComputedStyle? s) {
     if (s == null) return false;
     if (_backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -7444,7 +7479,7 @@ final class FlowLayouter {
     if (borders) {
       for (var i = 0; i < 4; i++) {
         if ((i == 0 && !top) || (i == 2 && !bottom)) continue;
-        final (w, st, _) = _borderProps[i];
+        final (w, st) = _borderProps[i];
         final width = _nonNegative(_length(s[w], double.nan));
         if (width <= 0) continue;
         sides[i] = BorderSide(
@@ -7501,27 +7536,11 @@ const List<BorderSide> _noSides = [
 
 const List<double> _noRadii = [0, 0, 0, 0];
 
-const List<(int, int, int)> _borderProps = [
-  (
-    PropertyId.borderTopWidth,
-    PropertyId.borderTopStyle,
-    PropertyId.borderTopColor,
-  ),
-  (
-    PropertyId.borderRightWidth,
-    PropertyId.borderRightStyle,
-    PropertyId.borderRightColor,
-  ),
-  (
-    PropertyId.borderBottomWidth,
-    PropertyId.borderBottomStyle,
-    PropertyId.borderBottomColor,
-  ),
-  (
-    PropertyId.borderLeftWidth,
-    PropertyId.borderLeftStyle,
-    PropertyId.borderLeftColor,
-  ),
+const List<(int, int)> _borderProps = [
+  (PropertyId.borderTopWidth, PropertyId.borderTopStyle),
+  (PropertyId.borderRightWidth, PropertyId.borderRightStyle),
+  (PropertyId.borderBottomWidth, PropertyId.borderBottomStyle),
+  (PropertyId.borderLeftWidth, PropertyId.borderLeftStyle),
 ];
 
 const List<int> _radiusProps = [

@@ -18,6 +18,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
 
 import '../../../support/counting_measurer.dart';
 import '../../../support/layout_fixture.dart';
@@ -1564,6 +1565,182 @@ void main() {
       expect(r.items<ImageItem>(), isEmpty);
       expect(r.items<TextLinesItem>(), hasLength(1));
       expect(r.count(DiagnosticCodes.layoutImageUnreadable), 1);
+    });
+  });
+
+  group('atributos de tamanho da imagem', () {
+    const sizes = {
+      'OEBPS/text/a.png': ImageSize(600, 800),
+      'OEBPS/text/x.png': null,
+    };
+
+    ImageItem image(
+      String attributes, {
+      String css = '',
+      double width = kTestContentWidth,
+      double height = double.infinity,
+    }) => _layout(
+      '<div><img src="a.png" $attributes/></div>',
+      css: '$_css $css',
+      sizes: sizes,
+      width: width,
+      height: height,
+    ).items<ImageItem>().single;
+
+    (double, double) size(LayoutRect r) => (r.width, r.height);
+
+    test('os dois, um só e em %', () {
+      expect(size(image('width="300" height="400"').rect), (300, 400));
+      expect(size(image('width="300"').rect), (300, 400));
+      expect(size(image('height="400"').rect), (300, 400));
+      final half = image('width="50%"').rect;
+      expect(half.width, closeTo(200, 1e-6));
+      expect(half.height, closeTo(200 * 4 / 3, 1e-6));
+      // Altura em % não tem base: vale a proporção.
+      expect(size(image('width="300" height="100%"').rect), (300, 400));
+    });
+
+    test('com width do livro em CSS, a proporção fica', () {
+      final r = image(
+        'width="300" height="400" style="width:100%"',
+        width: 200,
+      ).rect;
+      expect(r.width, closeTo(200, 1e-6));
+      expect(r.height, closeTo(200 * 4 / 3, 1e-6));
+    });
+
+    test('max-width do livro encolhe os dois lados', () {
+      final r = image(
+        'width="300" height="400"',
+        css: 'img{max-width:100%}',
+        width: 200,
+      ).rect;
+      expect(r.width, closeTo(200, 1e-6));
+      expect(r.height, closeTo(200 * 4 / 3, 1e-6));
+    });
+
+    test('max-width:100% e height:auto do livro: vale o width', () {
+      const css = 'img{max-width:100%;height:auto}';
+      for (final attributes in ['width="90"', 'width="90" height="500"']) {
+        expect(size(image(attributes, css: css).rect), (90, 120));
+      }
+      expect(size(image('width="900"', css: css, width: 300).rect), (300, 400));
+      expect(size(image('height="120"', css: 'img{width:auto}').rect), (
+        90,
+        120,
+      ));
+    });
+
+    test('maior que a página: encolhe na proporção', () {
+      final r = image('width="6000" height="8000"', height: 576).rect;
+      expect(r.width, lessThanOrEqualTo(400));
+      expect(r.height, lessThanOrEqualTo(576));
+      expect(r.width / r.height, closeTo(0.75, 1e-6));
+    });
+
+    test('proporção diferente da do arquivo: entra inteira, sem distorcer', () {
+      final item = image('width="300" height="300"');
+      expect(size(item.rect), (300, 300));
+      expect(item.objectFit, CssKeywords.contain);
+    });
+
+    _Run unreadable(
+      String attributes, {
+      double height = double.infinity,
+      String wrap = 'div',
+    }) => _layout(
+      '<$wrap><img src="x.png" $attributes/></$wrap><p>depois</p>',
+      sizes: sizes,
+      height: height,
+    );
+
+    test('ilegível sem alt: ocupa o espaço, sem pintar', () {
+      for (final attributes in [
+        'width="100" height="100"',
+        'width="100" height="100" style="display:block"',
+        'style="width:100px;height:100px"',
+      ]) {
+        final r = unreadable(attributes);
+        expect(r.items<ImageItem>(), isEmpty, reason: attributes);
+        expect(
+          r.count(DiagnosticCodes.layoutImageUnreadable),
+          1,
+          reason: attributes,
+        );
+        final last = r.items<TextLinesItem>().last;
+        final top = last.dy + r.page.paragraphs[last.paragraph].lineAt(0).top;
+        expect(top, greaterThanOrEqualTo(100), reason: attributes);
+      }
+    });
+
+    test('ilegível sem alt em float: o texto contorna o espaço', () {
+      final r = _layout(
+        '<img src="x.png" width="100" height="100" style="float:left"/>'
+        '<p>texto</p>',
+        sizes: sizes,
+      );
+      expect(r.items<ImageItem>(), isEmpty);
+      expect(_textLeft(r.page, 0), 100);
+      expect(r.count(DiagnosticCodes.layoutImageUnreadable), 1);
+    });
+
+    test('ilegível: sem os dois lados em px, ou com alt, como antes', () {
+      for (final attributes in [
+        'width="100"',
+        'height="100"',
+        'width="100" height="50%"',
+        'width="50%" height="100"',
+        'width="100" height="0"',
+        'width="0" height="100"',
+        'width="0" height="0"',
+        // Imagem declarada decorativa: some, como nos navegadores.
+        'alt="" width="100" height="100"',
+      ]) {
+        final r = unreadable(attributes);
+        // A linha de "depois", a última: a da imagem fica antes dela.
+        final texts = r.items<TextLinesItem>().length;
+        expect(_lineTop(r.page, texts - 1), lessThan(40), reason: attributes);
+        expect(
+          r.count(DiagnosticCodes.layoutImageUnreadable),
+          1,
+          reason: attributes,
+        );
+      }
+      final alt = unreadable('alt="x" width="100" height="100"');
+      expect(alt.items<TextLinesItem>(), hasLength(2));
+      expect(_lineTop(alt.page, 1), lessThan(40));
+    });
+
+    test('ilegível enorme: encolhe para a página', () {
+      for (final style in ['', 'style="display:block"']) {
+        final r = unreadable('width="5000" height="5000" $style', height: 576);
+        expect(r.pages.length, lessThanOrEqualTo(2), reason: style);
+        for (final page in r.pages) {
+          for (final p in page.positions) {
+            expect(p.rect.width, lessThanOrEqualTo(400.01), reason: style);
+            expect(p.rect.bottom, lessThanOrEqualTo(576.01), reason: style);
+          }
+        }
+      }
+    });
+  });
+
+  group('tabela com align do HTML', () {
+    LayoutRect box(String align) => _layout(
+      '<table align="$align" border="1" width="100"><tr><td>a</td></tr>'
+      '</table><p>texto</p>',
+    ).items<BoxDecorationItem>().first.rect;
+
+    test('center fica no meio; right, no fim, com o texto ao lado', () {
+      expect(box('').left, 0);
+      expect(box('center').left, 150);
+      expect(box('left').left, 0);
+      expect(box('right').left, 300);
+      final r = _layout(
+        '<table align="left" width="100"><tr><td>a</td></tr></table>'
+        '<p>texto</p>',
+      );
+      expect(_textLeft(r.page, 1), 100);
     });
   });
 

@@ -99,6 +99,22 @@ TableGeometry _layout(String body, {String css = _css, double width = 400}) {
   return _Fake(c).layout(_firstTable(c), width);
 }
 
+/// O [TableLayouter] da primeira tabela de [body], medido e resolvido em
+/// [width] px.
+TableLayouter _layouter(String body, {String css = _css, double width = 200}) {
+  final c = chapter(body, css: css);
+  final fake = _Fake(c);
+  final t = TableLayouter(_firstTable(c), fake.styles);
+  if (t.needsIntrinsicWidths) {
+    for (var i = 0; i < t.cellCount; i++) {
+      final m = fake.measure(t.cellAt(i));
+      t.setIntrinsicWidths(i, m.min, m.max);
+    }
+  }
+  t.resolveWidths(width);
+  return t;
+}
+
 /// Fragmenta em páginas de [page] px, cada uma começando no topo.
 List<TableFragment> _fragments(
   TableFragmenter f, {
@@ -309,6 +325,72 @@ void main() {
         '</tr></table>',
       );
       expect(g.columnWidths, [100, 50, 50, 200]);
+    });
+  });
+
+  group('atributos do HTML', () {
+    const css = 'body{margin:0} p{margin:0}';
+
+    test('border, cellpadding e cellspacing somam à moldura', () {
+      TableGeometry of(String attributes) => _layout(
+        '<table $attributes><tr><td>aa</td><td>aaaa</td></tr></table>',
+        css: css,
+      );
+      // Folha padrão: espaço de 2 px entre as células, padding de 1 px.
+      expect(of('').width, 58);
+      expect(of('border="0"').width, 58);
+      expect(of('cellspacing="0" cellpadding="0"').width, 48);
+      // 3 + 3 da tabela e 1 + 1 de cada célula.
+      expect(of('border="3"').width, 68);
+      expect(of('cellpadding="4"').width, 70);
+      expect(of('cellspacing="5"').width, 67);
+    });
+
+    test('width da tabela em px e em %, sempre dentro da página', () {
+      double of(String value) => _layout(
+        '<table width="$value"><tr><td>aa</td><td>aaaa</td></tr></table>',
+        css: css,
+      ).width;
+      expect(of('200'), 200);
+      expect(of('50%'), closeTo(200, 1e-6));
+      expect(of('600px'), closeTo(400, 1e-6));
+      expect(of('99999999999'), closeTo(400, 1e-6));
+      expect(of('0'), 58);
+      expect(of('-5'), 58);
+    });
+
+    test('width em px de célula e de col vale; em %, só no layout fixo', () {
+      List<double> of(String table, String col, String cell) => _layout(
+        '<table $table><col $col/><col/><tr><td $cell>aa</td><td>aaaa</td>'
+        '</tr></table>',
+      ).columnWidths;
+      expect(of('', '', 'width="100"'), [100, 32]);
+      expect(of('', 'width="100"', ''), [100, 32]);
+      expect(of('', 'width="20%"', ''), [16, 32]);
+      const fixed = 'width="400" style="table-layout:fixed"';
+      expect(of(fixed, 'width="20%"', ''), [80, 320]);
+      expect(of(fixed, '', 'width="40%"'), [160, 240]);
+    });
+
+    test('valores enormes não tiram a tabela da página', () {
+      for (final attributes in [
+        'border="99999999"',
+        'cellpadding="99999999"',
+        'cellspacing="99999999"',
+        'border="99999999" cellpadding="99999999" cellspacing="99999999" '
+            'width="99999999999"',
+      ]) {
+        final g = _layout(
+          '<table $attributes><tr><td width="99999999999">aa</td>'
+          '<td>aaaa</td></tr></table>',
+          css: css,
+        );
+        expect(g.width, lessThanOrEqualTo(400 + 1e-6), reason: attributes);
+        expect(g.height.isFinite, isTrue, reason: attributes);
+        for (final w in g.columnWidths) {
+          expect(w, greaterThan(0), reason: attributes);
+        }
+      }
     });
   });
 
@@ -928,27 +1010,446 @@ void main() {
     });
   });
 
-  group('largura natural e tabela que ganha ao ampliar', () {
-    /// O [TableLayouter] da primeira tabela de [body], medido e resolvido em
-    /// [width] px.
-    TableLayouter layouter(
-      String body, {
-      String css = _css,
-      double width = 200,
-    }) {
-      final c = chapter(body, css: css);
-      final fake = _Fake(c);
-      final t = TableLayouter(_firstTable(c), fake.styles);
-      if (t.needsIntrinsicWidths) {
-        for (var i = 0; i < t.cellCount; i++) {
-          final m = fake.measure(t.cellAt(i));
-          t.setIntrinsicWidths(i, m.min, m.max);
-        }
-      }
-      t.resolveWidths(width);
-      return t;
+  group('tabela que não cabe cede o padding lateral das células', () {
+    // Palavras de 10 letras: 80 px cada; duas colunas pedem 160 px.
+    const word = 'aaaaaaaaaa';
+    String two({String attributes = '', String cell = ''}) =>
+        '<table $attributes><tr><td $cell>$word</td><td $cell>$word</td></tr>'
+        '<tr><td $cell>$word</td><td $cell>b</td></tr></table>';
+
+    /// Os recuos laterais `(esquerda, direita)` do conteúdo de cada célula.
+    List<(double, double)> insets(TableLayouter t) {
+      final g = t.finish();
+      return [
+        for (var i = 0; i < t.cellCount; i++)
+          (
+            g.contentRects[i].left - g.cellRects[i].left,
+            g.cellRects[i].right - g.contentRects[i].right,
+          ),
+      ];
     }
 
+    void near(List<(double, double)> actual, List<(double, double)> expected) {
+      expect(actual, hasLength(expected.length));
+      for (var i = 0; i < actual.length; i++) {
+        expect(
+          actual[i].$1,
+          closeTo(expected[i].$1, 0.01),
+          reason: '$i $actual',
+        );
+        expect(
+          actual[i].$2,
+          closeTo(expected[i].$2, 0.01),
+          reason: '$i $actual',
+        );
+      }
+    }
+
+    test('só o necessário para as palavras ficarem inteiras', () {
+      // 200 − 160 = 40 px para 4 recuos: 10 px cada, e não 21.
+      final t = _layouter(two(), css: '$_css td{padding:5px 21px}');
+      near(insets(t), List.filled(4, (10.0, 10.0)));
+      expect(t.squeezed, isFalse);
+      expect(t.width, closeTo(200, 0.01));
+      for (var i = 0; i < 3; i++) {
+        expect(t.cellContentWidth(i), closeTo(80, 0.01));
+      }
+      // O de cima e o de baixo ficam.
+      final g = t.finish();
+      expect(g.contentRects[0].top - g.cellRects[0].top, 5);
+      expect(t.limitedCells, [0, 1, 2, 3]);
+    });
+
+    test('cellpadding e padding do CSS dão o mesmo', () {
+      const css = 'body{margin:0} table{border-spacing:0}';
+      for (final width in [400.0, 200.0, 163.0, 120.0]) {
+        final a = _layouter(
+          two(attributes: 'cellpadding="21"'),
+          css: css,
+          width: width,
+        );
+        final b = _layouter(two(), css: '$css td{padding:21px}', width: width);
+        expect(a.finish().contentRects, b.finish().contentRects);
+        expect(a.finish().cellRects, b.finish().cellRects);
+      }
+    });
+
+    test('tabela que cabe não muda, até o último px', () {
+      const css = '$_css td{padding:0 21px}';
+      for (final width in [400.0, 244.0]) {
+        final t = _layouter(two(), css: css, width: width);
+        near(insets(t), List.filled(4, (21.0, 21.0)));
+        expect(t.limitedCells, isEmpty);
+        expect(t.debugBoundsPasses, 1);
+      }
+      expect(_layouter(two(), css: css, width: 243).limitedCells, isNotEmpty);
+    });
+
+    test('as larguras declaradas cedem antes do padding', () {
+      final t = _layouter(
+        two(cell: 'width="150"'),
+        css: '$_css td{padding:0 5px}',
+      );
+      near(insets(t), List.filled(4, (5.0, 5.0)));
+      expect(t.limitedCells, isEmpty);
+      expect(t.squeezed, isFalse);
+    });
+
+    test('para no piso, e daí aperta as colunas', () {
+      // Sem borda, 0,2em da letra da célula; com borda, 1 px além dela.
+      for (final (css, inset) in [
+        ('', 3.2),
+        ('td{font-size:20px}', 4.0),
+        ('td{border:1px solid}', 2.0),
+        ('td{border:3px solid;font-size:20px}', 4.0),
+      ]) {
+        final t = _layouter(
+          two(),
+          css: '$_css td{padding:0 21px} $css',
+          width: 120,
+        );
+        near(insets(t), List.filled(4, (inset, inset)));
+        expect(t.squeezed, isTrue);
+        expect(t.width, closeTo(120, 0.01));
+        expect(t.cellContentWidth(0), closeTo(60 - 2 * inset, 0.01));
+      }
+    });
+
+    test('piso por lado: conta a borda da célula ou a da vizinha', () {
+      List<(double, double)> of(String css, [String? body]) => insets(
+        _layouter(
+          body ?? two(),
+          css: '$_css td{padding:0 21px} $css',
+          width: 90,
+        ),
+      );
+      // Só a borda esquerda de cada célula: a linha entre as colunas vale para
+      // os dois lados; a ponta direita da tabela não tem nenhuma.
+      near(of('td{border-left:1px solid}'), [
+        (2.0, 1.0),
+        (2.0, 3.2),
+        (2.0, 1.0),
+        (2.0, 3.2),
+      ]);
+      near(of('td{border-right:1px solid}'), [
+        (3.2, 2.0),
+        (1.0, 2.0),
+        (3.2, 2.0),
+        (1.0, 2.0),
+      ]);
+      // Horizontal, sem estilo e de 0 px não separam colunas.
+      near(
+        of('td{border-top:1px solid;border-bottom:1px solid}'),
+        List.filled(4, (3.2, 3.2)),
+      );
+      near(of('td{border-left:5px none}'), List.filled(4, (3.2, 3.2)));
+      near(of('td{border-left:0 solid}'), List.filled(4, (3.2, 3.2)));
+      // Só a estrutura conta: a cor da borda muda com o tema.
+      near(
+        of('td{border-left:1px solid transparent}'),
+        of('td{border-left:1px solid}'),
+      );
+    });
+
+    test('a moldura da tabela separa só as pontas', () {
+      final t = _layouter(
+        two(),
+        css: '$_css td{padding:0 21px} table{border:1px solid}',
+        width: 90,
+      );
+      near(insets(t), [(1.0, 3.2), (3.2, 1.0), (1.0, 3.2), (3.2, 1.0)]);
+    });
+
+    test('rowspan: a borda precisa cobrir a altura toda', () {
+      String body(String second) =>
+          '<table><tr><td rowspan="2">$word</td><td class="b">$word</td></tr>'
+          '<tr><td class="$second">$word</td></tr></table>';
+      List<(double, double)> of(String second) => insets(
+        _layouter(
+          body(second),
+          css: '$_css td{padding:0 21px} .b{border-left:1px solid}',
+          width: 90,
+        ),
+      );
+      near(of('b'), [(3.2, 1.0), (2.0, 3.2), (2.0, 3.2)]);
+      near(of('c'), [(3.2, 3.2), (2.0, 3.2), (3.2, 3.2)]);
+    });
+
+    test('colapsada: vale a borda desenhada', () {
+      List<(double, double)> of(String css, [String row2 = '']) => insets(
+        _layouter(
+          '<table><tr><td>$word</td><td>$word</td></tr>'
+          '<tr $row2><td>$word</td><td>$word</td></tr></table>',
+          css: '$_css table{border-collapse:collapse} td{padding:0 21px} $css',
+          width: 90,
+        ),
+      );
+      // Meia linha (2 px) mais o piso.
+      near(of('td{border:4px solid}'), List.filled(4, (3.0, 3.0)));
+      near(of('td{border-top:4px solid}'), List.filled(4, (3.2, 3.2)));
+      // `hidden` vence a vizinha e apaga a linha do meio.
+      near(
+        of('td{border-left:4px solid} td:first-child{border-right:hidden}'),
+        [(3.0, 3.2), (3.2, 3.2), (3.0, 3.2), (3.2, 3.2)],
+      );
+      // A linha do meio só existe na 1ª linha: a largura dela conta nas duas,
+      // a borda não.
+      near(of('td+td{border-left:4px solid} .n td{border:none}', 'class="n"'), [
+        (3.2, 3.0),
+        (3.0, 3.2),
+        (3.2, 5.2),
+        (5.2, 3.2),
+      ]);
+    });
+
+    test('o que já é menor que o piso fica como o livro pediu', () {
+      for (final padding in ['0', '0.5px', '1px', '3px']) {
+        final px = double.parse(padding.replaceAll('px', ''));
+        final t = _layouter(
+          two(),
+          css: '$_css td{padding:0 $padding}',
+          width: 120,
+        );
+        near(insets(t), List.filled(4, (px, px)));
+        expect(t.limitedCells, isEmpty);
+      }
+      final mixed = _layouter(
+        two(),
+        css: '$_css td{padding:0 21px 0 0}',
+        width: 120,
+      );
+      near(insets(mixed), List.filled(4, (0.0, 3.2)));
+    });
+
+    test('recuo pendurado: a 1ª linha não invade a coluna ao lado', () {
+      // `text-indent: -20px` pede 20 px livres do lado em que a linha começa.
+      const hanging = 'padding:0 25px 0 30px;text-indent:-20px';
+      for (final (css, inner, left, right) in [
+        ('td{$hanging}', word, 23.2, 3.2),
+        (
+          'td{padding:0 30px}',
+          '$word<p style="text-indent:-20px">b</p>',
+          23.2,
+          3.2,
+        ),
+        // As palavras não cabem: o espaço do parágrafo também encolhe, e
+        // não conta.
+        (
+          'td{padding:0 30px} p{padding-left:20px;text-indent:-20px}',
+          '$word<p>b</p>',
+          23.2,
+          3.2,
+        ),
+        // `%` negativo, sobre a maior largura da célula (60 px).
+        ('td{padding:0 30px} p{margin-left:-20%}', '$word<p>b</p>', 15.2, 3.2),
+        ('td{padding:0 30px} p{margin:0 -7px}', '$word<p>b</p>', 10.2, 10.2),
+        ('td{padding:0 30px;text-indent:-20px;direction:rtl}', word, 3.2, 23.2),
+        ('td{padding:0 30px;text-indent:20px}', word, 3.2, 3.2),
+      ]) {
+        final t = _layouter(
+          '<table><tr><td>$inner</td><td>$inner</td></tr></table>',
+          css: '$_css $css',
+          width: 60,
+        );
+        near(insets(t), List.filled(2, (left, right)));
+      }
+    });
+
+    test('recuo que já passa do padding para a vizinha: a tabela não cede', () {
+      final t = _layouter(
+        two(),
+        css: '$_css td{padding:0 30px 0 12px;text-indent:-20px}',
+        width: 150,
+      );
+      expect(t.paddingYielded, isFalse);
+      near(insets(t), List.filled(4, (12.0, 30.0)));
+    });
+
+    test('recuo pendurado com espaço próprio: a célula cede tudo', () {
+      // As palavras cabem, e o parágrafo guarda os 20 px dele.
+      final t = _layouter(
+        '<table><tr><td>$word<p>b</p></td><td>$word</td></tr></table>',
+        css:
+            '$_css td{padding:0 30px} '
+            'p{padding-left:20px;text-indent:-20px}',
+        width: 175,
+      );
+      expect(t.squeezed, isFalse);
+      final (l, r) = insets(t).first;
+      expect(l, lessThan(20));
+      expect(l, closeTo(r, 0.01));
+    });
+
+    test('uma célula com tabelas aninhadas conta os dois lados do conteúdo', () {
+      final t = _layouter(
+        '<table><tr><td>$word<table><tr><td><p style="margin:0 -9px 0 -5px">b</p>'
+        '</td></tr></table></td><td>$word</td></tr></table>',
+        css: '$_css td{padding:0 21px}',
+        width: 90,
+      );
+      near([insets(t).first], [(8.2, 12.2)]);
+    });
+
+    test('com mais de 8 tabelas uma dentro da outra, a de fora não cede', () {
+      TableLayouter at(int inner) => _layouter(
+        '<table><tr><td>$word${'<table><tr><td>' * inner}b'
+        '${'</td></tr></table>' * (inner + 1)}',
+        css: '$_css td{padding:0 21px}',
+        width: 60,
+      );
+      expect(at(8).paddingYielded, isTrue);
+      expect(at(9).paddingYielded, isFalse);
+    });
+
+    test('resolver outra vez, noutra largura: parte do padding do livro', () {
+      for (final css in [
+        'td{padding:0 20px;width:100px}',
+        'td{padding:0 20px}',
+        'table{table-layout:fixed;width:300px} td{padding:0 20px;width:100px}',
+      ]) {
+        TableLayouter at(double width) =>
+            _layouter(two(), css: '$_css $css', width: width);
+        final again = at(180);
+        for (final width in [180.0, 260.0, 120.0, 400.0]) {
+          again.resolveWidths(width);
+          final fresh = at(width);
+          expect(insets(again), insets(fresh), reason: '$css $width');
+          expect(again.width, fresh.width, reason: '$css $width');
+          expect(again.squeezed, fresh.squeezed, reason: '$css $width');
+          expect(again.minContentWidth, fresh.minContentWidth);
+          expect(
+            again.paddingYielded,
+            fresh.paddingYielded,
+            reason: '$css $width',
+          );
+        }
+      }
+    });
+
+    test('mesma proporção em todas: a coluna continua alinhada', () {
+      // A 2ª linha tem outra palavra e a mesma folga: o texto começa no
+      // mesmo x. Paddings diferentes cedem na mesma proporção.
+      final t = _layouter(
+        two(),
+        css: '$_css td{padding:0 11px 0 31px}',
+        width: 202,
+      );
+      final g = t.finish();
+      expect(g.contentRects[0].left, g.contentRects[2].left);
+      expect(g.contentRects[1].left, g.contentRects[3].left);
+      final (l, r) = insets(t).first;
+      expect((l - 3.2) / 27.8, closeTo((r - 3.2) / 7.8, 0.001));
+      expect(l + r, closeTo(21, 0.01));
+    });
+
+    test('células de recuos diferentes: quase toda a área é usada', () {
+      // Palavra curta com recuo grande e longa com pequeno: a que manda na
+      // coluna muda no meio da redução.
+      final t = _layouter(
+        '<table><tr><td style="padding:0 60px">aa</td><td>$word</td></tr>'
+        '<tr><td style="padding:0 4px">$word</td><td>b</td></tr></table>',
+        width: 180,
+      );
+      expect(t.squeezed, isFalse);
+      expect(t.cellContentWidth(2), greaterThanOrEqualTo(80 - 0.01));
+      expect(t.cellContentWidth(1), greaterThanOrEqualTo(80 - 0.01));
+      final (l, _) = insets(t).first;
+      // Cabe com 42 px; a redução para perto disso, sem descer ao piso.
+      expect(l, inInclusiveRange(37, 42.01));
+    });
+
+    test('colspan, bordas e bordas colapsadas', () {
+      const body =
+          '<table><tr><td colspan="2">$word $word</td></tr>'
+          '<tr><td>$word</td><td>$word</td></tr></table>';
+      for (final (border, side) in [
+        ('td{border:3px solid}', 3.0),
+        ('table{border-collapse:collapse} td{border:4px solid}', 2.0),
+      ]) {
+        final t = _layouter(body, css: '$_css td{padding:0 21px} $border');
+        final (l, r) = insets(t)[1];
+        expect(t.squeezed, isFalse, reason: border);
+        expect(l, inExclusiveRange(side + 1, side + 21), reason: border);
+        expect(r, closeTo(l, 0.01), reason: border);
+        expect(t.cellContentWidth(1), closeTo(80, 0.01), reason: border);
+        // A célula larga cede igual: começa no mesmo x da de baixo.
+        final g = t.finish();
+        expect(g.contentRects[0].left, closeTo(g.contentRects[1].left, 0.01));
+        expect(t.limitedCells, [0, 1, 2]);
+      }
+      // Só a célula larga não cabe.
+      final wide = _layouter(
+        '<table><tr><td colspan="2">${word * 2}</td></tr>'
+        '<tr><td>a</td><td>b</td></tr></table>',
+        css: '$_css td{padding:0 21px}',
+        width: 180,
+      );
+      expect(wide.squeezed, isFalse);
+      expect(wide.cellContentWidth(0), closeTo(160, 0.01));
+    });
+
+    test('da direita para a esquerda: os lados cedem igual', () {
+      final t = _layouter(
+        two(attributes: 'dir="rtl"'),
+        css: '$_css td{padding:0 21px}',
+      );
+      near(insets(t), List.filled(4, (10.0, 10.0)));
+      expect(t.squeezed, isFalse);
+    });
+
+    test('continua alvo da vista ampliada, com a largura do livro', () {
+      final body =
+          '<table><tr><td>$word</td><td>$word</td></tr>'
+          '<tr><td>a</td><td>b</td></tr></table>';
+      for (final width in [240.0, 200.0, 120.0]) {
+        final t = _layouter(
+          body,
+          css: '$_css td{padding:0 21px}',
+          width: width,
+        );
+        expect(t.naturalWidth, 244);
+        expect(t.finish().enlargeableWidth, 244, reason: '$width');
+      }
+    });
+
+    test('resolver de novo parte do padding do livro', () {
+      final t = _layouter(two(), css: '$_css td{padding:0 21px}', width: 120);
+      t.resolveWidths(400);
+      near(insets(t), List.filled(4, (21.0, 21.0)));
+      expect(t.limitedCells, isEmpty);
+      t.resolveWidths(200);
+      near(insets(t), List.filled(4, (10.0, 10.0)));
+    });
+
+    test('tabela aninhada: nada sai da página e nada some', () {
+      const inner = '<table><tr><td>$word</td><td>$word</td></tr></table>';
+      const body =
+          '<table><tr><td>$inner</td><td>$word</td></tr>'
+          '<tr><td>a</td><td>b</td></tr></table>';
+      for (final width in [320.0, 260.0, 200.0, 90.0]) {
+        final c = chapter(
+          body,
+          css: '$_css td{padding:2px 21px;border:1px solid}',
+        );
+        final r = paginate(c.document, c.styled, width: width);
+        expectConserved(
+          conservationOf(c, r.pages, r.diagnostics),
+          context: '$width',
+        );
+      }
+    });
+
+    test('custo: a tabela que não cabe tem um teto de passadas', () {
+      final t = _layouter(
+        two(cell: 'width="150"'),
+        css: '$_css td{padding:0 21px}',
+        width: 120,
+      );
+      expect(t.debugBoundsPasses, lessThanOrEqualTo(7));
+    });
+  });
+
+  group('largura natural e tabela que ganha ao ampliar', () {
     // Palavras de 1 letra ([chars] ímpar): a mínima de uma coluna é 8 px; a
     // máxima, 8 px por caractere.
     String text(int chars) => ('a ' * chars).substring(0, chars);
@@ -957,7 +1458,7 @@ void main() {
         '<tr><td>x</td><td>y</td></tr></table>';
 
     test('a largura declarada da célula não conta', () {
-      final t = layouter(
+      final t = _layouter(
         grid(text(39), 'b'),
         css: '$_css td{width:50px}',
         width: 400,
@@ -968,7 +1469,7 @@ void main() {
 
     test('a do <col> e a da tabela também não', () {
       const col = '<table style="width:120px"><col style="width:30px"/>';
-      final t = layouter(
+      final t = _layouter(
         grid(text(39), 'b').replaceFirst('<table >', col),
         width: 400,
       );
@@ -979,7 +1480,7 @@ void main() {
       // Máxima de 39 + 1 caracteres: 320 px.
       final body = grid(text(39), 'b');
       TableGeometry at(double ratio) =>
-          layouter(body, width: 320 / ratio).finish();
+          _layouter(body, width: 320 / ratio).finish();
       expect(at(1.51).enlargeableWidth, 320);
       expect(at(1.49).enlargeableWidth, isNull);
       expect(at(1.49).squeezed, isFalse);
@@ -987,7 +1488,7 @@ void main() {
     });
 
     test('espremida é alvo em qualquer razão', () {
-      final g = layouter(grid('a' * 15, 'b' * 15), width: 200).finish();
+      final g = _layouter(grid('a' * 15, 'b' * 15), width: 200).finish();
       expect(g.squeezed, isTrue);
       expect(g.enlargeableWidth, 240);
     });
@@ -995,7 +1496,7 @@ void main() {
     test('não é alvo: uma linha, uma coluna, diagramação e fixed', () {
       final wide = text(99);
       double? of(String body, {String css = _css}) =>
-          layouter(body, css: css).finish().enlargeableWidth;
+          _layouter(body, css: css).finish().enlargeableWidth;
       expect(of(grid(wide, 'b')), isNotNull, reason: 'controle');
       expect(
         of('<table><tr><td>$wide</td><td>b</td><td>c</td></tr></table>'),
@@ -1040,7 +1541,7 @@ void main() {
       String row(String a, [String b = 'b']) =>
           '<tr><td>$a</td><td>$b</td></tr>';
       bool target(String rows) =>
-          layouter('<p>$link</p><table>$rows</table><p>$link</p>')
+          _layouter('<p>$link</p><table>$rows</table><p>$link</p>')
               .finish()
               .enlargeableWidth !=
           null;
@@ -1051,7 +1552,7 @@ void main() {
         expect(target(row(wide, link) * 4), isFalse);
         // Os links dela são os únicos do capítulo.
         expect(
-          layouter('<table>${row(link) + row(wide)}</table>')
+          _layouter('<table>${row(link) + row(wide)}</table>')
               .finish()
               .enlargeableWidth,
           isNull,
@@ -1132,11 +1633,11 @@ void main() {
           '<div style="$row"><div style="$cell">$wide</div>'
           '<div style="$cell">b</div></div>';
       expect(
-        layouter('<div>${rows()}${rows()}</div>').finish().enlargeableWidth,
+        _layouter('<div>${rows()}${rows()}</div>').finish().enlargeableWidth,
         isNull,
       );
       expect(
-        layouter('<div style="display:table">${rows()}${rows()}</div>')
+        _layouter('<div style="display:table">${rows()}${rows()}</div>')
             .finish()
             .enlargeableWidth,
         isNotNull,
@@ -1144,18 +1645,18 @@ void main() {
     });
 
     test('tabela sem conteúdo não é alvo', () {
-      expect(layouter(grid('', '')).finish().enlargeableWidth, isNull);
+      expect(_layouter(grid('', '')).finish().enlargeableWidth, isNull);
     });
 
     test('conta os espaços do livro, não os reduzidos para caber', () {
-      final spaced = layouter(
+      final spaced = _layouter(
         grid(text(39), 'b'),
         css: '$_css table{border-spacing:80px}',
       );
       expect(spaced.spacingLimited, isTrue);
       expect(spaced.naturalWidth, 320 + 3 * 80);
 
-      final framed = layouter(
+      final framed = _layouter(
         grid(text(39), 'b'),
         css: '$_css table{padding:0 150px;border:4px solid}',
       );
@@ -1163,7 +1664,7 @@ void main() {
       expect(framed.naturalWidth, 320 + 300 + 8);
 
       for (final width in ['', 'width:10px']) {
-        final padded = layouter(
+        final padded = _layouter(
           grid(text(39), 'b'),
           css: '$_css td{padding:0 150px;$width}',
         );
@@ -1175,14 +1676,14 @@ void main() {
     test('ler a largura natural não muda o layout', () {
       final body = grid(text(39), 'b');
       const css = '$_css table{border-spacing:60px} td{width:50px}';
-      final a = layouter(body, css: css);
-      final b = layouter(body, css: css)..naturalWidth;
+      final a = _layouter(body, css: css);
+      final b = _layouter(body, css: css)..naturalWidth;
       expect(b.width, a.width);
       expect(b.finish().cellRects, a.finish().cellRects);
     });
 
     test('colspan: a largura natural conta o espaçamento coberto', () {
-      final t = layouter(
+      final t = _layouter(
         '<table><tr><td colspan="2">${text(39)}</td></tr>'
         '<tr><td>a</td><td>b</td></tr></table>',
         css: '$_css table{border-spacing:10px}',
@@ -1193,7 +1694,7 @@ void main() {
 
     test('custo: no máximo uma passada a mais, e só com largura declarada', () {
       int passes(String body, {String css = _css}) =>
-          (layouter(body, css: css)..finish()).debugBoundsPasses;
+          (_layouter(body, css: css)..finish()).debugBoundsPasses;
       final wide = grid(text(39), 'b');
       expect(passes(wide), 1);
       expect(passes(wide, css: '$_css td{width:50px}'), 2);

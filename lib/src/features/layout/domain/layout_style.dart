@@ -129,7 +129,7 @@ const List<int> kLayoutProperties = [
 ];
 
 /// Hash do que, no estilo de [s], afeta o layout: hash estável ([StableHasher])
-/// sobre os valores de [kLayoutProperties] do estilo de cada nó, na ordem
+/// sobre o dos valores de [kLayoutProperties] do estilo de cada nó, na ordem
 /// de `elementStyles`, seguido dos pseudo-elementos (estilo e texto
 /// gerado) de cada elemento.
 ///
@@ -140,7 +140,7 @@ int layoutStyleHash(StyledDocument s) {
   final styles = s.styles;
   final perStyle = List<int>.filled(styles.length, 0);
   for (var i = 0; i < styles.length; i++) {
-    perStyle[i] = _layoutHashOf(styles[i]);
+    perStyle[i] = styles[i].hashWithout(_paintProperties);
   }
   final h = StableHasher();
   final elementStyles = s.elementStyles;
@@ -166,10 +166,8 @@ int layoutStyleHash(StyledDocument s) {
   return h.value;
 }
 
-int _layoutHashOf(ComputedStyle style) {
-  final h = StableHasher();
-  for (final p in kLayoutProperties) {
-    h.addValue(style[p]);
-  }
-  return h.value;
-}
+/// As que só mudam a pintura: todas fora de [kLayoutProperties].
+final List<int> _paintProperties = List.unmodifiable([
+  for (var p = 0; p < kPropertyCount; p++)
+    if (!kLayoutProperties.contains(p)) p,
+]);
