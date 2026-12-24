@@ -799,36 +799,46 @@ void main() {
     await r.close();
   });
 
-  testWidgets('páginas: o dedo desce durante a virada: nada', (t) async {
-    // Um link só, por várias páginas: o mesmo sob o dedo do começo ao fim.
-    final r = await _open(
-      t,
-      reader: _reader(),
-      body: (i) => i > 0
-          ? _body(i)
-          : '<p><a href="http://x">'
-                '${List.filled(900, 'elo').join(' ')}</a></p>',
-    );
-    var p = const Offset(150, 200);
-    while (r.session.linkHitAt(p) == null) {
-      p += const Offset(0, 3);
-      expect(p.dy, lessThan(260));
-    }
-    await r.h.run(r.c.next);
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 200));
-    expect(r.session.linkHitAt(p), isNotNull, reason: 'controle');
-    await (await r.press(p)).up();
-    await t.pumpAndSettle();
-    await r.answer();
-    expect(r.held, isEmpty);
-    // Controle: parada, o evento sai.
-    r.c.clearSelection();
-    await (await r.press(p)).up();
-    await r.answer();
-    expect(r.held, hasLength(1));
-    await r.close();
-  });
+  testWidgets(
+    'páginas: o dedo desce durante a virada: o link não toma o gesto, '
+    'que fica com o app',
+    (t) async {
+      var outer = 0;
+      // Um link só, por várias páginas: o mesmo sob o dedo do começo ao fim.
+      final r = await _open(
+        t,
+        reader: (r) => GestureDetector(
+          onLongPress: () => outer++,
+          child: _reader(select: false)(r),
+        ),
+        body: (i) => i > 0
+            ? _body(i)
+            : '<p><a href="http://x">'
+                  '${List.filled(900, 'elo').join(' ')}</a></p>',
+      );
+      var p = const Offset(150, 200);
+      while (r.session.linkHitAt(p) == null) {
+        p += const Offset(0, 3);
+        expect(p.dy, lessThan(260));
+      }
+      await r.h.run(r.c.next);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 200));
+      expect(r.session.linkHitAt(p), isNotNull, reason: 'controle');
+      // O dedo segura a virada no meio: ela segue em movimento até soltar.
+      await (await r.press(p)).up();
+      await t.pumpAndSettle();
+      await r.answer();
+      expect(r.held, isEmpty);
+      expect(outer, 1);
+      // Controle: parada, o evento sai.
+      await (await r.press(p)).up();
+      await r.answer();
+      expect(r.held, hasLength(1));
+      expect(outer, 1);
+      await r.close();
+    },
+  );
 
   testWidgets('rolagem: o toque que para o arremesso: nada', (t) async {
     final r = await _open(
