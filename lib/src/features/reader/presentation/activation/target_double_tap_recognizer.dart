@@ -1,6 +1,7 @@
 /// O toque duplo que só entra na disputa sobre um alvo.
 library;
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -103,7 +104,16 @@ final class TargetDoubleTapRecognizer extends DoubleTapGestureRecognizer {
     // Por aqui passam o fim da espera, a recusa e o `dispose`, sempre antes
     // de o toque simples ganhar a arena.
     final tap = _taps.remove(pointer);
-    if (tap != null) _released = tap;
+    if (tap != null) {
+      _released = tap;
+      // A arena entrega o toque simples no mesmo passo. O que ninguém pegou
+      // até o fim dele perdeu para outro gesto (arraste, toque longo) ou
+      // ainda tem o dedo na tela: não esperou. Limpar só no `down` seguinte
+      // não basta: com os alvos desligados, este reconhecedor não o vê.
+      scheduleMicrotask(() {
+        if (identical(_released, tap)) _released = null;
+      });
+    }
     super.rejectGesture(pointer);
   }
 

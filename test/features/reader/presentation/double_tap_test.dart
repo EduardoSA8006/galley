@@ -465,6 +465,56 @@ void main() {
         expect(t.takeException(), isNull);
       });
 
+      testWidgets('arraste a partir da imagem e alvos desligados: o toque '
+          'seguinte chega na hora', (t) async {
+        final r = await _open(t, layout: layout);
+        final c = r.imageRect().center;
+        await t.dragFrom(
+          c,
+          layout == _scroll ? const Offset(0, -350) : const Offset(-300, 0),
+        );
+        await t.pumpAndSettle();
+        await r.pumpReader(_reader(_off));
+        await t.pump(const Duration(minutes: 1));
+        r.taps.clear();
+        await t.tapAt(c);
+        expect(r.taps, [c]);
+        await r.close();
+      });
+
+      testWidgets('toque descartado pela mudança de página conta como '
+          'interação', (t) async {
+        final r = await _open(t, layout: layout);
+        r.h.events.clear();
+        await t.tapAt(r.imageRect().center);
+        await t.pump(_short);
+        await r.h.run(r.c.next);
+        await r.wait();
+        await t.pumpAndSettle();
+        await r.settle();
+        expect(r.taps, isEmpty);
+        expect(r.events<ReaderInteraction>(), [
+          const ReaderInteraction(kind: InteractionKind.tap),
+        ]);
+        await r.close();
+      });
+
+      testWidgets('link que não leva a lugar nenhum não tira a imagem', (
+        t,
+      ) async {
+        final r = await _open(
+          t,
+          layout: layout,
+          body: (_) =>
+              '<div><a href="fora.xhtml"><img src="m.png"/></a></div>'
+              '${fillerText('p')}',
+        );
+        await r.twice(r.imageRect().center);
+        await r.wait();
+        expect(r.activated, hasLength(1));
+        await r.close();
+      });
+
       testWidgets('ligar e desligar no meio do capítulo não mexe na leitura', (
         t,
       ) async {
@@ -542,6 +592,30 @@ void main() {
         await r.close();
       });
     }
+
+    testWidgets('virada do app com o segundo dedo na tela: nenhum evento', (
+      t,
+    ) async {
+      final r = await _open(t);
+      final c = r.imageRect().center;
+      for (final late in [Duration.zero, _short]) {
+        await t.tapAt(c);
+        await t.pump(_short);
+        final g = await t.startGesture(c);
+        await r.h.run(r.c.next);
+        await t.pump(late);
+        await g.up();
+        await r.wait();
+        await t.pumpAndSettle();
+        await r.settle();
+        expect(r.activated, isEmpty);
+        await r.h.run(() => r.c.goToSpine(0));
+        await t.pumpAndSettle();
+        await r.settle();
+      }
+      expect(t.takeException(), isNull);
+      await r.close();
+    });
 
     testWidgets('toque durante a virada não é o primeiro de um duplo', (
       t,

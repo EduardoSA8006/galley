@@ -112,8 +112,13 @@ class GalleyReader extends StatefulWidget {
   ///
   /// A single tap on such content waits for a possible second tap (about
   /// 300 ms) before it reaches [onTap]. Taps elsewhere never wait. If the
-  /// page changes during the wait, the tap is dropped. A link inside the
-  /// content and the [edgeTaps] zones win over the double tap, at once.
+  /// page changes during the wait, the tap is dropped.
+  ///
+  /// The tap is also dropped if a drag or a long press starts on the same
+  /// content during the wait.
+  ///
+  /// A link inside the content and the [edgeTaps] zones win over the double
+  /// tap, at once.
   ///
   /// The targets can also be activated by a screen reader.
   final Set<ActivationTarget> doubleTapTargets;
