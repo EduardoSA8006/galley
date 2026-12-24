@@ -464,4 +464,21 @@ void main() {
       expect(cuts, failAt);
     });
   }
+
+  // Achado pelo sorteio (semente 12467): o marcador é tudo o que há de um
+  // item vazio, e subia sem limite para uma faixa já publicada.
+  for (final box in ['float:left', 'display:inline-block']) {
+    test(
+      'marcador de item vazio que sobe dentro de um embutido: $box',
+      () async {
+        final r = await compareScroll(
+          chapter(
+            '${_p(200)}<div style="$box;width:150px"><p>aaaa</p>'
+            '<ul style="margin-top:-3000px"><li></li></ul></div>${_p(100)}',
+          ),
+        );
+        expect(r.early, greaterThan(3));
+      },
+    );
+  }
 }

@@ -14,7 +14,7 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 /// o refazer mede o parágrafo em pedaços de outro tamanho e o resto é igual.
 /// Só a divisão em pedaços fica de fora.
 ///
-/// Comparar com [sameDescription]: os números entram inteiros.
+/// Os números entram inteiros; comparar com [firstDifference].
 List<String> describeStrip(PageContent strip, {bool byLine = false}) {
   String f(double v) => '$_open${v == 0 ? 0.0 : v}$_close';
   final foot = strip.clip.height;
@@ -62,7 +62,7 @@ List<String> describeStrip(PageContent strip, {bool byLine = false}) {
                 '${f(rect.width)} ${f(rect.height)} ${item.objectFit} '
                 '${item.node} ${item.alt}',
           BoxDecorationItem(:final rect) => () {
-            final ends = rect.bottom <= foot + kStripTolerance;
+            final ends = rect.bottom <= foot;
             return 'box ${f(rect.left)} ${f(rect.top)} ${f(rect.width)} '
                 '${ends ? f(rect.bottom) : 'beyond'} ${item.hasBackground} '
                 '${item.radii.map(f)} ${item.node} ${item.styleRef} '
@@ -93,31 +93,32 @@ int _layoutStart(PageContent strip, PositionSpan s) => s.paragraph < 0
     ? -1
     : s.textStart - (strip.sourceOf(s.paragraph)?.delta ?? 0);
 
-/// Diferença entre dois números que ainda é a mesma posição, em px: a soma
-/// das mesmas parcelas em outra ordem muda o último dígito (~1e-13).
+/// Entre uma faixa publicada e a refeita, diferença entre dois números que
+/// ainda é a mesma posição, em px: a posição da linha soma a do pedaço, que é
+/// outro, e o último dígito muda (~1e-13).
 const double kStripTolerance = 1e-6;
 
 const String _open = '\u2039';
 const String _close = '\u203a';
 final RegExp _number = RegExp('$_open([^$_close]*)$_close');
 
-/// As linhas [a] e [b] de [describeStrip] dizem o mesmo: textos iguais e
-/// números a menos de [kStripTolerance].
-bool sameDescription(String a, String b) {
+bool _same(String a, String b, double tolerance) {
   if (a == b) return true;
+  if (tolerance == 0) return false;
   if (a.replaceAll(_number, '#') != b.replaceAll(_number, '#')) return false;
   final x = [for (final m in _number.allMatches(a)) double.parse(m[1]!)];
   final y = [for (final m in _number.allMatches(b)) double.parse(m[1]!)];
   for (var i = 0; i < x.length; i++) {
-    if (x[i] != y[i] && !((x[i] - y[i]).abs() < kStripTolerance)) return false;
+    if (x[i] != y[i] && !((x[i] - y[i]).abs() < tolerance)) return false;
   }
   return true;
 }
 
-/// A primeira linha em que [a] e [b] diferem, ou −1.
-int firstDifference(List<String> a, List<String> b) {
+/// A primeira linha em que [a] e [b] ([describeStrip]) diferem, ou −1. Os
+/// números são os mesmos, bit a bit, ou diferem menos que [tolerance].
+int firstDifference(List<String> a, List<String> b, {double tolerance = 0}) {
   for (var i = 0; i < a.length || i < b.length; i++) {
-    if (i >= a.length || i >= b.length || !sameDescription(a[i], b[i])) {
+    if (i >= a.length || i >= b.length || !_same(a[i], b[i], tolerance)) {
       return i;
     }
   }

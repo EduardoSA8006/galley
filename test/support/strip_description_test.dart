@@ -42,6 +42,7 @@ void main() {
   int byLine(PageContent a, PageContent b) => firstDifference(
     describeStrip(a, byLine: true),
     describeStrip(b, byLine: true),
+    tolerance: kStripTolerance,
   );
 
   test('publicada x refeita: só a divisão em pedaços muda', () {
@@ -144,7 +145,7 @@ void main() {
     });
   });
 
-  test('números: o último dígito não conta, 1e-5 px conta', () {
+  test('números: exatos; com tolerância, 1e-5 px ainda conta', () {
     PageContent box(double top) => _with(
       redone,
       items: [
@@ -163,9 +164,13 @@ void main() {
         ),
       ],
     );
-    int compare(double a, double b) =>
-        firstDifference(describeStrip(box(a)), describeStrip(box(b)));
-    // Empate no arredondamento de 3 casas (semente 2344 do sorteio).
+    int compare(double a, double b, {double tolerance = kStripTolerance}) =>
+        firstDifference(
+          describeStrip(box(a)),
+          describeStrip(box(b)),
+          tolerance: tolerance,
+        );
+    expect(compare(248.9375, 248.9375 - 3e-13, tolerance: 0), isNot(-1));
     expect(compare(248.9375, 248.9375 - 3e-13), -1);
     expect(compare(10, 10.00001), isNot(-1));
     expect(compare(10, double.infinity), isNot(-1));

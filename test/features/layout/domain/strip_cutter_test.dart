@@ -192,6 +192,29 @@ void main() {
     expect(cutter.firstOpen, (node: 4, offset: 250));
   });
 
+  test('a menor posição aberta conta a que o índice ainda não mostra', () {
+    PositionSpan span(int node, double top) =>
+        PositionSpan(LayoutRect(0, top, 100, 50), node, 0, 5);
+    // Começa a menos de 0,01 px do pé da 1ª faixa: só a 2ª a mostra
+    // ([spanShownOnPage]).
+    for (final (top, open) in [
+      (99.995, (node: 5, offset: 0)),
+      (100 - 4e-12, (node: 5, offset: 0)),
+      (99.9, (node: 9, offset: 0)),
+    ]) {
+      final cutter = _cutter()
+        ..hasContent = true
+        ..addPosition(span(5, top))
+        ..addPosition(span(9, 120));
+      final first = cutter.takeUntil(1, 300, _start).single;
+      expect(
+        first.positions.where((s) => spanShownOnPage(s, first)),
+        hasLength(open.node == 5 ? 0 : 1),
+      );
+      expect(cutter.firstOpen, open, reason: '$top');
+    }
+  });
+
   group('expectSameStrips acusa', () {
     void differs(BoxDecorationItem a, BoxDecorationItem b) => expect(
       () => expectSameStrips(

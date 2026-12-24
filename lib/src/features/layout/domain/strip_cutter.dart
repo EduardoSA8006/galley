@@ -317,10 +317,13 @@ final class StripCutter {
         ? paragraph
         : unwrap!(paragraph);
     final a = _first(top);
-    final b = _last(a, span.rect.bottom + dy);
+    final b = _last(a, top + span.rect.height);
+    // A primeira faixa que mostra o trecho, pelo critério do índice
+    // ([spanShownOnPage]): a menos de 0,01 px do pé, só a seguinte.
+    final shown = a < b && top - a * h >= h - 0.01 ? a + 1 : a;
     for (var k = a; k <= b; k++) {
       final s = _at(k);
-      if (k == a &&
+      if (k == shown &&
           (span.node < s.minNode ||
               (span.node == s.minNode && span.start < s.minOffset))) {
         s
@@ -330,7 +333,12 @@ final class StripCutter {
       final index = m == null ? -1 : s.indexIfPresent(m);
       (embedded ? s.embedded : s.positions).add(
         PositionSpan(
-          span.rect.translate(dx, dy - k * h),
+          LayoutRect(
+            span.rect.left + dx,
+            top - k * h,
+            span.rect.width,
+            span.rect.height,
+          ),
           span.node,
           span.start,
           span.end,
@@ -498,7 +506,10 @@ final class StripCutter {
       final s = _open[i];
       for (var j = s.items.length - 1; j >= 0; j--) {
         final item = s.items[j];
-        if (item is! TableRegionItem || item.rect.bottom <= end) continue;
+        if (item is! TableRegionItem ||
+            item.rect.bottom <= end + kLayoutEpsilon) {
+          continue;
+        }
         final r = item.rect;
         if (end - r.top <= kLayoutEpsilon) {
           s.items.removeAt(j);
@@ -672,7 +683,7 @@ final class _Strip {
   final List<PositionSpan> positions = [];
   final List<PositionSpan> embedded = [];
 
-  /// A menor posição que começa nesta faixa.
+  /// A menor posição que esta faixa é a primeira a mostrar.
   int minNode = _noNode;
   int minOffset = 0;
 
