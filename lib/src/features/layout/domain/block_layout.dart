@@ -236,12 +236,7 @@ final class FlowLayouter {
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
            ? double.infinity
-           : _area(fragmentainerHeight),
-       _tableStyles = TableStyles(
-         styled,
-         viewportWidth: context.viewportWidth,
-         viewportHeight: context.viewportHeight,
-       ) {
+           : _area(fragmentainerHeight) {
     _rootCtx = _Ctx(_Out(), paged: true);
     final root = tree.root;
     final wrapper = root is BlockBox
@@ -322,7 +317,16 @@ final class FlowLayouter {
   /// custo observado). Vale a partir do próximo pedaço.
   int chunkChars;
 
-  final TableStyles _tableStyles;
+  late final TableStyles _tableStyles = TableStyles(
+    styled,
+    viewportWidth: context.viewportWidth,
+    viewportHeight: context.viewportHeight,
+    markerWidth: (item) => _markerWidths[(item.style, item.markerText!)] ??=
+        _markerMetrics(item, item.markerText!).width,
+  );
+
+  /// Largura dos marcadores já medidos, por estilo e texto.
+  final Map<(int, String), double> _markerWidths = {};
   late final _Ctx _rootCtx;
 
   final List<_Frame> _stack = [];
@@ -2953,7 +2957,7 @@ final class FlowLayouter {
     f.marker = null;
     f.ctx.pendingMarkers--;
     if (f.markerInside) f.ctx.pendingInside--;
-    final m = _markerMetrics(f, text);
+    final m = _markerMetrics(f.box, text);
     final rtl =
         _keyword(f.style, PropertyId.direction, CssKeywords.ltr) ==
         CssKeywords.rtl;
@@ -2979,13 +2983,13 @@ final class FlowLayouter {
   /// Largura do marcador com o espaço que o separa do texto, largura só do
   /// texto e ascent, medidos com o estilo do item ([style], o do texto).
   ({double width, double textWidth, double ascent, TextStyleSpec style})
-  _markerMetrics(_BlockFrame f, String text) {
+  _markerMetrics(BlockBox item, String text) {
     TextStyleSpec? style;
     (double, double) measure(String s) {
       final p = _build(
         InlineContentBox(
-          node: f.box.node,
-          segments: [GeneratedTextSegment(s, f.box.style, f.box.node)],
+          node: item.node,
+          segments: [GeneratedTextSegment(s, item.style, item.node)],
           startsBlock: false,
         ),
         0,
