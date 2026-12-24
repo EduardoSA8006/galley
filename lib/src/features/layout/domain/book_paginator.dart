@@ -2435,6 +2435,11 @@ final class BookPaginator {
     final spine = ch.spine;
     final partial = !index.isComplete(spine);
     final known = index.pageCountOf(spine);
+    // Suposição não provada: com o capítulo ainda em montagem, o refazer
+    // chega às [known] faixas do índice antes do fim do fluxo (elas saíram
+    // com ao menos uma tela por vir). Sem o `assert`, o `!partial` abaixo
+    // ainda impede guardar como inteiro um capítulo pela metade.
+    assert(!ended || !partial, 'refazer no fim de um capítulo incompleto');
     if (!ended) {
       if (!partial && paragraphs <= kScrollHoldMaxParagraphs) return false;
       cut.dropBehind(want);
