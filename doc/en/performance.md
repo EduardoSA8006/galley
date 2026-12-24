@@ -39,6 +39,15 @@ Galley has built-in patterns for Portuguese, English (US patterns, used for ever
 
 A word wider than its line has to be split anyway, so it breaks at a syllable, with a hyphen, whatever `hyphens` and the preference say. Without patterns for the language, and in web addresses, e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text: selection, copy, search, speech and screen readers do not see it.
 
+## Enlarged tables
+
+`GalleyTableView` prepares the table in slices between frames, like the reader. Measured on a desktop computer in a profile (AOT) build, not on a phone:
+
+- **1,800 cells**: 1.3 to 3.2 s to appear, most of it waiting between frames. Building the slowest frame took at most 7.3 ms, and memory grew by up to 13 MiB.
+- **12,000 cells**: about 10 s to appear, with a single step of 63 to 70 ms, which can make an animation stutter once. We estimate that a step stops fitting in a frame at about 3,000 cells.
+
+Show a progress indicator as the `placeholder`.
+
 ## Measurements
 
 The benchmarks, their numbers (opening, page turns, scrolling, theme change, memory) and the size measurement are described in [`benchmark/README.md`](../../benchmark/README.md) (in Portuguese).

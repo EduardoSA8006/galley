@@ -15,6 +15,7 @@ import 'reader_providers.dart';
 import 'reader_status_view.dart';
 import 'search_sheet.dart';
 import 'selection_menu.dart';
+import 'table_viewer_page.dart';
 import 'toc_sheet.dart';
 
 /// Tela de leitura: o `GalleyReader` com barras que somem, sumário e painel
@@ -85,14 +86,23 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
         unawaited(_openSheet(() => _showHighlightSheet(ids)));
       case NoteTapped(:final note):
         _showNote(note);
-      case InternalLinkTapped(:final target, :final fromNote):
-        if (fromNote) _closeNote();
-        unawaited(widget.controller.goTo(target));
+      case InternalLinkTapped(:final target):
+        _goTo(target);
       case ExternalLinkTapped(:final uri):
         ScaffoldMessenger.maybeOf(context)
             ?.showSnackBar(SnackBar(content: Text('Link externo: $uri')));
       case ImageActivated(:final image):
         unawaited(_openSheet(() => showImageViewer(context, image)));
+      case TableActivated(:final table):
+        unawaited(
+          _openSheet(
+            () => showTableViewer(
+              context,
+              controller: widget.controller,
+              table: table,
+            ),
+          ),
+        );
       default:
         break;
     }
@@ -115,6 +125,7 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
           context,
           controller: widget.controller,
           current: current,
+          onGoTo: (note) => _goTo(note.target),
         ),
       ).whenComplete(() {
         _note = null;
@@ -123,8 +134,12 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
     );
   }
 
-  void _closeNote() {
-    if (_note != null) Navigator.of(context).maybePop();
+  /// Vai a [target] no livro, fechando o que estiver por cima dele: a nota, a
+  /// tabela ampliada ou a nota aberta da tabela.
+  void _goTo(DocumentPosition target) {
+    final book = ModalRoute.of(context);
+    Navigator.of(context).popUntil((route) => route == book || route.isFirst);
+    unawaited(widget.controller.goTo(target));
   }
 
   Future<void> _showHighlightSheet(List<String> ids) {
@@ -160,7 +175,11 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                   child: GalleyReader(
                     controller: controller,
                     edgeTaps: const EdgeTapZones(),
-                    doubleTapTargets: const {ActivationTarget.image},
+                    doubleTapTargets: const {
+                      ActivationTarget.image,
+                      ActivationTarget.table,
+                    },
+                    tableSemanticLabel: 'Tabela',
                     onTap: (_) {
                       // O resultado escolhido na busca some no próximo toque.
                       controller.clearSearchHighlight();

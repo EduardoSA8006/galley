@@ -2804,7 +2804,7 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
 - **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
   o que falta está em "Contadores do CSS".
 - **Tabelas:** largura de célula em `%` (feito; ver "`%` em célula e coluna") e
-  o `TableTapped` dos eventos novos.
+  o toque duplo que a amplia (feito; ver "Vista da tabela ampliada").
 
 O resto está em "Fora da 0.3.0".
 

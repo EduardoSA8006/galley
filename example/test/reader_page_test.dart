@@ -505,6 +505,110 @@ void main() {
     expect(h.state.resumePosition, place);
   });
 
+  group('tabela em tela cheia:', () {
+    /// Abre a tabela do terceiro capítulo com um toque duplo.
+    Future<_Harness> openTable(WidgetTester tester) async {
+      final h = _Harness(tester);
+      await h.start();
+      await h.openReader();
+      unawaited(h.controller.goToSpine(2));
+      await h.until(() => h.state.chapter?.spineIndex == 2);
+      await h.settleSheet();
+      final at = h.readerRect.center;
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(at);
+      await tester.pump();
+      await h.until(() => _shows('table-viewer'));
+      await h.settleSheet();
+      await h.until(
+        () => find.semantics.byLabel('figuras do livro').evaluate().isNotEmpty,
+      );
+      return h;
+    }
+
+    testWidgets('o toque duplo abre, com a letra do livro; outro amplia em '
+        'volta do ponto e desfaz; fechar volta ao livro', (tester) async {
+      final h = await openTable(tester);
+      final place = h.state.resumePosition;
+      final viewer = tester.widget<InteractiveViewer>(
+        find.byType(InteractiveViewer),
+      );
+      Matrix4 matrix() => viewer.transformationController!.value;
+      final content = tester.getSize(find.byKey(const Key('table-content')));
+      expect(content.width, greaterThan(800));
+      expect(matrix().isIdentity(), isTrue);
+      const at = Offset(600, 200);
+      Future<void> doubleTap() async {
+        await tester.tapAt(at);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(at);
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await doubleTap();
+      expect(matrix().getMaxScaleOnAxis(), 2.5);
+      // O ponto tocado fica parado.
+      expect(
+        MatrixUtils.transformPoint(matrix(), at),
+        within<Offset>(distance: 0.01, from: at),
+      );
+      await doubleTap();
+      expect(matrix().getMaxScaleOnAxis(), 1);
+      // Volta sem deixar vão entre a tabela e a borda da tela.
+      final t = matrix().getTranslation();
+      expect(t.x, inInclusiveRange(800 - content.width, 0));
+      expect(t.y, inInclusiveRange(600 - content.height, 0));
+      await tester.tap(find.byKey(const Key('table-viewer-close')));
+      await h.until(() => !_shows('table-viewer'));
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.resumePosition, place);
+    });
+
+    testWidgets('a nota abre por cima da tabela; "Ir para a nota" fecha as '
+        'duas', (tester) async {
+      final h = await openTable(tester);
+      tester.semantics.tap(find.semantics.byLabel('2'));
+      await h.until(() => _shows('note-view'));
+      await h.settleSheet();
+      expect(_shows('table-viewer'), isTrue);
+      await tester.tap(find.byKey(const Key('note-goto')));
+      await h.until(() => !_shows('note-view') && !_shows('table-viewer'));
+      expect(find.byType(GalleyReader), findsOneWidget);
+    });
+
+    testWidgets('o link interno fecha a tabela e leva ao lugar', (
+      tester,
+    ) async {
+      final h = await openTable(tester);
+      tester.semantics.tap(find.semantics.byLabel('figuras do livro'));
+      await h.until(() => h.state.chapter?.spineIndex == 1);
+      await h.until(() => !_shows('table-viewer'));
+      expect(find.byType(GalleyReader), findsOneWidget);
+    });
+
+    testWidgets('com leitor de tela, a tabela rola nos dois sentidos', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final h = await openTable(tester);
+      expect(find.byType(InteractiveViewer), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('table-viewer')),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.byKey(const Key('table-viewer-close')));
+      await h.until(() => !_shows('table-viewer'));
+    });
+  });
+
   testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (
     tester,
   ) async {
