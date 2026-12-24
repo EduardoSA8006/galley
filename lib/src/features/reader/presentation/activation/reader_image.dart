@@ -44,8 +44,8 @@ final class ReaderImage {
   /// `GalleyImageDecoder`, and Flutter may not support their format.
   final Future<Uint8List> Function() load;
 
-  /// `EpubBook.contentFingerprint` do livro; `null` numa imagem criada pelo
-  /// app.
+  /// The `EpubBook.contentFingerprint` of the book; `null` in an image
+  /// created by the app.
   @internal
   final String? bookFingerprint;
 
