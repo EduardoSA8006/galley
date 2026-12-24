@@ -706,7 +706,14 @@ final class FlowLayouter {
             );
         case TableRegionItem():
           // Não pinta: não conta como conteúdo.
-          final part = _regionOnPage(item, dx, dy, height);
+          // Com limite de subida, quem a recorta no fim do capítulo é sempre
+          // o cortador, tenha ela saído antes do fim ou não.
+          final part = _regionOnPage(
+            item,
+            dx,
+            dy,
+            riseLimit == double.infinity ? height : double.infinity,
+          );
           if (part != null) cutter.add(order, part);
         case BoxDecorationItem():
           if (!cutter.hasContent) {
