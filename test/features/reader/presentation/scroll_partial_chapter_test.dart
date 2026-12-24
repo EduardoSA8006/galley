@@ -1687,6 +1687,37 @@ void main() {
       );
     });
 
+    testWidgets('cruzar de faixa e trocar; outra troca, sem rolar, não emite '
+        'outro PageChanged', (tester) async {
+      final r = await held(tester, (r) {
+        r.h.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(2),
+        );
+      });
+      await roll(r, _h);
+      final old = r.sliver.visibleStrips.first;
+      await release(r);
+      expect(r.events<PageChanged>(), hasLength(1), reason: 'controle');
+      // Na letra nova a faixa tem outro número: é o que a faixa antiga
+      // guardada confundiria com uma passagem.
+      expect(
+        r.h.engine.session!.currentPage!.local,
+        isNot(old.local),
+        reason: 'controle',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await r.frame();
+      r.h.events.clear();
+      final generation = r.h.engine.session!.generation;
+      changes['margem']!(r);
+      await r.until(
+        () => r.h.engine.session!.generation > generation && !waiting(r),
+      );
+      await r.frame();
+      expect(r.events<PageChanged>(), isEmpty);
+      await r.close();
+    });
+
     testWidgets('rolar antes de o paginador ser reconfigurado: também vale', (
       tester,
     ) async {
