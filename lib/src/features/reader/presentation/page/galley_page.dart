@@ -400,7 +400,7 @@ ui.Image? Function(ImageItem item) pageImageLookup(
   if (own != null) return own;
   final size = pageImageSize(item, devicePixelRatio);
   if (size == null) return null;
-  return images.lookup(item.path, size.$1, size.$2);
+  return images.lookup(item.path, size.$1, size.$2, fit: item.objectFit);
 };
 
 /// Pede ao [images] as imagens de [page] no tamanho físico (não espera:
@@ -410,12 +410,14 @@ void requestPageImages(
   DecodedImageCache images,
   double devicePixelRatio,
 ) {
-  final asked = <(String, int, int)>{};
+  final asked = <(String, int, int, int)>{};
   for (final item in page.items) {
     if (item is! ImageItem) continue;
     final size = pageImageSize(item, devicePixelRatio);
-    if (size == null || !asked.add((item.path, size.$1, size.$2))) continue;
-    unawaited(images.request(item.path, size.$1, size.$2));
+    if (size == null) continue;
+    final fit = item.objectFit;
+    if (!asked.add((item.path, size.$1, size.$2, fit))) continue;
+    unawaited(images.request(item.path, size.$1, size.$2, fit: fit));
   }
 }
 
