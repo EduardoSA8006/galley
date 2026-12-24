@@ -33,12 +33,15 @@ Future<void> _run(int from, int to) async {
 }
 
 void main() {
-  test("300 capítulos ao acaso", () => _run(0, 300));
+  test('300 capítulos ao acaso', () => _run(0, 300));
 
-  test(
-    '20.000 capítulos ao acaso',
-    () => _run(300, 20300),
-    tags: ['heavy'],
-    timeout: Timeout.none,
-  );
+  // Em partes, para dizer onde parou.
+  for (var from = 300; from < 20300; from += 2000) {
+    test(
+      'capítulos $from a ${from + 1999}',
+      () => _run(from, from + 2000),
+      tags: ['heavy'],
+      timeout: Timeout.none,
+    );
+  }
 }
