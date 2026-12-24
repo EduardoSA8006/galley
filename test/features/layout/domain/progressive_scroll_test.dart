@@ -130,6 +130,12 @@ Future<void> _untilReady(
   fail('o alvo não fica pronto');
 }
 
+/// Linhas de uma tabela com região (duas colunas, com texto que quebra).
+String _regionRows(int n) =>
+    '<tr><td>${List.filled(40, 'aaaa').join(' ')}</td><td>b</td></tr>'
+        '<tr><td>aaaa</td><td>c</td></tr>' *
+    n;
+
 void main() {
   const start = DocumentPosition(0, 0, 0);
 
@@ -464,6 +470,70 @@ void main() {
       expect(cuts, failAt);
     });
   }
+
+  // Achados pela revisão: o que não tem texto, no topo de um embutido, também
+  // não pode subir para uma faixa já publicada.
+  group('sobe no máximo uma tela', () {
+    final cases = {
+      'uma imagem com padding':
+          '<img style="margin-top:-9000px;padding-top:700px" src="i.png" '
+          'alt="x"/>',
+      'a região de uma tabela com a legenda abaixo do topo':
+          '<ol style="padding-top:700px"><li><span style="display:inline-block;'
+          'margin-top:-9000px"><table><caption style="margin-top:1500px">aaaa'
+          '</caption>${_regionRows(1)}</table></span></li></ol>',
+    };
+    cases.forEach((name, html) {
+      test(name, () async {
+        final r = await compareScroll(
+          chapter(
+            html.startsWith('<ol')
+                ? '${_p(400)}$html${_p(60)}'
+                : '${_p(400)}<p>${wordsForLines(200)} $html aaaa</p>${_p(60)}',
+          ),
+          config: kTinyScrollConfig,
+        );
+        expect(r.early, greaterThan(10));
+      });
+    });
+  });
+
+  test('alvo num float ainda em montagem, com o começo do parágrafo já '
+      'pronto', () async {
+    final body =
+        '<br/><span style="float:right;width:150px"><p>'
+        '<span style="display:inline-block">'
+        '${List.filled(400, 'ccccccc').join(' ')}</span></p></span>bb bb bb';
+    for (final config in [kScrollTestConfig, kTinyScrollConfig]) {
+      await compareScroll(chapter(body), config: config);
+    }
+  });
+
+  test('tabela que passa do fim do capítulo: a região acaba nele', () async {
+    final body =
+        '${_p(100)}<div style="margin-bottom:-140px"><table>'
+        '${_regionRows(8)}</table></div><p>aaaa</p>';
+    final c = chapter(body);
+    final r = await compareScroll(c, config: kTinyScrollConfig);
+    expect(r.early, greaterThan(3));
+    // Controle: a tabela passa do fim, e a última faixa mostra parte dela.
+    final p = scrollPaginator([c], config: kTinyScrollConfig);
+    await finishChapterByUnits(p);
+    final last = (await stripsOf(p)).last;
+    expect(last.items.whereType<TableRegionItem>().map((r) => r.rect.bottom), [
+      lessThan(last.clip.bottom),
+    ]);
+  });
+
+  test(
+    'primeira faixa sem conteúdo de leitura: o início é o de uma vez',
+    () async {
+      final c = chapter(
+        '<ul style="min-height:900px"><li></li></ul>${_p(100, 'zzz')}',
+      );
+      await compareScroll(c, config: kTinyScrollConfig);
+    },
+  );
 
   // Achado pelo sorteio (semente 12467): o marcador é tudo o que há de um
   // item vazio, e subia sem limite para uma faixa já publicada.

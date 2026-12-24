@@ -10,6 +10,7 @@ void expectSameStrips(
   List<PageContent> actual,
   List<PageContent> expected, {
   String? reason,
+  double tolerance = 0,
 }) {
   final why = reason == null ? '' : '$reason: ';
   expect(actual.length, expected.length, reason: '${why}strip count');
@@ -17,7 +18,7 @@ void expectSameStrips(
     final a = describeStrip(actual[k]);
     final b = describeStrip(expected[k]);
     // Só a primeira diferença: a faixa inteira não se lê.
-    final i = firstDifference(a, b);
+    final i = firstDifference(a, b, tolerance: tolerance);
     if (i >= 0) {
       expect(
         i < a.length ? a[i] : '(none)',

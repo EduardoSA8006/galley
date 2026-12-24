@@ -1,5 +1,7 @@
 // O cortador das faixas da rolagem: igual ao corte de antes
 // (`strip_reference.dart`), saia o conteúdo de uma vez ou em partes.
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -213,6 +215,109 @@ void main() {
       );
       expect(cutter.firstOpen, open, reason: '$top');
     }
+  });
+
+  test('ao acaso: a menor posição e os parágrafos abertos são os de um '
+      'modelo ingênuo', () {
+    for (var seed = 0; seed < 200; seed++) {
+      final rnd = math.Random(seed);
+      final cutter = StripCutter(
+        stripHeight: _h,
+        clip: const LayoutRect(0, 0, 400, 0),
+        styleEpoch: 0,
+        tracked: true,
+      )..hasContent = true;
+      // (nó, início, faixa) e (parágrafo, última faixa).
+      final spans = <(int, int, int)>[];
+      final used = <(MeasuredParagraph, int)>[];
+      var given = <List<MeasuredParagraph>>[];
+      for (var base = 0; base < 12;) {
+        for (var i = rnd.nextInt(6); i > 0; i--) {
+          final node = rnd.nextInt(50);
+          final start = rnd.nextInt(3);
+          final k = base + rnd.nextInt(8);
+          cutter.addPosition(
+            PositionSpan(
+              LayoutRect(0, k * _h + 10, 100, rnd.nextInt(3) * _h + 5),
+              node,
+              start,
+              start + 1,
+            ),
+          );
+          spans.add((node, start, k));
+          final first = base + rnd.nextInt(8);
+          final lines = 1 + rnd.nextInt(20);
+          final m = _text(lines);
+          cutter.add(
+            cutter.nextOrder++,
+            TextLinesItem(0, 0, lines, 0, first * _h + 1),
+            paragraph: m,
+          );
+          used.add((m, ((first * _h + 1 + lines * 19.2 - 0.01) / _h).floor()));
+        }
+        base += rnd.nextInt(3);
+        final strips = cutter.takeUntil(base, base * _h, _start);
+        final open = [
+          for (final (n, s, k) in spans)
+            if (k >= base) (n, s),
+        ]..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+        expect(
+          cutter.firstOpen,
+          open.isEmpty ? null : (node: open.first.$1, offset: open.first.$2),
+          reason: 'seed $seed, from $base',
+        );
+        given = [...given, for (final s in strips) s.paragraphs];
+        final seen = {for (final list in given) ...list};
+        final still = cutter.stillOpen(given);
+        expect(still.toSet(), {
+          for (final (m, last) in used)
+            if (last >= base && seen.contains(m)) m,
+        }, reason: 'seed $seed, from $base');
+        given = [still];
+      }
+    }
+  });
+
+  test('ao lado de um float alto, cada entrega só revê o que está perto', () {
+    // Um float de [n] faixas, com texto e listas, já posto; depois o texto ao
+    // lado, uma faixa por vez.
+    int cost(int n) {
+      final cutter = StripCutter(
+        stripHeight: _h,
+        clip: const LayoutRect(0, 0, 400, 0),
+        styleEpoch: 0,
+        tracked: true,
+      )..hasContent = true;
+      final m = _text(4);
+      void fill(int k, int node) => cutter
+        ..add(
+          cutter.nextOrder++,
+          TextLinesItem(0, 0, 4, 0, k * _h + 5),
+          paragraph: node == 1 ? _text(4) : m,
+        )
+        ..add(cutter.nextOrder++, _marker(k * _h + 15))
+        ..addPosition(
+          PositionSpan(LayoutRect(0, k * _h + 5, 100, 76), node, 4 * k, 4),
+        );
+      for (var k = 0; k < n; k++) {
+        fill(k, 1);
+      }
+      var before = <MeasuredParagraph>[];
+      for (var k = 0; k + 3 < n; k++) {
+        fill(k + 2, 2);
+        final strips = cutter.takeUntil(k + 1, (k + 2) * _h, _start);
+        expect(cutter.firstOpen, (node: 1, offset: 4 * (k + 1)));
+        before = cutter.stillOpen([
+          before,
+          for (final s in strips) s.paragraphs,
+        ]);
+      }
+      return cutter.visits;
+    }
+
+    final small = cost(100);
+    expect(small, lessThan(100 * 60));
+    expect(cost(800), lessThan(9 * small));
   });
 
   group('expectSameStrips acusa', () {

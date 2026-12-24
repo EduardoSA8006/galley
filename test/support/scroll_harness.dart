@@ -73,10 +73,19 @@ Future<List<PageContent>> stripsOf(BookPaginator p) async => [
   for (var k = 0; k < p.index.pageCountOf(0); k++) await p.page(k),
 ];
 
-/// As faixas de [c] pelo caminho antigo: a página única, cortada no fim.
+/// Rolagem numa tela de 200 × 150: quase tudo é mais alto que ela.
+const LayoutConfig kTinyScrollConfig = LayoutConfig(
+  viewportWidth: 200,
+  viewportHeight: 150,
+  mode: ReadingMode.scroll,
+);
+
+/// As faixas de [c] pelo caminho antigo: a página única, cortada no fim. Com
+/// [riseLimit], o conteúdo sobe no máximo isso ([FlowLayouter.riseLimit]).
 List<PageContent> referenceStripsOf(
   TestChapter c, {
   LayoutConfig config = kScrollTestConfig,
+  double riseLimit = double.infinity,
 }) {
   final boxes = c.boxes();
   final area = config.contentAreaFor(config.margins);
@@ -99,6 +108,7 @@ List<PageContent> referenceStripsOf(
     originLeft: area.left,
     originTop: area.top,
     unpagedBreakGap: 32,
+    riseLimit: riseLimit,
   );
   final pages = <PageContent>[];
   for (var guard = 0; guard < 1000000; guard++) {
@@ -114,6 +124,27 @@ List<PageContent> referenceStripsOf(
   );
 }
 
+/// [strips] de [c] com as posições de leitura do índice de [p].
+List<PageContent> _indexed(
+  TestChapter c,
+  BookPaginator p,
+  List<PageContent> strips,
+) => [
+  for (final (k, s) in strips.indexed)
+    PageContent(
+      paragraphs: s.paragraphs,
+      sources: s.sources,
+      items: s.items,
+      positions: s.positions,
+      clip: s.clip,
+      start: k < p.index.length ? p.index.startOf(k) : s.start,
+      styleEpoch: ChapterInput(
+        document: c.document,
+        styled: c.styled,
+      ).styleEpoch,
+    ),
+];
+
 /// O que [compareScroll] viu.
 typedef ScrollComparison = ({int strips, int early, int publications});
 
@@ -123,7 +154,8 @@ typedef ScrollComparison = ({int strips, int early, int publications});
 ///   muda depois de publicada, e a altura nunca fica a menos de uma tela
 ///   abaixo delas;
 /// - a cada publicação, toda posição (elementos e textos) dada como pronta já
-///   está na faixa final.
+///   está na faixa final;
+/// - refeitas depois de soltas, são as do caminho antigo com o mesmo limite.
 Future<ScrollComparison> compareScroll(
   TestChapter c, {
   LayoutConfig config = kScrollTestConfig,
@@ -131,24 +163,31 @@ Future<ScrollComparison> compareScroll(
 }) async {
   final off = scrollPaginator([c], progressive: false, config: config);
   await finishChapterByUnits(off, budgetMicros: 1 << 40);
-  final old = [
-    for (final (k, s) in referenceStripsOf(c, config: config).indexed)
-      // A posição de leitura vem do índice.
-      PageContent(
-        paragraphs: s.paragraphs,
-        sources: s.sources,
-        items: s.items,
-        positions: s.positions,
-        clip: s.clip,
-        start: k < off.index.length ? off.index.startOf(k) : s.start,
-        styleEpoch: ChapterInput(
-          document: c.document,
-          styled: c.styled,
-        ).styleEpoch,
-      ),
-  ];
+  final old = _indexed(c, off, referenceStripsOf(c, config: config));
   expectSameStrips(await stripsOf(off), old, reason: '$reason off');
+  off.memory.dropChapter(0);
+  expectSameStrips(await stripsOf(off), old, reason: '$reason off, redone');
   expect(off.hadInternalError(0), isFalse, reason: reason);
+
+  // Medido em pedaços do tamanho dos do refazer, para o resto ter de ser
+  // igual. A referência não passa pelo cortador nem pelo refazer.
+  final whole = scrollPaginator([c], config: config);
+  await finishChapterByUnits(whole, budgetMicros: 1 << 40);
+  final simple = _indexed(
+    c,
+    whole,
+    referenceStripsOf(c, config: config, riseLimit: config.pageHeight),
+  );
+  for (final redone in [false, true]) {
+    if (redone) whole.memory.dropChapter(0);
+    expectSameStrips(
+      await stripsOf(whole),
+      simple,
+      reason: '$reason whole${redone ? ', redone' : ''}',
+      // A região de tabela no fim do capítulo é recortada por outra conta.
+      tolerance: kStripTolerance,
+    );
+  }
 
   final once = scrollPaginator([c], cutOnce: true, config: config);
   await finishChapterByUnits(once);
@@ -219,6 +258,8 @@ String randomScrollBody(math.Random rnd, {int blocks = 15}) {
       'margin-top:${pick(['-20px', '-150px', '-700px', '-3000px', '30px'])}',
     if (rnd.nextInt(4) == 0) 'margin-bottom:${pick(['-60px', '40px'])}',
     if (rnd.nextInt(4) == 0) 'padding:${pick(['5px', '40px'])}',
+    if (rnd.nextInt(16) == 0) 'padding-top:700px',
+    if (rnd.nextInt(16) == 0) 'height:200px',
     if (rnd.nextInt(3) == 0)
       'border${pick(['', '-left', '-top', '-bottom'])}:'
           '${pick(['1px', '6px'])} '
@@ -235,6 +276,23 @@ String randomScrollBody(math.Random rnd, {int blocks = 15}) {
     final out = StringBuffer(words(1 + rnd.nextInt(60)));
     if (rnd.nextInt(6) == 0) {
       out.write(' <img src="i.png" alt="x"/> ');
+    }
+    // Elementos sem texto muito acima do que mostram: o limite de subida
+    // tem de contá-los.
+    if (rnd.nextInt(16) == 0) {
+      out.write(
+        ' <img style="margin-top:${pick(['-900px', '-9000px'])};'
+        'padding-top:${pick(['10px', '700px'])}" src="i.png" alt="x"/> ',
+      );
+    }
+    if (depth > 0 && rnd.nextInt(16) == 0) {
+      out.write(
+        ' <span style="display:inline-block;'
+        'margin-top:${pick(['-900px', '-9000px'])}"><table>'
+        '<caption style="margin-top:${pick(['0', '1500px'])}">aaaa</caption>'
+        '<tr><td>${words(1 + rnd.nextInt(20))}</td><td>b</td></tr>'
+        '<tr><td>aaaa</td><td>c</td></tr></table></span> ',
+      );
     }
     if (depth > 0 && rnd.nextInt(8) == 0) {
       out.write(

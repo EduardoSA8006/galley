@@ -606,6 +606,9 @@ final class FlowLayouter {
   double get contentBottom =>
       originTop + math.max(1.0, math.max(_rootCtx.y, _flowFloatBottom));
 
+  /// Já há conteúdo que dá o início do capítulo ([contentStart]).
+  bool get hasStart => _pageStart != null || _carryStart != null;
+
   /// O início do capítulo: o do primeiro conteúdo.
   DocumentPosition get contentStart =>
       _pageStart ??
@@ -1503,7 +1506,7 @@ final class FlowLayouter {
   /// Quanto [fragment], posto em [top] no fluxo principal, desce para o
   /// conteúdo dele (aninhado inclusive) não passar do limite de subida.
   double _intoLimit(int node, double top, _Out fragment) {
-    final rise = _deepV(fragment, markers: true).top;
+    final rise = _deepV(fragment, bare: true).top;
     if (!(rise < 0)) return 0;
     return _intoPageV(
       node,
@@ -1587,12 +1590,12 @@ final class FlowLayouter {
   /// de um float, uma tabela dentro de uma célula), porque o contexto
   /// aninhado não conhece a própria posição na página.
   ///
-  /// [markers]: conta também a linha de base dos marcadores de lista. Com o
-  /// limite de subida, nada pode subir além dele, e o marcador de um item
-  /// vazio é tudo o que há dele.
+  /// [bare]: conta também o que não tem texto nem pintura própria — posição
+  /// vazia (elemento, imagem), região de tabela e linha de base de marcador
+  /// de lista. Com o limite de subida, nada pode subir além dele.
   static ({double top, double bottom, double point}) _deepV(
     _Out out, {
-    bool markers = false,
+    bool bare = false,
   }) {
     var lo = double.infinity;
     var hi = double.negativeInfinity;
@@ -1610,7 +1613,7 @@ final class FlowLayouter {
         if (p.rect.height < _pointHeight && dy + p.rect.top > point) {
           point = dy + p.rect.top;
         }
-        if (p.end > p.start) {
+        if (p.end > p.start || bare) {
           span(dy + p.rect.top, dy + p.rect.bottom);
         }
       }
@@ -1622,7 +1625,9 @@ final class FlowLayouter {
             span(dy + e.rect.top, dy + e.rect.bottom);
           case ImageItem():
             span(dy + e.rect.top, dy + e.rect.bottom);
-          case ListMarkerItem() when markers:
+          case TableRegionItem() when bare:
+            span(dy + e.rect.top, dy + e.rect.bottom);
+          case ListMarkerItem() when bare:
             span(dy + e.baseline, dy + e.baseline);
           default:
             break;
@@ -5767,7 +5772,7 @@ final class FlowLayouter {
   /// O topo de [_deepV] de [out] (fragmento já entregue, que não muda),
   /// guardado por fragmento.
   double _deepTop(_Out out) =>
-      _deepTops[out] ??= _deepV(out, markers: riseLimit != double.infinity).top;
+      _deepTops[out] ??= _deepV(out, bare: riseLimit != double.infinity).top;
 
   final Map<_Out, double> _deepTops = Map.identity();
 

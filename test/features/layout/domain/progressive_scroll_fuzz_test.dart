@@ -22,7 +22,7 @@ Future<void> _run(int from, int to) async {
     final body = randomScrollBody(math.Random(seed));
     final r = await compareScroll(
       chapter(body, css: 'body{margin:0} p{margin:0 0 8px}'),
-      config: seed.isEven ? kScrollTestConfig : _wide,
+      config: const [kScrollTestConfig, _wide, kTinyScrollConfig][seed % 3],
       reason: 'seed $seed',
     );
     early += r.early;

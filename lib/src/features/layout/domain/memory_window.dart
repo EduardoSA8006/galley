@@ -144,6 +144,7 @@ final class MemoryWindow {
   final IdentityRefCounts _refs = IdentityRefCounts();
 
   void _ref(PageContent page) {
+    paragraphVisits += page.paragraphs.length;
     for (final p in page.paragraphs) {
       _refs.increment(p);
     }
@@ -629,8 +630,8 @@ final class MemoryWindow {
     return _disposed[p] == true;
   }
 
-  /// Parágrafos visitados para soltar páginas (tirar a contagem e decidir
-  /// o descarte): O(parágrafos das páginas soltas).
+  /// Parágrafos visitados para guardar e soltar páginas (pôr e tirar a
+  /// contagem e decidir o descarte): O(parágrafos das páginas).
   @visibleForTesting
   int paragraphVisits = 0;
 

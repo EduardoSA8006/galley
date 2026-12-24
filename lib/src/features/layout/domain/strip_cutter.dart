@@ -4,6 +4,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:meta/meta.dart';
 
 /// Corta o conteúdo de um capítulo em rolagem nas faixas da altura da tela,
 /// numa passada: cada item entra uma vez ([add], [addPosition]) e vai para
@@ -17,13 +18,15 @@ final class StripCutter {
   /// Cria o cortador de faixas de [stripHeight] px, com o conteúdo na faixa
   /// horizontal de [clip]. [unwrap] dá o parágrafo que a página guarda no
   /// lugar do que o layout mediu. Sem [markers] (o capítulo não tem marcador
-  /// de lista), as linhas não são lembradas.
+  /// de lista), as linhas não são lembradas. Com [tracked], responde a
+  /// [stillOpen].
   StripCutter({
     required this.stripHeight,
     required this.clip,
     required this.styleEpoch,
     this.unwrap,
     this.markers = true,
+    this.tracked = false,
   });
 
   /// Altura de cada faixa.
@@ -40,6 +43,9 @@ final class StripCutter {
 
   /// Ver o construtor.
   final bool markers;
+
+  /// Ver o construtor.
+  final bool tracked;
 
   /// Faixas já entregues.
   int get published => _base;
@@ -61,7 +67,12 @@ final class StripCutter {
 
   /// Linhas (topo, fundo), para a faixa dos marcadores, e os marcadores que
   /// ainda a esperam.
+  ///
+  /// Aqui, as das faixas até [_gathered]; as outras ficam na faixa delas
+  /// ([_Strip.lines]): ao lado de um float alto elas são muitas, e cada
+  /// entrega só ordena as que já pode usar.
   final List<(double, double, int)> _lines = [];
+  int _gathered = -1;
   int _lineCount = 0;
   final List<(int, ListMarkerItem)> _markers = [];
 
@@ -72,6 +83,22 @@ final class StripCutter {
     }
     return _open[i];
   }
+
+  void _addLine(int strip, double top, double bottom) {
+    final line = (top, bottom, _lineCount++);
+    if (strip <= _gathered) {
+      _lines.add(line);
+    } else {
+      final s = _at(strip);
+      if (s.lines.isEmpty) s.lines = [];
+      s.lines.add(line);
+    }
+  }
+
+  /// Faixas, parágrafos e linhas revistos a cada entrega: não crescem com o
+  /// que já está aberto abaixo dela.
+  @visibleForTesting
+  int visits = 0;
 
   /// A faixa de [y]. Uma já entregue não recebe mais nada: o layout garante
   /// que ninguém volta a ela, e o que voltasse ficaria na primeira aberta.
@@ -176,6 +203,7 @@ final class StripCutter {
     final end = item.firstLine + item.lineCount;
     void put(int k, int first, int count) {
       final s = _at(k);
+      if (tracked && k > (_lastStrip[m] ?? -1)) _lastStrip[m] = k;
       s.add(
         order,
         TextLinesItem(s.indexOf(m, source), first, count, x, y - k * h),
@@ -192,9 +220,9 @@ final class StripCutter {
       final top = y + info.top;
       if (!top.isFinite) return;
       final bottom = top + info.height;
-      if (markers) _lines.add((top, bottom, _lineCount++));
       a = _first(top);
       b = _last(a, bottom);
+      if (markers) _addLine(a, top, bottom);
       if (only < 0) only = a;
       if (a != only || b != only) break;
     }
@@ -227,9 +255,9 @@ final class StripCutter {
       final info = m.lineAt(l);
       final top = y + info.top;
       final bottom = top + info.height;
-      if (markers) _lines.add((top, bottom, _lineCount++));
       a = _first(top);
       b = _last(a, bottom);
+      if (markers) _addLine(a, top, bottom);
     }
     for (final r in runs) {
       put(r.strip, r.first, r.count);
@@ -329,6 +357,7 @@ final class StripCutter {
         s
           ..minNode = span.node
           ..minOffset = span.start;
+        if (k > _changed) _changed = k;
       }
       final index = m == null ? -1 : s.indexIfPresent(m);
       (embedded ? s.embedded : s.positions).add(
@@ -350,24 +379,52 @@ final class StripCutter {
     }
   }
 
-  /// A menor posição que só as faixas abertas mostram, ou `null`.
+  /// A última faixa cuja menor posição mudou desde o último [firstOpen].
+  int _changed = -1;
+
+  /// A menor posição que só as faixas abertas mostram, ou `null`. Cada faixa
+  /// guarda a menor dela em diante: só se revê até a última que mudou.
   ({int node, int offset})? get firstOpen {
-    var node = _noNode;
-    var offset = 0;
-    for (final s in _open) {
-      if (s.minNode < node || (s.minNode == node && s.minOffset < offset)) {
-        node = s.minNode;
-        offset = s.minOffset;
-      }
+    if (_open.isEmpty) return null;
+    for (var i = math.min(_changed - _base, _open.length - 1); i >= 0; i--) {
+      visits++;
+      final s = _open[i];
+      final next = i + 1 < _open.length ? _open[i + 1] : null;
+      final own =
+          next == null ||
+          s.minNode < next.restNode ||
+          (s.minNode == next.restNode && s.minOffset < next.restOffset);
+      s
+        ..restNode = own ? s.minNode : next.restNode
+        ..restOffset = own ? s.minOffset : next.restOffset;
     }
-    return node == _noNode ? null : (node: node, offset: offset);
+    _changed = -1;
+    final s = _open.first;
+    return s.restNode == _noNode
+        ? null
+        : (node: s.restNode, offset: s.restOffset);
   }
 
-  /// Os parágrafos das faixas abertas (com repetição entre faixas).
-  Iterable<MeasuredParagraph> get openParagraphs sync* {
-    for (final s in _open) {
-      yield* s.paragraphs;
+  /// A última faixa que usa cada parágrafo ([tracked]).
+  final Map<MeasuredParagraph, int> _lastStrip = Map.identity();
+
+  /// Dos parágrafos de [lists], todos de faixas já entregues, os que as
+  /// abertas também usam, uma vez cada. Os outros são esquecidos.
+  List<MeasuredParagraph> stillOpen(Iterable<List<MeasuredParagraph>> lists) {
+    final out = Set<MeasuredParagraph>.identity();
+    for (final list in lists) {
+      for (final p in list) {
+        visits++;
+        final last = _lastStrip[p];
+        if (last == null) continue;
+        if (last >= _base) {
+          out.add(p);
+        } else {
+          _lastStrip.remove(p);
+        }
+      }
     }
+    return [...out];
   }
 
   /// Entrega as faixas antes da faixa [count]. Nada mais pode começar acima
@@ -436,8 +493,21 @@ final class StripCutter {
   /// cortado na borda).
   void _placeMarkers(double settled) {
     if (!markers) return;
-    // As linhas novas começam abaixo da última altura: a lista fica quase em
-    // ordem. Mesmo topo: a que entrou antes.
+    final upTo = settled.isFinite
+        ? (settled / stripHeight).floor()
+        : _base + _open.length - 1;
+    for (
+      var k = math.max(_gathered + 1, _base);
+      k <= upTo && k < _base + _open.length;
+      k++
+    ) {
+      final s = _open[k - _base];
+      _lines.addAll(s.lines);
+      s.lines = const [];
+    }
+    if (upTo > _gathered) _gathered = upTo;
+    visits += _lines.length;
+    // Mesmo topo: a que entrou antes.
     _lines.sort((a, b) {
       final c = a.$1.compareTo(b.$1);
       return c != 0 ? c : a.$3.compareTo(b.$3);
@@ -686,6 +756,13 @@ final class _Strip {
   /// A menor posição que esta faixa é a primeira a mostrar.
   int minNode = _noNode;
   int minOffset = 0;
+
+  /// A menor posição desta faixa em diante ([StripCutter.firstOpen]).
+  int restNode = _noNode;
+  int restOffset = 0;
+
+  /// Linhas que começam nesta faixa e o cortador ainda não juntou às dele.
+  List<(double, double, int)> lines = const [];
 
   /// Índice de [p] em [paragraphs] (acrescentado na primeira vez, com a
   /// ligação [source] dele).

@@ -1968,10 +1968,13 @@ final class BookPaginator {
         cut.next = flow.reachedY + h / 4;
         return const [];
       }
-      if (!cut.started) cut.start(_cutterFor(ch, flow));
+      if (!cut.started) {
+        cut.start(_cutterFor(ch, flow, tracked: identical(flow, ch.flow)));
+      }
       final cutter = cut.cutter;
       flow.drainTo(cutter);
-      if (!cutter.hasContent) {
+      // Sem o começo do texto, a posição de leitura da 1ª faixa não se sabe.
+      if (!cutter.hasContent || !flow.hasStart) {
         cut.next = flow.reachedY + h / 4;
         return const [];
       }
@@ -1987,7 +1990,13 @@ final class BookPaginator {
     return cutter.finish(_extentTo(ch, bottom), bottom, flow.contentStart);
   }
 
-  StripCutter _cutterFor(_Chapter ch, FlowLayouter? flow) => StripCutter(
+  /// [tracked]: as faixas saem em partes e a [memory] prende os parágrafos que
+  /// as seguintes ainda usam ([_ScrollCut.crossing]).
+  StripCutter _cutterFor(
+    _Chapter ch,
+    FlowLayouter? flow, {
+    bool tracked = false,
+  }) => StripCutter(
     stripHeight: _config.pageHeight,
     clip: LayoutRect(
       flow?.originLeft ?? ch.area.left,
@@ -1998,6 +2007,7 @@ final class BookPaginator {
     styleEpoch: ch.input.styleEpoch,
     unwrap: (p) => p is _Owned ? p.inner : p,
     markers: flow?.hasMarkers ?? false,
+    tracked: tracked,
   );
 
   /// Extensão da faixa contínua de [ch] com o conteúdo até [bottom]: mais a
@@ -2801,19 +2811,10 @@ final class _ScrollCut {
   /// ([strips] são as novas) que as faixas abertas ainda usam;
   /// `null` se nenhum.
   PageContent? crossing(List<PageContent> strips) {
-    final used = Set<MeasuredParagraph>.identity()
-      ..addAll(cutter.openParagraphs);
-    final out = <MeasuredParagraph>[];
-    void keep(Iterable<MeasuredParagraph> from) {
-      for (final p in from) {
-        if (used.remove(p)) out.add(p);
-      }
-    }
-
-    keep(_crossing);
-    for (final s in strips) {
-      keep(s.paragraphs);
-    }
+    final out = cutter.stillOpen([
+      _crossing,
+      for (final s in strips) s.paragraphs,
+    ]);
     _crossing = out;
     if (out.isEmpty) return null;
     final like = strips.first;
