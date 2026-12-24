@@ -10,7 +10,7 @@
 
 ## Benchmark gates
 
-<!-- Say whether the benchmark gates pass. If a regression is intended, explain it; only the maintainer can accept it with the `perf-regression-accepted` label. -->
+<!-- Say whether the benchmark gates pass. If a change is intended, explain it; only the maintainer can accept it, with the `output-change-accepted` label (benchmark checksums changed, no regression) or `perf-regression-accepted` (performance regression). -->
 
 ## Checklist
 

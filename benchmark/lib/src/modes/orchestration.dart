@@ -9,6 +9,15 @@ import 'layout_variants.dart';
 /// Código de saída quando a preparação ou a medição falha (EX_SOFTWARE).
 const int exitMeasurementFailure = 70;
 
+/// Última linha do relatório de um gate: quantos benchmarks regrediram e
+/// quantos checksums divergem, em separado (o código de saída 2 encobre uma
+/// regressão).
+///
+/// É um comentário HTML, invisível no resumo do job. O agregador do CI
+/// (`.github/scripts/bench-aggregate.sh`) a confere com o relatório.
+String gateSummaryLine({required int regressed, required int checksum}) =>
+    '<!-- galley-gate regressed=$regressed checksum=$checksum -->';
+
 /// Linha `checksum=<int>` impressa pelo `bench_runner`.
 final RegExp checksumPattern = RegExp(
   r'^checksum=(-?\d+)\s*$',
