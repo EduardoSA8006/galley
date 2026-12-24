@@ -3,6 +3,7 @@
 // letra, tela, livro) com a vista aberta. Todo cenário termina sem parágrafo
 // medido nem de pintura vivo.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
@@ -557,6 +558,209 @@ void main() {
     await r.show(r.view(await r.table('u')));
     expect(r.text, 'outra');
     await r.close();
+  });
+
+  group('tabela longa: só a parte à vista fica montada;', () {
+    const rows = 400;
+    const css = 'p{line-height:20px}';
+    final body =
+        '<p id="alvo">Alvo.</p><table id="t">'
+        '${[for (var i = 0; i < rows; i++) '<tr><td><p>${i == 300 ? '<a href="#alvo">elo$i</a>' : 'linha$i'}</p></td><td><p>valor$i</p></td></tr>'].join()}'
+        '</table>';
+
+    Future<(_Rig, TransformationController)> open(WidgetTester tester) async {
+      final r = await _Rig.open(tester, body, css: css);
+      final at = TransformationController();
+      addTearDown(at.dispose);
+      await r.pump(
+        InteractiveViewer(
+          constrained: false,
+          minScale: 0.01,
+          transformationController: at,
+          child: r.view(await r.table('t')),
+        ),
+      );
+      await r.settle();
+      return (r, at);
+    }
+
+    /// As faixas montadas que cruzam a tela, de cima a baixo sem buraco.
+    void covered(WidgetTester tester) {
+      final boxes = [
+        for (final e in find.byType(GalleyPage).evaluate())
+          tester.getRect(find.byWidget(e.widget)),
+      ]..sort((a, b) => a.top.compareTo(b.top));
+      final view = tester.getRect(find.byType(GalleyTableView));
+      var y = math.max(0.0, view.top);
+      for (final b in boxes) {
+        if (b.top <= y + 0.5 && b.bottom > y) y = b.bottom;
+      }
+      expect(y, greaterThanOrEqualTo(math.min(600, view.bottom) - 0.5));
+    }
+
+    testWidgets('a altura e o texto do leitor de tela são os da tabela toda', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final (r, at) = await open(tester);
+      final all = tester.getSize(find.byType(GalleyTableView)).height;
+      expect(all, closeTo(rows * 20, 1));
+      final mounted = r.strips().fold(0.0, (a, s) => a + s.pageSize.height);
+      expect(mounted, lessThan(all / 3));
+      covered(tester);
+      final label = find.semantics
+          .byLabel(RegExp('linha0'))
+          .evaluate()
+          .single
+          .label;
+      expect(label, contains('valor399'));
+      // O Flutter tira da semântica o que o `InteractiveViewer` recorta: o
+      // link vale quando a linha dele está à vista.
+      expect(find.semantics.byLabel('elo300').evaluate(), isEmpty);
+      at.value = Matrix4.translationValues(0, -5900, 0);
+      await r.settle();
+      expect(
+        find.semantics
+            .byLabel('elo300')
+            .evaluate()
+            .single
+            .flagsCollection
+            .isLink,
+        isTrue,
+      );
+      semantics.dispose();
+      await r.close();
+    });
+
+    testWidgets('andar monta o que aparece e solta o que ficou longe', (
+      tester,
+    ) async {
+      final (r, at) = await open(tester);
+      final first = r.strips().length;
+      final paint = r.paint.live;
+      for (final y in [900.0, 2500.0, 5000.0, 7400.0, 3000.0, 0.0]) {
+        at.value = Matrix4.translationValues(0, -y, 0);
+        await r.settle();
+        covered(tester);
+        expect(r.strips().length, lessThanOrEqualTo(first + 4), reason: '$y');
+        expect(r.paint.live, lessThanOrEqualTo(paint * 4), reason: '$y');
+      }
+      expect(r.text, contains('linha0'));
+      await r.close();
+    });
+
+    testWidgets('parada, não pede quadro', (tester) async {
+      final (r, _) = await open(tester);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await r.close();
+    });
+
+    testWidgets('afastada, a tabela inteira; de volta, só a parte', (
+      tester,
+    ) async {
+      final (r, at) = await open(tester);
+      final first = r.strips().length;
+      at.value = Matrix4.diagonal3Values(0.05, 0.05, 1);
+      final all = tester.getSize(find.byType(GalleyTableView)).height;
+      await r.until(
+        () => r.strips().fold(0.0, (a, s) => a + s.pageSize.height) > all - 1,
+      );
+      at.value = Matrix4.identity();
+      await r.settle();
+      covered(tester);
+      expect(r.strips().length, lessThanOrEqualTo(first + 2));
+      await r.close();
+    });
+
+    testWidgets('numa rolagem, atrás de um RepaintBoundary', (tester) async {
+      final r = await _Rig.open(tester, body, css: css);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await r.pump(
+        SingleChildScrollView(
+          controller: scroll,
+          child: RepaintBoundary(child: r.view(await r.table('t'))),
+        ),
+      );
+      await r.settle();
+      scroll.jumpTo(6000);
+      await r.settle();
+      covered(tester);
+      expect(r.text, isNot(contains('linha0 ')));
+      expect(r.text, contains('linha310'));
+      await r.close();
+    });
+
+    testWidgets('link longe do começo: o toque vale', (tester) async {
+      final (r, at) = await open(tester);
+      r.h.events.clear();
+      at.value = Matrix4.translationValues(0, -5900, 0);
+      await r.settle();
+      // A linha 300 começa em 6000.
+      await tester.tapAt(Offset(r.width / 2 - 50, 110));
+      await r.settle();
+      expect(r.h.events.whereType<InternalLinkTapped>(), hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('tema, letra e tela trocados no meio da tabela: sem buraco e '
+        'sem a tela antiga', (tester) async {
+      final (r, at) = await open(tester);
+      at.value = Matrix4.translationValues(0, -4000, 0);
+      await r.settle();
+      final before = r.strips().map((s) => s.key).toSet();
+      r.h.controller.preferences = _dark;
+      await r.until(() {
+        covered(tester);
+        return r.strips().every((s) => !before.contains(s.key));
+      });
+      await r.settle();
+      covered(tester);
+      expect(r.strips(), hasLength(lessThan(10)));
+      for (final s in r.strips()) {
+        expect(s.paintContext!.fallbackBackground, 0xFF101010);
+      }
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      await r.settle();
+      covered(tester);
+      r.h.controller.engineAttach(700, 340);
+      await r.settle();
+      covered(tester);
+      await r.close();
+    });
+
+    testWidgets('fechada, com o livro fechado ou o tema trocado no meio de uma '
+        'faixa', (tester) async {
+      for (final action in ['vista', 'livro', 'tema']) {
+        for (final frames in [0, 1, 2]) {
+          final (r, at) = await open(tester);
+          at.value = Matrix4.translationValues(0, -5000, 0);
+          await tester.pump();
+          for (var i = 0; i < frames; i++) {
+            await r.frame();
+          }
+          switch (action) {
+            case 'vista':
+              await r.pump(const SizedBox());
+            case 'livro':
+              r.h.controller.dispose();
+              await tester.pump(const Duration(seconds: 1));
+              await tester.pumpWidget(const SizedBox());
+              expect(r.paint.live, 0);
+              expect((r.h.measurer as TrackingMeasurer).live, 0);
+              continue;
+            case 'tema':
+              r.h.controller.preferences = _dark;
+              await r.settle();
+              covered(tester);
+          }
+          await r.settle();
+          await r.close();
+        }
+      }
+    });
   });
 
   group('no meio do trabalho:', () {

@@ -64,6 +64,7 @@ class _GalleyTableViewState extends State<GalleyTableView> {
     placeholder: widget.placeholder,
     what: 'table',
     consumeTaps: false,
+    onlyVisible: true,
   );
 }
 

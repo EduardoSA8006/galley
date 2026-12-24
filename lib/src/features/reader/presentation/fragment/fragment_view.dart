@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -84,6 +85,7 @@ class FragmentView extends StatefulWidget {
     required this.placeholder,
     this.what = 'note',
     this.consumeTaps = true,
+    this.onlyVisible = false,
   });
 
   /// O controller do livro.
@@ -101,6 +103,10 @@ class FragmentView extends StatefulWidget {
   /// A vista fica com todo toque; `false`: só com o que cai num link, e o
   /// resto é do app.
   final bool consumeTaps;
+
+  /// Monta só a parte do conteúdo que está à vista e a vizinhança dela: um
+  /// fragmento longo não pesa na memória nem atrasa o quadro em que aparece.
+  final bool onlyVisible;
 
   @override
   State<FragmentView> createState() => _FragmentViewState();
@@ -131,6 +137,14 @@ class _FragmentViewState extends State<FragmentView> {
   PagePictureCache? _pictures;
   bool _rebuildQueued = false;
 
+  /// A parte à vista ([FragmentView.onlyVisible]), em px do topo da primeira
+  /// faixa; `null` antes do primeiro quadro com o conteúdo.
+  (double, double)? _visible;
+
+  /// A altura da tela: a parte à vista enquanto não há [_visible]. Sem ela, a
+  /// da página do livro.
+  double? _screen;
+
   /// O texto de leitura do capítulo do fragmento foi pedido (links).
   int? _readingAsked;
 
@@ -138,6 +152,7 @@ class _FragmentViewState extends State<FragmentView> {
   void initState() {
     super.initState();
     _listen();
+    if (widget.onlyVisible) _watchVisible();
   }
 
   @override
@@ -203,6 +218,7 @@ class _FragmentViewState extends State<FragmentView> {
     _loading = false;
     _gaveUp = false;
     _readingAsked = null;
+    _visible = null;
     _job?.cancel();
     final jobLayout = _job?.layout;
     _job = null;
@@ -251,6 +267,115 @@ class _FragmentViewState extends State<FragmentView> {
     setState(() {});
   }
 
+  // ---------------------------------------------------- a parte à vista
+
+  /// Confere a parte à vista depois de cada quadro, sem pedir nenhum: o app
+  /// move a vista como quiser (rolagem, `InteractiveViewer`, animação), e nem
+  /// todo movimento a repinta.
+  void _watchVisible() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _watchVisible();
+      final shown = _shown;
+      if (shown == null) return;
+      final area = _visibleArea();
+      if (area == null) return;
+      final top = shown.layout.top;
+      _visible = (area.top + top, area.bottom + top);
+      if (_job == null && _missingStrip(shown) != null ||
+          _farStrips(shown).isNotEmpty) {
+        _onChange();
+      }
+    });
+  }
+
+  /// O que os ancestrais deixam ver da vista, nas coordenadas dela; `null` se
+  /// nada.
+  Rect? _visibleArea() {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    var area = Offset.zero & box.size;
+    final toRoot = Matrix4.identity();
+    RenderObject child = box;
+    for (var parent = child.parent; parent != null; parent = child.parent) {
+      final step = Matrix4.identity();
+      parent.applyPaintTransform(child, step);
+      toRoot.setFrom(step.multiplied(toRoot));
+      area = MatrixUtils.transformRect(step, area);
+      final clip = parent.describeApproximatePaintClip(child);
+      if (clip != null) area = area.intersect(clip);
+      if (parent is RenderView) {
+        area = area.intersect(Offset.zero & parent.flutterView.physicalSize);
+      }
+      if (area.width <= 0 || area.height <= 0) return null;
+      child = parent;
+    }
+    final fromRoot = Matrix4.tryInvert(toRoot);
+    if (fromRoot == null) return null;
+    area = MatrixUtils.transformRect(
+      fromRoot,
+      area,
+    ).intersect(Offset.zero & box.size);
+    return area.isFinite && area.height > 0 ? area : null;
+  }
+
+  /// As faixas de [layout] à vista, com [screens] vezes a altura à vista a
+  /// mais para cada lado.
+  (int, int) _stripsAround(FragmentLayout layout, double screens) {
+    if (!widget.onlyVisible) return (0, layout.pages.length - 1);
+    final screen = _screen ?? _kit?.targetConfig.pageHeight ?? 0;
+    final (from, to) = _visible ?? (layout.top, layout.top + screen);
+    final more = (to - from) * screens;
+    return layout.stripsBetween(from - more, to + more);
+  }
+
+  /// A próxima faixa a montar: as à vista primeiro, depois as vizinhas.
+  int? _missingStrip(FragmentShown shown) {
+    if (shown.layout.pages.isEmpty) return null;
+    for (final screens in const [0.0, 1.0]) {
+      final (first, last) = _stripsAround(shown.layout, screens);
+      for (var i = first; i <= last; i++) {
+        if (!shown.snapshots.containsKey(i)) return i;
+      }
+    }
+    return null;
+  }
+
+  /// As faixas montadas que já estão longe da parte à vista.
+  List<int> _farStrips(FragmentShown shown) {
+    if (shown.snapshots.isEmpty) return const [];
+    final (first, last) = _stripsAround(shown.layout, 2);
+    return [
+      for (final i in shown.snapshots.keys)
+        if (i < first || i > last) i,
+    ];
+  }
+
+  /// Solta as faixas longe da parte à vista (depois do quadro que as tira da
+  /// tela) e monta a próxima que falta.
+  void _syncStrips(NoteLayoutKit kit, FragmentShown shown) {
+    final far = [for (final i in _farStrips(shown)) shown.snapshots.remove(i)!];
+    if (far.isNotEmpty) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        for (final s in far) {
+          s.paragraphs.dispose();
+        }
+      });
+    }
+    if (_job?.extendsShown(shown) ?? false) return;
+    _cancelJob();
+    final strip = _missingStrip(shown);
+    if (strip == null) return;
+    final job = _job = FragmentJob.strip(
+      kit: kit,
+      shown: shown,
+      strip: strip,
+      what: widget.what,
+      onDone: _onJobDone,
+    );
+    kit.scheduler.addUrgentWork(job.slice);
+  }
+
   /// Confere o livro, o fragmento, a largura e o tema e começa o trabalho
   /// que falta. Chamado no `build` (só agenda; nada é medido aqui).
   void _sync(BoxConstraints constraints) {
@@ -281,19 +406,21 @@ class _FragmentViewState extends State<FragmentView> {
     final config = source.configFor(kit, constraints, input);
     final width = config.viewportWidth;
     final job = _job;
-    if (job != null && !job.cancelled) {
+    final shown = _shown;
+    if (job != null &&
+        !job.cancelled &&
+        !(shown != null && job.extendsShown(shown))) {
       if (_serves(job.layout, input, width) &&
           identical(job.context, context)) {
         return;
       }
     }
-    final shown = _shown;
     if (shown != null &&
         _serves(shown.layout, input, width) &&
         identical(shown.context, context) &&
         (shown.colorGeneration == kit.colorGeneration ||
             kit.colorGeneration == 0)) {
-      _cancelJob();
+      _syncStrips(kit, shown);
       return;
     }
     _start(kit, input, config, context);
@@ -345,27 +472,25 @@ class _FragmentViewState extends State<FragmentView> {
       context: context,
       serial: ++_serials,
       what: widget.what,
+      range: (layout) => _stripsAround(layout, 0),
       onDone: _onJobDone,
     );
     kit.scheduler.addUrgentWork(job.slice);
   }
 
-  void _onJobDone(FragmentJob job, List<PageSnapshot> snapshots) {
+  void _onJobDone(FragmentJob job, FragmentShown shown) {
     if (!mounted || !identical(job, _job)) {
-      for (final s in snapshots) {
-        s.paragraphs.dispose();
-      }
+      shown.disposeParagraphs();
       return;
     }
     _job = null;
     final old = _shown;
-    _shown = FragmentShown(
-      job.layout,
-      snapshots,
-      job.context,
-      job.colorGeneration,
-    );
-    if (old != null) _retire(old);
+    if (old != null && job.extendsShown(old)) {
+      old.snapshots.addAll(shown.snapshots);
+    } else {
+      _shown = shown;
+      if (old != null) _retire(old);
+    }
     _onChange();
   }
 
@@ -418,12 +543,12 @@ class _FragmentViewState extends State<FragmentView> {
     final links = kit.readings.peek(spine)?.links;
     if (links == null) return null;
     local = local.translate(0, shown.layout.top);
-    var top = 0.0;
-    for (final s in shown.snapshots) {
-      final h = s.pageSize.height;
-      if (local.dy >= top && local.dy < top + h) {
+    final layout = shown.layout;
+    for (var i = 0; i < layout.pages.length; i++) {
+      final top = layout.tops[i];
+      if (local.dy >= top && local.dy < top + layout.heights[i]) {
         final point = local - Offset(0, top);
-        final geometry = pageGeometryOf(s.content);
+        final geometry = pageGeometryOf(layout.pages[i]);
         final p = geometry.positionAt(point);
         if (p == null) return null;
         final entry = links.linkAt(p.node);
@@ -435,7 +560,6 @@ class _FragmentViewState extends State<FragmentView> {
         if (!rects.any((r) => r.contains(point))) return null;
         return (spine, entry);
       }
-      top += h;
     }
     return null;
   }
@@ -450,22 +574,9 @@ class _FragmentViewState extends State<FragmentView> {
 
   // --------------------------------------------------------- semântica
 
-  /// O texto do fragmento (as faixas em ordem) e a direção dominante.
-  (String, TextDirection) _semanticsOf(FragmentShown shown) {
-    final texts = <String>[];
-    var direction = TextDirection.ltr;
-    var first = true;
-    for (final s in shown.snapshots) {
-      final data = pageSemanticsDataOf(s.content);
-      if (data == null || data.text.isEmpty) continue;
-      texts.add(data.text);
-      if (first) direction = data.textDirection;
-      first = false;
-    }
-    return (texts.join('\n'), direction);
-  }
-
-  /// Os links de cada faixa: rótulo, caixa (coordenadas do conteúdo) e ação.
+  /// Os links das faixas montadas: rótulo, caixa (coordenadas do conteúdo) e
+  /// ação. Os das outras o Flutter tiraria da semântica, por estarem fora do
+  /// recorte de quem as esconde.
   List<Widget> _linkNodes(FragmentShown shown, Locale? locale) {
     final kit = _kit;
     if (kit == null) return const [];
@@ -474,11 +585,11 @@ class _FragmentViewState extends State<FragmentView> {
     if (links == null || links.entries.isEmpty) return const [];
     final tree = shown.layout.input.document.tree;
     final out = <Widget>[];
-    var top = 0.0;
-    for (final s in shown.snapshots) {
-      final range = drawnRangeOf(s.content);
+    final layout = shown.layout;
+    for (final i in shown.snapshots.keys.toList()..sort()) {
+      final range = drawnRangeOf(layout.pages[i]);
       if (range != null) {
-        final geometry = pageGeometryOf(s.content);
+        final geometry = pageGeometryOf(layout.pages[i]);
         for (final entry in links.entries) {
           if (entry.subtreeEnd <= range.start.node ||
               entry.element > range.end.node) {
@@ -493,7 +604,7 @@ class _FragmentViewState extends State<FragmentView> {
           if (label.isEmpty) continue;
           final rect = rects
               .reduce((a, b) => a.expandToInclude(b))
-              .shift(Offset(0, top - shown.layout.top));
+              .shift(Offset(0, layout.tops[i] - layout.top));
           out.add(
             Positioned.fromRect(
               rect: rect,
@@ -514,7 +625,6 @@ class _FragmentViewState extends State<FragmentView> {
           );
         }
       }
-      top += s.pageSize.height;
     }
     return out;
   }
@@ -539,6 +649,9 @@ class _FragmentViewState extends State<FragmentView> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final engine = _engine;
+      if (widget.onlyVisible) {
+        _screen = MediaQuery.maybeHeightOf(context);
+      }
       _sync(constraints);
       final shown = _shown;
       final kit = _kit;
@@ -547,8 +660,8 @@ class _FragmentViewState extends State<FragmentView> {
         return widget.placeholder ?? const SizedBox.shrink();
       }
       final locale = localeOfLanguageTag(kit.bookLanguage);
-      final (text, direction) = _semanticsOf(shown);
       final layout = shown.layout;
+      final (text, direction) = layout.semantics;
       return Semantics(
         container: true,
         explicitChildNodes: true,
@@ -583,13 +696,16 @@ class _FragmentViewState extends State<FragmentView> {
                   width: layout.width,
                   height: layout.extent,
                   child: ExcludeSemantics(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Stack(
                       children: [
-                        for (final s in shown.snapshots)
-                          SizedBox(
+                        for (final MapEntry(key: i, value: s)
+                            in shown.snapshots.entries)
+                          Positioned(
+                            key: ValueKey(i),
+                            left: 0,
+                            top: layout.tops[i],
                             width: layout.width,
-                            height: s.pageSize.height,
+                            height: layout.heights[i],
                             child: GalleyPage(
                               snapshot: s,
                               pictures: pictures,

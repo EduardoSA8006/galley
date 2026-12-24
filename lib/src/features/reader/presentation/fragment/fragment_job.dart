@@ -5,6 +5,7 @@ library;
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'dart:ui' show TextDirection;
 
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -43,6 +44,40 @@ final class FragmentLayout {
   /// A altura de cada faixa de [pages].
   final List<double> heights = [];
 
+  final List<String> _texts = [];
+  TextDirection? _direction;
+
+  /// O texto de leitura das faixas, na ordem, e a direção dominante.
+  late final (String, TextDirection) semantics = (
+    _texts.join('\n'),
+    _direction ?? TextDirection.ltr,
+  );
+
+  /// Onde cada faixa começa, a partir da primeira.
+  late final List<double> tops = () {
+    final tops = <double>[];
+    var top = 0.0;
+    for (final h in heights) {
+      tops.add(top);
+      top += h;
+    }
+    return tops;
+  }();
+
+  /// A primeira e a última faixa entre [from] e [to] px do topo da primeira;
+  /// fora do conteúdo, a mais próxima. Só depois de [complete].
+  (int, int) stripsBetween(double from, double to) {
+    var first = 0;
+    while (first < pages.length - 1 && tops[first + 1] <= from) {
+      first++;
+    }
+    var last = first;
+    while (last < pages.length - 1 && tops[last + 1] < to) {
+      last++;
+    }
+    return (first, last);
+  }
+
   /// O passo do paginador disse `complete`.
   bool stepped = false;
 
@@ -51,7 +86,7 @@ final class FragmentLayout {
   bool _disposed = false;
 
   /// A soma das alturas das faixas.
-  double get extent => heights.fold(0, (a, b) => a + b);
+  late final double extent = heights.fold(0, (a, b) => a + b);
 
   /// O que o conteúdo ocupa na faixa contínua (coordenadas do fragmento): do
   /// topo da primeira linha, imagem ou caixa ao fim da última — as margens
@@ -117,7 +152,8 @@ final class FragmentLayout {
   }
 }
 
-/// O que está na tela: as faixas montadas de um layout, num tema.
+/// O que está na tela: as faixas montadas de um layout, num tema. As faixas
+/// que faltam são montadas depois ([FragmentJob.strip]).
 @internal
 final class FragmentShown {
   /// O conteúdo pronto de um trabalho.
@@ -125,24 +161,32 @@ final class FragmentShown {
     this.layout,
     this.snapshots,
     this.context,
+    this.colors,
     this.colorGeneration,
+    this.serial,
   );
 
   /// O layout das faixas.
   final FragmentLayout layout;
 
-  /// As faixas montadas, na ordem.
-  final List<PageSnapshot> snapshots;
+  /// As faixas montadas, pela posição no layout.
+  final Map<int, PageSnapshot> snapshots;
 
   /// O tema da pintura.
   final PagePaintContext context;
 
+  /// A paleta das faixas.
+  final ChapterColors colors;
+
   /// A geração de cor da loja do livro com que as cores foram lidas.
   final int colorGeneration;
 
+  /// Ver [FragmentJob.serial].
+  final int serial;
+
   /// Solta os parágrafos de pintura (o layout tem o próprio `dispose`).
   void disposeParagraphs() {
-    for (final s in snapshots) {
+    for (final s in snapshots.values) {
       s.paragraphs.dispose();
     }
   }
@@ -159,8 +203,26 @@ final class FragmentJob {
     required this.context,
     required this.serial,
     required this.what,
+    required this.range,
     required this.onDone,
-  });
+  }) : _shown = null;
+
+  /// Trabalho parado que monta só a faixa [strip] do que já está na tela.
+  FragmentJob.strip({
+    required this.kit,
+    required FragmentShown shown,
+    required int strip,
+    required this.what,
+    required this.onDone,
+  }) : _shown = shown,
+       layout = shown.layout,
+       context = shown.context,
+       serial = shown.serial,
+       range = ((_) => (strip, strip)),
+       _colors = shown.colors,
+       _colorGeneration = shown.colorGeneration;
+
+  final FragmentShown? _shown;
 
   /// O que o trabalho usa do livro.
   final NoteLayoutKit kit;
@@ -177,18 +239,26 @@ final class FragmentJob {
   /// O que o fragmento é, no diagnóstico de falha ('note', 'table').
   final String what;
 
-  /// Recebe as faixas prontas, que passam a ser de quem recebe.
-  final void Function(FragmentJob job, List<PageSnapshot> snapshots) onDone;
+  /// A primeira e a última faixa a montar do layout completo; lida a cada
+  /// passo, porque a parte à vista anda durante o trabalho.
+  final (int, int) Function(FragmentLayout layout) range;
+
+  /// Recebe o conteúdo pronto, que passa a ser de quem recebe. Num trabalho
+  /// de uma faixa ([FragmentJob.strip]), só com ela.
+  final void Function(FragmentJob job, FragmentShown shown) onDone;
+
+  /// Monta uma faixa de [shown], que já está na tela.
+  bool extendsShown(FragmentShown shown) => identical(_shown, shown);
 
   /// O trabalho parou: nada mais é feito nem entregue.
   bool cancelled = false;
   ChapterColors? _colors;
   int _colorGeneration = 0;
-  final List<PageSnapshot> _snapshots = [];
+  final Map<int, PageSnapshot> _snapshots = {};
   PagePaintParagraphsBuilder? _builder;
 
-  /// A geração de cor com que a paleta foi lida.
-  int get colorGeneration => _colorGeneration;
+  /// A faixa de [_builder].
+  int _building = 0;
 
   /// Uma fatia de até [budget] µs; `true` enquanto falta trabalho.
   Future<bool> slice(int budget) async {
@@ -201,7 +271,17 @@ final class FragmentJob {
         final more = await _advance(left());
         if (cancelled) return false;
         if (!more) {
-          onDone(this, List.of(_snapshots));
+          onDone(
+            this,
+            FragmentShown(
+              layout,
+              Map.of(_snapshots),
+              context,
+              _colors!,
+              _colorGeneration,
+              serial,
+            ),
+          );
           _snapshots.clear();
           return false;
         }
@@ -251,6 +331,14 @@ final class FragmentJob {
         layout.heights.add(paginator.scrollStripHeightOf(n));
         return true;
       }
+      if (layout._texts.length < n) {
+        final data = pageSemanticsDataOf(layout.pages[layout._texts.length]);
+        final text = data?.text ?? '';
+        if (text.isNotEmpty) layout._direction ??= data!.textDirection;
+        layout._texts.add(text);
+        return true;
+      }
+      layout._texts.removeWhere((t) => t.isEmpty);
       layout
         ..measure()
         ..complete = true;
@@ -259,8 +347,17 @@ final class FragmentJob {
       _colors = await _palette();
       return true;
     }
-    final i = _snapshots.length;
-    if (i >= layout.pages.length) return false;
+    if (_builder == null) {
+      if (layout.pages.isEmpty) return false;
+      final (first, last) = range(layout);
+      var next = first;
+      while (next <= last && _snapshots.containsKey(next)) {
+        next++;
+      }
+      if (next > last) return false;
+      _building = next;
+    }
+    final i = _building;
     final page = layout.pages[i];
     final builder = _builder ??= PagePaintParagraphsBuilder(
       page,
@@ -273,16 +370,14 @@ final class FragmentJob {
     if (!builder.done) builder.step(budget);
     if (!builder.done) return true;
     _builder = null;
-    _snapshots.add(
-      PageSnapshot(
-        key: PageKey(layout.spine, i, serial),
-        colorGeneration: serial,
-        content: page,
-        colors: _colors!,
-        paragraphs: builder.result,
-        pageSize: ui.Size(layout.width, layout.heights[i]),
-        paintContext: context,
-      ),
+    _snapshots[i] = PageSnapshot(
+      key: PageKey(layout.spine, i, serial),
+      colorGeneration: serial,
+      content: page,
+      colors: _colors!,
+      paragraphs: builder.result,
+      pageSize: ui.Size(layout.width, layout.heights[i]),
+      paintContext: context,
     );
     return true;
   }
@@ -308,7 +403,7 @@ final class FragmentJob {
     cancelled = true;
     _builder?.dispose();
     _builder = null;
-    for (final s in _snapshots) {
+    for (final s in _snapshots.values) {
       s.paragraphs.dispose();
     }
     _snapshots.clear();
