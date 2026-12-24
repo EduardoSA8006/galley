@@ -6,11 +6,13 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -732,6 +734,34 @@ void main() {
       }
       expect(page.paragraphs.first.spec.baseStyle.fontFamilies.first, 'serif');
       expect(page.start, p.positionOf(2));
+    });
+
+    test('depois do erro, uma imagem que falha uma vez ainda é pedida de '
+        'novo', () async {
+      final book = [
+        bad(200),
+        chapter('<p>aaaa</p><p><img src="i.png" alt="x"/></p>'),
+      ];
+      broken = BreakingMeasurer(live);
+      var asked = 0;
+      final p = BookPaginator(
+        chapterCount: book.length,
+        provider: (s) async =>
+            ChapterInput(document: book[s].document, styled: book[s].styled),
+        measurer: broken,
+        config: kScrollTestConfig,
+        resources: (_) async => null,
+        imageSizes: (paths, _) async {
+          if (++asked == 1) throw WorkerFailedException('x', fatal: false);
+          return {for (final path in paths) path: const ImageSize(120, 80)};
+        },
+      )..onPublishedReset = resetsSeen.add;
+      await finishChapterByUnits(p);
+      expect(resetsSeen, [0], reason: 'controle');
+      await p.stepChapter(1, budgetMicros: 1 << 40);
+      expect(asked, 2);
+      final page = await p.page(p.index.firstPageOfChapter(1));
+      expect(page.items.whereType<ImageItem>(), hasLength(1));
     });
 
     test('pedidos feitos antes do erro não valem depois dele', () async {

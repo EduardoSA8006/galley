@@ -2220,6 +2220,7 @@ final class ReaderSession {
   void beginReconfigure({bool restyled = true}) {
     if (_disposed) return;
     _paused = true;
+    _followsScroll = !restyled;
     _urged = null;
     // Os capítulos pedidos são da configuração velha: soltos já.
     _dropDemands();
@@ -2265,6 +2266,31 @@ final class ReaderSession {
 
   /// Entre [beginReconfigure] e [reconfigured].
   bool get paused => _paused;
+
+  /// A troca à espera não foi pedida pelo leitor (o layout do capítulo
+  /// falhou): a rolagem dele durante a espera vale ([followScroll]).
+  bool _followsScroll = false;
+
+  /// Rolagem: com as faixas antigas ainda na tela, o leitor rolou até [top]. A
+  /// troca passa a mirar ali, em vez de desfazer o que ele rolou. Só na troca
+  /// de um layout que falhou, e só se ela mantém a posição: um pedido (`goTo`,
+  /// virar) tem o destino dele.
+  void followScroll(DocumentPosition top, PageChangeOrigin origin) {
+    final request = _request;
+    if (_disposed ||
+        _paused ||
+        !_followsScroll ||
+        request == null ||
+        request.origin != null) {
+      return;
+    }
+    final anchor = _withHref(top);
+    if (anchor == _anchor) return;
+    _userMoves++;
+    _endOrigin = _moveOrigin = origin;
+    request.base = _scrollTop = _anchor = anchor;
+    _evaluate();
+  }
 
   /// Rolagem: o texto do capítulo [spine], na geração atual, está na tela, e a
   /// posição de leitura é a dela. Não com o topo num trecho sem texto: a
