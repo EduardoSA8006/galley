@@ -258,7 +258,15 @@ a largura sem base e o ignora.
    regras no espaço que recebeu. É o que o Firefox faz; o Chromium soma o crescimento em parte dos casos. Assim uma
    tabela aninhada não pede largura sem fim **(minha: seguir o Firefox)**.
 
-Hoje `_bounds` trata a largura em px como mínimo da coluna, o que a norma não faz. Isso não muda aqui.
+10. **`%` ao lado de largura em px** (acrescentada em 2026-12-24, como nos navegadores): numa tabela com `%`, a largura em
+    px deixa de ser o mínimo da coluna, que passa a ser o do conteúdo. Primeiro crescem as colunas com `%`, depois as em
+    px até a largura delas, por fim as outras. A sobra é das sem largura; sem elas, das em px. `50%` e `300px` em 340 px
+    dão 170 e 170. Em tabela sem `%`, a largura em px continua sendo o mínimo.
+11. **Conteúdo que pode sair da célula** (acrescentada em 2026-12-24; os navegadores não fazem): os `%` da tabela não
+    contam se o conteúdo de alguma célula, dela ou das tabelas de dentro, tem largura que não acompanha a da célula:
+    marcador, recuo ou margem negativa que passa do padding, ou largura em `%` que, somada à margem, ao padding e à
+    borda, pode passar do espaço. Também a tabela de dentro com `table-layout: fixed` e largura em `%`: a mínima dela não
+    conta o texto. Na dúvida, não contam: não cobrir a coluna vizinha vale mais que a proporção.
 
 Tabela sem nenhum `%` segue o caminho atual, sem passada a mais.
 
@@ -274,7 +282,7 @@ ficar espremida. As dez maiores mudanças vão ao usuário.
 
 **Depois do merge:** refazer a contagem dos alvos de toque duplo da spec irmã, que depende das larguras.
 
-**Testes:** as nove regras, com os números conferidos à mão e em dois navegadores; `<col>` contra célula, com e sem largura na tabela, `border-spacing`, tabela aninhada,
+**Testes:** as onze regras, com os números conferidos à mão e em dois navegadores; `<col>` contra célula, com e sem largura na tabela, `border-spacing`, tabela aninhada,
 direita para a esquerda, `fixed` sem mudança, layout inteiro igual ao fatiado, e o fuzz de conservação.
 
 ## Erros e semântica
@@ -310,4 +318,4 @@ falha antes, regressão nos vizinhos, CHANGELOG, format, analyze e instruções.
 - A estrutura do estado dos contadores, sem recursão.
 - Onde fica a conversão dos atributos, dentro de `style`, e como a regra do `th` vê o alinhamento do pai.
 - Como a regra "a imagem não tem tamanho em CSS" é conferida na cascata.
-- A ordem interna das passadas de largura, desde que as nove regras valham.
+- A ordem interna das passadas de largura, desde que as onze regras valham.

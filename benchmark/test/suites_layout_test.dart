@@ -19,6 +19,10 @@ void main() {
     for (final b in kHandmadeSpineBooks)
       b == 'notes' ? 'layout/spine-hm-notes-v2' : 'layout/spine-hm-$b',
     'layout/steps-4ms',
+    'layout/scroll-chapter-800',
+    'layout/scroll-list-800',
+    'layout/scroll-floats-800',
+    'layout/scroll-first-window',
   ];
 
   test('os ids de layout existem no catálogo, são únicos e bem formados', () {
