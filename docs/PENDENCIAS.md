@@ -2845,9 +2845,6 @@ zero no público dos apps):
   em aparelho.
 - **Tabela, float ou `inline-block` que ocupa o capítulo inteiro** ainda aparece
   só quando pronto.
-- **Suposição não provada no refazer de faixas** (`_replaySettled`): com o
-  capítulo ainda em montagem, o refazer nunca chega ao fim do fluxo. Um
-  `assert` a guarda; nenhum teste nem o sorteio o disparou.
 - **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
   fim, não a do começo.
 

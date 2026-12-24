@@ -438,6 +438,42 @@ void main() {
       });
     }
 
+    // A caixa com a borda da esquerda tracejada segura tudo até fechar, perto
+    // do fim. Refazer usa pedaços maiores e pode passar dali para o fim do
+    // capítulo sem outra tentativa.
+    test('caixa que segura as faixas fecha perto do fim: a refeita é a mesma, '
+        'e o capítulo em montagem não fica preso como inteiro', () async {
+      var redone = 0;
+      for (var n = 1; n <= 6; n++) {
+        final c = chapter(
+          '${_p(1) * 20}<div style="border-left:2px dashed #333">'
+          '${_p(25) * n}</div>${_p(4)}',
+        );
+        final once = scrollPaginator([c], cutOnce: true);
+        await finishChapterByUnits(once);
+        final p = scrollPaginator([c]);
+        var known = 0;
+        while (await p.stepChapter(0, budgetMicros: 1) != LayoutStep.complete) {
+          final now = p.index.pageCountOf(0);
+          if (now == known) continue;
+          known = now;
+          p.memory.dropChapter(0);
+          final got = describeStrip(await p.page(now - 1), byLine: true);
+          final want = describeStrip(await once.page(now - 1), byLine: true);
+          expect(
+            firstDifference(got, want, tolerance: kStripTolerance),
+            -1,
+            reason: '$n parágrafos, faixa ${now - 1}: ${got.length} itens',
+          );
+          expect(p.memory.lookup(0, now), isNull);
+          redone++;
+        }
+        expect(p.index.pageCountOf(0), once.index.pageCountOf(0));
+        expect(p.hadInternalError(0), isFalse);
+      }
+      expect(redone, greaterThan(3), reason: 'controle');
+    });
+
     test('com o capítulo em montagem: para depois da vizinhança, nada além '
         'do índice, e a montagem segue igual', () async {
       final c = _paras(6000);
