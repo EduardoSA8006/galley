@@ -60,6 +60,7 @@ class NoteSheet extends StatelessWidget {
                     key: const Key('note-view'),
                     controller: controller,
                     note: note,
+                    longPressTargets: const {LongPressTarget.link},
                     placeholder: const Center(
                       child: Padding(
                         padding: EdgeInsets.all(24),

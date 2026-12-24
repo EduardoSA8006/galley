@@ -8,7 +8,9 @@ import 'package:meta/meta.dart' show immutable;
 /// A link of the book: where it is, what it says and where it leads.
 ///
 /// This type is `sealed`: an [ExternalLink], an [InternalLink] or a
-/// [NoteLink].
+/// [NoteLink]. Subtypes may be added in a minor release, and a `switch` that
+/// lists every subtype stops compiling when one is added: handle the subtypes
+/// you need and end with `case _`.
 @immutable
 sealed class ReaderLink {
   /// Creates the link.

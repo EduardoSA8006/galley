@@ -253,6 +253,48 @@ final subscription = controller.events.listen((event) {
 
 Events that come from inside an open note have `fromNote: true`, and those from an enlarged table (see [Reading](reading.md#tables)) have `fromTable: true`. A tap while a selection is active only clears the selection.
 
+### Long press on a link
+
+By default, holding a link selects its word, like any other text. To show where a link leads before the reader leaves the page, ask for `LinkLongPressed`:
+
+<!-- snippet: selection_highlights_notes.dart#link-long-press -->
+```dart
+Widget readerWithLinkMenu(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    longPressTargets: const {LongPressTarget.link},
+  );
+}
+
+StreamSubscription<ReaderEvent> listenToHeldLinks(
+  GalleyController controller, {
+  required void Function(ReaderNote note) showNote,
+  required void Function(Uri uri, Rect anchorRect) showAddressMenu,
+  required void Function(DocumentPosition target, Rect anchorRect) showGoTo,
+}) {
+  return controller.events.listen((event) {
+    if (event case LinkLongPressed(:final link, :final anchorRect)) {
+      switch (link) {
+        case NoteLink(:final note):
+          showNote(note);
+        case ExternalLink(:final uri):
+          showAddressMenu(uri, anchorRect);
+        case InternalLink(:final target):
+          showGoTo(target, anchorRect);
+      }
+    }
+  });
+}
+```
+
+The event comes while the finger is still down, and releasing it does not open the link. Galley does not navigate, open or show anything: the menu, the bubble and the vibration belong to your app. `GalleyNoteView` and `GalleyTableView` have the same `longPressTargets`, and each widget only answers if you turn it on there; their events have `fromNote: true` or `fromTable: true`.
+
+- `link.text` is the text of the link or, without any, the alternative text of its images. It can be empty.
+- `anchorRect` is in the coordinates of the widget that received the gesture. The `anchorRect` of a `ReaderNote` is always in those of the `GalleyReader`, so use the one in the event to place something next to the link.
+- To offer "Select text", call `controller.select(link.start, link.end)`.
+- To select the text of a link with a finger, the reader starts from a word next to it and drags the handle. While a selection is active, holding a link selects, as before.
+- Screen readers get a long press action on the links.
+
 ## Notes
 
 `GalleyNoteView` renders the note's content in the book's style, at the width the app gives it. Put it in your own container (a bottom sheet, a popup):

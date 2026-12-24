@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -464,6 +465,89 @@ void main() {
     expect(find.byType(GalleyNoteView), findsOneWidget);
   });
 
+  group('segurar um link:', () {
+    bool linked(String label) =>
+        find.semantics.byLabel(label).evaluate().isNotEmpty;
+
+    /// O centro do link [label], na tela.
+    Offset centerOf(String label) {
+      final node = find.semantics.byLabel(label).evaluate().single;
+      var rect = node.rect;
+      for (SemanticsNode? n = node; n != null; n = n.parent) {
+        final transform = n.transform;
+        if (transform != null) {
+          rect = MatrixUtils.transformRect(transform, rect);
+        }
+      }
+      return rect.center;
+    }
+
+    /// Abre o capítulo [spine] e segura o link [label].
+    Future<_Harness> hold(WidgetTester tester, int spine, String label) async {
+      final h = _Harness(tester);
+      await h.start();
+      await h.openReader();
+      unawaited(h.controller.goToSpine(spine));
+      await h.until(() => h.state.chapter?.spineIndex == spine);
+      await h.settleSheet();
+      for (var i = 0; i < 5 && !linked(label); i++) {
+        unawaited(h.controller.next());
+        await h.settleSheet();
+      }
+      await h.until(() => linked(label));
+      await tester.longPressAt(centerOf(label));
+      return h;
+    }
+
+    testWidgets('a nota abre a folha da nota', (tester) async {
+      final h = await hold(tester, 0, '1');
+      await h.until(() => _shows('note-view'));
+      await h.settleSheet();
+      expect(find.text('Ir para a nota'), findsOneWidget);
+    });
+
+    testWidgets('o externo mostra o endereço, e "Copiar endereço" o copia', (
+      tester,
+    ) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final h = await hold(tester, 0, 'site do projeto');
+      await h.until(() => _shows('link-copy'));
+      await h.settleSheet();
+      expect(find.text('https://example.com/galley'), findsOneWidget);
+      await tester.tap(find.text('Copiar endereço'));
+      await h.until(() => !_shows('link-copy'));
+      expect(copied, 'https://example.com/galley');
+    });
+
+    testWidgets('o interno mostra "Ir para", que navega e fecha a folha', (
+      tester,
+    ) async {
+      final h = await hold(tester, 2, 'figuras do livro');
+      await h.until(() => _shows('link-goto'));
+      await h.settleSheet();
+      expect(h.state.chapter?.spineIndex, 2);
+      await tester.tap(find.text('Ir para'));
+      await h.until(() => h.state.chapter?.spineIndex == 1);
+      await h.until(() => !_shows('link-goto'));
+      expect(find.byType(GalleyReader), findsOneWidget);
+    });
+  });
+
   testWidgets('toque duplo numa imagem a abre em tela cheia; fechar volta ao '
       'livro', (tester) async {
     final h = _Harness(tester);
@@ -585,6 +669,24 @@ void main() {
       await h.until(() => h.state.chapter?.spineIndex == 1);
       await h.until(() => !_shows('table-viewer'));
       expect(find.byType(GalleyReader), findsOneWidget);
+    });
+
+    testWidgets('segurar um link da tabela: a nota e "Ir para"', (
+      tester,
+    ) async {
+      final h = await openTable(tester);
+      tester.semantics.longPress(find.semantics.byLabel('2'));
+      await h.until(() => _shows('note-view'));
+      await h.settleSheet();
+      Navigator.of(tester.element(find.byType(GalleyNoteView))).pop();
+      await h.until(() => !_shows('note-view'));
+      await h.settleSheet();
+      tester.semantics.longPress(find.semantics.byLabel('figuras do livro'));
+      await h.until(() => _shows('link-goto'));
+      await h.settleSheet();
+      await tester.tap(find.text('Ir para'));
+      await h.until(() => h.state.chapter?.spineIndex == 1);
+      await h.until(() => !_shows('link-goto') && !_shows('table-viewer'));
     });
 
     testWidgets('na tabela mais alta que a tela, o botão de fechar não cobre '

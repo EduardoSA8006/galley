@@ -62,7 +62,8 @@ import 'package:galley/src/features/reading/domain/chapter_links.dart';
 /// The width comes from the table and from the page of the reader, not from the
 /// space around this widget; a finite maximum width limits it.
 ///
-/// Only taps on links are handled here, and they emit the same events as in the
+/// Only taps on links are handled here, and long presses on them if
+/// [longPressTargets] asks for links. They emit the same events as in the
 /// reader, with `fromTable: true`. Any other gesture is left to the app. Text
 /// selection, highlights and search results are not shown.
 class GalleyTableView extends StatefulWidget {

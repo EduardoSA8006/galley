@@ -55,7 +55,7 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 /// translucent blue). [enableSelection] turns the selection gestures on; when
 /// it is off, `GalleyController.select` still works, without handles.
 /// Pressing and holding selects the word (dragging without releasing extends
-/// it), and the handles, in a `Stack` over the pages, adjust the ends; a
+/// it), except on a link when [longPressTargets] asks for links, and the handles, in a `Stack` over the pages, adjust the ends; a
 /// handle held at the edge turns the page (or scrolls) without leaving the
 /// chapter. A tap while a selection is active only clears it: it does not
 /// reach the highlights, the edges or [onTap].

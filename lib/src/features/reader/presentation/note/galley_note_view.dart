@@ -41,10 +41,12 @@ import 'package:galley/src/features/reading/presentation/reader_note.dart';
 ///   theme, style or width keeps the old content until the new one is ready.
 /// - **Links** inside the note (a note citing another, an external link) emit
 ///   the same events as the reader, with `fromNote: true`. Galley does not
-///   navigate: the app decides. A tap outside a link is **consumed** by this
-///   view and does not reach the app, so a `GestureDetector(onTap: ...)` around
-///   the bubble does not fire. To dismiss the bubble, use a barrier behind it
-///   (the usual popup pattern) or a raw pointer `Listener`.
+///   navigate: the app decides. With `LongPressTarget.link` in
+///   [longPressTargets], a long press on a link emits [LinkLongPressed]. A tap
+///   outside a link is **consumed** by this view and does not reach the app, so
+///   a `GestureDetector(onTap: ...)` around the bubble does not fire. To dismiss
+///   the bubble, use a barrier behind it (the usual popup pattern) or a raw
+///   pointer `Listener`.
 /// - **Semantics:** one node labelled with the note text, in the book's
 ///   language, and one child per link (its tap action emits the same event).
 /// - Leaving the tree, or changing [note] or [controller], releases the

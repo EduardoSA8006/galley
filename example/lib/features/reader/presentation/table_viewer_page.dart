@@ -132,6 +132,7 @@ class _TableViewerPageState extends ConsumerState<TableViewerPage> {
                         child: GalleyTableView(
                           controller: widget.controller,
                           table: widget.table,
+                          longPressTargets: const {LongPressTarget.link},
                           placeholder: const Center(
                             child: CircularProgressIndicator(),
                           ),
