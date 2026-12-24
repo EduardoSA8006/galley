@@ -298,6 +298,40 @@ void main() {
     });
   }
 
+  // Um laço sem fim não seria interrompido pelo prazo do teste (é síncrono):
+  // o medidor lança depois de um número fixo de medidas.
+  for (final (name, inner) in <(String, TextMeasurer)>[
+    ('medidor de testes', FakeTextMeasurer()),
+    ('motor real', const FlutterTextMeasurer()),
+  ]) {
+    test('sempre termina, $name', () {
+      for (final body in [
+        'pala\u00ADvra<sup>1</sup>. fim',
+        'foi pala\u00ADvra<sup>1</sup>, sim',
+        '<span style="font-size:0">pala\u00ADvra</span><sup>1</sup>. fim',
+        '<span style="font-size:0">foi pala\u00ADvra<sup>1</sup>. fim</span>',
+        'foi pala<span style="font-size:0">\u00AD</span>vra<sup>1</sup>. fim',
+        // O hífen se vê, as letras não.
+        '<span style="font-size:0">pala</span>\u00AD'
+            '<span style="font-size:0">vra</span><sup>1</sup>. fim',
+        'a <sup>1</sup><sup>2</sup>\u00AD<sup>3</sup>b<sup>4</sup>',
+        '<sup>1</sup>\u00AD<sup>2</sup>\u00AD<sup>3</sup>.',
+        'a<sup>1</sup>' * 40,
+        '\u00ADab<sup>1</sup>' * 40,
+      ]) {
+        final para = paragraphOf('<p>$body</p>', css: _css);
+        for (final width in [0.0, 0.001, 1.0, 5.0, 8.0, 12.0, 30.0, 61.0]) {
+          for (final chunk in [kDefaultChunkChars, 7]) {
+            for (final flat in [false, true]) {
+              final m = _LimitedMeasurer(inner, 5000, flatHyphen: flat);
+              _lines(para, m, width, chunkChars: chunk);
+            }
+          }
+        }
+      }
+    });
+  }
+
   test('custo linear no número de notas', () {
     int cost(int words, String word) {
       final m = CountingMeasurer();
@@ -310,10 +344,43 @@ void main() {
       'palavra<sup>1</sup>. ',
       'pa<sup>1</sup>',
       '<sup>1</sup>',
+      'abcd<sup>1</sup>',
+      '<sup>1</sup><sup>2</sup>.',
     ]) {
-      expect(cost(1600, word) / cost(400, word), lessThan(5), reason: word);
+      expect(cost(6400, word) / cost(1600, word), lessThan(5), reason: word);
     }
   });
+}
+
+/// [inner], que lança depois de [_left] medidas; com [flatHyphen], o `-`
+/// não tem largura.
+final class _LimitedMeasurer implements TextMeasurer {
+  _LimitedMeasurer(this.inner, this._left, {required this.flatHyphen});
+
+  final TextMeasurer inner;
+  final bool flatHyphen;
+  int _left;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    if (_left-- == 0) throw StateError('o layout não termina: ${spec.text}');
+    if (flatHyphen && spec.text == '-') {
+      return inner.layout(
+        ParagraphSpec(
+          text: '\u200E',
+          runs: const [],
+          direction: spec.direction,
+          baseStyle: spec.baseStyle,
+        ),
+        width,
+      );
+    }
+    return inner.layout(spec, width);
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      inner.relayout(previous, width);
 }
 
 /// Palavras curtas com notas antes, depois e no meio delas.

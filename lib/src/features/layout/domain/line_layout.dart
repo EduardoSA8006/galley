@@ -1246,7 +1246,9 @@ final class _LineLayouter {
     final joined = joinNotes(
       src.sub(start, to, map: map, align: TextAlignSpec.left),
     );
+    // No máximo uma nova medida, com o espaço do hífen descontado.
     var limit = width;
+    var retried = false;
     int at;
     while (true) {
       final m = measurer.layout(joined, limit);
@@ -1269,9 +1271,10 @@ final class _LineLayouter {
       final cut = _cutAt(start, at, map);
       if (!_endsWithShy(at)) return cut;
       final hyphen = _hyphenWidth(_styleFor(at - 1, map));
-      if (cut.info.width + hyphen <= width + _epsilon || limit < width) {
+      if (cut.info.width + hyphen <= width + _epsilon || retried) {
         return (at: at, info: cut.info, hyphen: hyphen);
       }
+      retried = true;
       limit = _sanitize(width - hyphen);
     }
     // A palavra e a nota não cabem juntas numa linha: a palavra é partida.
