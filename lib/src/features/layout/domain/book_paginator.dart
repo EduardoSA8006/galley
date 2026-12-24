@@ -316,6 +316,7 @@ final class BookPaginator {
        index = PageIndex(chapterCount),
        _internalErrors = List.filled(math.max(0, chapterCount), false),
        _simple = List.filled(math.max(0, chapterCount), false),
+       _failed = List.filled(math.max(0, chapterCount), false),
        _margins = List.filled(math.max(0, chapterCount), null),
        _known = List.filled(math.max(0, chapterCount), null),
        _caches = List.generate(
@@ -346,6 +347,12 @@ final class BookPaginator {
   /// testes lançam daqui.
   @visibleForTesting
   void Function()? debugOnCut;
+
+  /// Rolagem: o layout do capítulo lançou depois de publicar faixas, e elas
+  /// saíram do índice; o layout simples as repõe logo depois, na mesma
+  /// operação. No máximo uma vez por capítulo e configuração. Chamado no meio
+  /// dela: quem ouve não espera nenhum pedido ao paginador.
+  void Function(int spine)? onPublishedReset;
 
   /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
   /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
@@ -396,6 +403,10 @@ final class BookPaginator {
 
   /// As páginas do índice do capítulo vieram do layout simples.
   final List<bool> _simple;
+
+  /// O layout do capítulo lançou nesta configuração: ele fica no layout
+  /// simples até o próximo [reconfigure], também se sair da memória e voltar.
+  final List<bool> _failed;
 
   /// Tamanho de cada imagem já resolvida, por caminho (`null`: ilegível).
   /// Refazer uma página usa os do índice, sem pedir de novo. O livro não
@@ -1170,6 +1181,7 @@ final class BookPaginator {
       index.resetChapter(c);
       _internalErrors[c] = false;
       _simple[c] = false;
+      _failed[c] = false;
       _margins[c] = null;
       final known = _known[c];
       if (known != null) _tryRestore(c, _keyFor(c, known));
@@ -1374,6 +1386,10 @@ final class BookPaginator {
       return;
     }
     _simple[spine] = false;
+    if (_failed[spine]) {
+      ch.simple = true;
+      _internalErrors[spine] = true;
+    }
     ch
       ..cut = null
       ..flow = _makeFlow(ch, quiet: false);
@@ -1899,14 +1915,7 @@ final class BookPaginator {
       } on GalleyException {
         rethrow;
       } on Object catch (e) {
-        _internalError(ch.spine, e, ch.input.document.path, simple: true);
-        memory.dropChapter(ch.spine);
-        _abandon(flow);
-        ch
-          ..flow = null
-          ..cut = null
-          ..simple = true;
-        index.beginChapter(ch.spine);
+        _failLayout(ch, e);
         continue;
       }
       var stop = false;
@@ -1931,6 +1940,25 @@ final class BookPaginator {
       if (stop) return true;
       if (ended) return false;
     }
+  }
+
+  /// O layout de [ch] lançou [e]: o que ele publicou sai do índice, e o
+  /// capítulo passa ao layout simples ([_failed]).
+  void _failLayout(_Chapter ch, Object e) {
+    final spine = ch.spine;
+    _internalError(spine, e, ch.input.document.path, simple: true);
+    _failed[spine] = true;
+    final published = _scroll && index.pageCountOf(spine) > 0;
+    memory.dropChapter(spine);
+    // Também o refazer: continuaria com as faixas do layout que falhou.
+    _dropFlows(ch);
+    ch.simple = true;
+    index.beginChapter(spine);
+    if (!published) return;
+    // Os pedidos à espera são pelos números das páginas que saíram.
+    _generation++;
+    _applied++;
+    onPublishedReset?.call(spine);
   }
 
   /// A próxima unidade (de [chars] caracteres medidos; 0 se não mede
@@ -2312,7 +2340,21 @@ final class BookPaginator {
   /// Cada nó de texto não vazio do corpo (ou do documento, sem `<head>`)
   /// vira um parágrafo de 16 px `serif`, sem estilo, empilhado em páginas
   /// (uma linha por página no mínimo; na rolagem, uma página só). Iterativo.
+  /// Se lança, descarta o que mediu.
   List<PageContent> _simpleLayout(_Chapter ch) {
+    final measured = <MeasuredParagraph>[];
+    try {
+      return _simplePages(ch, measured);
+    } on Object {
+      memory.disposeUnused(measured);
+      rethrow;
+    }
+  }
+
+  List<PageContent> _simplePages(
+    _Chapter ch,
+    List<MeasuredParagraph> measured,
+  ) {
     final tree = ch.input.document.tree;
     final area = ch.area;
     final style = TextStyleSpec(
@@ -2360,7 +2402,9 @@ final class BookPaginator {
             direction: TextDirectionSpec.ltr,
             baseStyle: style,
           );
-          out.add(n, _measurer.layout(spec, area.width));
+          final p = _measurer.layout(spec, area.width);
+          measured.add(p);
+          out.add(n, p);
         }
       }
       final first = descend ? tree.firstChildOf(n) : -1;

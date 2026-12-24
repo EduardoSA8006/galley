@@ -505,6 +505,25 @@ final class PageStore {
     );
   }
 
+  /// As páginas do capítulo [spine] mudaram na mesma geração (o layout dele
+  /// falhou): as montadas perdem o conteúdo, e o novo entra quando o paginador
+  /// o tiver.
+  void forgetChapter(int spine) {
+    if (_disposed) return;
+    for (final slot in [..._slots.values, ..._leaving.values]) {
+      final key = slot.key;
+      if (key.spine != spine || key.generation != layoutGeneration) continue;
+      if (identical(_leaving[key], slot)) {
+        _drop(slot);
+      } else {
+        _empty(slot);
+      }
+    }
+    // Uma delas pode ter sido a última que a barreira do tema esperava.
+    _commitColors();
+    _collectEpochs();
+  }
+
   /// Solta as retenções e descarta os parágrafos de pintura
   /// (idempotente). Depois dele, [snapshotOf] devolve `null`.
   void dispose() {
@@ -825,6 +844,11 @@ final class PageStore {
   void _drop(_Slot slot) {
     if (identical(_slots[slot.key], slot)) _slots.remove(slot.key);
     if (identical(_leaving[slot.key], slot)) _leaving.remove(slot.key);
+    _empty(slot);
+  }
+
+  /// Solta o que [slot] tem: conteúdo, parágrafos de pintura e `Picture`.
+  void _empty(_Slot slot) {
     if (slot.content != null) _paginator.retain(slot.owner, null);
     slot.builder?.dispose();
     slot.builder = null;
@@ -835,7 +859,8 @@ final class PageStore {
       ..snapshot = null
       ..retired = null
       ..pending = null
-      ..content = null;
+      ..content = null
+      ..needsPrerecord = false;
     try {
       _pictures.invalidate(slot.key);
     } on Object {

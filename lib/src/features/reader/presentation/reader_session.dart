@@ -2421,8 +2421,9 @@ final class ReaderSession {
   /// O paginador vai ser reconfigurado: até [reconfigured], a sessão não
   /// olha o índice (os números de página vão mudar) e a loja não busca
   /// páginas novas; a página na tela fica. Um pedido relativo à página na
-  /// tela passa a partir da posição de leitura.
-  void beginReconfigure() {
+  /// tela passa a partir da posição de leitura. Sem [restyled], o estilo é o
+  /// mesmo, e as notas abertas valem.
+  void beginReconfigure({bool restyled = true}) {
     if (_disposed) return;
     _paused = true;
     _urged = null;
@@ -2436,8 +2437,10 @@ final class ReaderSession {
       _mount();
     }
     // Os fragmentos são do estilo antigo (e as épocas, descartadas).
-    _noteGeneration++;
-    _forgetNotes(always: true);
+    if (restyled) {
+      _noteGeneration++;
+      _forgetNotes(always: true);
+    }
     _pages.layoutGeneration = -1;
     final request = _request;
     if (request == null) {
@@ -2463,6 +2466,50 @@ final class ReaderSession {
     } else {
       request.base ??= _anchor;
     }
+    _evaluate();
+  }
+
+  /// Entre [beginReconfigure] e [reconfigured].
+  bool get paused => _paused;
+
+  /// A faixa antiga até onde o leitor rolou na espera de uma repaginação
+  /// ([followScroll]); `null` se ele não rolou.
+  PageKey? _followed;
+
+  /// Rolagem: com as faixas antigas ainda na tela, o leitor rolou até [top], na
+  /// faixa [strip]. A troca passa a mirar ali, em vez de desfazer o que ele
+  /// rolou. Só se ela mantém a posição: um pedido (`goTo`, virar) tem o destino
+  /// dele. Vale também antes de o paginador ser reconfigurado: a sessão só
+  /// procura a posição depois.
+  void followScroll(
+    DocumentPosition top,
+    PageKey strip,
+    PageChangeOrigin origin,
+  ) {
+    final request = _request;
+    if (_disposed || request == null || request.origin != null) return;
+    final anchor = _withHref(top);
+    if (anchor == _anchor) return;
+    _followed = strip;
+    _userMoves++;
+    _endOrigin = _moveOrigin = origin;
+    request.base = _scrollTop = _anchor = anchor;
+    _evaluate();
+  }
+
+  /// Rolagem: o texto do capítulo [spine], na geração atual, está na tela, e a
+  /// posição de leitura é a dela. Não com o topo num trecho sem texto: a
+  /// posição é a de antes, e voltar a ela tiraria o leitor de onde está.
+  bool showsChapter(int spine) =>
+      !_topUnknown &&
+      _current?.generation == _generation &&
+      _view.any((k) => k.spine == spine && k.generation == _generation);
+
+  /// As páginas de um capítulo fora da tela mudaram na mesma geração (o layout
+  /// dele falhou): refaz o foco e as vizinhas.
+  void chapterReset() {
+    if (_disposed) return;
+    _focusTarget = null;
     _evaluate();
   }
 
@@ -2660,6 +2707,8 @@ final class ReaderSession {
   ) {
     final previous = _current;
     final wasReady = _status is ReaderReady;
+    final followed = _followed;
+    _followed = null;
     _request = null;
     _topUnknown = false;
     topPlace = null;
@@ -2691,6 +2740,12 @@ final class ReaderSession {
       _moveOrigin = request.origin;
       _endOrigin = request.origin;
       _emitPageChanged(request.origin!);
+    } else if (request.origin == null &&
+        followed != null &&
+        previous != null &&
+        !_samePage(previous, followed)) {
+      // Cruzou de faixa rolando na espera: só agora a página dela existe.
+      _emitPageChanged(_moveOrigin!);
     }
     request.complete(changed);
   }

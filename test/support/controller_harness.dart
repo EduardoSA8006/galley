@@ -51,8 +51,10 @@ final class ControllerHarness {
     this.sourceFactory,
     this.raw = false,
     bool trackMeasurer = false,
+    TextMeasurer Function(TextMeasurer inner)? wrapMeasurer,
   }) {
-    final base = measurer ?? FakeTextMeasurer(clock: clock, microsPerChar: 1);
+    var base = measurer ?? FakeTextMeasurer(clock: clock, microsPerChar: 1);
+    if (wrapMeasurer != null) base = wrapMeasurer(base);
     this.measurer = trackMeasurer ? TrackingMeasurer(base) : base;
     driver = FakeFrameDriver(clock: clock);
     controller = debugGalleyController(

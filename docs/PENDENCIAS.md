@@ -2999,9 +2999,10 @@ zero no público dos apps):
 - **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
   sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
   vem antes. Issue própria, aberta na entrega da 0.3.0.
-- **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
-  troca volta à posição de antes. Se ela sai das faixas já pintadas, o
-  esqueleto lê o índice novo (`_pageOf` ignora a geração).
+- **Rolar além do texto antigo enquanto uma troca espera** (letra, margem, giro
+  ou erro interno): a troca volta ao último texto mostrado no topo. Fora das
+  faixas antigas montadas (a da tela e as vizinhas), o esqueleto lê o índice
+  novo (`_pageOf` ignora a geração).
 - **Fatia de 12 ms na abertura** (opção c): só depois de medir em aparelho. Na
   sonda, o meio cai de 17 para 7 quadros.
 - **#66** (texto em duas etapas): some desde a 0.2.3 nas sondas; falta conferir
@@ -3010,8 +3011,20 @@ zero no público dos apps):
   só quando pronto.
 - **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
   fim, não a do começo.
-- **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
-  layout simples. É o PR seguinte (R3 do plano).
+- **Erro interno no meio do capítulo, no modo de páginas:** a página na tela e
+  as vizinhas já montadas ficam com o texto do layout que falhou, e as outras
+  vêm do layout simples: na passagem, texto pode repetir ou faltar. Já era
+  assim antes da 0.3.0. Na rolagem está resolvido (`onPublishedReset`).
+- **Erro interno com o capítulo na tela, na rolagem:** ao entrar o layout
+  simples, a linha de leitura do quadro anterior vai ao topo da tela. Se estava
+  cortada nele, o texto anda até uma linha, como numa troca de letra. Num
+  arremesso, o pé da tela pode mostrar esqueleto antes da troca (visto a
+  6.000 px/s com 4 quadros de espera).
+- **Girar para uma tela mais alta no fim do livro, na rolagem:** sem toque
+  nenhum, o lugar salvo volta ao topo da tela nova e, se muda de faixa, sai um
+  `PageChanged` com origem `gesture`. A rolagem é presa ao fim do livro, e a
+  vista conta isso como gesto. Já é assim na 0.2.5 (de 640 para 1.100 px de
+  altura: de 1:124:63 para 1:122:21).
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
