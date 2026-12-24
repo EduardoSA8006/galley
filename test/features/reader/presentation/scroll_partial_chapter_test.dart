@@ -3,9 +3,11 @@
 // dele não é posição de leitura, e o fim provisório não é fim. As fatias são
 // contadas pelo driver falso; nada de tempo de parede.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
@@ -21,6 +23,7 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
+import '../../../support/breaking_measurer.dart';
 import '../../../support/controller_harness.dart';
 import '../../../support/memory_probe.dart';
 import '../../../support/reader_fixture.dart';
@@ -44,6 +47,9 @@ class _Reader {
   final CountingPaintFactory factory;
   final NativeTracker tracker;
 
+  /// O medidor que lança, com `breaksAt` (capítulo → parágrafo).
+  BreakingMeasurer? broken;
+
   static Future<_Reader> open(
     WidgetTester tester,
     List<int> sizes, {
@@ -52,6 +58,8 @@ class _Reader {
     double inset = 0,
     DocumentPosition? position,
     FaultPlan? faults,
+    Map<int, int> breaksAt = const {},
+    bool plainBreaks = false,
   }) async {
     tester.view
       ..physicalSize = const Size(400, _h)
@@ -60,23 +68,34 @@ class _Reader {
     final book = (await tester.runAsync(
       () => readerBook(
         chapters: sizes.length,
-        css: 'body{margin:0} p{margin:0 0 8px}',
-        body: (s) => '<p>${wordsForLines(lines)}</p>' * sizes[s],
+        css:
+            '${breaksAt.isEmpty ? 'body{margin:0}' : kBreakingCss} '
+            'p{margin:0 0 8px}',
+        body: (s) {
+          final p = '<p>${wordsForLines(lines)}</p>';
+          final at = breaksAt[s];
+          if (at == null) return p * sizes[s];
+          return '${p * at}<p>$kBreakingText</p>${p * (sizes[s] - at - 1)}';
+        },
       ),
     ))!;
     final tracker = NativeTracker()..install();
     addTearDown(tracker.uninstall);
     final factory = CountingPaintFactory();
+    BreakingMeasurer? broken;
     final h = ControllerHarness(
       layout: _layout(),
       trackMeasurer: true,
+      wrapMeasurer: breaksAt.isEmpty
+          ? null
+          : (inner) => broken = BreakingMeasurer(inner, plainToo: plainBreaks),
       paintFactory: factory,
       sourceFactory: faults == null
           ? null
           : (b, _, _) =>
                 FaultChapterSource.open(b, faults, ManualSupervisorClock()),
     )..settler = tester.pump;
-    final r = _Reader(tester, h, factory, tracker);
+    final r = _Reader(tester, h, factory, tracker)..broken = broken;
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -905,6 +924,358 @@ void main() {
       await r.frame();
       expect(r.h.engine.session!.isInView(hit.start), isTrue);
       expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+  });
+
+  // O parágrafo 200 (ou outro) lança sempre que é medido com o estilo do
+  // livro: o capítulo passa ao layout simples.
+  group('erro interno no meio do capítulo', () {
+    int generation(_Reader r) => r.h.engine.session!.generation;
+
+    /// O layout simples do capítulo [spine] já saiu.
+    bool failed(_Reader r, [int spine = 0]) =>
+        r.paginator.hadInternalError(spine) &&
+        r.paginator.index.isComplete(spine);
+
+    /// Onde a linha da âncora está na tela (a faixa dela precisa estar nela).
+    double anchorTop(_Reader r) {
+      final session = r.h.engine.session!;
+      final at = session.anchor;
+      return session
+          .rectsFor(at, DocumentPosition(at.spineIndex, at.node + 2, 0))
+          .map((rect) => rect.top)
+          .reduce(math.min);
+    }
+
+    /// O leitor na segunda tela, com o capítulo ainda sem erro.
+    Future<void> read(_Reader r) async {
+      await r.until(() => r.ready > 3 * _h);
+      await r.scrollTo(_h + 100);
+      expect(failed(r), isFalse, reason: 'controle');
+      expect(r.h.engine.session!.topUnknown, isFalse, reason: 'controle');
+    }
+
+    void inkOnly(_Reader r) {
+      expect(r.sliver.debugUncoveredPaint, isNull);
+      expect(
+        r.sliver.debugStripPaint.values,
+        allOf(isNotEmpty, everyElement(StripPaint.ink)),
+      );
+    }
+
+    /// O livro inteiro montado, e nada mais por fazer: sem laço.
+    Future<void> finish(_Reader r) async {
+      for (var i = 0; i < 3; i++) {
+        await r.h.drain();
+        await r.frame();
+      }
+      expect(r.paginator.complete, isTrue);
+      expect(r.h.driver.hasUrgent, isFalse);
+      expect(r.h.driver.hasBackground, isFalse);
+      expect(r.h.driver.hasIdle, isFalse);
+    }
+
+    void errors(_Reader r, int count) => expect(
+      r.h.diagnostics(DiagnosticCodes.layoutInternalError),
+      hasLength(count),
+    );
+
+    testWidgets('na tela: o texto antigo fica até o novo, na mesma posição, '
+        'uma geração, um diagnóstico, sem laço', (tester) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      await read(r);
+      final anchor = r.h.engine.session!.anchor;
+      final before = r.h.state;
+      final line = anchorTop(r);
+      final notes = r.h.engine.session!.styleGeneration;
+      final old = r.sliver.visibleStrips;
+      r.h.events.clear();
+      var held = 0;
+      await r.until(
+        () => r.sliver.visibleStrips.first.generation == 1,
+        each: () {
+          inkOnly(r);
+          expect(r.h.state.resumePosition, before.resumePosition);
+          if (r.sliver.visibleStrips.first.generation == 1) return;
+          expect(r.sliver.visibleStrips, old);
+          expect(anchorTop(r), line);
+          if (failed(r)) held++;
+        },
+      );
+      expect(held, greaterThan(0), reason: 'controle: a troca esperou');
+      expect(r.h.engine.session!.anchor, anchor);
+      expect(anchorTop(r), closeTo(0, 1), reason: 'a linha de leitura no topo');
+      expect(
+        r.h.engine.session!.styleGeneration,
+        notes,
+        reason: 'uma nota aberta não é refeita',
+      );
+      expect(r.events<PageChanged>(), isEmpty);
+      expect(r.events<PositionSettled>(), isEmpty);
+      await finish(r);
+      inkOnly(r);
+      expect(generation(r), 1);
+      expect(r.broken!.broke, 1);
+      errors(r, 1);
+      expect(r.h.engine.session!.anchor, anchor);
+      await r.close();
+    });
+
+    testWidgets('sem nada publicado: a mesma geração, no layout simples', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 0});
+      inkOnly(r);
+      await finish(r);
+      expect(generation(r), 0);
+      expect(r.broken!.broke, 1);
+      errors(r, 1);
+      await r.close();
+    });
+
+    testWidgets('sair do capítulo e voltar: sem outro recomeço', (
+      tester,
+    ) async {
+      final r = await _Reader.open(
+        tester,
+        [400, 60, 60, 60, 60],
+        breaksAt: {0: 200},
+      );
+      await finish(r);
+      expect(generation(r), 1);
+      for (final spine in [4, 0]) {
+        await r.h.run(() => r.h.controller.goTo(DocumentPosition(spine, 0, 0)));
+        await r.frame();
+        expect(r.sliver.visibleStrips.first.spine, spine);
+        inkOnly(r);
+      }
+      expect(generation(r), 1);
+      expect(r.broken!.broke, 1);
+      errors(r, 1);
+      await r.close();
+    });
+
+    testWidgets('trocar a letra tenta de novo, uma vez por troca', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      await finish(r);
+      for (final (i, size) in [1.2, 0.9].indexed) {
+        r.h.controller.preferences = ReaderPreferences(
+          fontSize: Preference(size),
+        );
+        await r.frame();
+        await finish(r);
+        inkOnly(r);
+        expect(r.broken!.broke, i + 2);
+        // A da letra e, no máximo, a do erro.
+        expect(generation(r), lessThanOrEqualTo(1 + 2 * (i + 1)));
+      }
+      await r.close();
+    });
+
+    testWidgets('trocar a letra no quadro do erro, antes de o texto novo '
+        'chegar', (tester) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      await read(r);
+      final anchor = r.h.engine.session!.anchor;
+      await r.until(() => failed(r), each: () => inkOnly(r));
+      expect(r.h.engine.session!.hasPendingRequest, isTrue, reason: 'controle');
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      await r.until(
+        () => !r.h.engine.session!.hasPendingRequest,
+        each: () => inkOnly(r),
+      );
+      expect(r.h.engine.session!.anchor, anchor);
+      await finish(r);
+      inkOnly(r);
+      expect(r.broken!.broke, 2);
+      expect(r.h.engine.session!.anchor, anchor);
+      await r.close();
+    });
+
+    testWidgets('trocar o tema no quadro do erro: cor nova, mesma posição', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      await read(r);
+      final anchor = r.h.engine.session!.anchor;
+      await r.until(() => failed(r), each: () => inkOnly(r));
+      r.h.controller.preferences = const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF101010,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      );
+      await r.until(
+        () => !r.h.engine.session!.hasPendingRequest,
+        each: () => inkOnly(r),
+      );
+      await finish(r);
+      inkOnly(r);
+      for (final k in r.sliver.visibleStrips) {
+        expect(
+          r.h.engine.pages!.snapshotOf(k)!.paintContext!.fallbackBackground,
+          0xFF101010,
+        );
+      }
+      expect(r.h.engine.session!.anchor, anchor);
+      expect(generation(r), 1);
+      expect(r.broken!.broke, 1);
+      await r.close();
+    });
+
+    testWidgets('fechar no quadro do erro: nenhum parágrafo fica vivo', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      await r.until(() => failed(r));
+      expect(r.h.engine.session!.hasPendingRequest, isTrue, reason: 'controle');
+      final store = r.h.engine.pages!;
+      await r.close();
+      expect((r.h.measurer as TrackingMeasurer).live, 0);
+      expect(r.factory.live, 0);
+      expect(r.tracker.pictures, isEmpty);
+      expect(store.debugRetained, 0);
+    });
+
+    testWidgets('o layout simples também lança: o capítulo fica sem texto, a '
+        'tela passa ao seguinte, sem laço', (tester) async {
+      final r = await _Reader.open(
+        tester,
+        [400, 60],
+        breaksAt: {0: 200},
+        plainBreaks: true,
+      );
+      await r.until(
+        () => r.sliver.visibleStrips.first.spine == 1,
+        each: () => inkOnly(r),
+      );
+      await finish(r);
+      expect(r.paginator.index.pageCountOf(0), 0);
+      expect(generation(r), 1);
+      expect((r.broken!.broke, r.broken!.brokePlain), (1, 1));
+      errors(r, 2);
+      await r.close();
+      expect((r.h.measurer as TrackingMeasurer).live, 0);
+    });
+
+    testWidgets('fora da tela, o capítulo seguinte: a tela não se move nem '
+        'troca de geração, e o texto dele é o do layout simples', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [60, 400, 5], breaksAt: {1: 200});
+      await r.until(() => r.paginator.index.isComplete(0));
+      expect(failed(r, 1), isFalse, reason: 'controle');
+      // No meio de uma linha: uma troca de geração a levaria ao topo.
+      await r.scrollTo(3 * _h + 7);
+      final top = r.topOf(0, 3);
+      expect(top, isNotNull, reason: 'controle');
+      await r.until(
+        () => failed(r, 1),
+        each: () {
+          inkOnly(r);
+          expect(r.topOf(0, 3), top);
+        },
+      );
+      await finish(r);
+      expect(generation(r), 0);
+      expect(r.topOf(0, 3), top);
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(1));
+      await finish(r);
+      inkOnly(r);
+      for (final k in r.sliver.visibleStrips) {
+        final page = r.h.engine.pages!.snapshotOf(k)!.content;
+        expect(
+          page.paragraphs.first.spec.baseStyle.fontFamilies.first,
+          'serif',
+        );
+      }
+      expect(r.broken!.broke, 1);
+      errors(r, 1);
+      await r.close();
+    });
+
+    testWidgets('a vizinha já montada fora da tela é trocada pela do layout '
+        'simples', (tester) async {
+      final r = await _Reader.open(tester, [60, 400, 5], breaksAt: {1: 200});
+      await r.until(() => r.paginator.index.isComplete(0));
+      final start = r.sliver.strips!.model.offsetOf(1);
+      // A primeira faixa do capítulo 1 logo abaixo da tela, montada.
+      await r.scrollTo(start - _h - 1);
+      await r.until(
+        () =>
+            r.h.engine.pages!.debugMounted > 1 &&
+            r.h.engine.pages!.snapshotOf(const PageKey(1, 0, 0)) != null,
+      );
+      expect(failed(r, 1), isFalse, reason: 'controle');
+      expect(r.topOf(1, 0), isNull, reason: 'controle');
+      final at = r.scroll.pixels;
+      await r.until(
+        () => failed(r, 1),
+        each: () => expect(r.scroll.pixels, at),
+      );
+      await finish(r);
+      expect(generation(r), 0);
+      await r.scrollTo(start);
+      await finish(r);
+      inkOnly(r);
+      final page = r.h.engine.pages!.snapshotOf(const PageKey(1, 0, 0))!;
+      expect(
+        page.content.paragraphs.first.spec.baseStyle.fontFamilies.first,
+        'serif',
+      );
+      await r.close();
+    });
+
+    testWidgets('topo no esqueleto do capítulo: o lugar fica, e o texto entra '
+        'ali', (tester) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 200});
+      final at = r.ready + 16 * _h;
+      await r.scrollTo(at);
+      expect(r.h.engine.session!.topUnknown, isTrue, reason: 'controle');
+      await r.until(
+        () => r.sliver.visibleStrips.isNotEmpty,
+        each: () => expect(r.scroll.pixels, at),
+      );
+      expect(failed(r), isTrue, reason: 'controle');
+      await finish(r);
+      inkOnly(r);
+      expect(r.scroll.pixels, at);
+      expect(generation(r), 0);
+      expect(r.h.engine.session!.topUnknown, isFalse);
+      expect(r.broken!.broke, 1);
+      await r.close();
+    });
+
+    testWidgets('no meio de um arremesso: nunca branco, e a leitura não volta '
+        'ao começo', (tester) async {
+      final r = await _Reader.open(tester, [400, 5], breaksAt: {0: 120});
+      await tester.fling(find.byType(Scrollable), const Offset(0, -300), 3000);
+      await r.frame();
+      var last = 0.0;
+      for (var i = 0; r.scroll.isScrollingNotifier.value; i++) {
+        if (i > 1000) fail('o arremesso não para');
+        await r.tick(background: 1);
+        expect(r.sliver.debugUncoveredPaint, isNot(StripPaint.background));
+        expect(
+          r.sliver.debugStripPaint.values,
+          everyElement(isNot(StripPaint.background)),
+        );
+        last = math.max(last, r.scroll.pixels);
+      }
+      expect(failed(r), isTrue, reason: 'controle');
+      await finish(r);
+      inkOnly(r);
+      expect(r.scroll.pixels, greaterThan(last / 2));
+      expect(generation(r), lessThanOrEqualTo(1));
+      expect(r.broken!.broke, 1);
       await r.close();
     });
   });
