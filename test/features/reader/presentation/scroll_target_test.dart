@@ -68,6 +68,7 @@ final class _Rig {
     WidgetTester tester, {
     DocumentPosition? at,
     bool urgentOnly = false,
+    int openFrames = 5,
     ProbeChapterSource Function(ChapterSource inner)? wrap,
     String Function(int spine)? body,
     Map<String, Object> extra = const {},
@@ -95,7 +96,7 @@ final class _Rig {
       await (urgentOnly ? h.driver.urgentUpTo(1) : h.driver.pump());
     }
     await opened;
-    await (urgentOnly ? r.frames(5) : r.settle());
+    await (urgentOnly ? r.frames(openFrames) : r.settle());
     expect(h.state.status, isA<ReaderReady>());
     return r;
   }
@@ -1100,6 +1101,51 @@ void main() {
         r.expectAt(target, a, reason: 'a $a');
       }
       await r.close();
+    });
+
+    // Só faixas do mesmo capítulo: um capítulo vizinho ainda sem layout não
+    // segura o salto e mostra o esqueleto até chegar.
+    testWidgets('na mesma faixa, logo após abrir: nenhum quadro em branco', (
+      tester,
+    ) async {
+      final probe = await _Rig.open(tester);
+      final starts = [
+        for (final i in [1, 5]) probe.paginator.positionOf(i),
+      ];
+      await probe.close();
+      for (final a in [0.0, 1 / 3, 0.5, 1.0]) {
+        for (final (start, ahead) in [
+          for (final s in starts) ...[(s, 100), (s, 500), (s, 1000)],
+        ]) {
+          final r = await _Rig.open(
+            tester,
+            at: start,
+            urgentOnly: true,
+            openFrames: 0,
+          );
+          final reason = '$ahead caracteres adiante de $start, a $a';
+          expect(r.blankStrips, isEmpty, reason: 'o cenário: $reason');
+          final target = DocumentPosition(
+            start.spineIndex,
+            start.node,
+            start.offset + ahead,
+          );
+          var done = false;
+          unawaited(
+            r.c.goTo(target, alignment: a).whenComplete(() => done = true),
+          );
+          var after = 0;
+          for (var i = 0; i < 400 && after < 5; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(r.blankStrips, isEmpty, reason: 'quadro $i: $reason');
+            if (done) after++;
+            await r.h.driver.urgentUpTo(1);
+          }
+          expect(done, isTrue, reason: reason);
+          r.expectAt(target, a, reason: reason);
+          await r.close();
+        }
+      }
     });
 
     testWidgets('começo da faixa, sem linha antes dele: a 1ª linha a 1/3', (
