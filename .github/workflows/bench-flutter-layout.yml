@@ -8,8 +8,9 @@
 # Informativo: o modo `flutter-layout` nunca reprova por desempenho (sai 0
 # com `regressed`; 70 só em falha de medição) e o job não é check
 # obrigatório da `main`. Fica fora do `bench-pr.yml` para não rodar de novo
-# (duas compilações, ~5 min) quando o rótulo `perf-regression-accepted`
-# entra ou sai: o rótulo só vale para os gates. O envio ao Bencher (testbed
+# (duas compilações, ~5 min) quando um rótulo entra ou sai:
+# `perf-regression-accepted` e `output-change-accepted` só valem para os
+# gates. O envio ao Bencher (testbed
 # `github-ubuntu-flutter`) fica no `bench-pr-upload.yml` (workflow_run),
 # que nunca executa código do PR.
 name: bench-flutter-layout
