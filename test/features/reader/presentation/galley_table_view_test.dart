@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,8 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -125,10 +128,15 @@ final class _Rig {
     bookFingerprint: fingerprint ?? book.contentFingerprint,
   );
 
-  GalleyTableView view(ReaderTable table, {Key? key}) => GalleyTableView(
+  GalleyTableView view(
+    ReaderTable table, {
+    Key? key,
+    Set<LongPressTarget> longPressTargets = const {},
+  }) => GalleyTableView(
     key: key,
     controller: h.controller,
     table: table,
+    longPressTargets: longPressTargets,
     placeholder: const SizedBox(key: _placeholder, width: 7, height: 7),
   );
 
@@ -1356,6 +1364,160 @@ void main() {
     });
   });
 
+  group('toque longo em link:', () {
+    const links = {LongPressTarget.link};
+    const body =
+        '<p id="alvo">Alvo.</p>'
+        '<table id="t"><tr><td><p><a href="#alvo">elo</a></p>'
+        '<p><a href="fora.xhtml">solto</a></p>'
+        '<p>texto bem mais comprido que o elo</p></td></tr></table>'
+        '<table id="u"><tr><td>outra</td></tr></table>';
+
+    Future<TestGesture> press(
+      WidgetTester tester,
+      Offset p, [
+      PointerDeviceKind kind = PointerDeviceKind.touch,
+    ]) async {
+      final g = await tester.startGesture(p, kind: kind);
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await tester.pump();
+      return g;
+    }
+
+    /// A caixa do link [label] nas coordenadas da vista.
+    Rect boxOf(String label) =>
+        _inParent(find.semantics.byLabel(label).evaluate().single);
+
+    Offset global(WidgetTester tester, Offset local) => tester
+        .renderObject<RenderBox>(find.byType(GalleyTableView))
+        .localToGlobal(local);
+
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      testWidgets('${kind.name}: fromTable, com a caixa na vista, também '
+          'ampliada; soltar não abre', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+        final zoom = TransformationController();
+        addTearDown(zoom.dispose);
+        await r.pump(
+          InteractiveViewer(
+            constrained: false,
+            transformationController: zoom,
+            child: r.view(await r.table('t'), longPressTargets: links),
+          ),
+        );
+        await r.settle();
+        final box = boxOf('elo');
+        for (final scale in [1.0, 2.0]) {
+          zoom.value = Matrix4.diagonal3Values(scale, scale, 1);
+          await r.settle();
+          r.h.events.clear();
+          final p = global(tester, box.center);
+          expect(p, offsetMoreOrLessEquals(box.center * scale));
+          final g = await press(tester, p, kind);
+          await r.settle();
+          await g.up();
+          await r.settle();
+          expect(r.h.events, [
+            const ReaderInteraction(kind: InteractionKind.tap),
+            isA<LinkLongPressed>(),
+          ]);
+          final e = r.h.events.whereType<LinkLongPressed>().single;
+          expect((e.fromNote, e.fromTable), (false, true));
+          expect(e.link.text, 'elo');
+          expect((e.link as InternalLink).target.node, await r._node('alvo'));
+          expect(e.anchorRect, rectMoreOrLessEquals(box));
+        }
+        semantics.dispose();
+        await r.close();
+      });
+    }
+
+    testWidgets('fora do link e num link sem destino, o gesto é do app', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+      var outer = 0;
+      await r.show(
+        GestureDetector(
+          onLongPress: () => outer++,
+          child: r.view(await r.table('t'), longPressTargets: links),
+        ),
+      );
+      final link = global(tester, boxOf('elo').center);
+      final broken = global(tester, boxOf('solto').center);
+      r.h.events.clear();
+      await (await press(tester, link)).up();
+      await r.settle();
+      expect(outer, 0);
+      expect(r.h.events.whereType<LinkLongPressed>(), hasLength(1));
+      await (await press(tester, link + const Offset(100, 0))).up();
+      await (await press(tester, broken)).up();
+      await r.settle();
+      expect(outer, 2);
+      expect(r.h.events.whereType<LinkLongPressed>(), hasLength(1));
+      semantics.dispose();
+      await r.close();
+    });
+
+    testWidgets('fechar, trocar de tabela ou de livro na espera: nada; sem '
+        'isso, um evento', (tester) async {
+      final semantics = tester.ensureSemantics();
+      for (final (name, change) in <(String, Future<void> Function(_Rig)?)>[
+        ('nada', null),
+        ('fechar', (r) => r.pumpFree(const SizedBox())),
+        (
+          'outra tabela',
+          (r) async =>
+              r.show(r.view(await r.table('u'), longPressTargets: links)),
+        ),
+        (
+          'outro livro',
+          (r) async {
+            unawaited(r.h.controller.open(r.book));
+            await r.h.untilReady();
+          },
+        ),
+      ]) {
+        final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+        await r.show(r.view(await r.table('t'), longPressTargets: links));
+        final hold = r.h.source.holdNote = Completer<void>();
+        await (await press(tester, global(tester, boxOf('elo').center))).up();
+        r.h.source.holdNote = null;
+        await change?.call(r);
+        hold.complete();
+        await r.settle();
+        expect(
+          r.h.events.whereType<LinkLongPressed>(),
+          hasLength(change == null ? 1 : 0),
+          reason: name,
+        );
+        await r.close();
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('desligado: segurar e soltar abre, como hoje', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+      await r.show(r.view(await r.table('t')));
+      expect(
+        tester
+            .widgetList<RawGestureDetector>(find.byType(RawGestureDetector))
+            .expand((d) => d.gestures.keys)
+            .where((t) => '$t'.contains('LinkLongPressRecognizer')),
+        isEmpty,
+      );
+      await (await press(tester, global(tester, boxOf('elo').center))).up();
+      await r.settle();
+      expect(r.h.events.whereType<InternalLinkTapped>(), hasLength(1));
+      expect(r.h.events.whereType<LinkLongPressed>(), isEmpty);
+      semantics.dispose();
+      await r.close();
+    });
+  });
+
   group('na receita do dartdoc,', () {
     /// A receita: igual à do dartdoc de `GalleyTableView`.
     Widget recipe(Widget view, TransformationController at) => LayoutBuilder(
@@ -1913,3 +2075,7 @@ void main() {
     expect(t, isNot(other));
   });
 }
+
+/// A caixa de [node] nas coordenadas do nó pai (a vista).
+Rect _inParent(SemanticsNode node) =>
+    MatrixUtils.transformRect(node.transform ?? Matrix4.identity(), node.rect);

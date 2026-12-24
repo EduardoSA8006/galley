@@ -12,8 +12,14 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart'
+    show InteractionKind;
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart'
+    show LongPressTarget;
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart'
+    show LinkLongPressed;
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 
@@ -52,6 +58,7 @@ class GalleyNoteView extends StatefulWidget {
     required this.controller,
     required this.note,
     this.placeholder,
+    this.longPressTargets = const {},
   });
 
   /// The controller of the book in which the note was tapped.
@@ -62,6 +69,11 @@ class GalleyNoteView extends StatefulWidget {
 
   /// What to show while the content is not ready.
   final Widget? placeholder;
+
+  /// Content of the note that answers a long press with a [LinkLongPressed],
+  /// with `fromNote: true` and its rectangle in the coordinates of this widget.
+  /// Empty by default.
+  final Set<LongPressTarget> longPressTargets;
 
   @override
   State<GalleyNoteView> createState() => _GalleyNoteViewState();
@@ -81,6 +93,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     controller: widget.controller,
     source: _source,
     placeholder: (_) => widget.placeholder ?? const SizedBox.shrink(),
+    longPressTargets: widget.longPressTargets,
   );
 }
 
@@ -135,4 +148,21 @@ final class _NoteSource implements FragmentSource {
   @override
   void onLink(NoteLayoutKit kit, int spine, LinkEntry entry) =>
       kit.session.tapNoteLink(spine, entry);
+
+  @override
+  void onLinkLongPress(
+    NoteLayoutKit kit,
+    int spine,
+    LinkEntry entry, {
+    required String text,
+    required Rect? Function() anchorRect,
+    required InteractionKind via,
+  }) => kit.session.longPressLink(
+    spine,
+    entry,
+    text: text,
+    anchorRect: anchorRect,
+    via: via,
+    fromNote: true,
+  );
 }

@@ -12,10 +12,14 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart'
+    show LongPressTarget;
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart'
     show kDefaultPageBackground;
+import 'package:galley/src/features/reader/presentation/reader_events.dart'
+    show LinkLongPressed;
 import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
 import 'package:galley/src/features/reader/presentation/table/table_waiting.dart';
 import 'package:galley/src/features/reader/presentation/table/table_width.dart';
@@ -69,6 +73,7 @@ class GalleyTableView extends StatefulWidget {
     required this.table,
     this.placeholder,
     this.errorBuilder,
+    this.longPressTargets = const {},
   });
 
   /// The controller of the book the table is in.
@@ -93,6 +98,11 @@ class GalleyTableView extends StatefulWidget {
   /// the [placeholder] in the meantime. A table already on screen stays there
   /// if an update fails.
   final WidgetBuilder? errorBuilder;
+
+  /// Content of the table that answers a long press with a [LinkLongPressed],
+  /// with `fromTable: true` and its rectangle in the coordinates of this widget.
+  /// Empty by default. A long press outside a link is left to the app.
+  final Set<LongPressTarget> longPressTargets;
 
   @override
   State<GalleyTableView> createState() => _GalleyTableViewState();
@@ -141,6 +151,7 @@ class _GalleyTableViewState extends State<GalleyTableView> {
     source: _source,
     placeholder: _waiting,
     what: 'table',
+    longPressTargets: widget.longPressTargets,
     consumeTaps: false,
     onlyVisible: true,
     bookBackground: true,
@@ -259,6 +270,23 @@ final class _TableSource implements FragmentSource {
   @override
   void onLink(NoteLayoutKit kit, int spine, LinkEntry entry) =>
       kit.session.tapTableLink(spine, entry);
+
+  @override
+  void onLinkLongPress(
+    NoteLayoutKit kit,
+    int spine,
+    LinkEntry entry, {
+    required String text,
+    required Rect? Function() anchorRect,
+    required InteractionKind via,
+  }) => kit.session.longPressLink(
+    spine,
+    entry,
+    text: text,
+    anchorRect: anchorRect,
+    via: via,
+    fromTable: true,
+  );
 }
 
 LayoutConfig _tableConfig(

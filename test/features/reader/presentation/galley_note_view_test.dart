@@ -6,6 +6,7 @@
 // controller descartado.
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,9 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/link_long_press_recognizer.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/note/galley_note_view.dart';
@@ -137,6 +141,7 @@ Future<_Rig> _open(
   Future<EpubBook> Function() make, {
   bool raw = false,
   ReaderPreferences preferences = ReaderPreferences.none,
+  Set<LongPressTarget> longPressTargets = const {},
 }) async {
   tester.view
     ..physicalSize = const Size(_w, _h)
@@ -170,6 +175,7 @@ Future<_Rig> _open(
                   : GalleyNoteView(
                       controller: viewController.value,
                       note: shown.value!,
+                      longPressTargets: longPressTargets,
                       placeholder: const SizedBox(key: _placeholder, height: 7),
                     ),
             ),
@@ -316,6 +322,175 @@ void main() {
     expect(nested.note.target, DocumentPosition(0, r.byId(0, 'n2'), 0));
     expect(r.events<NoteTapped>().first.fromNote, isFalse);
     await r.close();
+  });
+
+  group('toque longo em link:', () {
+    const links = {LongPressTarget.link};
+
+    /// Segura [p] até passar do prazo, sem soltar.
+    Future<TestGesture> press(
+      WidgetTester tester,
+      Offset p, [
+      PointerDeviceKind kind = PointerDeviceKind.touch,
+    ]) async {
+      final g = await tester.startGesture(p, kind: kind);
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await tester.pump();
+      return g;
+    }
+
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      testWidgets('${kind.name}: interno, chamada e externo, com a caixa na '
+          'vista; soltar não abre', (tester) async {
+        final r = await _open(
+          tester,
+          () async => (await notesBook({
+            'cap1.xhtml':
+                '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a>.</p>'
+                '<aside epub:type="footnote" id="n1"><p>Ver '
+                '<a epub:type="noteref" href="#n2">2</a>, a '
+                '<a href="#s2">seção dois</a>, <a href="http://x">fora</a> e '
+                '<a href="http://y">um elo comprido que passa de uma linha '
+                'da nota para a outra</a>.</p></aside>'
+                '<aside epub:type="footnote" id="n2"><p>Outra.</p></aside>'
+                '<h2 id="s2">Seção dois</h2>',
+          })).book,
+          longPressTargets: links,
+        );
+        await r.show(await r.tapNote('r1'));
+        r.h.events.clear();
+        final origin = r.box.localToGlobal(Offset.zero);
+        const long =
+            'um elo comprido que passa de uma linha da nota para a outra';
+        for (final label in ['seção dois', '2', 'fora', long]) {
+          r.h.events.clear();
+          final box = _linkBoxInNote(r, label);
+          // Na quebra, o centro da união pode cair fora do texto.
+          final p = label == long
+              ? Offset(r.box.size.width / 2, box.bottom - 5)
+              : box.center;
+          final g = await press(
+            tester,
+            label == long ? Offset(origin.dx + 20, p.dy) : p,
+            kind,
+          );
+          await r.settle();
+          await g.up();
+          await r.settle();
+          expect(r.h.events, hasLength(2), reason: label);
+          expect(
+            r.h.events.first,
+            const ReaderInteraction(kind: InteractionKind.tap),
+          );
+          final e = r.events<LinkLongPressed>().single;
+          expect((e.fromNote, e.fromTable), (true, false));
+          expect(e.link.text, label);
+          expect(e.anchorRect.shift(origin), rectMoreOrLessEquals(box));
+          expect(e.link.start.href, notesPath('cap1.xhtml'));
+          switch (e.link) {
+            case InternalLink(:final target):
+              expect(label, 'seção dois');
+              expect(target, DocumentPosition(0, r.byId(0, 's2'), 0));
+            case NoteLink(:final note):
+              expect(label, '2');
+              expect(note.target, DocumentPosition(0, r.byId(0, 'n2'), 0));
+            case ExternalLink(:final uri):
+              expect(uri.host, label == 'fora' ? 'x' : 'y');
+              if (label == long) expect(box.height, greaterThan(30));
+          }
+        }
+        await r.close();
+      });
+    }
+
+    testWidgets('fechar, trocar de nota ou de livro na espera: nada; sem '
+        'isso, um evento', (tester) async {
+      for (final (name, change) in <(String, Future<void> Function(_Rig)?)>[
+        ('nada', null),
+        ('fechar', (r) => r.show(null)),
+        (
+          'outra nota',
+          (r) => r.show(
+            ReaderNote(
+              id: 'x',
+              referenceStart: DocumentPosition(0, r.byId(0, 'r2'), 0),
+              referenceEnd: DocumentPosition(0, r.byId(0, 'r2') + 2, 0),
+              target: DocumentPosition(0, r.byId(0, 'n2'), 0),
+              anchorRect: Rect.zero,
+              detection: NoteDetection.semantic,
+            ),
+          ),
+        ),
+        (
+          'outro livro',
+          (r) async {
+            unawaited(r.c.open(r.book));
+            await r.h.untilReady();
+          },
+        ),
+      ]) {
+        final r = await _open(tester, _nestedNotes, longPressTargets: links);
+        await r.show(await r.tapNote('r1'));
+        final hold = r.h.source.holdNote = Completer<void>();
+        await (await press(tester, _linkInNote(r, 'seção dois'))).up();
+        r.h.source.holdNote = null;
+        await change?.call(r);
+        hold.complete();
+        await r.settle();
+        expect(
+          r.events<LinkLongPressed>(),
+          hasLength(change == null ? 1 : 0),
+          reason: name,
+        );
+        expect(tester.takeException(), isNull);
+        await r.close();
+      }
+    });
+
+    testWidgets('link sem destino: nada', (tester) async {
+      final r = await _open(
+        tester,
+        () async => (await notesBook({
+          'cap1.xhtml':
+              '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a>.</p>'
+              '<aside epub:type="footnote" id="n1"><p>Ver '
+              '<a href="fora.xhtml">lá fora</a> e '
+              '<a href="http://x">x</a>.</p></aside>',
+        })).book,
+        longPressTargets: links,
+      );
+      await r.show(await r.tapNote('r1'));
+      r.h.events.clear();
+      await (await press(tester, _linkInNote(r, 'lá fora'))).up();
+      await r.settle();
+      expect(r.events<LinkLongPressed>(), isEmpty);
+      await (await press(tester, _linkInNote(r, 'x'))).up();
+      await r.settle();
+      expect(r.events<LinkLongPressed>(), hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('desligado: nenhum reconhecedor; segurar e soltar abre, como '
+        'hoje', (tester) async {
+      final r = await _open(tester, _nestedNotes);
+      await r.show(await r.tapNote('r1'));
+      expect(
+        tester
+            .widgetList<RawGestureDetector>(find.byType(RawGestureDetector))
+            .expand((d) => d.gestures.keys)
+            .where((t) => '$t'.contains('LinkLongPressRecognizer')),
+        isEmpty,
+      );
+      expect(
+        '${LinkLongPressRecognizer<Object>}',
+        contains('LinkLongPressRecognizer'),
+      );
+      await (await press(tester, _linkInNote(r, 'seção dois'))).up();
+      await r.settle();
+      expect(r.events<InternalLinkTapped>(), hasLength(1));
+      expect(r.events<LinkLongPressed>(), isEmpty);
+      await r.close();
+    });
   });
 
   testWidgets('semântica: os links da nota são filhos com a ação de toque '
@@ -592,7 +767,10 @@ void _shownOff(_Rig r) => r.shown.value = null;
 
 /// O centro do link com o texto [label] dentro da nota (pela semântica não:
 /// pela geometria das faixas pintadas).
-Offset _linkInNote(_Rig r, String label) {
+Offset _linkInNote(_Rig r, String label) => _linkBoxInNote(r, label).center;
+
+/// A caixa do link [label] da nota, na tela.
+Rect _linkBoxInNote(_Rig r, String label) {
   // A primeira faixa (as margens de fora da nota ficam acima da vista).
   final origin = r.tester.getTopLeft(
     find.descendant(of: r.view, matching: find.byType(GalleyPage)).first,
@@ -611,9 +789,9 @@ Offset _linkInNote(_Rig r, String label) {
         DocumentPosition(0, subtreeEnd(tree, n), 0),
       );
       if (rects.isEmpty) continue;
-      return origin +
-          Offset(0, top) +
-          rects.reduce((a, b) => a.expandToInclude(b)).center;
+      return rects
+          .reduce((a, b) => a.expandToInclude(b))
+          .shift(origin + Offset(0, top));
     }
     top += s.pageSize.height;
   }
