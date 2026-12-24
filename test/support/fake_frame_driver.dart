@@ -102,18 +102,22 @@ final class FakeFrameDriver implements FrameDriver {
     }
   });
 
-  /// Só fatias ociosas, [slices] delas (as urgentes e as de fundo ficam
-  /// esperando).
+  /// Só fatias ociosas, até [slices] delas. Como no driver de produção,
+  /// nenhuma roda com urgente ou de fundo pendente.
   Future<void> idleOnly({int slices = 1}) => _serial(() async {
-    for (var i = 0; i < slices && _idle != null; i++) {
+    for (
+      var i = 0;
+      i < slices && _idle != null && _urgent == null && _background == null;
+      i++
+    ) {
       await _run(_Lane.idle);
     }
   });
 
-  /// Só fatias de fundo, [slices] delas (as urgentes e as ociosas ficam
-  /// esperando).
+  /// Só fatias de fundo, até [slices] delas (as ociosas ficam esperando).
+  /// Como no driver de produção, nenhuma roda com urgente pendente.
   Future<void> backgroundOnly({int slices = 1}) => _serial(() async {
-    for (var i = 0; i < slices && _background != null; i++) {
+    for (var i = 0; i < slices && _background != null && _urgent == null; i++) {
       await _run(_Lane.background);
     }
   });

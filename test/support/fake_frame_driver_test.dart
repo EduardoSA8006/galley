@@ -32,16 +32,21 @@ void main() {
     expect(d.hasBackground, isFalse);
   });
 
-  test('backgroundOnly roda só o fundo; drain inclui o fundo', () async {
+  test('backgroundOnly roda só o fundo, e com urgente pendente nada; '
+      'idleOnly espera os dois; drain inclui o fundo', () async {
     final d = FakeFrameDriver();
     var u = 0;
     var f = 0;
     var o = 0;
     d
-      ..urgent((_) async => ++u < 2)
       ..background((_) async => ++f < 3)
       ..idle((_) async => ++o < 2);
+    await d.idleOnly();
+    expect((u, f, o), (0, 0, 0));
     await d.backgroundOnly(slices: 2);
+    expect((u, f, o), (0, 2, 0));
+    d.urgent((_) async => ++u < 2);
+    await d.backgroundOnly();
     expect((u, f, o), (0, 2, 0));
     expect(d.hasBackground, isTrue);
     await d.drain();

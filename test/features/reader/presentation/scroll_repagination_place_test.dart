@@ -19,6 +19,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -57,11 +58,21 @@ Future<void> _frames(
   WidgetTester tester,
   ControllerHarness h, {
   bool urgent = false,
+  bool partial = false,
 }) async {
   for (var i = 0; i < 5; i++) {
     await tester.pump(const Duration(milliseconds: 16));
-    if (urgent) {
+    if (partial) {
+      await h.driver.urgentUpTo(1);
+    } else if (urgent) {
       await h.driver.urgentOnly();
+      // As fatias urgentes só montam até a tela: o capítulo dela completa
+      // aqui, e os outros ficam estimados.
+      final paginator = readerPaginatorOf(h.controller)!;
+      final spine = h.currentPage!.spine;
+      while (!paginator.index.isComplete(spine)) {
+        await paginator.stepChapter(spine);
+      }
     } else {
       await h.drain();
     }
@@ -83,6 +94,7 @@ Future<ControllerHarness> _open(
   required double side,
   required int spine,
   bool urgent = false,
+  bool partial = false,
   ReadingMode mode = ReadingMode.scroll,
 }) async {
   tester.view
@@ -95,14 +107,16 @@ Future<ControllerHarness> _open(
   final opened = h.controller.open(book, at: DocumentPosition(spine, 0, 0));
   for (var i = 0; i < 5000 && h.state.status is! ReaderReady; i++) {
     await tester.pump();
-    if (urgent) {
+    if (partial) {
+      await h.driver.urgentUpTo(1);
+    } else if (urgent) {
       await h.driver.urgentOnly();
     } else {
       await h.driver.pump();
     }
   }
   await opened;
-  await _frames(tester, h, urgent: urgent);
+  await _frames(tester, h, urgent: urgent, partial: partial);
   return h;
 }
 
@@ -239,6 +253,81 @@ void main() {
       }
     }
 
+    // O caso real do leitor: a troca chega com o capítulo pela metade.
+    for (final name in ['margem', 'letra', 'tela']) {
+      testWidgets('$name trocada com o capítulo montado pela metade: a linha '
+          'fica no topo, também enquanto o resto termina', (tester) async {
+        final book = await _book(
+          tester,
+          chapters: 4,
+          body: (_) => '<p>${wordsForLines(9)}</p>' * 400,
+        );
+        final h = await _open(tester, book, side: 8, spine: 2, partial: true);
+        final paginator = readerPaginatorOf(h.controller)!;
+        bool complete() => paginator.index.isComplete(2);
+        Future<void> tick({int background = 1}) async {
+          await h.driver.urgentUpTo(1);
+          await h.driver.backgroundOnly(slices: background);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+
+        while (paginator.index.pageCountOf(2) < 14) {
+          await tick();
+        }
+        final p = _scroll(tester);
+        p.jumpTo(p.pixels + 5 * _h + 7);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump(const Duration(milliseconds: 300));
+        while (h.engine.pages!.snapshotOf(h.currentPage!) == null) {
+          await tick(background: 0);
+        }
+        await tick(background: 0);
+        final line = _firstVisible(h);
+        final resume = h.state.resumePosition;
+        for (var round = 0; round < 4; round++) {
+          expect(complete(), isFalse, reason: 'controle: pela metade');
+          final generation = h.engine.session!.generation;
+          final even = round.isEven;
+          switch (name) {
+            case 'margem':
+              h.controller.layout = _layout(even ? 44 : 8);
+            case 'letra':
+              h.controller.preferences = ReaderPreferences(
+                fontSize: Preference(even ? 1.3 : 1.0),
+              );
+            case 'tela':
+              tester.view.physicalSize = Size(even ? 400 : 320, 640);
+          }
+          bool changed() {
+            final s = h.engine.session!;
+            return s.generation != generation &&
+                !s.hasPendingRequest &&
+                s.currentPage!.generation == s.generation;
+          }
+
+          for (var i = 0; !changed(); i++) {
+            if (i > 3000) fail('a troca não termina');
+            await tick();
+          }
+          await tick();
+          await tick();
+          expect(_topOf(h, line), closeTo(0, 0.5), reason: 'troca $round');
+          expect(h.state.resumePosition, resume, reason: 'troca $round');
+        }
+        expect(complete(), isFalse, reason: 'controle: pela metade');
+        for (var i = 0; !complete(); i++) {
+          if (i > 3000) fail('o capítulo não completa');
+          await tick();
+          expect(_topOf(h, line), closeTo(0, 0.5), reason: 'quadro $i');
+        }
+        await tick();
+        await _frames(tester, h);
+        expect(_topOf(h, line), closeTo(0, 0.5), reason: 'livro completo');
+        expect(h.state.resumePosition, resume);
+        await _close(tester, h);
+      });
+    }
+
     // O caso do aparelho na 0.2.3: o salto ao começo do capítulo parava
     // ~1e-12 px antes dele e a posição virava a última linha do anterior.
     // Consertado na 0.2.4.
@@ -312,7 +401,8 @@ void main() {
     );
     Future<({int slices, int measured, int before})> run(int changes) async {
       final h = await _open(tester, book, side: 8, spine: 2);
-      await _scrollBy(tester, h, 3000);
+      // Fundo no capítulo: a troca monta até a posição, em várias fatias.
+      await _scrollBy(tester, h, 18000);
       Future<void> tick() async {
         await tester.pump(const Duration(milliseconds: 16));
         await h.driver.pump();

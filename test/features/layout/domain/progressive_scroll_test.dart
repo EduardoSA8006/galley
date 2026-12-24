@@ -1,5 +1,5 @@
 // Rolagem com as faixas publicadas conforme ficam prontas
-// (`BookPaginator.progressiveScroll`): quando o alvo fica pronto, memória,
+// (`BookPaginator.publishesInParts`): quando o alvo fica pronto, memória,
 // refazer e erro. A igualdade com o corte de uma vez vai em `compareScroll`.
 import 'dart:math' as math;
 
@@ -141,15 +141,11 @@ void main() {
 
   group('até o alvo', () {
     test('o começo custa o mesmo com qualquer tamanho de capítulo', () async {
-      Future<int> cost(int n, {bool progressive = true}) async {
+      Future<int> cost(int n, {bool cutOnce = false}) async {
         final m = _Measurer();
-        final p = scrollPaginator(
-          [_paras(n)],
-          measurer: m,
-          progressive: progressive,
-        );
+        final p = scrollPaginator([_paras(n)], measurer: m, cutOnce: cutOnce);
         await _untilReady(p, start);
-        expect(p.index.isComplete(0), !progressive);
+        expect(p.index.isComplete(0), cutOnce);
         expect(p.index.pageCountOf(0), greaterThanOrEqualTo(3));
         return m.calls;
       }
@@ -160,8 +156,8 @@ void main() {
       for (final n in [800, 1600, 3000]) {
         expect(await cost(n), few);
       }
-      // Controle: sem a opção, o capítulo inteiro.
-      expect(await cost(800, progressive: false), greaterThanOrEqualTo(800));
+      // Controle: cortando só no fim, o capítulo inteiro.
+      expect(await cost(800, cutOnce: true), greaterThanOrEqualTo(800));
     });
 
     test('o meio custa até ele, mais seis telas', () async {
@@ -182,8 +178,8 @@ void main() {
       expect(p.index.pageCountOf(0), greaterThanOrEqualTo(k + 3));
     });
 
-    test('sem a opção nada sai antes do fim', () async {
-      final p = scrollPaginator([_paras(300)], progressive: false);
+    test('cortando só no fim nada sai antes dele', () async {
+      final p = scrollPaginator([_paras(300)], cutOnce: true);
       final seen = <int>[];
       await finishChapterByUnits(p, onPublished: (a, b) => seen.add(a));
       expect(seen, [0]);
@@ -193,11 +189,11 @@ void main() {
 
   for (final budget in [1, 200, 4000, 1 << 40]) {
     test('com fatias de $budget µs: igual ao capítulo de uma vez', () async {
-      Future<List<PageContent>> strips({required bool progressive}) async {
+      Future<List<PageContent>> strips({required bool cutOnce}) async {
         final clock = FakeClock();
         final p = scrollPaginator(
           [_paras(300, 3)],
-          progressive: progressive,
+          cutOnce: cutOnce,
           clock: clock,
           measurer: FakeTextMeasurer(clock: clock, microsPerChar: 1),
         );
@@ -206,8 +202,8 @@ void main() {
       }
 
       expectSameStrips(
-        await strips(progressive: true),
-        await strips(progressive: false),
+        await strips(cutOnce: false),
+        await strips(cutOnce: true),
       );
     });
   }
@@ -279,12 +275,12 @@ void main() {
     const slack = 4 * 34;
 
     test('até o teto: tudo preso, como de uma vez', () async {
-      Future<int> live({required bool progressive}) async {
+      Future<int> live({required bool cutOnce}) async {
         final m = _Measurer();
         final p = scrollPaginator(
           [_paras(kScrollHoldMaxParagraphs)],
           measurer: m,
-          progressive: progressive,
+          cutOnce: cutOnce,
         );
         await finishChapterByUnits(p);
         expect(p.memory.heldChapters, [0]);
@@ -292,7 +288,7 @@ void main() {
         return m.live;
       }
 
-      expect(await live(progressive: true), await live(progressive: false));
+      expect(await live(cutOnce: false), await live(cutOnce: true));
     });
 
     for (final n in [kScrollHoldMaxParagraphs + 1, 4000]) {
@@ -388,6 +384,107 @@ void main() {
   });
 
   group('refazer uma faixa solta', () {
+    // Refaz com pedaços pequenos (a contagem de faixas novas varia) as
+    // últimas do índice de um capítulo em montagem.
+    for (final (name, c, from) in [
+      ('600 parágrafos', _paras(600), 12),
+      ('6000 parágrafos', _paras(6000), 12),
+      ('parágrafos de 3 telas', chapter(_p(100) * 8), 3),
+      ('um parágrafo só', chapter(_p(400)), 1),
+    ]) {
+      test('$name: as últimas faixas do índice, com o capítulo em '
+          'montagem', () async {
+        final once = scrollPaginator([c], cutOnce: true);
+        await finishChapterByUnits(once);
+        for (var known = from; known <= from + 5; known++) {
+          // Com custo por letra, a montagem publica de uma em uma, e o
+          // refazer, sem orçamento, passa do índice.
+          final clock = FakeClock();
+          final p = scrollPaginator(
+            [c],
+            clock: clock,
+            measurer: FakeTextMeasurer(clock: clock, microsPerChar: 1),
+          );
+          while (p.index.pageCountOf(0) < known) {
+            await p.stepChapter(0, budgetMicros: 1);
+          }
+          final count = p.index.pageCountOf(0);
+          for (final back in [1, if (count > 1) 2]) {
+            p.memory.dropChapter(0);
+            expect(p.memory.lookup(0, count - back), isNull);
+            final page = await p.page(count - back);
+            final got = describeStrip(page, byLine: true);
+            final want = describeStrip(
+              await once.page(count - back),
+              byLine: true,
+            );
+            final at = firstDifference(got, want, tolerance: kStripTolerance);
+            expect(
+              at,
+              -1,
+              reason:
+                  '$count faixas, $back do fim: '
+                  '${at < 0 ? '' : '${got.elementAtOrNull(at)} x '
+                            '${want.elementAtOrNull(at)}'}',
+            );
+            // A vizinha à frente vem junto: não refaz o capítulo por ela.
+            expect(p.memory.lookup(0, count - 1), isNotNull);
+            expect(p.memory.lookup(0, count), isNull);
+          }
+          await finishChapterByUnits(p);
+          expect(p.index.pageCountOf(0), once.index.pageCountOf(0));
+          expect(p.hadInternalError(0), isFalse);
+        }
+      });
+    }
+
+    // A caixa com a borda da esquerda tracejada segura tudo até fechar, perto
+    // do fim. Refazer usa pedaços maiores e pode passar dali para o fim do
+    // capítulo sem outra tentativa.
+    test('caixa que segura as faixas fecha perto do fim: a refeita é a mesma, '
+        'e nada além do índice', () async {
+      var redone = 0;
+      for (var n = 1; n <= 6; n++) {
+        final c = chapter(
+          '${_p(1) * 20}<div style="border-left:2px dashed #333">'
+          '${_p(25) * n}</div>${_p(4)}',
+        );
+        final once = scrollPaginator([c], cutOnce: true);
+        await finishChapterByUnits(once);
+        final p = scrollPaginator([c]);
+        var known = 0;
+        while (await p.stepChapter(0, budgetMicros: 1) != LayoutStep.complete) {
+          final now = p.index.pageCountOf(0);
+          if (now == known) continue;
+          known = now;
+          p.memory.dropChapter(0);
+          final got = describeStrip(await p.page(now - 1), byLine: true);
+          final want = describeStrip(await once.page(now - 1), byLine: true);
+          expect(
+            firstDifference(got, want, tolerance: kStripTolerance),
+            -1,
+            reason: '$n parágrafos, faixa ${now - 1}: ${got.length} itens',
+          );
+          expect(p.memory.lookup(0, now), isNull);
+          redone++;
+        }
+        expect(p.index.pageCountOf(0), once.index.pageCountOf(0));
+        for (final (k, strip) in (await stripsOf(p)).indexed) {
+          expect(
+            firstDifference(
+              describeStrip(strip, byLine: true),
+              describeStrip(await once.page(k), byLine: true),
+              tolerance: kStripTolerance,
+            ),
+            -1,
+            reason: '$n parágrafos, faixa $k do capítulo completo',
+          );
+        }
+        expect(p.hadInternalError(0), isFalse);
+      }
+      expect(redone, greaterThan(3), reason: 'controle');
+    });
+
     test('com o capítulo em montagem: para depois da vizinhança, nada além '
         'do índice, e a montagem segue igual', () async {
       final c = _paras(6000);
@@ -441,6 +538,47 @@ void main() {
       await finishChapterByUnits(once);
       expect(describeStrip(page!), describeStrip(await once.page(n)));
     });
+  });
+
+  test('uma publicação por fatia, com tudo o que ficou pronto nela; só quem '
+      'espera uma faixa a recebe no meio da fatia', () async {
+    (BookPaginator, FakeTextMeasurer) open() {
+      final clock = FakeClock();
+      final m = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      return (scrollPaginator([_paras(2000)], measurer: m, clock: clock), m);
+    }
+
+    // As faixas prontas com os mesmos parágrafos medidos, uma a uma.
+    final reference = <int, int>{};
+    final (single, measured) = open();
+    while (await single.stepChapter(0, budgetMicros: 1) !=
+        LayoutStep.complete) {
+      reference[measured.layoutCalls] = single.index.pageCountOf(0);
+    }
+
+    final (p, m) = open();
+    var cuts = 0;
+    p.debugOnCut = () => cuts++;
+    var slices = 0;
+    for (var before = 0; ; slices++) {
+      cuts = 0;
+      final r = await p.stepChapter(0, budgetMicros: 4000);
+      expect(cuts, lessThanOrEqualTo(1), reason: 'fatia $slices');
+      if (r == LayoutStep.complete) break;
+      final now = p.index.pageCountOf(0);
+      // A primeira fatia ainda não enche as duas telas que a 1ª faixa pede.
+      if (slices > 0) expect(now, greaterThan(before + 1), reason: 'controle');
+      expect(now, reference[m.layoutCalls], reason: '$slices');
+      before = now;
+    }
+    expect(slices, greaterThan(5), reason: 'controle');
+
+    // Esperando a janela do começo: para assim que ela fica pronta.
+    final (q, _) = open();
+    const start = DocumentPosition(0, 0, 0);
+    while (await q.step(target: start, budgetMicros: 1 << 40) ==
+        LayoutStep.progressed) {}
+    expect(q.index.pageCountOf(0), inInclusiveRange(2, 5));
   });
 
   for (final failAt in [1, 4]) {
@@ -504,6 +642,56 @@ void main() {
         expect(r.early, greaterThan(10));
       });
     });
+  });
+
+  // O limite é de uma tela, não o topo do capítulo: o que sobe pouco no
+  // começo dele fica onde sempre ficou.
+  group('subida pequena no começo do capítulo: nada muda', () {
+    for (final (name, head) in [
+      ('margem negativa', '<p style="margin-top:-6px">aaaa bbbb</p>'),
+      (
+        'margem negativa num bloco com padding',
+        '<div style="padding-top:2px"><p style="margin-top:-9px">aaaa</p></div>',
+      ),
+      (
+        'embutido com conteúdo acima da linha',
+        '<p>aaaa <span style="display:inline-block">'
+            '<span style="display:block;margin-top:-7px">bb</span></span></p>',
+      ),
+      (
+        'imagem em linha que passa do topo da linha',
+        '<p><img src="i.png" alt="" style="margin-top:-9px"/> aaaa</p>',
+      ),
+      (
+        'float com margem negativa',
+        '<div style="float:left;margin-top:-8px">bb</div><p>aaaa</p>',
+      ),
+      (
+        'tabela com margem negativa',
+        '<table style="margin-top:-8px"><tr><td>bb</td></tr></table>',
+      ),
+    ]) {
+      test(name, () async {
+        final c = chapter('$head${_p(3) * 6}');
+        final p = scrollPaginator([c]);
+        await finishChapterByUnits(p);
+        // Sem o cabeçalho: a referência crua não tem o início que o índice
+        // guarda.
+        List<String> drawn(List<PageContent> strips) => [
+          for (final s in strips) ...describeStrip(s, byLine: true).skip(1),
+        ];
+        final got = drawn(await stripsOf(p));
+        final want = drawn(referenceStripsOf(c));
+        final at = firstDifference(got, want, tolerance: kStripTolerance);
+        expect(
+          at,
+          -1,
+          reason:
+              '${got.elementAtOrNull(at < 0 ? 0 : at)} x '
+              '${want.elementAtOrNull(at < 0 ? 0 : at)}',
+        );
+      });
+    }
   });
 
   test('alvo num float ainda em montagem, com o começo do parágrafo já '

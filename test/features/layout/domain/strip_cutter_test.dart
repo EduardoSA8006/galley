@@ -278,6 +278,42 @@ void main() {
     }
   });
 
+  test('stillOpen: parágrafo de uma linha na divisa, e parágrafo entregue aos '
+      'pedaços; o que coube inteiro numa faixa não fica', () {
+    final cutter = StripCutter(
+      stripHeight: _h,
+      clip: const LayoutRect(0, 0, 400, 0),
+      styleEpoch: 0,
+      tracked: true,
+    )..hasContent = true;
+    void put(MeasuredParagraph m, int first, int count, double y) => cutter.add(
+      cutter.nextOrder++,
+      TextLinesItem(0, first, count, 0, y),
+      paragraph: m,
+    );
+    final whole = _text(1);
+    final border = _text(1);
+    final pieces = _text(2);
+    put(whole, 0, 1, 5);
+    put(border, 0, 1, _h - 10);
+    // A 1ª linha na faixa 0; a 2ª, empurrada, na faixa 2.
+    put(pieces, 0, 1, 30);
+    put(pieces, 1, 1, 2 * _h + 5);
+    var strips = cutter.takeUntil(1, _h, _start);
+    expect(strips.single.paragraphs, containsAll([whole, border, pieces]));
+    var still = cutter.stillOpen([for (final s in strips) s.paragraphs]);
+    expect(still.toSet(), {border, pieces});
+    strips = cutter.takeUntil(2, 2 * _h, _start);
+    expect(strips.single.paragraphs, [border]);
+    still = cutter.stillOpen([still, for (final s in strips) s.paragraphs]);
+    expect(still, [pieces]);
+    strips = cutter.takeUntil(3, 3 * _h, _start);
+    expect(
+      cutter.stillOpen([still, for (final s in strips) s.paragraphs]),
+      isEmpty,
+    );
+  });
+
   test('ao lado de um float alto, cada entrega só revê o que está perto', () {
     // Um float de [n] faixas, com texto e listas, já posto; depois o texto ao
     // lado, uma faixa por vez.

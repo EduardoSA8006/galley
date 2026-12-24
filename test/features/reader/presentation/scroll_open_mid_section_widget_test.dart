@@ -172,13 +172,16 @@ void main() {
       'ao fim', (tester) async {
     final r = await _Reader.mount(tester, spinner: false);
     // Sem depender da fatia ociosa: o capítulo do alvo fica exato no
-    // trabalho urgente. A fatia ociosa pagina primeiro o primeiro capítulo
+    // trabalho urgente e no de fundo. A fatia ociosa pagina primeiro o primeiro capítulo
     // incompleto (o 0, que o alvo no meio do 1 não toca); se o 1 ficasse
     // exato só no ocioso, o 0 já teria começado.
     bool? zeroStarted;
     r.whenExact(1, (p) => zeroStarted = p.index.isStarted(0));
     final o = await r.open(_middle(1));
     expect(o.toText, isNotNull);
+    // O texto sai antes de o capítulo completar; o resto dele não espera o
+    // ocioso.
+    await r.until(() => zeroStarted != null);
     expect(zeroStarted, isFalse);
     expect(r.controller.value.position?.spineIndex, 1);
     // O resto do livro continua no ocioso e termina (#37).
