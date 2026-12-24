@@ -298,8 +298,17 @@ final class MemoryWindow {
   /// andamento, que não as refaz: soltá-las obrigava a montar o capítulo de
   /// novo desde o começo quando a tela chegava a ele (um salto para longe). O
   /// paginador larga o que não interessa mais, e aí elas saem ([dropChapter]).
-  bool _holds(int spine) =>
-      (spine - _currentChapter).abs() <= 1 || !_index.isComplete(spine);
+  bool _holds(int spine) => _near(spine) || !_index.isComplete(spine);
+
+  bool _near(int spine) => (spine - _currentChapter).abs() <= 1;
+
+  /// O capítulo [spine] terminou: longe da página atual, deixa de ficar preso,
+  /// salvo se foi pedido ([hold]).
+  void closeHold(int spine) {
+    if (spine == _looseHeld || _near(spine)) return;
+    final held = _takeHeld(spine);
+    if (held != null) _release(held);
+  }
 
   /// Prende o capítulo [spine] (rolagem): [strips] são as faixas dele, todas
   /// ou as prontas até agora ([holdMore]), com as posições de leitura do

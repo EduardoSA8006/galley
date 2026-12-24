@@ -1996,6 +1996,8 @@ final class BookPaginator {
     if (ended) {
       index.setScrollExtent(spine, ch.extent);
       _deliverScroll(spine, first, strips, cut.paragraphs(flow), null);
+      // Os que a vista espera ficam até o foco chegar a eles.
+      if (!_kept.contains(spine)) memory.closeHold(spine);
       return true;
     }
     index.setOpenLimit(spine, cut.openLimit(flow));
