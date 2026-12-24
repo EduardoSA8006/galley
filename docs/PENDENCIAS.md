@@ -366,9 +366,9 @@ Decisões de escopo (spec do SP5):
   e a linha com texto, ruby ou `vertical-align` ao lado do átomo alto (o
   texto fica na linha de base, uma faixa que os cortes entre os itens não
   conhecem); o
-  `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
-  com teto de uma página; e o item interno mais alto que a página (uma
-  tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
+  `inline-block` aninhado (em outro átomo, float ou legenda), ainda com teto
+  de uma página (na célula, a linha só de átomos é partida desde a #133); e o
+  item interno mais alto que a página (uma tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
   órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
   O item interno recortado (tabela, float ou `inline-block` aninhado mais
   alto que a página) relata `layout.oversizedContent` com a faixa da
@@ -625,16 +625,20 @@ Robustez (Task 17):
   larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
   300 medições (2 antes da correção das margens). Raro; levar a medição para
   as unidades do aquecimento, como nos outros átomos.
-- **`inline-block` mais alto que a página dentro de uma célula** é cortado no
-  pé e o resto se perde: #133. O teto dele, de uma página, ainda é conferido
-  por pedaço de parágrafo, então a altura muda com a fatia do paginador. O
-  float e a tabela aninhada foram resolvidos na #127.
+- **`inline-block` mais alto que a página dentro de uma célula** (#133): só a
+  linha feita de `inline-block` e branco é partida, com teto de 64 páginas por
+  átomo, como o float. Continuam cortados no pé, com teto de uma página
+  conferido por pedaço de parágrafo (a altura muda com a fatia do paginador):
+  o que tem texto ou ruby ao lado, o que está num trecho com
+  `vertical-align` de `super`, `sub` ou comprimento, e o que está em outro
+  `inline-block`, em float, em tabela com float ou em legenda. Num
+  `inline-table` dentro da célula, a célula de dentro tem o mesmo teto.
 - **Borda e `<hr>` direto numa célula partida** (fuzz e revisão da #127,
   defeito antigo): a partição só conhece as linhas de texto. Quando a linha de
   um bloco começa no topo da página, a borda e o padding de cima ficam acima
   dela; no pé, a borda de baixo passa da página; e um `<hr>` ali some inteiro.
-  Nenhum texto se perde. Nas células abertas pela #127 (float ou tabela
-  aninhada altos) as bordas vão com a linha. Correção: usar a mesma partição
+  Nenhum texto se perde. Nas células abertas (float, tabela aninhada ou
+  linha de `inline-block` altos, #127 e #133) as bordas vão com a linha. Correção: usar a mesma partição
   (`_CellFlow`) em toda célula partida, o que muda cortes de página em livros
   que hoje saem certos.
 - **Página final só com fundo** (revisão da #127): numa célula aberta, com uma
