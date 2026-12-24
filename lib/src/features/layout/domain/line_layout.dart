@@ -590,7 +590,6 @@ final class _LineLayouter {
   }) : src = _SpecSource(p.spec),
        text = p.spec.text,
        n = p.spec.text.length,
-       _noted = p.shifted.isNotEmpty,
        _hint = _sanitize(
          (p.spec.baseStyle.lineHeight ?? 1.2) * p.spec.baseStyle.fontSize,
        );
@@ -608,7 +607,7 @@ final class _LineLayouter {
   final int n;
 
   /// Há texto com `vertical-align`, que o medidor separa do que o cerca.
-  final bool _noted;
+  bool get _noted => p.shifted.isNotEmpty;
 
   final List<MeasuredParagraph> pieces = [];
   final List<LaidLine> lines = [];
