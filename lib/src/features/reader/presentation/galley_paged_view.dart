@@ -106,6 +106,7 @@ class GalleyPagedView extends StatefulWidget {
     this.turnDuration = const Duration(milliseconds: 280),
     this.selection,
     this.doubleTapTargets = const {},
+    this.longPressTargets = const {},
     this.tableSemanticLabel,
   });
 
@@ -136,6 +137,9 @@ class GalleyPagedView extends StatefulWidget {
 
   /// O que responde ao toque duplo.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// O que responde ao toque longo.
+  final Set<LongPressTarget> longPressTargets;
 
   /// O nome de uma tabela-alvo sem legenda, para o leitor de tela.
   final String? tableSemanticLabel;
@@ -177,10 +181,12 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// (o `onPointerUp` vem antes do `onTapUp`).
   bool _swallowTap = false;
 
-  /// O toque duplo nos alvos. A borda de virar vence o alvo.
+  /// O toque duplo nos alvos e o toque longo nos links. A borda de virar
+  /// vence o alvo do duplo.
   late final ActivationTaps _activation = ActivationTaps(
     session: () => _session,
     targets: () => widget.doubleTapTargets,
+    longPressTargets: () => widget.longPressTargets,
     moving: () => _turn != null || _dragging,
     mounted: () => mounted,
     blockedAt: (p) => _edgeStep(p) != 0,
