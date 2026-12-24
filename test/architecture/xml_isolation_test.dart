@@ -26,14 +26,10 @@ const _entities = 'lib/src/core/xml/linear_html5_entities.dart';
 /// Os arquivos do container ainda no `package:xml`. Encolhe a cada parser
 /// migrado, até sumir.
 const _pendentes = {
-  'lib/src/features/container/data/parsers/container_xml_parser.dart',
-  'lib/src/features/container/data/parsers/encryption_parser.dart',
-  'lib/src/features/container/data/parsers/nav_parser.dart',
-  'lib/src/features/container/data/parsers/ncx_parser.dart',
   'lib/src/features/container/data/parsers/opf_metadata_parser.dart',
   'lib/src/features/container/data/parsers/opf_parser.dart',
   'lib/src/features/container/data/parsers/opf_xml.dart',
-  'lib/src/features/container/data/parsers/tolerant_xml.dart',
+  'lib/src/features/container/data/parsers/tolerant_xml_package.dart',
 };
 
 /// Tudo o que `core/xml` pode importar, além dos arquivos dele.

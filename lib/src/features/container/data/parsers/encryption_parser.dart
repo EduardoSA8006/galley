@@ -1,11 +1,12 @@
 import 'package:meta/meta.dart';
-import 'package:xml/xml.dart';
 
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/path/epub_path.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 
 const String _location = 'META-INF/encryption.xml';
 
@@ -43,23 +44,19 @@ final class EncryptedResource {
 List<EncryptedResource> parseEncryptionXml(String xml, DiagnosticSink sink) {
   final XmlDocument doc;
   try {
-    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
-    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
-    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    doc = parseXml(xml);
   } on XmlException catch (e) {
     _report(sink, 'Malformed encryption.xml: ${e.message}');
     return const [];
   }
+  final methods = _firstInside(doc, 'EncryptionMethod');
+  final references = _firstInside(doc, 'CipherReference');
   final result = <EncryptedResource>[];
   for (final data in doc.descendantElements.where(
     (e) => e.name.local == 'EncryptedData',
   )) {
-    final algorithm = _first(
-      data,
-      'EncryptionMethod',
-    )?.getAttribute('Algorithm');
-    final uri = _first(data, 'CipherReference')?.getAttribute('URI');
+    final algorithm = methods[data]?.getAttribute('Algorithm');
+    final uri = references[data]?.getAttribute('URI');
     if (algorithm == null || algorithm.isEmpty || uri == null || uri.isEmpty) {
       _report(sink, 'EncryptedData without Algorithm or URI; ignored.');
       continue;
@@ -74,11 +71,21 @@ List<EncryptedResource> parseEncryptionXml(String xml, DiagnosticSink sink) {
   return List.unmodifiable(result);
 }
 
-XmlElement? _first(XmlElement parent, String local) {
-  for (final e in parent.descendantElements) {
-    if (e.name.local == local) return e;
+/// Para cada elemento, o primeiro de nome local [local] dentro dele.
+///
+/// Linear também com `EncryptedData` aninhado: quem já tem o primeiro tem
+/// todos os ancestrais resolvidos, e a subida para nele.
+Map<XmlElement, XmlElement> _firstInside(XmlDocument doc, String local) {
+  final first = <XmlElement, XmlElement>{};
+  for (final e in doc.descendantElements) {
+    if (e.name.local != local) continue;
+    var outer = e.parentElement;
+    while (outer != null && !first.containsKey(outer)) {
+      first[outer] = e;
+      outer = outer.parentElement;
+    }
   }
-  return null;
+  return first;
 }
 
 void _report(DiagnosticSink sink, String message) => sink.report(
