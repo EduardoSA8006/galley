@@ -564,6 +564,10 @@ final class FlowLayouter {
       ? _pageTop
       : math.max(_pageTop, _lowest() - riseLimit);
 
+  /// O que [riseLimit] deixa subir. Sem o topo do capítulo, que só segura a
+  /// caixa: o conteúdo dela que passa dele não muda faixa publicada nenhuma.
+  double get _limit => _lowest() - riseLimit;
+
   /// Entradas do fluxo principal já entregues, a ordem de pintura das que
   /// eram lugares reservados e as que ganharam tamanho depois.
   int _drained = 0;
@@ -1507,7 +1511,7 @@ final class FlowLayouter {
   /// conteúdo dele (aninhado inclusive) não passar do limite de subida.
   double _intoLimit(int node, double top, _Out fragment) {
     final rise = _deepV(fragment, bare: true).top;
-    if (!(rise < 0)) return 0;
+    if (!(rise < 0) || _limit - (top + rise) <= _epsilon) return 0;
     return _intoPageV(
       node,
       top + rise,
@@ -5220,7 +5224,7 @@ final class FlowLayouter {
         final ceiling = !limited
             ? _pageTop
             : f.ceiling.isNaN
-            ? math.max(_ceiling, top - riseLimit)
+            ? math.max(_limit, top - riseLimit)
             : f.ceiling;
         if (ceiling - (top - rise) > _epsilon) {
           f.rise = rise;

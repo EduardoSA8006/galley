@@ -556,6 +556,56 @@ void main() {
     });
   });
 
+  // O limite é de uma tela, não o topo do capítulo: o que sobe pouco no
+  // começo dele fica onde sempre ficou.
+  group('subida pequena no começo do capítulo: nada muda', () {
+    for (final (name, head) in [
+      ('margem negativa', '<p style="margin-top:-6px">aaaa bbbb</p>'),
+      (
+        'margem negativa num bloco com padding',
+        '<div style="padding-top:2px"><p style="margin-top:-9px">aaaa</p></div>',
+      ),
+      (
+        'embutido com conteúdo acima da linha',
+        '<p>aaaa <span style="display:inline-block">'
+            '<span style="display:block;margin-top:-7px">bb</span></span></p>',
+      ),
+      (
+        'imagem em linha que passa do topo da linha',
+        '<p><img src="i.png" alt="" style="margin-top:-9px"/> aaaa</p>',
+      ),
+      (
+        'float com margem negativa',
+        '<div style="float:left;margin-top:-8px">bb</div><p>aaaa</p>',
+      ),
+      (
+        'tabela com margem negativa',
+        '<table style="margin-top:-8px"><tr><td>bb</td></tr></table>',
+      ),
+    ]) {
+      test(name, () async {
+        final c = chapter('$head${_p(3) * 6}');
+        final p = scrollPaginator([c]);
+        await finishChapterByUnits(p);
+        // Sem o cabeçalho: a referência crua não tem o início que o índice
+        // guarda.
+        List<String> drawn(List<PageContent> strips) => [
+          for (final s in strips) ...describeStrip(s, byLine: true).skip(1),
+        ];
+        final got = drawn(await stripsOf(p));
+        final want = drawn(referenceStripsOf(c));
+        final at = firstDifference(got, want, tolerance: kStripTolerance);
+        expect(
+          at,
+          -1,
+          reason:
+              '${got.elementAtOrNull(at < 0 ? 0 : at)} x '
+              '${want.elementAtOrNull(at < 0 ? 0 : at)}',
+        );
+      });
+    }
+  });
+
   test('alvo num float ainda em montagem, com o começo do parágrafo já '
       'pronto', () async {
     final body =
