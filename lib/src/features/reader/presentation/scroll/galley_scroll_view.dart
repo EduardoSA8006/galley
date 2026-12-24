@@ -1276,6 +1276,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// a posição da sessão ([_reported]) é a de antes.
   bool _topUnknown = false;
 
+  /// O topo informado é só o começo do capítulo ou da faixa, e não onde a
+  /// tela está; e os [ReaderSession.landings] de então.
+  bool _topInexact = false;
+  int _landings = 0;
+
   /// A origem da rolagem que levou o topo além do que está pronto: o
   /// movimento só conta quando o texto chega a ele.
   PageChangeOrigin? _heldMove;
@@ -1506,7 +1511,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final current = session.currentPage;
     if (current != null &&
         current.generation == strips.generation &&
-        (session.anchor != _reported || (_topUnknown && !session.topUnknown)) &&
+        (session.anchor != _reported ||
+            (_topUnknown && !session.topUnknown) ||
+            (_topInexact && session.landings != _landings)) &&
         !_jump) {
       _jump = true;
       _topUnknown = false;
@@ -1866,6 +1873,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
     final (top, exact) = _topAt(strips, offset, keep: session.anchor);
+    // Com um pedido esperando, o texto pode chegar aqui sem que a posição seja
+    // informada: o lugar vale até lá.
+    final place = _placeOf(strips, offset);
+    if (place != null || !session.hasPendingRequest) session.topPlace = place;
     var keys = render.visibleStrips;
     if (keys.isEmpty) {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
@@ -1928,6 +1939,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _accessibility = false;
       _userMoved = false;
     }
+    _topInexact = !exact;
+    _landings = session.landings;
     if (top == null) {
       // O topo passou do que está pronto: monta e pede o que aparece, e a
       // posição (o movimento e o repouso dela) espera o texto chegar.
@@ -2033,6 +2046,23 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _settleTimer?.cancel();
     _settleTimer = null;
     _settleDue = _settleHeld = false;
+  }
+
+  /// A faixa em que o topo está, se ela ainda não existe
+  /// ([ReaderSession.topPlace]).
+  PageKey? _placeOf(ScrollStrips strips, double offset) {
+    final model = strips.model;
+    final loc = model.locate(
+      offset + _insets.within(strips.stripHeight).top + _kEdgeSlack,
+    );
+    if (model.isExact(loc.spine) || loc.y < model.publishedOf(loc.spine)) {
+      return null;
+    }
+    return PageKey(
+      loc.spine,
+      (loc.y / strips.stripHeight).floor(),
+      strips.generation,
+    );
   }
 
   /// A posição no topo visível (deslocamento [offset]; abaixo do recuo de

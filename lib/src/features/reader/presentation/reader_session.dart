@@ -777,6 +777,17 @@ final class ReaderSession {
   bool get topUnknown => _topUnknown;
   bool _topUnknown = false;
 
+  /// Rolagem: a faixa em que o topo está, num trecho ainda sem texto (ela
+  /// pode nem existir ainda); `null` num trecho pronto. É de onde [turn]
+  /// anda.
+  PageKey? topPlace;
+
+  /// Quantos pedidos já trocaram a vista. Uma troca que cai na mesma âncora
+  /// que a vista informou (o começo de um capítulo ainda sem texto) também é
+  /// um salto.
+  int get landings => _landings;
+  int _landings = 0;
+
   /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
   /// inverteu, ou o leitor parou). Refaz a janela, a montagem e o foco; não
   /// mexe na âncora, nos movimentos do usuário ([userMoves]) nem emite
@@ -837,9 +848,19 @@ final class ReaderSession {
   @visibleForTesting
   List<ChapterDemand> get debugDemands => _demands;
 
+  /// O resto pedido antes do pedido em curso ([_dropDemands]): volta se ele
+  /// acaba na mesma tela, porque a vista, parada, não o pediria de novo.
+  (int?, bool, int?) _restBefore = (null, false, null);
+
+  void _restoreRest() {
+    final (spine, urgent, beside) = _restBefore;
+    if (spine != null) demandRest(spine, urgent: urgent, beside: beside);
+  }
+
   /// Zera as demandas de capítulo (o agendador solta os capítulos).
   void _dropDemands() {
     if (_rest.$1 != null) {
+      _restBefore = _rest;
       _rest = (null, false, null);
       _scheduler.demandRest(null, urgent: false);
     }
@@ -2102,6 +2123,7 @@ final class ReaderSession {
       _stopRepaginating();
       _mount();
       _focusMounted();
+      _restoreRest();
       return;
     }
     var view = _viewKeys(key);
@@ -2171,6 +2193,8 @@ final class ReaderSession {
     final wasReady = _status is ReaderReady;
     _request = null;
     _topUnknown = false;
+    topPlace = null;
+    _landings++;
     _current = key;
     _view = view;
     _anchor = _withHref(target);
@@ -2321,8 +2345,10 @@ final class ReaderSession {
   /// [_Request.delta] vistas adiante, parando na borda do livro.
   _Resolution _resolve(_Request request) {
     PageKey start;
+    var delta = request.delta;
     final base = request.base;
     final current = _current;
+    final place = topPlace;
     if (base != null || current == null || current.generation != _generation) {
       var pos = base ?? _anchor;
       final count = _paginator.chapterCount;
@@ -2361,11 +2387,31 @@ final class ReaderSession {
         return _Waiting(pos);
       }
       start = _viewStart(_keyOfGlobal(n));
+    } else if (place != null && place.generation == _generation) {
+      // O topo está num trecho sem texto: anda dali, e espera o destino.
+      final PageKey(:spine, :local, :generation) = place;
+      final index = _paginator.index;
+      final ready = index.pageCountOf(spine);
+      final to = local + delta;
+      if (to < 0 || (ready == 0 && index.isComplete(spine))) {
+        start = PageKey(spine, 0, generation);
+        if (to < 0) delta = to;
+      } else if (to < ready) {
+        return _Target(PageKey(spine, to, generation));
+      } else if (!index.isComplete(spine)) {
+        return _Waiting(
+          ready == 0
+              ? _withHref(DocumentPosition(spine, 0, 0))
+              : _positionOf(PageKey(spine, ready - 1, generation)),
+        );
+      } else {
+        // Acabou antes dali: a última faixa, para não pular texto.
+        return _Target(PageKey(spine, ready - 1, generation));
+      }
     } else {
       start = current;
     }
     var key = start;
-    var delta = request.delta;
     while (delta != 0) {
       final step = delta > 0 ? 1 : -1;
       final from = step > 0 ? (_viewKeys(key)?.last ?? key) : key;

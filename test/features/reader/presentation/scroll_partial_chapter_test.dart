@@ -111,7 +111,7 @@ class _Reader {
     int background = 1,
   }) async {
     for (var i = 0; !done(); i++) {
-      if (i > 3000) fail('não terminou');
+      if (i > 1000) fail('não terminou');
       await tick(background: background);
       each?.call();
     }
@@ -527,6 +527,98 @@ void main() {
         expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
         await r.close();
       }
+    });
+
+    // O topo num capítulo sem faixa nenhuma é informado como o começo dele:
+    // pedir esse começo ainda é um pedido.
+    testWidgets('sumário do capítulo em cujo esqueleto o leitor está: vai ao '
+        'começo dele', (tester) async {
+      final r = await _Reader.open(tester, [5, 800, 5], at: 2);
+      final model = r.sliver.strips!.model;
+      await r.scrollTo(model.offsetOf(2) - 2000);
+      expect(model.publishedOf(1), 0, reason: 'controle');
+      const target = DocumentPosition(1, 0, 0);
+      var landed = false;
+      final done = r.h.controller.goTo(target).then((_) => landed = true);
+      await r.until(() => landed);
+      await done;
+      await r.frame();
+      expect(r.scroll.pixels, closeTo(model.offsetOf(1), 0.5));
+      expect(r.topOf(1, 0), 0);
+      expect(r.h.state.position, target);
+      await r.close();
+    });
+
+    for (final (name, sizes, at, start) in [
+      ('do capítulo em montagem', [800, 5], 0, 6000.0),
+      ('de um capítulo sem texto nenhum', [5, 800, 5], 2, -6000.0),
+    ]) {
+      testWidgets('next e previous com o topo no esqueleto $name: uma tela a '
+          'partir dali, quando o texto chega', (tester) async {
+        for (final step in [1, -1]) {
+          final r = await _Reader.open(tester, sizes, at: at);
+          final model = r.sliver.strips!.model;
+          final chapter = sizes.indexOf(800);
+          await r.scrollTo(
+            start > 0 ? r.ready + start : model.offsetOf(at) + start,
+          );
+          final from = r.scroll.pixels - model.offsetOf(chapter);
+          var landed = false;
+          final done =
+              (step > 0 ? r.h.controller.next() : r.h.controller.previous())
+                  .then((_) => landed = true);
+          final before = r.scroll.pixels;
+          await r.tick(background: 1);
+          expect(r.scroll.pixels, before, reason: 'espera na tela atual');
+          await r.until(() => landed);
+          await done;
+          await r.frame();
+          final to = r.scroll.pixels - model.offsetOf(chapter);
+          // Na primeira linha inteira da faixa.
+          final strip = ((from / _h).floor() + step) * _h;
+          expect(to, inInclusiveRange(strip, strip + 30), reason: 'de $from');
+          expect(r.h.state.position!.spineIndex, chapter);
+          expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+          await r.close();
+        }
+      });
+    }
+
+    testWidgets('next no esqueleto de um capítulo que acaba antes dali: a '
+        'última tela dele, sem pular texto', (tester) async {
+      // Altura real bem abaixo da estimada.
+      final r = await _Reader.open(tester, [80, 60], lines: 20);
+      final model = r.sliver.strips!.model;
+      await r.scrollTo(model.offsetOf(1) - _h - 50);
+      final estimated = model.extentOf(0);
+      expect(r.h.engine.session!.topUnknown, isTrue, reason: 'controle');
+      var landed = false;
+      final done = r.h.controller.next().then((_) => landed = true);
+      await r.until(() => landed);
+      await done;
+      await r.frame();
+      expect(model.extentOf(0), lessThan(estimated - _h), reason: 'controle');
+      expect(r.h.state.position!.spineIndex, 0);
+      expect(
+        r.sliver.visibleStrips.first.local,
+        r.paginator.index.pageCountOf(0) - 1,
+      );
+      await r.close();
+    });
+
+    testWidgets('goTo na mesma tela durante a montagem: o resto do capítulo '
+        'continua', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      for (var i = 0; i < 3; i++) {
+        await r.tick(background: 1);
+      }
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      final done = r.h.controller.goTo(const DocumentPosition(0, 0, 0));
+      await r.tick();
+      await done;
+      // Só fatias de fundo: a ociosa não conta.
+      await r.until(() => r.paginator.index.isComplete(0));
+      await r.close();
     });
 
     testWidgets('com o topo no esqueleto, goTo à posição de antes volta a '
