@@ -232,28 +232,31 @@ void main() {
     await r.close();
   });
 
-  testWidgets('largura: da tabela, entre a página e 2,5 páginas; o limite do '
-      'app vale', (tester) async {
-    // Palavras de 2 letras a 8 px: n palavras têm 24n − 8 px.
-    for (final (a, b, width) in [
-      (5, 5, 388.0),
-      (10, 10, 464.0),
-      (90, 10, 970.0),
-    ]) {
-      final r = await _Rig.open(
-        tester,
-        _wide(a, b).replaceAll(RegExp('(?<=[ab])[0-9]+'), 'x'),
-      );
-      await r.show(r.view(await r.table('t')));
-      expect(r.page, 388);
-      expect(r.width, width, reason: '$a, $b');
-      expect(r.strips().first.pageSize.width, width);
-      await r.pump(SizedBox(width: 300, child: r.view(await r.table('t'))));
-      await r.settle();
-      expect(r.width, 300);
-      await r.close();
-    }
-  });
+  testWidgets(
+    'largura: da tabela, entre a área de texto e 2,5 páginas; o limite do '
+    'app vale',
+    (tester) async {
+      // Palavras de 2 letras a 8 px: n palavras têm 24n − 8 px.
+      for (final (a, b, width) in [
+        (5, 5, 340.0),
+        (10, 10, 464.0),
+        (90, 10, 970.0),
+      ]) {
+        final r = await _Rig.open(
+          tester,
+          _wide(a, b).replaceAll(RegExp('(?<=[ab])[0-9]+'), 'x'),
+        );
+        await r.show(r.view(await r.table('t')));
+        expect(r.page, 388);
+        expect(r.width, width, reason: '$a, $b');
+        expect(r.strips().first.pageSize.width, width);
+        await r.pump(SizedBox(width: 300, child: r.view(await r.table('t'))));
+        await r.settle();
+        expect(r.width, 300);
+        await r.close();
+      }
+    },
+  );
 
   testWidgets('letra maior: a largura acompanha, sem piscar', (tester) async {
     final r = await _Rig.open(tester, _wide(12, 12));
@@ -277,14 +280,14 @@ void main() {
   ) async {
     final r = await _Rig.open(tester, _wide(5, 5));
     await r.show(r.view(await r.table('t')));
-    expect(r.width, 388);
+    expect(r.width, 340);
     r.h.controller.engineAttach(700, 340);
     await r.until(() {
       expect(r.waiting, isFalse);
-      return r.width == 700;
+      return r.width == 652;
     });
     await r.settle();
-    expect(r.width, 700);
+    expect(r.width, 652);
     await r.close();
   });
 
@@ -379,7 +382,9 @@ void main() {
       expect(taps, 2);
       expect(r.h.events, [
         const ReaderInteraction(kind: InteractionKind.tap),
-        isA<InternalLinkTapped>().having((e) => e.fromNote, 'nota', isFalse),
+        isA<InternalLinkTapped>()
+            .having((e) => e.fromNote, 'nota', isFalse)
+            .having((e) => e.fromTable, 'tabela', isTrue),
       ]);
 
       // O leitor de tela segue o link.
@@ -553,6 +558,95 @@ void main() {
       await r.close();
     });
   }
+
+  group('errorBuilder:', () {
+    const error = Key('erro');
+    const waiting = SizedBox(key: _placeholder);
+    bool shows(Key key) => find.byKey(key).evaluate().isNotEmpty;
+    GalleyTableView view(GalleyController c, ReaderTable table) =>
+        GalleyTableView(
+          controller: c,
+          table: table,
+          placeholder: waiting,
+          errorBuilder: (_) => const SizedBox.expand(key: error),
+        );
+
+    for (final fault in ['worker', 'medida', 'layout', 'outro livro']) {
+      testWidgets('$fault: na espera, o placeholder; na falha, o do app, na '
+          'área visível; a próxima troca tenta de novo', (tester) async {
+        final r = await _Rig.open(tester, _wide(5, 5));
+        final table = await r.table(
+          't',
+          fingerprint: fault == 'outro livro' ? 'outro' : null,
+        );
+        if (fault == 'worker') r.h.source.tableError = StateError('caiu');
+        if (fault == 'medida') r.measurer.broken = true;
+        if (fault == 'layout') r.measurer.brokenLayout = true;
+        await r.pumpFree(view(r.h.controller, table));
+        expect((shows(_placeholder), shows(error)), (true, false));
+        await r.settle();
+        expect((shows(_placeholder), shows(error)), (false, true));
+        expect(tester.getSize(find.byKey(error)), const Size(800, 600));
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        r.h.source.tableError = null;
+        r.measurer
+          ..broken = false
+          ..brokenLayout = false;
+        r.h.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.25),
+        );
+        await r.until(() => shows(_placeholder));
+        expect(shows(error), isFalse);
+        await r.settle();
+        expect(shows(_placeholder), isFalse);
+        expect(shows(error), fault == 'outro livro');
+        await r.close();
+      });
+    }
+
+    testWidgets('sem livro, a falha; com ele abrindo, a espera; depois, a '
+        'tabela; com ele fechado, a falha', (tester) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      final table = await r.table('t');
+      final h = ControllerHarness()..settler = tester.pump;
+      await r.show(view(h.controller, table));
+      expect((shows(_placeholder), shows(error)), (false, true));
+      // Antes de o leitor medir a área, o livro ainda não está montado.
+      final opening = h.controller.open(r.book);
+      await tester.pump();
+      expect(h.state.status, isA<ReaderOpening>());
+      expect(readerNoteKitOf(h.controller), isNull);
+      expect((shows(_placeholder), shows(error)), (true, false));
+      h.controller.engineAttach(388, 600);
+      await tester.pump();
+      expect((shows(_placeholder), shows(error)), (true, false));
+      for (var i = 0; i < 200 && !shows(error); i++) {
+        await tester.pump();
+        await h.driver.pump();
+        if (find.byType(GalleyPage).evaluate().isNotEmpty) break;
+      }
+      await opening;
+      expect((shows(_placeholder), shows(error)), (false, false));
+      h.controller.dispose();
+      await r.show(view(h.controller, table));
+      expect((shows(_placeholder), shows(error)), (false, true));
+      await r.close();
+    });
+
+    testWidgets('a tabela na tela fica se a troca falha', (tester) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      await r.show(view(r.h.controller, await r.table('t')));
+      r.h.source.tableError = StateError('caiu');
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.25),
+      );
+      await r.settle();
+      expect(r.strips(), isNotEmpty);
+      expect((shows(_placeholder), shows(error)), (false, false));
+      await r.close();
+    });
+  });
 
   testWidgets('tabela sem nada: o placeholder fica, sem diagnóstico', (
     tester,
@@ -1195,10 +1289,53 @@ void main() {
       await r.settle();
       expect(outer, 1);
       expect(r.h.events.whereType<InternalLinkTapped>(), isEmpty);
-      await tester.tapAt(const Offset(66, 10));
+      await tester.tapAt(const Offset(42, 10));
       await r.settle();
       expect(outer, 1);
       expect(r.h.events.whereType<InternalLinkTapped>(), hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('nota, link interno e externo: fromTable verdadeiro, pelo '
+        'toque e pelo leitor de tela', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(
+        tester,
+        '<p id="alvo">Alvo.</p><table id="t"><tr>'
+        '<td><a href="http://x">fora</a></td>'
+        '<td><a href="#alvo">dentro</a></td>'
+        '<td><a epub:type="noteref" href="#n">nota</a></td></tr></table>'
+        '<aside epub:type="footnote" id="n"><p>Texto.</p></aside>',
+        css: css,
+      );
+      await r.show(r.view(await r.table('t')));
+      Object origin(ReaderEvent e) => switch (e) {
+        ExternalLinkTapped() => ('fora', e.fromTable, e.fromNote),
+        InternalLinkTapped() => ('dentro', e.fromTable, e.fromNote),
+        NoteTapped() => ('nota', e.fromTable, e.fromNote),
+        _ => e,
+      };
+      for (final label in ['fora', 'dentro', 'nota']) {
+        final link = find.semantics.byLabel(label);
+        final node = link.evaluate().single;
+        r.h.events.clear();
+        await tester.tapAt(
+          MatrixUtils.transformRect(
+            node.transform ?? Matrix4.identity(),
+            node.rect,
+          ).center,
+        );
+        await r.settle();
+        tester.semantics.tap(link);
+        await r.settle();
+        expect(r.h.events.map(origin), [
+          const ReaderInteraction(kind: InteractionKind.tap),
+          (label, true, false),
+          const ReaderInteraction(kind: InteractionKind.accessibility),
+          (label, true, false),
+        ]);
+      }
+      semantics.dispose();
       await r.close();
     });
 
@@ -1231,7 +1368,9 @@ void main() {
             minWidth: viewport.maxWidth,
             minHeight: viewport.maxHeight,
           ),
-          child: Center(child: view),
+          child: Center(
+            child: Padding(padding: const EdgeInsets.all(16), child: view),
+          ),
         ),
       ),
     );
@@ -1291,11 +1430,11 @@ void main() {
           const screen = Size(800, 600);
           expect(
             rect.left,
-            closeTo(math.max(0, (screen.width - rect.width) / 2), 0.01),
+            closeTo(math.max(16, (screen.width - rect.width) / 2), 0.01),
           );
           expect(
             rect.top,
-            closeTo(math.max(0, (screen.height - rect.height) / 2), 0.01),
+            closeTo(math.max(16, (screen.height - rect.height) / 2), 0.01),
           );
           expect(rect.width < 800 && rect.height < 600, small);
 
@@ -1311,6 +1450,65 @@ void main() {
         });
       }
     }
+  });
+
+  testWidgets('com leitor de tela, numa rolagem nos dois sentidos: ele chega a '
+      'todo link da tabela, também aos de fora da tela', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final rows = [
+      for (var i = 0; i < 200; i++)
+        '<tr><td><a href="http://x/$i">elo$i</a></td>'
+            '<td>${_words(120, 'w')}</td>'
+            '<td><a href="http://y/$i">fim$i</a></td></tr>',
+    ].join();
+    final r = await _Rig.open(tester, '<table id="t">$rows</table>');
+    final table = await r.table('t');
+    await r.pump(
+      LayoutBuilder(
+        builder: (context, viewport) => SingleChildScrollView(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: viewport.maxWidth,
+                minHeight: viewport.maxHeight,
+              ),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: r.view(table),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await r.settle();
+    expect(r.width, greaterThan(800));
+    expect(find.semantics.byLabel('fim199'), findsNothing);
+    // Como o leitor de tela: vai ao último link que existe, que a rolagem traz
+    // para a tela, até não haver outro.
+    final links = find.semantics.byFlag(SemanticsFlag.isLink);
+    final seen = <String>{};
+    for (var i = 0; i < 200 && !seen.contains('fim199'); i++) {
+      final nodes = links.evaluate().toList();
+      seen.addAll(nodes.map((n) => n.label));
+      nodes.last.owner!.performAction(
+        nodes.last.id,
+        SemanticsAction.showOnScreen,
+      );
+      await tester.pumpAndSettle();
+      await r.settle();
+    }
+    expect(seen, hasLength(400));
+    final last = find.semantics.byLabel('fim199');
+    r.h.events.clear();
+    tester.semantics.tap(last);
+    await r.settle();
+    expect(r.h.events.whereType<ExternalLinkTapped>().single.uri.path, '/199');
+    semantics.dispose();
+    await r.close();
   });
 
   group('na espera,', () {

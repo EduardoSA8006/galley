@@ -251,7 +251,7 @@ final subscription = controller.events.listen((event) {
 - `InternalLinkTapped`: um link para outro ponto do livro; chame `goTo` se quiser segui-lo.
 - `ExternalLinkTapped`: um link para fora do livro.
 
-Os eventos que vêm de dentro de uma nota aberta têm `fromNote: true`. Um toque com uma seleção ativa só limpa a seleção.
+Os eventos que vêm de dentro de uma nota aberta têm `fromNote: true`, e os de uma tabela ampliada (veja [Leitura](reading.md#tabelas)) têm `fromTable: true`. Um toque com uma seleção ativa só limpa a seleção.
 
 ## Notas
 

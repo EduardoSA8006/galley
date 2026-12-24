@@ -25,6 +25,8 @@ import 'package:galley/src/features/document/domain/document_tree.dart'
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart'
+    show LayoutRect;
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show rectsForRange, wordRangeAtPoint;
@@ -44,9 +46,11 @@ import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/domain/notes.dart' show subtreeEnd;
 import 'package:galley/src/features/reading/domain/reading_text.dart'
     show ReadingText, callIsSuperscript;
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
@@ -155,6 +159,7 @@ final class _NoteAsk {
     this.entry,
     this.generation, {
     this.fromNote = false,
+    this.fromTable = false,
   });
   final int token;
   final int spine;
@@ -163,7 +168,15 @@ final class _NoteAsk {
 
   /// O toque veio de dentro de uma nota aberta (`GalleyNoteView`).
   final bool fromNote;
+
+  /// O toque veio de uma tabela ampliada (`GalleyTableView`).
+  final bool fromTable;
 }
+
+/// Tamanho do nome que o leitor de tela dá a uma tabela, tirado do livro.
+const int _kTableNameLength = 120;
+
+final RegExp _blanks = RegExp(r'\s+');
 
 /// [PageLinkSemantics] sobre a sessão.
 final class _LinkSemantics extends ChangeNotifier implements PageLinkSemantics {
@@ -244,6 +257,7 @@ final class ReaderSession {
     this._chapters,
     this._releaseEpoch,
     this._imageOf,
+    this._bookFingerprint,
   }) : _readings = readings,
        _scheduler = scheduler,
        _pages = pages,
@@ -279,6 +293,9 @@ final class ReaderSession {
 
   /// Cria o [ReaderImage] dos eventos; sem ela, nenhuma imagem é ativada.
   final ReaderImageFactory? _imageOf;
+
+  /// `EpubBook.contentFingerprint`, a identidade das tabelas dos eventos.
+  final String? _bookFingerprint;
 
   /// Libera a época de um fragmento de nota que saiu de uso.
   final void Function(int styleEpoch)? _releaseEpoch;
@@ -1398,8 +1415,8 @@ final class ReaderSession {
   ) {
     if (_disposed || targets.isEmpty || selection.isActive) return null;
     try {
-      final hit = _targetUnder(viewportPoint);
-      if (hit == null || !targets.contains(hit.target)) return null;
+      final hit = _targetUnder(viewportPoint, targets);
+      if (hit == null) return null;
       return hasLinkAt(viewportPoint) ? null : hit;
     } on Object {
       return null;
@@ -1411,7 +1428,7 @@ final class ReaderSession {
   bool isStillAt(ActivationHit hit, ui.Offset viewportPoint) {
     if (_disposed) return false;
     try {
-      return hit.isSameAs(_targetUnder(viewportPoint));
+      return hit.isSameAs(_targetUnder(viewportPoint, {hit.target}));
     } on Object {
       return false;
     }
@@ -1431,10 +1448,111 @@ final class ReaderSession {
     return () {
       if (_disposed) return;
       final item = _imageOn(key, node);
-      final hit = item == null ? null : _imageHit(key, item);
+      final hit = item == null
+          ? null
+          : _hitOf(ActivationTarget.image, key, node);
       if (hit != null) activate(hit, via: InteractionKind.accessibility);
     };
   }
+
+  /// As tabelas-alvo da página [key] para o leitor de tela, uma vez cada (a
+  /// de dentro de outra é da de fora). O nome é o da legenda; sem ela,
+  /// [label], o do app; sem os dois, o começo do texto. A que não tem nada que
+  /// ler não ganha nó. A ação dispara na hora.
+  ///
+  /// Sem o texto do capítulo, pede-o e devolve a lista vazia ([linkSemantics]
+  /// avisa quando ele chega). Nunca lança.
+  List<PageTableNode> tableNodesOf(PageKey key, {String? label}) {
+    final readings = _readings;
+    if (_disposed || readings == null) return const [];
+    try {
+      final content = _pages.snapshotOf(key)?.content;
+      if (content == null) return const [];
+      final targets = _tableTargets(content);
+      final out = <PageTableNode>[];
+      for (final item in content.items) {
+        if (item is! TableRegionItem) continue;
+        final node = item.node;
+        if (_outermostTable(key.spine, targets, node) != node) continue;
+        final rect = _drawnRect(content, _rectOf(item.rect));
+        if (rect.isEmpty) continue;
+        final reading = readings.peek(key.spine);
+        if (reading == null) {
+          _requestLinks(key.spine);
+          return const [];
+        }
+        final (name, ofBook) = _tableName(key.spine, node, reading.text, label);
+        if (name.isEmpty) continue;
+        out.add((
+          label: name,
+          ofBook: ofBook,
+          rect: rect,
+          onTap: () {
+            final hit = _hitOf(ActivationTarget.table, key, node);
+            if (hit != null) activate(hit, via: InteractionKind.accessibility);
+          },
+        ));
+      }
+      return out;
+    } on Object {
+      return const [];
+    }
+  }
+
+  /// O nome da tabela do elemento [node] e se ele vem do livro.
+  (String, bool) _tableName(
+    int spine,
+    int node,
+    ReadingText text,
+    String? label,
+  ) {
+    final tree = _paginator.treeOf(spine);
+    if (tree != null) {
+      // A legenda é o primeiro elemento da tabela.
+      var first = tree.firstChildOf(node);
+      while (first >= 0 && tree.kindOf(first) != NodeKind.element) {
+        first = tree.nextSiblingOf(first);
+      }
+      if (first >= 0 &&
+          tree.localNameOf(first) == 'caption' &&
+          tree.namespaceOf(first) == Namespaces.xhtml) {
+        final caption = _headOf(text, spine, first, subtreeEnd(tree, first));
+        if (caption.isNotEmpty) return (caption, true);
+      }
+    }
+    final own = label?.trim() ?? '';
+    if (own.isNotEmpty) return (own, false);
+    final end = tree == null ? text.nodeCount : subtreeEnd(tree, node);
+    return (_headOf(text, spine, node, end), true);
+  }
+
+  /// O começo do texto dos nós `[from, to)`, numa linha só, com no máximo
+  /// [_kTableNameLength] caracteres mais as reticências; sem texto, o dos
+  /// `alt` das imagens deles.
+  static String _headOf(ReadingText text, int spine, int from, int to) {
+    final start = DocumentPosition(spine, from, 0);
+    final end = DocumentPosition(spine, to, 0);
+    final a = text.offsetOf(start);
+    final b = text.endOffsetOf(end);
+    // Só o começo: a tabela pode ter milhares de células.
+    var cut = math.min(b, a + 4 * _kTableNameLength);
+    var head = a < cut ? _oneLine(text.text.substring(a, cut)) : '';
+    if (head.isEmpty) {
+      cut = b;
+      head = _oneLine(_linkLabel(text, start, end));
+    }
+    if (head.length <= _kTableNameLength) return cut < b ? '$head…' : head;
+    var last = head.lastIndexOf(' ', _kTableNameLength);
+    if (last <= 0) {
+      last = _kTableNameLength;
+      // Não parte um par substituto.
+      if (head.codeUnitAt(last - 1) & 0xFC00 == 0xD800) last--;
+    }
+    return '${head.substring(0, last)}…';
+  }
+
+  static String _oneLine(String s) =>
+      s.replaceAll('\uFFFC', '').replaceAll(_blanks, ' ').trim();
 
   /// Ativa [hit] (toque duplo ou leitor de tela, [via]): emite o
   /// [ReaderInteraction] e o evento do alvo, com o retângulo de agora. Nada
@@ -1445,6 +1563,8 @@ final class ReaderSession {
       switch (hit.target) {
         case ActivationTarget.image:
           _activateImage(hit, via);
+        case ActivationTarget.table:
+          _activateTable(hit, via);
       }
     } on Object {
       // Sem evento.
@@ -1453,7 +1573,7 @@ final class ReaderSession {
 
   void _activateImage(ActivationHit hit, InteractionKind via) {
     final item = _imageOn(hit.page, hit.node);
-    final rect = _visibleImageRect(hit.page, hit.node);
+    final rect = _visibleRect(hit.target, hit.page, hit.node);
     final size = item == null ? null : _paginator.imageSizeOf(item.path);
     final create = _imageOf;
     if (item == null || rect == null || size == null || create == null) return;
@@ -1467,6 +1587,24 @@ final class ReaderSession {
     _events.add(ImageActivated(image: image, anchorRect: rect));
   }
 
+  void _activateTable(ActivationHit hit, InteractionKind via) {
+    final content = _pages.snapshotOf(hit.page)?.content;
+    final rect = _visibleRect(hit.target, hit.page, hit.node);
+    if (content == null || rect == null) return;
+    for (final item in content.items) {
+      if (item is! TableRegionItem || item.node != hit.node) continue;
+      final table = ReaderTable(
+        position: _withHref(DocumentPosition(hit.spine, hit.node, 0)),
+        naturalWidth: item.naturalWidth,
+        isSqueezed: item.squeezed,
+        bookFingerprint: _bookFingerprint,
+      );
+      reportInteraction(via);
+      _events.add(TableActivated(table: table, anchorRect: rect));
+      return;
+    }
+  }
+
   /// A imagem do elemento [node] na página [key], ou `null`.
   ImageItem? _imageOn(PageKey key, int node) {
     final content = _pages.snapshotOf(key)?.content;
@@ -1477,7 +1615,12 @@ final class ReaderSession {
     return null;
   }
 
-  ActivationHit? _targetUnder(ui.Offset viewportPoint) {
+  /// O alvo de [targets] desenhado sob [viewportPoint]; a imagem vence a
+  /// tabela em que está.
+  ActivationHit? _targetUnder(
+    ui.Offset viewportPoint,
+    Set<ActivationTarget> targets,
+  ) {
     for (final (key, rect) in _geometry.reversed) {
       if (!_inRect(rect, viewportPoint)) continue;
       final content = _pages.snapshotOf(key)?.content;
@@ -1487,11 +1630,45 @@ final class ReaderSession {
       for (final item in content.items.reversed) {
         if (item is! ImageItem) continue;
         if (!_drawnRect(content, _paintedRect(item)).contains(local)) continue;
-        return _isImageTarget(key.spine, item) ? _imageHit(key, item) : null;
+        if (targets.contains(ActivationTarget.image) &&
+            _isImageTarget(key.spine, item)) {
+          return _hitOf(ActivationTarget.image, key, item.node);
+        }
+        if (_isLinked(key.spine, item.node)) return null;
+        break;
+      }
+      if (!targets.contains(ActivationTarget.table)) return null;
+      for (final item in content.items) {
+        if (item is! TableRegionItem) continue;
+        if (!_drawnRect(content, _rectOf(item.rect)).contains(local)) continue;
+        final node = _outermostTable(
+          key.spine,
+          _tableTargets(content),
+          item.node,
+        );
+        return _hitOf(ActivationTarget.table, key, node);
       }
       return null;
     }
     return null;
+  }
+
+  /// Os elementos das tabelas-alvo de [content].
+  static Set<int> _tableTargets(PageContent content) => {
+    for (final item in content.items)
+      if (item is TableRegionItem) item.node,
+  };
+
+  /// A tabela de [targets] mais de fora em que a do elemento [node] está (ela
+  /// mesma, se nenhuma).
+  int _outermostTable(int spine, Set<int> targets, int node) {
+    final tree = targets.length < 2 ? null : _paginator.treeOf(spine);
+    if (tree == null) return node;
+    var out = node;
+    for (var n = tree.parentOf(node); n >= 0; n = tree.parentOf(n)) {
+      if (targets.contains(n)) out = n;
+    }
+    return out;
   }
 
   /// A imagem [item] do capítulo [spine] vale a ampliação: não é enfeite
@@ -1527,23 +1704,23 @@ final class ReaderSession {
     return false;
   }
 
-  ActivationHit? _imageHit(PageKey key, ImageItem item) {
-    final rect = _visibleImageRect(key, item.node);
+  ActivationHit? _hitOf(ActivationTarget target, PageKey key, int node) {
+    final rect = _visibleRect(target, key, node);
     return rect == null
         ? null
         : ActivationHit(
             owner: this,
-            target: ActivationTarget.image,
+            target: target,
             page: key,
-            node: item.node,
+            node: node,
             anchorRect: rect,
           );
   }
 
-  /// A parte visível da imagem [node] na página [key], na área do leitor;
-  /// na rolagem, a união das partes de todas as faixas na tela. `null` se
-  /// nada dela está na tela.
-  ui.Rect? _visibleImageRect(PageKey key, int node) {
+  /// A parte visível do alvo [node] na página [key], na área do leitor; na
+  /// rolagem, a união das partes de todas as faixas na tela. `null` se nada
+  /// dele está na tela.
+  ui.Rect? _visibleRect(ActivationTarget target, PageKey key, int node) {
     final config = _paginator.config;
     final scroll = config.mode == ReadingMode.scroll;
     final area = ui.Rect.fromLTWH(
@@ -1558,10 +1735,17 @@ final class ReaderSession {
       final content = _pages.snapshotOf(page)?.content;
       if (content == null) continue;
       for (final item in content.items) {
-        if (item is! ImageItem || item.node != node) continue;
+        final drawn = switch (item) {
+          ImageItem() when target == ActivationTarget.image =>
+            item.node == node ? _paintedRect(item) : null,
+          TableRegionItem() when target == ActivationTarget.table =>
+            item.node == node ? _rectOf(item.rect) : null,
+          _ => null,
+        };
+        if (drawn == null) continue;
         final part = _drawnRect(
           content,
-          _paintedRect(item),
+          drawn,
         ).shift(rect.topLeft).intersect(area);
         if (part.isEmpty) continue;
         out = out?.expandToInclude(part) ?? part;
@@ -1570,11 +1754,13 @@ final class ReaderSession {
     return out;
   }
 
+  static ui.Rect _rectOf(LayoutRect r) =>
+      ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+
   /// A parte da caixa de [item] que a imagem ocupa, pelo `object-fit`, em
   /// coordenadas da página (ver o pintor); o resto da caixa é página.
   ui.Rect _paintedRect(ImageItem item) {
-    final r = item.rect;
-    final box = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+    final box = _rectOf(item.rect);
     final size = _paginator.imageSizeOf(item.path);
     if (size == null || !(size.width > 0 && size.height > 0)) return box;
     final (width, height) = fittedImageSize(
@@ -1661,10 +1847,10 @@ final class ReaderSession {
   }
 
   /// Toque (ou ação de acessibilidade) no link [entry] do capítulo [spine]
-  /// numa tabela ampliada, como [tapNoteLink].
+  /// **numa tabela ampliada**, como [tapNoteLink], com `fromTable: true`.
   bool tapTableLink(int spine, LinkEntry entry) {
     try {
-      return _activateLink(spine, entry);
+      return _activateLink(spine, entry, fromTable: true);
     } on Object {
       return false;
     }
@@ -1701,7 +1887,12 @@ final class ReaderSession {
 
   /// Ativa o link [entry] de [spine] (toque ou semântica); `true` se ficou
   /// com o toque. Um toque novo invalida a resposta pendente do anterior.
-  bool _activateLink(int spine, LinkEntry entry, {bool fromNote = false}) {
+  bool _activateLink(
+    int spine,
+    LinkEntry entry, {
+    bool fromNote = false,
+    bool fromTable = false,
+  }) {
     if (_disposed) return false;
     switch (entry.kind) {
       case LinkKind.external:
@@ -1709,7 +1900,13 @@ final class ReaderSession {
         if (uri == null) return false;
         _linkToken++;
         _nextNote = null;
-        _events.add(ExternalLinkTapped(uri: uri, fromNote: fromNote));
+        _events.add(
+          ExternalLinkTapped(
+            uri: uri,
+            fromNote: fromNote,
+            fromTable: fromTable,
+          ),
+        );
         return true;
       case LinkKind.internal:
         final path = entry.targetPath;
@@ -1727,7 +1924,14 @@ final class ReaderSession {
         }
         final token = ++_linkToken;
         _askNote(
-          _NoteAsk(token, spine, entry, _noteGeneration, fromNote: fromNote),
+          _NoteAsk(
+            token,
+            spine,
+            entry,
+            _noteGeneration,
+            fromNote: fromNote,
+            fromTable: fromTable,
+          ),
         );
         return true;
     }
@@ -1806,6 +2010,7 @@ final class ReaderSession {
             detection: fragment.detection,
           ),
           fromNote: ask.fromNote,
+          fromTable: ask.fromTable,
         ),
       );
       return;
@@ -1831,6 +2036,7 @@ final class ReaderSession {
       InternalLinkTapped(
         target: _withHref(DocumentPosition(spine, node, 0)),
         fromNote: ask.fromNote,
+        fromTable: ask.fromTable,
       ),
     );
   }

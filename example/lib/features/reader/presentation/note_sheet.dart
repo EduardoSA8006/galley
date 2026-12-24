@@ -12,23 +12,33 @@ Future<void> showNoteSheet(
   BuildContext context, {
   required GalleyController controller,
   required ValueListenable<ReaderNote> current,
+  required ValueChanged<ReaderNote> onGoTo,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
-  builder: (_) => NoteSheet(controller: controller, current: current),
+  builder: (_) =>
+      NoteSheet(controller: controller, current: current, onGoTo: onGoTo),
 );
 
 /// Conteúdo da folha da nota: o texto e "Ir para a nota".
 class NoteSheet extends StatelessWidget {
   /// Cria a folha.
-  const NoteSheet({super.key, required this.controller, required this.current});
+  const NoteSheet({
+    super.key,
+    required this.controller,
+    required this.current,
+    required this.onGoTo,
+  });
 
   /// Controller do leitor.
   final GalleyController controller;
 
   /// A nota mostrada agora.
   final ValueListenable<ReaderNote> current;
+
+  /// Vai ao lugar da nota no livro; fecha a folha.
+  final ValueChanged<ReaderNote> onGoTo;
 
   @override
   Widget build(BuildContext context) {
@@ -65,10 +75,7 @@ class NoteSheet extends StatelessWidget {
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     key: const Key('note-goto'),
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      controller.goTo(note.target);
-                    },
+                    onPressed: () => onGoTo(note),
                     child: const Text('Ir para a nota'),
                   ),
                 ),

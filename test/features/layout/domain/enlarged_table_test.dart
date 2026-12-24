@@ -243,7 +243,12 @@ void main() {
         final m = await _View(row(cell)).measure();
         // A imagem, a palavra e as bordas das células (e da de dentro).
         expect(m.min, inInclusiveRange(340 + 32 + 4, 340 + 32 + 6));
-        final view = tableViewWidth(page: 340, min: m.min, max: m.max);
+        final view = tableViewWidth(
+          page: 340,
+          area: 340,
+          min: m.min,
+          max: m.max,
+        );
         expect(view, 850);
         final [image, text] = [
           for (final w in await _View(row(cell)).widths(view))
