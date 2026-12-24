@@ -2717,9 +2717,14 @@ renderizar não pode sentir nada:
   - na rolagem, a tabela que cruza faixas tem um nó por faixa à vista, como a
     imagem;
   - tabela só com imagens sem `alt` não ganha nó: não há o que ler.
-- **`LinkLongPressed`**: interno → prévia do alvo (o mesmo fragmento das
-  notas, sem saltar); externo → o app oferece copiar/abrir. Hoje o toque
-  longo num link inicia seleção.
+- **Toque longo em link: feito** (`longPressTargets` e `LinkLongPressed`;
+  spec 2026-12-24-galley-030-toque-longo-link-design.md). Falta:
+  - conferir em aparelho o toque longo em Android e iOS e a ação pelo TalkBack
+    e pelo VoiceOver, antes do release da 0.3.0;
+  - a linha do `switch` exaustivo sobre `ReaderEvent` no guia de migração
+    0.2 → 0.3, que ainda não existe;
+  - depois da 0.3.0: prévia do destino de um link comum (o mesmo fragmento das
+    notas, sem saltar) e botão direito do mouse.
 - **`BookEndReached`**: emitido uma vez ao chegar à última página/fim da
   rolagem (para "próximo volume", avaliação, marcar como lido). Dá para
   derivar de `PageChanged`, mas todo app refaz a conta e erra com a
@@ -2728,8 +2733,7 @@ renderizar não pode sentir nada:
   com `position.spine` basta (provável: basta; só documentar o padrão).
 
 **Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
-mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
-própria.
+mostra a receita com `PageChanged` e `position`). `LinkLongPressed`.
 
 ## Vista da tabela ampliada (0.3.0, PRs 6a e 6b)
 
