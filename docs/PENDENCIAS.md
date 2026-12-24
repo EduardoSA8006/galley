@@ -2701,6 +2701,28 @@ renderizar não pode sentir nada:
 mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
 própria.
 
+## Vista da tabela ampliada (0.3.0, PR 6a)
+
+`GalleyTableView`, ainda fora da API (o PR 6b publica). Limites conhecidos:
+
+- **Imagem muito larga numa célula** (1.800 px): a coluna da imagem fica com a
+  largura dela e as de texto caem na mínima, uma palavra por linha. É o que a
+  fórmula aprovada dá: a largura mínima da tabela não tem teto.
+- **Fundo escuro posto num elemento de fora da tabela, com letra clara, e
+  leitor sem tema:** a vista mostra só a tabela, então a letra clara fica sobre
+  o fundo do app. Com tema, a cor do tema vale. Ideia: levar o fundo do
+  ancestral mais próximo que o tenha.
+- **Leitor de tela:** o texto é o da tabela inteira, mas um link só existe
+  quando a linha dele está à vista: o Flutter tira da semântica o que o
+  `InteractiveViewer` recorta, e ele não anda pelo leitor de tela.
+- **`toImage` da vista inteira** sai com buracos fora da parte à vista: só ela
+  e a vizinhança ficam montadas.
+- **Tabela enorme demora a aparecer:** 1.800 células levam de 1,8 s a 2,9 s num
+  PC, em AOT, quase tudo espera entre quadros (medir e montar soma 0,2 a 0,4 s,
+  em fatias de 4 ms). O app mostra o `placeholder`. Falta medir em celular.
+- **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
+  refeito, e a vista segue com a largura da página antiga até ele voltar.
+
 ## Ideias do ReadEra 26.11 (0.3.0)
 
 Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
