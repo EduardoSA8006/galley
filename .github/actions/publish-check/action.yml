@@ -26,8 +26,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.directory }}
       run: |
-        sudo apt-get update -q
-        sudo apt-get install -y -q --no-install-recommends webp
+        "$GITHUB_ACTION_PATH/../../scripts/apt-install.sh" webp
     # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
     # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
     - name: Instalar o pana
