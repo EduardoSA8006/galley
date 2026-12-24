@@ -8,6 +8,7 @@
 * Added `GalleyReader.doubleTapTargets`: a double tap on an image emits `ImageActivated`, with the image path, its alternative text, its rectangle and `load()` for the original bytes. Off by default; when on, only a tap on an image waits for a possible second tap. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 * Added `TableActivated` and `GalleyTableView`: with `ActivationTarget.table` in `doubleTapTargets`, a double tap on a table that is squeezed or wraps on the page can open it at its natural width, with the book's formatting and links. The app provides the screen around it, zoom and the close button; `errorBuilder` shows its own message when the table cannot be shown. Tables with a link in half of their rows or more, such as a table of contents, are not targets. Screen readers can activate the table, named by its caption or by `GalleyReader.tableSemanticLabel`. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 * Added `fromTable` to `NoteTapped`, `InternalLinkTapped` and `ExternalLinkTapped`: `true` when the tap came from a `GalleyTableView`.
+* Added `longPressTargets` to `GalleyReader`, `GalleyNoteView` and `GalleyTableView`: with `LongPressTarget.link`, a long press on a link emits `LinkLongPressed`, with the kind of link (`ExternalLink`, `InternalLink` or `NoteLink`), its text, its range and its rectangle, instead of selecting the word. Off by default. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 
 ### Changed
 

@@ -329,8 +329,26 @@ void main() {
         anchorRect: rect,
       ),
       InternalLinkTapped(target: b, fromTable: true),
+      for (final link in <ReaderLink>[
+        ExternalLink(start: a, end: b, text: 'x', uri: Uri.parse('x:y')),
+        const InternalLink(start: a, end: b, text: 'x', target: b),
+        NoteLink(start: a, end: b, text: 'x', note: note),
+      ])
+        LinkLongPressed(link: link, anchorRect: rect, fromNote: true),
     ];
-    expect(events, hasLength(8));
+    expect(events, hasLength(11));
+    // `ReaderLink` é `sealed`: o `switch` compila sem `_`.
+    String kindOf(ReaderLink link) => switch (link) {
+      ExternalLink(:final uri) => '$uri',
+      InternalLink(:final target) => '$target',
+      NoteLink(:final note) => note.id,
+    };
+    expect(events.whereType<LinkLongPressed>().map((e) => kindOf(e.link)), [
+      'x:y',
+      '$b',
+      '0:n1',
+    ]);
+    expect(LongPressTarget.values, [LongPressTarget.link]);
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');

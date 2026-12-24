@@ -17,13 +17,13 @@ Uma dependência `galley: ^0.2.0` aceita só versões 0.2.x, então nunca pega s
 
 ## Tipos sealed
 
-`ReaderStatus` (o `status` do `ReaderState`), `ReaderEvent` e `GalleyException` são `sealed`, e subtipos novos podem chegar numa versão menor, listados no changelog. Um `switch` que lista todos os subtipos deixa de compilar quando surge um novo: trate os subtipos de que precisa e termine com `case _` (veja [Leitura](reading.md)). Nas exceções, capturar `GalleyException` cobre qualquer subtipo novo (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
+`ReaderStatus` (o `status` do `ReaderState`), `ReaderEvent`, `ReaderLink` e `GalleyException` são `sealed`, e subtipos novos podem chegar numa versão menor, listados no changelog. Um `switch` que lista todos os subtipos deixa de compilar quando surge um novo: trate os subtipos de que precisa e termine com `case _` (veja [Leitura](reading.md)). Nas exceções, capturar `GalleyException` cobre qualquer subtipo novo (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
 
 O `ReaderState` em si é uma `final class` comum.
 
 ## Enums que podem crescer
 
-`PageChangeOrigin`, `InteractionKind`, `AnchorStatus` e `ActivationTarget` podem ganhar valores numa versão menor, listados no changelog. Um `switch` sobre eles deve terminar com `case _`.
+`PageChangeOrigin`, `InteractionKind`, `AnchorStatus`, `ActivationTarget` e `LongPressTarget` podem ganhar valores numa versão menor, listados no changelog. Um `switch` sobre eles deve terminar com `case _`.
 
 ## Códigos de diagnóstico
 

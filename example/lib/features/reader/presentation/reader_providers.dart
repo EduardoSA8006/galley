@@ -198,6 +198,11 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   return controller;
 }, retry: _noRetry);
 
+/// Cria o relógio que esconde as barras; os testes trocam por um à mão.
+final barsTimerProvider = Provider<Timer Function(Duration, void Function())>(
+  (ref) => Timer.new,
+);
+
 /// Barras do leitor (topo e rodapé): visíveis ao abrir, somem após 3 s.
 final barsVisibleProvider = NotifierProvider.autoDispose<BarsNotifier, bool>(
   BarsNotifier.new,
@@ -219,7 +224,7 @@ class BarsNotifier extends Notifier<bool> {
 
   void _schedule() {
     _timer?.cancel();
-    _timer = Timer(hideDelay, hide);
+    _timer = ref.read(barsTimerProvider)(hideDelay, hide);
   }
 
   /// Mostra as barras e reinicia a contagem.
