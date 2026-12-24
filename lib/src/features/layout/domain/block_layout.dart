@@ -2026,7 +2026,7 @@ final class FlowLayouter {
     final s = f.style;
     if (s == null) return false;
     if (!f.suppressBackground && _backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -7453,7 +7453,7 @@ final class FlowLayouter {
   bool _decorated(ComputedStyle? s) {
     if (s == null) return false;
     if (_backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -7479,7 +7479,7 @@ final class FlowLayouter {
     if (borders) {
       for (var i = 0; i < 4; i++) {
         if ((i == 0 && !top) || (i == 2 && !bottom)) continue;
-        final (w, st, _) = _borderProps[i];
+        final (w, st) = _borderProps[i];
         final width = _nonNegative(_length(s[w], double.nan));
         if (width <= 0) continue;
         sides[i] = BorderSide(
@@ -7536,27 +7536,11 @@ const List<BorderSide> _noSides = [
 
 const List<double> _noRadii = [0, 0, 0, 0];
 
-const List<(int, int, int)> _borderProps = [
-  (
-    PropertyId.borderTopWidth,
-    PropertyId.borderTopStyle,
-    PropertyId.borderTopColor,
-  ),
-  (
-    PropertyId.borderRightWidth,
-    PropertyId.borderRightStyle,
-    PropertyId.borderRightColor,
-  ),
-  (
-    PropertyId.borderBottomWidth,
-    PropertyId.borderBottomStyle,
-    PropertyId.borderBottomColor,
-  ),
-  (
-    PropertyId.borderLeftWidth,
-    PropertyId.borderLeftStyle,
-    PropertyId.borderLeftColor,
-  ),
+const List<(int, int)> _borderProps = [
+  (PropertyId.borderTopWidth, PropertyId.borderTopStyle),
+  (PropertyId.borderRightWidth, PropertyId.borderRightStyle),
+  (PropertyId.borderBottomWidth, PropertyId.borderBottomStyle),
+  (PropertyId.borderLeftWidth, PropertyId.borderLeftStyle),
 ];
 
 const List<int> _radiusProps = [

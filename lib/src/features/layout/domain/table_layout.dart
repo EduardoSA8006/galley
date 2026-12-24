@@ -445,27 +445,11 @@ int _styleRank(int style) => switch (style) {
 /// Lados na ordem de `PageInsets`/`BoxDecorationItem`.
 const int _top = 0, _right = 1, _bottom = 2, _left = 3;
 
-const List<(int, int, int)> _borderProps = [
-  (
-    PropertyId.borderTopWidth,
-    PropertyId.borderTopStyle,
-    PropertyId.borderTopColor,
-  ),
-  (
-    PropertyId.borderRightWidth,
-    PropertyId.borderRightStyle,
-    PropertyId.borderRightColor,
-  ),
-  (
-    PropertyId.borderBottomWidth,
-    PropertyId.borderBottomStyle,
-    PropertyId.borderBottomColor,
-  ),
-  (
-    PropertyId.borderLeftWidth,
-    PropertyId.borderLeftStyle,
-    PropertyId.borderLeftColor,
-  ),
+const List<(int, int)> _borderProps = [
+  (PropertyId.borderTopWidth, PropertyId.borderTopStyle),
+  (PropertyId.borderRightWidth, PropertyId.borderRightStyle),
+  (PropertyId.borderBottomWidth, PropertyId.borderBottomStyle),
+  (PropertyId.borderLeftWidth, PropertyId.borderLeftStyle),
 ];
 
 const List<int> _paddingProps = [
@@ -507,7 +491,7 @@ final class _Sides {
         styleRef[i] = -1;
         continue;
       }
-      final (w, st, _) = _borderProps[side];
+      final (w, st) = _borderProps[side];
       final kw = _keyword(s, st, CssKeywords.none);
       style[i] = kw;
       width[i] = kw == CssKeywords.none || kw == CssKeywords.hidden
@@ -1116,41 +1100,27 @@ final class TableLayouter {
     return v.isFinite && v > 0 ? v : _em;
   }
 
-  /// Onde há borda visível entre as colunas: a que o modelo colapsado
-  /// desenha, ou a das células de um lado e do outro e, nas pontas, a da
-  /// tabela.
+  /// Onde há borda entre as colunas: a que o modelo colapsado põe, ou a das
+  /// células de um lado e do outro e, nas pontas, a da tabela.
+  ///
+  /// Transparente também conta: o tema muda a cor sem refazer o layout.
   _ColumnRules _columnRules() {
     final rules = _ColumnRules(_columns + 1);
-    bool painted(int styleRef, int side) {
-      if (styleRef < 0) return true;
-      final color = styles.styled.styles[styleRef][_borderProps[side].$3];
-      return color is! CssColor || (color.argb >>> 24) != 0;
-    }
-
     if (_borders case final borders?) {
       for (final s in borders.verticalSegments) {
-        final b = s.border;
-        if (b.width <= 0) continue;
-        // A dona está à direita da linha se for a célula que começa nela.
-        final ofCell = b.owner % 3 == 0;
-        final atLeft = ofCell ? _cellCol[b.owner ~/ 3] == s.line : s.line == 0;
-        if (painted(b.styleRef, atLeft ? _left : _right)) {
-          rules.add(s.line, s.start, s.end);
-        }
+        if (s.border.width > 0) rules.add(s.line, s.start, s.end);
       }
       return rules;
     }
-    bool drawn(_Sides s, int box, int side) =>
-        s.width[box * 4 + side] > 0 &&
-        painted(s.styleRef[box * 4 + side], side);
-    if (drawn(_tableSides, 0, _left)) rules.add(0, 0, _rows);
-    if (drawn(_tableSides, 0, _right)) rules.add(_columns, 0, _rows);
+    bool ruled(_Sides s, int box, int side) => s.width[box * 4 + side] > 0;
+    if (ruled(_tableSides, 0, _left)) rules.add(0, 0, _rows);
+    if (ruled(_tableSides, 0, _right)) rules.add(_columns, 0, _rows);
     for (var i = 0; i < _cells.length; i++) {
       final row = _cellRow[i];
       final end = row + _rowspan[i];
       final c = _cellCol[i];
-      if (drawn(_cellSides, i, _left)) rules.add(c, row, end);
-      if (drawn(_cellSides, i, _right)) rules.add(c + _colspan[i], row, end);
+      if (ruled(_cellSides, i, _left)) rules.add(c, row, end);
+      if (ruled(_cellSides, i, _right)) rules.add(c + _colspan[i], row, end);
     }
     return rules;
   }

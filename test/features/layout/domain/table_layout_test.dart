@@ -1137,19 +1137,18 @@ void main() {
         (3.2, 2.0),
         (1.0, 2.0),
       ]);
-      // Horizontal, sem estilo, de 0 px e transparente não separam colunas.
+      // Horizontal, sem estilo e de 0 px não separam colunas.
       near(
         of('td{border-top:1px solid;border-bottom:1px solid}'),
         List.filled(4, (3.2, 3.2)),
       );
       near(of('td{border-left:5px none}'), List.filled(4, (3.2, 3.2)));
       near(of('td{border-left:0 solid}'), List.filled(4, (3.2, 3.2)));
-      near(of('td{border-left:1px solid transparent}'), [
-        (4.2, 3.2),
-        (4.2, 3.2),
-        (4.2, 3.2),
-        (4.2, 3.2),
-      ]);
+      // Só a estrutura conta: a cor da borda muda com o tema.
+      near(
+        of('td{border-left:1px solid transparent}'),
+        of('td{border-left:1px solid}'),
+      );
     });
 
     test('a moldura da tabela separa só as pontas', () {

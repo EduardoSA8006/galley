@@ -1,3 +1,4 @@
+import 'dart:io';
 // Dados de pintura do layout (SP6, Task 2): itens sem cor (N2), referência
 // ao estilo computado, `alt` da imagem, parágrafo e deslocamento das
 // posições, e as consultas de ponto/intervalo do parágrafo medido.
@@ -152,6 +153,8 @@ void _expectSamePages(
               );
             }
           }
+        case (final TableRegionItem x, final TableRegionItem y):
+          expect(x.toString(), y.toString(), reason: at);
         case (final ListMarkerItem x, final ListMarkerItem y):
           expect((x.text, x.x, x.baseline), (y.text, y.x, y.baseline));
           expect(x.textStyle.layoutHash, y.textStyle.layoutHash, reason: at);
@@ -190,6 +193,42 @@ void main() {
       _expectSamePages(a.pages, b.pages, light, dark);
       expectConserved(conservationOf(light, a.pages, a.diagnostics));
       expectConserved(conservationOf(dark, b.pages, b.diagnostics));
+    });
+
+    // As que não cabem são as que olham a borda para ceder o padding.
+    test('borda transparente ou não, a tabela que não cabe é a mesma', () {
+      for (final collapse in ['separate', 'collapse']) {
+        TestChapter of(String color) => chapter(
+          '<table>${'<tr>${'<td>casa de campo</td>' * 6}</tr>' * 40}</table>',
+          css:
+              'body{margin:0} table{border-collapse:$collapse} '
+              'td{border:1px solid $color;padding:4px 21px}',
+        );
+        final a = of('transparent');
+        final b = of('red');
+        _expectSamePages(
+          paginate(a.document, a.styled).pages,
+          paginate(b.document, b.styled).pages,
+          a,
+          b,
+          colors: false,
+        );
+      }
+    });
+
+    // Pelo código: a cor da borda não está no `layoutStyleHash`, e o tema a
+    // muda. Quem a lê é a `ChapterColors` (e o verificador dos testes).
+    test('o layout não cita cor de borda', () {
+      final color = RegExp(r'PropertyId\.border\w*Color|\bborderArgb\b');
+      for (final f in Directory(
+        'lib/src/features/layout/domain',
+      ).listSync().whereType<File>()) {
+        final name = f.uri.pathSegments.last;
+        if (name == 'chapter_colors.dart' || name == 'conservation.dart') {
+          continue;
+        }
+        expect(color.stringMatch(f.readAsStringSync()), isNull, reason: name);
+      }
     });
 
     test('estilos que só diferem em cor: mesma geometria e linhas', () {
