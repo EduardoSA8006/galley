@@ -621,6 +621,39 @@ void main() {
       await r.close();
     });
 
+    testWidgets('fim do livro na tela com o topo no esqueleto: não é a última '
+        'página, e a montagem mira o que aparece', (tester) async {
+      final r = await _Reader.open(tester, [800, 3]);
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(1) - 200);
+      await r.until(() => r.paginator.index.isComplete(1));
+      await r.scrollTo(r.scroll.maxScrollExtent);
+      await r.tick();
+      expect(r.topOf(1, 0), isNotNull, reason: 'controle');
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      expect(r.h.engine.session!.topUnknown, isTrue, reason: 'controle');
+      expect(r.h.state.isLastPage, isFalse);
+      expect(r.h.state.position!.spineIndex, 0);
+      expect(r.h.engine.scheduler!.target!.spineIndex, 1);
+      await r.close();
+    });
+
+    testWidgets('topo no esqueleto do capítulo seguinte: as páginas que faltam '
+        'são as da última posição exata', (tester) async {
+      final r = await _Reader.open(tester, [60, 800, 5]);
+      await r.until(() => r.paginator.index.isComplete(0));
+      final count = r.paginator.index.pageCountOf(0);
+      await r.scrollTo((count - 2) * _h);
+      await r.until(() => (r.paginator.partialScrollOf(1)?.strips ?? 0) > 6);
+      final left = r.h.state.pagesLeftInChapter;
+      expect(left, lessThan(3), reason: 'controle');
+      final ready = r.paginator.partialScrollOf(1)!.extent;
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(1) + ready + 9000);
+      expect(r.h.engine.session!.topUnknown, isTrue, reason: 'controle');
+      expect(r.h.state.position!.spineIndex, 0);
+      expect(r.h.state.pagesLeftInChapter, left);
+      await r.close();
+    });
+
     testWidgets('com o topo no esqueleto, goTo à posição de antes volta a '
         'ela', (tester) async {
       final r = await _Reader.open(tester, [800, 5]);

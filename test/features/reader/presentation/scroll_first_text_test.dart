@@ -5,6 +5,7 @@
 // (`work_clock.dart`): iguais em qualquer máquina.
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -33,6 +34,7 @@ class _Reader {
     List<int> sizes, {
     DocumentPosition at = const DocumentPosition(1, 0, 0),
     double inset = 0,
+    int paintFactor = 1,
   }) async {
     tester.view
       ..physicalSize = const Size(400, 700)
@@ -45,7 +47,7 @@ class _Reader {
             [for (var i = 0; i < sizes[s]; i++) '<p>$s.$i $_text</p>'].join(),
       ),
     ))!;
-    final c = workClockController()..layout = _layout;
+    final c = workClockController(paintFactor: paintFactor)..layout = _layout;
     final r = _Reader(tester, c, inset);
     await tester.pumpWidget(
       Directionality(
@@ -299,6 +301,31 @@ void main() {
         // A tela nova é o que se prepara a mais.
         expect(ahead.work, lessThanOrEqualTo(still.work + 5000), reason: why);
       }
+    });
+
+    // Pintura cara: a tela e o texto novo saem em fatias diferentes, e a faixa
+    // que afasta o fim não é vizinha da tela. Nada refaz o layout.
+    testWidgets('perto do fim do pronto, o resto só pede quadro até ele se '
+        'afastar', (tester) async {
+      final r = await _Reader.open(tester, [5, 800, 5], paintFactor: 30);
+      await r.toText(1);
+      final h = tester.view.physicalSize.height;
+      final (:strips, :extent) = r.paginator.partialScrollOf(1)!;
+      r.scroll.jumpTo(r.sliver!.strips!.model.offsetOf(1) + extent - 2 * h);
+      await r.frame();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isTrue);
+      var mounted = strips;
+      await r.until(() {
+        // Antes das fatias de fundo, que andam entre dois quadros.
+        if (SchedulerBinding.instance.hasScheduledFrame) {
+          mounted = r.paginator.partialScrollOf(1)!.strips;
+          return false;
+        }
+        return true;
+      });
+      expect(mounted, inInclusiveRange(strips, strips + 15));
+      expect(r.paginator.index.isComplete(1), isFalse);
+      await r.close();
     });
 
     testWidgets('o capítulo seguinte, já na tela, ganha texto logo e não sai '
