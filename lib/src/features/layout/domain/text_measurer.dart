@@ -112,6 +112,21 @@ final class TextStyleSpec {
   );
 }
 
+/// Caractere que leva o espaço lateral de um elemento em linha (`padding` e
+/// `margin`): U+2060, sem glifo, com o espaço no `letterSpacing` do trecho.
+/// Não abre quebra de linha de nenhum lado nem parte a palavra, o que um
+/// U+FFFC faria no motor. Inserido pelo layout: o `SourceMap` o ignora e ele
+/// não entra em texto exposto. Ao lado de texto da direita para a esquerda o
+/// espaço é um placeholder ([PlaceholderKind.spaceStart]).
+const int kInlineSpace = 0x2060;
+
+/// Vem antes do [kInlineSpace] no começo de um elemento (U+2061, sem largura):
+/// deixa a linha quebrar antes do elemento como se ele começasse por uma
+/// letra (o U+2060 a proibiria depois de um espaço). Também evita que o
+/// [kInlineSpace] abra a linha: ali o motor soma metade do `letterSpacing` a
+/// mais (medido no Flutter 3.47.5).
+const int kInlineSpaceStart = 0x2061;
+
 /// Tipo de caixa reservada por um placeholder (U+FFFC) no texto.
 enum PlaceholderKind {
   /// Recuo da primeira linha (`text-indent`).
@@ -128,6 +143,14 @@ enum PlaceholderKind {
 
   /// Trecho deslocado por `vertical-align`.
   verticalAlign,
+
+  /// Espaço no começo de um elemento em linha ao lado de texto da direita
+  /// para a esquerda: ali o motor ignora o `letterSpacing` (escrita cursiva)
+  /// e o [kInlineSpace] iria para o lado errado. Não pinta nada.
+  spaceStart,
+
+  /// O mesmo espaço, no fim do elemento.
+  spaceEnd,
 }
 
 /// Caixa reservada no texto por um U+FFFC. Cada U+FFFC do texto consome o

@@ -5,7 +5,9 @@
 /// - cada unidade UTF-16 avança `0,5 × fontSize + letterSpacing` (o espaço
 ///   U+0020 soma ainda `wordSpacing`); U+00AD, `\n` e as marcas de direção
 ///   U+200E/U+200F avançam 0; U+FFFC
-///   avança a largura do seu placeholder;
+///   avança a largura do seu placeholder; sozinhos num trecho, U+2060 e
+///   U+2061 (o espaço de um elemento em linha, [kInlineSpace]) avançam só o
+///   `letterSpacing`;
 /// - `line-height: normal` = `1,2 × fontSize`; `ascent = 0,8·fs + (lh − fs)/2`
 ///   e `descent = lh − ascent`; numa linha, vale o maior ascent e o maior
 ///   descent dos caracteres dela, e cada placeholder exige
@@ -211,8 +213,10 @@ final class _FakeLayout {
   }
 
   void _resolveCharacters() {
+    var spaced = false;
     for (final run in spec.runs) {
       final end = math.min(run.end, n);
+      if (_isInlineSpace(run)) spaced = true;
       for (var k = math.max(run.start, 0); k < end; k++) {
         styleAt[k] = run.style;
       }
@@ -242,6 +246,21 @@ final class _FakeLayout {
             (c == _space ? s.wordSpacing : 0);
       }
     }
+    if (spaced) _resolveInlineSpaces();
+  }
+
+  /// O espaço de um elemento em linha (sempre sozinho num trecho) não tem
+  /// glifo: avança só o `letterSpacing`.
+  void _resolveInlineSpaces() {
+    for (final run in spec.runs) {
+      if (_isInlineSpace(run)) advance[run.start] = run.style.letterSpacing;
+    }
+  }
+
+  bool _isInlineSpace(TextRunSpec run) {
+    if (run.end - run.start != 1 || run.start >= n) return false;
+    final c = text.codeUnitAt(run.start);
+    return c == kInlineSpace || c == kInlineSpaceStart;
   }
 
   /// Há oportunidade de quebra entre `p − 1` e `p` (`0 < p < n`)?

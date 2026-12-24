@@ -18,6 +18,8 @@
 
 ### Fixed
 
+* Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. If any space at the start of an element is wider than half of the text column, or does not fit in its block or table cell, all of them are ignored in that paragraph, since they were meant for a wider page.
+* Fixed an empty line being added after a forced line break (`<br/>`, or a line end in preformatted text) when the next line starts with a closing mark, such as the apostrophe of "’Tis", a parenthesis or a brace.
 * Fixed images with `object-fit` (`contain`, `cover`, `none`, `scale-down`), or with both `width` and `height` attributes, being stretched to fill their box.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.

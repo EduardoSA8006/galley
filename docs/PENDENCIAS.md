@@ -2863,6 +2863,45 @@ elemento (spec `2026-12-23-galley-030-sp8-recorte-design.md`, §1).
   posicionado ou sob `transform`, some mesmo que um navegador a mostrasse.
   Nenhum caso nos 320 livros públicos; reavaliar com o layout fixo.
 
+## Espaço lateral de elemento em linha (0.3.0)
+
+`padding` e `margin` laterais de `span`, `a`, `code`… entram no texto como
+U+2060 com `letterSpacing` (`kInlineSpace`). Números do corpus de 320 livros
+públicos. Fora:
+
+- **`border` lateral em linha** (2 livros, 8 capítulos), **fundo** e borda em
+  volta do elemento: o texto não tem suporte a caixa em linha; exige pintar um
+  retângulo por linha. O espaço que a borda ocuparia também não entra.
+- **`margin` negativa** (10 livros, 30 capítulos): só desconta do `padding` do
+  mesmo lado; não aproxima nem sobrepõe texto.
+- **`margin` e `padding` de `::first-letter` que não flutua** (5 livros, 53
+  capítulos): ignorados.
+- **Limites:** o espaço do começo (somados os elementos aninhados) que passa
+  de metade da coluna da página, ou não cabe no bloco ou na célula, foi
+  pensado para uma página mais larga e é descartado inteiro, com os outros de
+  começo do mesmo parágrafo e `layout.contentLimited`; o do fim vai até a
+  largura do bloco. O Chromium aplica os dois e deixa o texto passar da página
+  (`margin-left: 21em` numa tela de telefone).
+- **Célula cujo texto quebra:** o espaço do fim só vale na última linha do
+  elemento, como no Chromium; uma linha do meio pode encostar na coluna ao
+  lado (dois nomes do 46711 em 340 px).
+- **Palavras coladas que não cabem na linha** (`<span>a</span><span
+  style="padding-left:12em">b</span>`): a linha quebra antes do espaço; o
+  Chromium passa da borda.
+- **Recuo, espaço do começo e palavra que não cabem juntos na primeira
+  linha:** a palavra é partida, para a linha não ficar só com o recuo; o
+  Chromium a deixa passar da borda.
+- **Custo de `span` colados** (milhares seguidos com espaço lateral, sem
+  nenhum espaço em branco): linear, mas o texto é medido de 8 a 30 vezes. Cada
+  linha cortada recomeça numa janela curta, que dobra até haver uma linha
+  inteira depois dela. Em texto comum a quebra cai num espaço em branco e isso
+  não ocorre.
+- **Direita para a esquerda:** ali o espaço é um placeholder (o motor ignora o
+  `letterSpacing` na escrita cursiva), e a linha pode quebrar entre ele e o
+  texto. Escrita mongol e outras cursivas fora dos blocos hebraico e árabe
+  não têm o espaço garantido.
+- **`%` nas larguras mínima e máxima da coluna** vale 0, como nos blocos.
+
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
