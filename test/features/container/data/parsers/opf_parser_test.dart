@@ -528,4 +528,69 @@ void main() {
       expect(doc.metadata.title, 'A & B <C> é');
     });
   });
+
+  group('refines em pacote grande', () {
+    String opf(int items, {int refines = 500}) => opf3(
+      manifest: [
+        for (var i = 0; i < items; i++)
+          '<item id="i$i" href="h$i" media-type="text/css"/>',
+      ].join(),
+      extraMetadata: [
+        for (var i = 0; i < refines; i++)
+          '<meta refines="#i${items - 1 - i}" property="p">v</meta>',
+      ].join(),
+    );
+
+    test('para itens do manifest não gera aviso', () {
+      final doc = _parse(opf(10000), sink);
+      expect(doc.manifest, hasLength(10000));
+      expect(doc.metadata.meta, hasLength(501));
+      expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
+    });
+
+    // Só o teto, sem comparar tempos: a razão entre dois tamanhos oscila com
+    // a máquina carregada. Itens e `refines` crescem juntos: percorrer o
+    // documento uma vez por alvo passa muito do teto; linear, fica longe.
+    test('com um refines por item, tempo linear', () {
+      const n = 6000;
+      final xml = opf(n, refines: n);
+      final watch = Stopwatch()..start();
+      final doc = _parse(xml, sink);
+      watch.stop();
+      expect(doc.metadata.meta, hasLength(n + 1));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+    });
+  });
+
+  test('refines para o id do próprio package não gera aviso', () {
+    _parse(
+      opf3(
+        packageAttrs: 'id="pk"',
+        extraMetadata:
+            '<meta refines="#pk" property="p">v</meta>'
+            '<meta refines="#falta" property="p">v</meta>',
+      ),
+      sink,
+    );
+    expect(
+      sink.diagnostics
+          .where((d) => d.code == DiagnosticCodes.opfRefinesTargetMissing)
+          .map((d) => d.message),
+      [contains('#falta')],
+    );
+  });
+
+  test('OPF sem metadata: só faltam o título e o identificador', () {
+    final doc = _parse(
+      '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+      '<manifest>$_ch1</manifest><spine><itemref idref="c1"/></spine>'
+      '</package>',
+      sink,
+    );
+    expect(doc.metadata.meta, isEmpty);
+    expect(_codes(sink), [
+      DiagnosticCodes.opfTitleMissing,
+      DiagnosticCodes.opfUniqueIdentifierMissing,
+    ]);
+  });
 }

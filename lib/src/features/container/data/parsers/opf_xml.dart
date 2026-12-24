@@ -1,4 +1,4 @@
-import 'package:xml/xml.dart';
+import '../../../../core/xml/xml_dom.dart';
 
 /// Namespace Dublin Core.
 const String dcNamespace = 'http://purl.org/dc/elements/1.1/';

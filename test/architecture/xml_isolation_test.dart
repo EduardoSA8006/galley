@@ -23,15 +23,6 @@ bool _isPackageXml(String uri) => uri.startsWith('package:xml/');
 /// entidades HTML5, que não monta o parser dele.
 const _entities = 'lib/src/core/xml/linear_html5_entities.dart';
 
-/// Os arquivos do container ainda no `package:xml`. Encolhe a cada parser
-/// migrado, até sumir.
-const _pendentes = {
-  'lib/src/features/container/data/parsers/opf_metadata_parser.dart',
-  'lib/src/features/container/data/parsers/opf_parser.dart',
-  'lib/src/features/container/data/parsers/opf_xml.dart',
-  'lib/src/features/container/data/parsers/tolerant_xml_package.dart',
-};
-
 /// Tudo o que `core/xml` pode importar, além dos arquivos dele.
 const _permitidos = {
   'dart:collection',
@@ -81,12 +72,13 @@ void main() {
     }
   });
 
-  test('no container, o package:xml só nos parsers ainda não migrados', () {
-    expect({
-      for (final MapEntry(key: path, value: source) in _sources(
-        'lib/src/features/container',
-      ).entries)
+  test('nada no container importa o package:xml', () {
+    // É o que garante que a abertura do livro não monta o parser dele.
+    final sources = _sources('lib/src/features/container');
+    expect(sources, isNotEmpty);
+    expect([
+      for (final MapEntry(key: path, value: source) in sources.entries)
         if (_uris(source).any(_isPackageXml)) path,
-    }, _pendentes);
+    ], isEmpty);
   });
 }
