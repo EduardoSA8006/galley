@@ -1,0 +1,88 @@
+# Medidor em aparelho (benchmark/device), sem aparelho: a ferramenta e o molde
+# do app de teste. Fora do `ci.yml`: só roda quando o medidor muda e uma vez
+# por semana, para acusar cedo uma mudança no interno do Galley.
+name: device-meter
+
+on:
+  pull_request:
+    paths:
+      - 'benchmark/device/**'
+      - '.github/workflows/device-meter.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'benchmark/device/**'
+      - '.github/workflows/device-meter.yml'
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+# Só leitura: nenhum job escreve no repositório nem usa segredos.
+permissions:
+  contents: read
+
+concurrency:
+  group: device-meter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # O mínimo suportado: o molde só pode usar o que ele tem.
+  FLUTTER_VERSION: '3.47.5'
+
+jobs:
+  ferramenta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: benchmark/device
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart test
+
+  # Os testes da marca com o Galley de verdade. Com a árvore local é
+  # informativo: uma mudança no interno se conserta no molde, sem barrar o PR.
+  molde:
+    name: molde (${{ matrix.galley }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ matrix.galley == 'local' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        galley: ['0.2.0', 'publicada', 'local']
+    defaults:
+      run:
+        working-directory: benchmark/device
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: dart pub get
+      - name: Testar o molde
+        env:
+          GALLEY: ${{ matrix.galley }}
+        run: |
+          case "$GALLEY" in
+            publicada)
+              versao=$(curl -fsSL --retry 3 https://pub.dev/api/packages/galley | jq -er .latest.version)
+              ;;
+            local) versao=../.. ;;
+            *) versao=$GALLEY ;;
+          esac
+          echo "Galley: $versao"
+          dart run tool/variante.dart --galley "$versao" --so-testar

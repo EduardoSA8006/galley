@@ -1,0 +1,20 @@
+# As mesmas regras do `analysis_options.yaml` da raiz, copiadas: incluí-lo
+# traria também o `exclude` dele, e o `tool/` daqui ficaria sem análise.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    # Molde do app de teste: só resolve depois de gerado (`flutter create`
+    # mais `pub get`); quem o analisa é o `tool/variante.dart --so-testar`.
+    - hosts/**
+    # Apps gerados, com dependências próprias.
+    - .runs/**
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    - prefer_final_locals
+    - always_declare_return_types
