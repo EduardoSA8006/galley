@@ -261,6 +261,19 @@ void main() {
     });
   });
 
+  test('o % de célula e de coluna vale, sobre a largura da vista', () async {
+    for (final (name, cols, css) in [
+      ('célula', '', 'td:first-child{width:40%}'),
+      ('coluna', '<col><col>', 'col:first-child{width:40%}'),
+      ('atributo da coluna', '<col width="40%"><col>', ''),
+      ('com px na outra', '<col width="40%"><col width="50">', ''),
+    ]) {
+      final w = await _View(_table(10, 40, cols: cols), css: css).widths(600);
+      expect(w.first, closeTo(240, 0.5), reason: name);
+      expect(w.last, closeTo(360, 0.5), reason: name);
+    }
+  });
+
   test('sem as medidas, o layout é o mesmo', () async {
     final body =
         '<table id="t" style="table-layout:fixed;width:90px">'
