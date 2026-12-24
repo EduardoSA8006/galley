@@ -2776,13 +2776,18 @@ Limites:
 
 - **Conteúdo que sai da célula:** se um marcador de lista, recuo ou margem
   negativa passa do padding de alguma célula, os `%` da tabela não contam. Os
-  navegadores os aplicam, e o texto pode cobrir a coluna vizinha.
-- **`%` ao lado de largura em px:** o px continua valendo como mínimo da coluna;
-  nos navegadores, não. `50%` e `300px` em 340 px dão 40 e 300, e lá, 170 e 170.
-- **Sobra entre colunas sem `%`:** as de largura em px também a recebem; nos
-  navegadores, só se não houver outra.
-- **`%` não cede ao não caber:** se as larguras em px não cabem, ou se palavras
-  se partem, a tabela segue o caminho de antes, sem os `%`.
+  navegadores os aplicam, e o texto pode cobrir a coluna vizinha. Decidido em
+  2026-12-24: não cobrir vale mais que a proporção.
+- **Células de `colspan` com `%` e px:** o que falta a elas é repartido por igual
+  entre as colunas, como já era sem `%`; os navegadores repartem por tipo de
+  coluna. Em 449 tabelas sorteadas, 17 saem diferentes do Chromium, todas com
+  `colspan`.
+- **Defeito anterior, sem relação com `%`:** com largura em px nas células, ceder
+  padding pode estreitar a coluna de uma lista sem `padding` e pôr o marcador
+  3 px fora da página (tabela da direita para a esquerda, em 340 px). Achado ao
+  ampliar o fuzz; a mesma tabela falha sem nenhum `%`.
+- **`%` não cede ao não caber:** se palavras se partem, a tabela segue o caminho
+  de antes, sem os `%`.
 - **Direita para a esquerda:** a tabela não é espelhada (a primeira coluna fica à
   esquerda), com `%` ou sem.
 

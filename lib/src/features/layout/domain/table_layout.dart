@@ -33,7 +33,8 @@
 ///
 /// `%` no `width` de célula e de coluna (CSS Tables 3 §3.8 e §3.9): a coluna
 /// recebe o seu `%` da largura sem a moldura e os espaços, sem ficar abaixo da
-/// mínima; o que a soma passar de 100 não conta. A tabela sem largura própria
+/// mínima; o que a soma passar de 100 não conta. Ao lado dela, a largura em px
+/// de outra coluna cede até o conteúdo. A tabela sem largura própria
 /// cresce até as colunas terem o seu `%`, no máximo a área, mas
 /// [TableLayouter.intrinsicWidths] não conta esse crescimento. Se o conteúdo de
 /// uma célula passa do padding dela, os `%` da tabela não contam.
@@ -744,12 +745,10 @@ final class TableLayouter {
       return (min: sum, max: sum);
     }
     _columnBounds();
-    var min = overhead;
-    var max = overhead;
-    for (var c = 0; c < _columns; c++) {
-      min += _colMin![c];
-      max += _colMax![c];
-    }
+    final yielding = _pixels != null && !(_spills ??= _spillsOver());
+    final min = overhead + _sum(yielding ? _yieldingMin! : _colMin!);
+    var max = overhead + _sum(yielding ? _yieldingMax! : _colMax!);
+    if (max < min) max = min;
     if (specified.isFinite) {
       final w = specified > min ? specified : min;
       return (min: w, max: w);
@@ -912,6 +911,14 @@ final class TableLayouter {
       final percents = _percents == null || (_spills ??= _spillsOver())
           ? null
           : _percents;
+      // Com `%`, as larguras em px das outras colunas também cedem.
+      final pixels = percents == null ? null : _pixels;
+      if (pixels != null) {
+        colMin = _yieldingMin!;
+        colMax = _yieldingMax!;
+        sumMin = _sum(colMin);
+        sumMax = _sum(colMax);
+      }
       final wanted = percents == null || specified.isFinite
           ? sumMax
           : _percentTarget(percents, colMax, sumMax, cap);
@@ -936,6 +943,9 @@ final class TableLayouter {
             colMax = max;
             sumMin = _sum(min);
             sumMax = _sum(max);
+          } else if (pixels != null) {
+            colMin = _colMin!;
+            sumMin = _sum(colMin);
           }
         }
       }
@@ -965,7 +975,7 @@ final class TableLayouter {
           }
         }
       } else if (percents != null) {
-        _percentColumns(widths, target, percents, colMin, colMax);
+        _percentColumns(widths, target, percents, pixels, colMin, colMax);
       } else if (target <= sumMax) {
         final range = sumMax - sumMin;
         final extra = target - sumMin;
@@ -1112,65 +1122,63 @@ final class TableLayouter {
     return wanted < cap ? wanted : (cap.isFinite ? cap : sumMax);
   }
 
-  /// Reparte [target] (ao menos a soma de [colMin]) entre as colunas, com
-  /// `%` ([percents]) e sem. As com `%` vão da mínima ao seu `%`; só depois as
-  /// outras vão da mínima à máxima, e ficam com a sobra, na proporção das
-  /// máximas. Sem outras, a sobra segue os `%`.
+  /// Reparte [target] (ao menos a soma de [colMin]) entre as colunas. Primeiro
+  /// as com `%` ([percents]) vão da mínima ao seu `%`; depois as com largura em
+  /// px ([pixels]) e, por fim, as outras vão da mínima à máxima. A sobra é das
+  /// outras; sem elas, das em px; sem nenhuma, das com `%`.
   void _percentColumns(
     Float64List widths,
     double target,
     Float64List percents,
+    Float64List? pixels,
     Float64List colMin,
     Float64List colMax,
   ) {
-    var used = 0.0; // com cada `%` atendido e as outras na mínima
-    var short = 0.0; // o que as com `%` pedem acima da mínima
-    var range = 0.0; // o que as outras pedem acima da mínima
-    var sumPercent = 0.0;
-    var otherMax = 0.0;
-    var others = 0;
+    // 0: com `%`; 1: em px; 2: sem largura.
+    int kindOf(int c) => percents[c] > 0
+        ? 0
+        : pixels != null && pixels[c] >= 0
+        ? 1
+        : 2;
+    final count = [0, 0, 0];
+    final range = [0.0, 0.0, 0.0]; // o que cada tipo pede acima da mínima
+    final weight = [0.0, 0.0, 0.0]; // a sobra é na proporção dele
+    double wanted(int c, int kind) {
+      if (kind > 0) return colMax[c];
+      final w = target * percents[c] / 100;
+      return w > colMin[c] ? w : colMin[c];
+    }
+
+    var rest = target;
     for (var c = 0; c < _columns; c++) {
-      final p = percents[c];
-      final min = colMin[c];
-      if (p > 0) {
-        final w = target * p / 100;
-        widths[c] = w > min ? w : min;
-        short += widths[c] - min;
-        sumPercent += p;
-      } else {
-        widths[c] = min;
-        range += colMax[c] - min;
-        otherMax += colMax[c];
-        others++;
-      }
-      used += widths[c];
+      final kind = kindOf(c);
+      widths[c] = colMin[c];
+      rest -= colMin[c];
+      count[kind]++;
+      range[kind] += wanted(c, kind) - colMin[c];
+      weight[kind] += kind == 0 ? percents[c] : colMax[c];
     }
-    final rest = target - used;
-    if (rest <= 0) {
-      if (!(short > 0)) return;
-      final room = short + rest > 0 ? (short + rest) / short : 0.0;
+    for (var kind = 0; kind < 3 && rest > 0; kind++) {
+      if (!(range[kind] > 0)) continue;
+      final share = rest < range[kind] ? rest / range[kind] : 1.0;
       for (var c = 0; c < _columns; c++) {
-        widths[c] = colMin[c] + (widths[c] - colMin[c]) * room;
+        if (kindOf(c) != kind) continue;
+        widths[c] += (wanted(c, kind) - colMin[c]) * share;
       }
-      return;
+      rest -= range[kind];
     }
-    if (rest <= range) {
-      for (var c = 0; c < _columns; c++) {
-        if (percents[c] > 0) continue;
-        widths[c] += rest * (colMax[c] - colMin[c]) / range;
-      }
-      return;
-    }
-    final extra = rest - range;
+    if (!(rest > 0)) return;
+    final last = count[2] > 0
+        ? 2
+        : count[1] > 0
+        ? 1
+        : 0;
     for (var c = 0; c < _columns; c++) {
-      final p = percents[c];
-      if (others == 0) {
-        widths[c] += extra * p / sumPercent;
-      } else if (!(p > 0)) {
-        widths[c] =
-            colMax[c] +
-            (otherMax > 0 ? extra * colMax[c] / otherMax : extra / others);
-      }
+      if (kindOf(c) != last) continue;
+      final own = last == 0 ? percents[c] : colMax[c];
+      widths[c] += weight[last] > 0
+          ? rest * own / weight[last]
+          : rest / count[last];
     }
   }
 
@@ -2109,6 +2117,12 @@ final class TableLayouter {
   /// `null` se nenhuma tem. Calculado com as [_colMax].
   Float64List? _percents;
 
+  /// Só em tabela com `%` e larguras em px: a largura em px de cada coluna
+  /// (−1 = sem), e as mínimas e máximas em que ela não conta como mínimo.
+  Float64List? _pixels;
+  Float64List? _yieldingMin;
+  Float64List? _yieldingMax;
+
   /// Alguma coluna tem `%`.
   @visibleForTesting
   bool get debugHasPercents => _percents != null;
@@ -2184,6 +2198,19 @@ final class TableLayouter {
     );
     _colMin = min;
     _colMax = max;
+    _pixels = null;
+    if (_percents != null && _anyDeclaredWidth) {
+      final pixels = Float64List(_columns)..fillRange(0, _columns, -1);
+      final (min, max) = _bounds(
+        declared: true,
+        inset: _insetDeclared,
+        percents: true,
+        pixels: pixels,
+      );
+      _pixels = pixels;
+      _yieldingMin = min;
+      _yieldingMax = max;
+    }
   }
 
   /// Mínimos e máximos das colunas (layout `auto`): células de uma coluna
@@ -2193,11 +2220,14 @@ final class TableLayouter {
   /// que cobre.
   /// Sem [declared], só o conteúdo: nenhum `width` conta. [inset]: os recuos
   /// das células (padrão: os correntes, [_inset]). Com [percents], guarda
-  /// também o `%` das colunas em [_percents].
+  /// também o `%` das colunas em [_percents]. Com [pixels], as larguras em px
+  /// vão para ele e não contam como mínimo, só como preferidas: a da coluna
+  /// vale mais que o texto das células dela.
   (Float64List, Float64List) _bounds({
     required bool declared,
     Float64List? inset,
     bool percents = false,
+    Float64List? pixels,
   }) {
     debugBoundsPasses++;
     final insets = inset ?? _inset;
@@ -2218,7 +2248,11 @@ final class TableLayouter {
       var max = _maxW[i] + extra;
       final w = declared ? _cellOuterWidth(i, double.nan, insets) : double.nan;
       if (w.isFinite) {
-        if (w > min) min = w;
+        if (pixels == null) {
+          if (w > min) min = w;
+        } else if (_colspan[i] == 1 && w > pixels[_cellCol[i]]) {
+          pixels[_cellCol[i]] = w;
+        }
         max = w;
         _anyDeclaredWidth = true;
       } else if (percents) {
@@ -2255,8 +2289,17 @@ final class TableLayouter {
         continue;
       }
       _anyDeclaredWidth = true;
+      if (pixels != null) {
+        if (w > pixels[c]) pixels[c] = w;
+        continue;
+      }
       if (w > colMin[c]) colMin[c] = w;
       colMax[c] = w > colMin[c] ? w : colMin[c];
+    }
+    for (var c = 0; pixels != null && c < cols; c++) {
+      if (pixels[c] >= 0) {
+        colMax[c] = pixels[c] > colMin[c] ? pixels[c] : colMin[c];
+      }
     }
     for (var k = 1; k < count.length; k++) {
       count[k] += count[k - 1];

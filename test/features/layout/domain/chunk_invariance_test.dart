@@ -176,8 +176,18 @@ String _tallCell(math.Random rnd) {
 /// que a página, é recortada no meio de uma linha, com `%` ou sem.
 String _percentTable(math.Random rnd, {int depth = 0}) {
   String width() {
-    final w = const [0, 5, 20, 33.3, 50, 80, 120][rnd.nextInt(7)];
-    return w == 0 ? '' : 'width:$w%;';
+    final w = const [
+      '',
+      '5%',
+      '20%',
+      '33.3%',
+      '50%',
+      '80%',
+      '120%',
+      '90px',
+      '300px',
+    ][rnd.nextInt(9)];
+    return w.isEmpty ? '' : 'width:$w;';
   }
 
   final cols = 2 + rnd.nextInt(3);

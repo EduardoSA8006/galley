@@ -119,7 +119,17 @@ final Map<String, _Cell> _contents = {
       '<p style="margin-left:-${r.nextInt(30)}%">$t</p>',
 };
 
-const _percents = ['', '5%', '20%', '33.3%', '50%', '70%', '100%'];
+const _percents = [
+  '',
+  '5%',
+  '20%',
+  '33.3%',
+  '50%',
+  '70%',
+  '100%',
+  '90px',
+  '300px',
+];
 
 void _fuzz(
   _Cell content, {
@@ -163,12 +173,14 @@ void _fuzz(
       continue;
     }
     final mark = RegExp(r'%(\d)%(?=padding-left)');
-    final plain = '$b'.replaceAll(mark, '');
-    final body = '$b'.replaceAllMapped(mark, (m) {
+    String widths({required bool all}) => '$b'.replaceAllMapped(mark, (m) {
       final w = _percents[int.parse(m[1]!)];
-      return w.isEmpty ? '' : 'width:$w;';
+      return w.isEmpty || !all && w.endsWith('%') ? '' : 'width:$w;';
     });
-    if (_check(body)) yielded++;
+    final plain = widths(all: false);
+    final body = widths(all: true);
+    // Larguras em px à parte: a regra do padding não as cobre aqui.
+    if (!body.contains(RegExp(r'width:\d+px')) && _check(body)) yielded++;
     final before = _run(plain, yields: true);
     final after = _run(body, yields: true);
     final x = _faults(before);

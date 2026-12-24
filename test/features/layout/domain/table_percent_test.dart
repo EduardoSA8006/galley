@@ -285,6 +285,139 @@ void main() {
     });
   });
 
+  group('% ao lado de px: o % vem primeiro, e a coluna em px cede até a '
+      'palavra mais longa', () {
+    void at(String row, List<double> expected, {double width = 340}) =>
+        _expectColumns(_table([row], style: ''), expected, width: width);
+    const word = 'aaaa';
+
+    test('duas colunas', () {
+      at(_td('50%', word) + _td('300px', word), [170, 170]);
+      at(_td('300px', word) + _td('50%', word), [170, 170]);
+      at(_td('50%', word) + _td('300px', word), [300, 300], width: 600);
+      _expectColumns(
+        '<table><col style="width:50%"/><col style="width:300px"/>'
+        '<tr><td>aaaa</td><td>aaaa</td></tr></table>',
+        [170, 170],
+        width: 340,
+      );
+    });
+
+    test('três: %, px e sem largura', () {
+      at(_td('30%', word) + _td('100px', word) + _td('', _thirty), [
+        102,
+        100,
+        138,
+      ]);
+      at(_td('50%', word) + _td('200px', word) + _td('', _thirty), [
+        170,
+        130,
+        40,
+      ]);
+    });
+
+    test('duas em px cedem na proporção do que pedem', () {
+      at(_td('50%', word) + _td('300px', word) + _td('100px', word), [
+        170,
+        116.55,
+        53.45,
+      ]);
+    });
+
+    test('soma dos % acima de 100', () {
+      at(_td('60%', word) * 2 + _td('300px', word), [184.05, 123.95, 32]);
+      at(_td('60%', word) * 2 + _td('100px', word) + _td('', _thirty), [
+        159.13,
+        108.87,
+        32,
+        40,
+      ]);
+    });
+
+    test('o conteúdo pede mais que a sobra dos %', () {
+      at(_td('80%', word) + _td('300px', 'a' * 15), [220, 120]);
+      at(_td('80%', word) + _td('300px', 'a' * 10) + _td('', 'a' * 8), [
+        196,
+        80,
+        64,
+      ]);
+    });
+
+    test('a sobra é das sem largura; sem elas, das em px', () {
+      _expectColumns(_table([_td('50%') + _td('100px')]), [200, 200]);
+      _expectColumns(_table([_td('40%') + _td('60px') + _td('120px')]), [
+        160,
+        80,
+        160,
+      ]);
+      _expectColumns(_table([_td('20%') + _td('100px') + _td('', 'aa')]), [
+        80,
+        100,
+        220,
+      ]);
+      _expectColumns(_table([_td('50%') + _td('100px') + _td('', '')]), [
+        200,
+        100,
+        100,
+      ]);
+    });
+
+    test('a largura em px da coluna vale mais que o texto dela, e o % mais '
+        'que os px', () {
+      _expectColumns(
+        _table([
+          _td('50%') + _td('100px') + _td('', word),
+          _td('') + _td('', _thirty) + _td('', word),
+        ]),
+        [200, 100, 100],
+      );
+      _expectColumns(
+        _table([
+          _td('50%', word) + _td('', _thirty),
+          _td('300px', word) + _td('', word),
+        ], style: ''),
+        [170, 170],
+        width: 340,
+      );
+    });
+
+    test('px em célula de colspan', () {
+      final span = _td('50%', word) + _td('300px', word, 'colspan="2"');
+      _expectColumns(_table([span, _td('', word) * 3], style: ''), [
+        170,
+        85,
+        85,
+      ], width: 340);
+      _expectColumns(
+        _table([
+          span,
+          _td('', word) + _td('100px', word) + _td('', _thirty),
+        ], style: ''),
+        [170, 100, 70],
+        width: 340,
+      );
+    });
+
+    test('a largura da própria tabela vale, mesmo menor que os px', () {
+      final row = _td('50%', word) + _td('300px', word);
+      _expectColumns(_table([row], style: 'width:100px'), [50, 50]);
+      expect(_measured(_table([row], style: '')).intrinsicWidths, (
+        min: 64.0,
+        max: 332.0,
+      ));
+    });
+
+    test('sem %, os px continuam como mínimo', () {
+      at(_td('', word) + _td('300px', word), [32, 300]);
+    });
+
+    test('nem o conteúdo cabe: como sem o %', () {
+      String of(String width) =>
+          _table([_td(width, 'a' * 10) + _td('300px', 'a' * 10)], style: '');
+      expect(_columns(of('50%'), width: 100), _columns(of(''), width: 100));
+    });
+  });
+
   test('9: quem contém a tabela vê só a soma dos máximos', () {
     final row = _td('50%', 'aaaa aaaaa') + _td('', 'aaaaa');
     final inner = _table([row], style: '');
@@ -315,6 +448,11 @@ void main() {
       final p = _layouter(_table([_td('25%') + _td('75%')]));
       expect(p.debugHasPercents, isTrue);
       expect(p.debugBoundsPasses, 1);
+      // Com % e px, mais uma, a que deixa os px cederem.
+      final both = _layouter(_table([_td('25%') + _td('75px')]));
+      expect(both.debugBoundsPasses, 2);
+      both.resolveWidths(90);
+      expect(both.debugBoundsPasses, 2);
     });
 
     test('0% não conta', () {
@@ -507,8 +645,14 @@ void main() {
       }
       if (!t.debugHasPercents) continue;
       used++;
-      // Sem largura própria, a tabela só cresce.
-      expect(g.width, greaterThanOrEqualTo(free.width - 1e-6), reason: reason);
+      // Sem largura própria, a tabela só cresce; com px, eles também cedem.
+      if (!body.contains('width:60px')) {
+        expect(
+          g.width,
+          greaterThanOrEqualTo(free.width - 1e-6),
+          reason: reason,
+        );
+      }
       if (t.squeezed || t.paddingYielded) continue;
       for (var i = 0; i < t.cellCount; i++) {
         expect(
