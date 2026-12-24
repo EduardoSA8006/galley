@@ -2972,6 +2972,11 @@ zero no público dos apps):
   cortada nele, o texto anda até uma linha, como numa troca de letra. Num
   arremesso, o pé da tela pode mostrar esqueleto antes da troca (visto a
   6.000 px/s com 4 quadros de espera).
+- **Girar para uma tela mais alta no fim do livro, na rolagem:** sem toque
+  nenhum, o lugar salvo volta ao topo da tela nova e, se muda de faixa, sai um
+  `PageChanged` com origem `gesture`. A rolagem é presa ao fim do livro, e a
+  vista conta isso como gesto. Já é assim na 0.2.5 (de 640 para 1.100 px de
+  altura: de 1:124:63 para 1:122:21).
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
