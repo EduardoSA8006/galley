@@ -63,8 +63,26 @@ NoteCluster? notesAt(
 bool _freeBefore(String text, int i) {
   if (i <= 0) return true;
   final c = text.codeUnitAt(i - 1);
-  return c == _objectReplacement || isBreakingSpace(c);
+  return c == _objectReplacement || _isSpace(c);
 }
+
+/// Espaço em que se pode quebrar, também os de largura fixa.
+bool _isSpace(int c) =>
+    isBreakingSpace(c) ||
+    (c >= 0x2000 && c <= 0x200A && c != 0x2007) ||
+    c == 0x205F ||
+    c == 0x3000;
+
+/// Uma linha que termina em [offset], ao lado de [notes] ou dentro delas, pode
+/// separar a nota do texto a que está colada: só o motor sabe dizer
+/// ([joinNotes]).
+bool mayTearNotes(String text, int offset, NoteCluster notes) =>
+    offset != notes.start || !_freeBefore(text, offset);
+
+/// Não deixa quebrar de nenhum dos lados (UAX #14, GL e WJ): U+00A0, U+2007,
+/// U+2011, U+202F e U+FEFF. O U+2060 faz parte das notas ([notesAt]).
+bool _isGlue(int c) =>
+    c == 0xA0 || c == 0x2007 || c == 0x2011 || c == 0x202F || c == 0xFEFF;
 
 /// A letra que faz as vezes das notas [notes]. Antes de espaço ou de
 /// pontuação que não começa linha é um ponto, que se cola também ao que não
@@ -74,22 +92,25 @@ int _standIn(String text, NoteCluster notes) {
   final b = notes.end;
   if (b >= text.length) return _closer;
   final next = text.codeUnitAt(b);
-  return isBreakingSpace(next) || neverStartsLine(next) ? _closer : _letter;
+  return _isSpace(next) || neverStartsLine(next) ? _closer : _letter;
 }
 
 /// Uma linha que termina em [offset], ao lado de [notes] ou dentro delas,
-/// separa a nota do texto a que está colada.
+/// separa a nota do texto a que está colada. Aproximado, pelos caracteres:
+/// para escolher onde partir a palavra que não cabe na linha com a nota.
 bool tearsNotes(String text, int offset, NoteCluster notes) {
   final (:start, :end) = notes;
   if (offset <= 0 || offset >= text.length) return false;
   final standIn = String.fromCharCode(_standIn(text, notes));
   if (offset == start) {
     if (_freeBefore(text, start)) return false;
+    if (_isGlue(text.codeUnitAt(start - 1))) return true;
     final from = math.max(0, start - 2);
     return cutsWord('${text.substring(from, start)}$standIn', start - from);
   }
   if (offset == end) {
-    if (neverStartsLine(text.codeUnitAt(end))) return true;
+    final next = text.codeUnitAt(end);
+    if (_isGlue(next) || neverStartsLine(next)) return true;
     final to = math.min(text.length, end + 2);
     return cutsWord('$standIn${text.substring(end, to)}', 1);
   }

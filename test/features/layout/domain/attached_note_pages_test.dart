@@ -6,8 +6,13 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
@@ -112,6 +117,36 @@ void main() {
     expect(n.left, closeTo(7 * 8, 0.01));
     expect(positionAtPoint(page, n.x - 1, n.y)?.node, note);
     expect(positionAtPoint(page, w.x, w.y), DocumentPosition(0, word, 13));
+
+    // O toque na nota é o do link; o da palavra, não.
+    final links = linkPass(c.document.tree, path: c.document.path);
+    final entry = links.linkAt(positionAtPoint(page, n.x - 1, n.y)!.node);
+    expect(entry, same(links.entries.single));
+    expect(links.linkAt(word), isNull);
+
+    // A busca acha a palavra na linha para onde ela desceu.
+    final reading = buildReadingText(0, c.document.tree, c.styled, links);
+    List<LayoutRect> found(String query) {
+      final match = searchChapter(
+        reading,
+        normalizeForSearch(
+          reading.text,
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+          isBlockBreak: reading.isBlockBreak,
+        ),
+        normalizeQuery(query, kFoldTable, foldCase: true, foldDiacritics: true),
+        limit: 10,
+      ).matches.single;
+      return rectsForRange(page, match.start, match.end);
+    }
+
+    final alone = found('palavra').single;
+    expect((alone.left, alone.width), (0, 56));
+    expect(alone.top, greaterThan(19));
+    final across = found('bbbb palavra');
+    expect(across.map((r) => r.top < 19), [true, false]);
   });
 
   test('coluna de tabela: a palavra e a nota cabem juntas', () {
@@ -130,6 +165,35 @@ void main() {
     expect(note.left, closeTo(56, 0.01));
     expect((note.top - word.top).abs(), lessThan(19));
     expect(next.left, greaterThanOrEqualTo(62));
+  });
+
+  test('coluna com inline-block: a palavra e a nota cabem juntas', () {
+    final c = chapter(
+      '<table style="border-spacing:0"><tr>'
+      '<td><span style="display:inline-block">oi</span> palavra<sup>1</sup></td>'
+      '<td>${'texto comprido ' * 12}</td></tr></table>',
+      css: _css,
+    );
+    final page = paginate(c.document, c.styled, width: 200).pages.single;
+    final spans = _spans(page);
+    final word = spans.lastWhere((s) => s.node == _nodeOf(c, 'palavra'));
+    final next = spans.firstWhere((s) => s.node == _nodeOf(c, 'texto'));
+    expect(word.end, 8);
+    expect(next.left, greaterThanOrEqualTo(62));
+  });
+
+  test('ao lado de um float, na segunda linha: nota no meio da palavra', () {
+    final c = chapter(
+      '<div style="float:left;width:140px;height:60px"></div>'
+      '<p>um pa<sup>1</sup>lavras</p>',
+      css: _css,
+    );
+    // Cabem 60 px ao lado do float; `pa1lavras` tem 70.
+    final page = paginate(c.document, c.styled, width: 200).pages.single;
+    final spans = _spans(page);
+    final rest = spans.where((s) => s.node == _nodeOf(c, 'lavras'));
+    expect(rest.single.top, greaterThanOrEqualTo(60));
+    expect((rest.single.start, rest.single.end), (0, 6));
   });
 
   test('ao lado de um float a palavra desce inteira com a nota', () {

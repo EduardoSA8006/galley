@@ -202,6 +202,84 @@ void main() {
         }
       });
 
+      test('a sílaba depois da nota não cabe: a palavra desce inteira', () {
+        final h = HyphenationCatalog.forLanguage('pt')!;
+        for (final (body, unit) in [
+          // Cortada pelo medidor no meio do que vem depois da nota.
+          ('casa palavra<sup>1</sup>extraordinariamente fim', 'palavra@'),
+          // Cortada num U+00AD em que o hífen não cabe.
+          ('casa palavra<sup>1</sup>ex\u00ADtra\u00ADor fim', 'palavra@'),
+          // No começo do parágrafo, depois do recuo e do espaço lateral.
+          (
+            '<i style="padding-left:4px">palavra</i><sup>1</sup>, de tarde',
+            'palavra@,',
+          ),
+        ]) {
+          for (final indent in [0, 20]) {
+            final para = p(body, style: 'text-indent:${indent}px');
+            for (var w = 100.0; w < 220; w++) {
+              final lines = _texts(_lines(para, measurer, w, hyphenator: h));
+              final reason = '$indent $w $lines';
+              for (final l in lines) {
+                expect(l, isNot(startsWith('@,')), reason: reason);
+                expect(l, isNot(endsWith('palavra')), reason: reason);
+                expect(l, isNot(endsWith(unit)), reason: reason);
+              }
+            }
+          }
+        }
+      });
+
+      test('reticências ou aspas antes da palavra, em coluna estreita', () {
+        final h = HyphenationCatalog.forLanguage('pt')!;
+        for (final open in ['…', '...', '«…', '“']) {
+          for (final indent in [0, 20]) {
+            final para = p(
+              '${open}palavra<sup>1</sup>, fim',
+              style: 'text-indent:${indent}px',
+            );
+            for (var w = 55.0 + indent; w < 140; w++) {
+              for (final hyphenator in [h, null]) {
+                final lines = _texts(
+                  _lines(para, measurer, w, hyphenator: hyphenator),
+                );
+                expect(
+                  lines.skip(1).where((l) => l.startsWith(RegExp('[@,]'))),
+                  isEmpty,
+                  reason: '$w $lines',
+                );
+              }
+            }
+          }
+        }
+      });
+
+      test('nowrap: a nota segue o texto; só a quebra forçada vale', () {
+        final para = p(
+          'uma palavra<sup>1</sup>. Outra<br/>fim<sup>2</sup>',
+          style: 'white-space:nowrap',
+        );
+        for (final w in [20.0, 60.0, 90.0]) {
+          expect(_texts(_lines(para, measurer, w)), [
+            'uma\u00A0palavra@.\u00A0Outra\n',
+            'fim@',
+          ]);
+        }
+        // O layout de blocos quebra nos espaços do livro.
+        final wrapped = para.wrapping((_) => true);
+        final m = measurer.layout(joinNotes(wrapped.spec), double.infinity);
+        final from = m.minIntrinsicWidth + 0.5;
+        m.dispose();
+        for (var w = from; w < 180; w++) {
+          final lines = _texts(_lines(wrapped, measurer, w));
+          expect(
+            lines.where((l) => l.contains('palavra@. ')),
+            hasLength(1),
+            reason: '$w $lines',
+          );
+        }
+      });
+
       test('U+00AD: a linha volta à sílaba, com o hífen', () {
         final para = p('foi extra\u00ADordi\u00ADnário<sup>1</sup>, sim');
         var hyphens = 0;
@@ -331,6 +409,75 @@ void main() {
       }
     });
   }
+
+  // Onde quebrar depende do vizinho da nota (UAX #14): o que vale é o que o
+  // motor faz com uma letra no lugar dela.
+  test('ao lado de cada caractere, as quebras de um texto comum', () {
+    const measurer = FlutterTextMeasurer();
+    for (final c in [
+      // Não deixam quebrar.
+      '\u00A0;', '\u00A0', '\u00A0C', '\u202F;', '\u202F»', '\u2060', //
+      '\u2011', '\u2007',
+      '°', '‘', '’', '“', '”', '«', '»', '‹', '›', "'", '"', '…', '...', //
+      '%', '/', '*', '€', '§', '·', '•', '†', '×', '¿', '¡', '′', '™',
+      '-', '‐', '–', '—', '(', '(a)', '[2]', //
+      '\u200B', '\u2003', '\u3000', '。', '」', '「', '々',
+    ]) {
+      for (final body in [
+        'aaaa bbb palavra<sup>7</sup>${c}outra dddd',
+        // Depois de um espaço, o parêntese aberto se cola ao que segue.
+        if (!'(¿¡'.contains(c)) 'aaaa bbb palavra<sup>7</sup>$c outra dddd',
+        'aaaa bbb palavra$c<sup>7</sup> outra dddd',
+        'aaaa bbb palavra$c<sup>7</sup>outra dddd',
+        'aaaa bbb $c<sup>7</sup>outra dddd',
+      ]) {
+        final para = paragraphOf('<p>$body</p>', css: _css);
+        final joined = joinNotes(para.spec);
+        final all = measurer.layout(joined, double.infinity);
+        final from = all.minIntrinsicWidth + 1;
+        final to = all.maxIntrinsicWidth;
+        all.dispose();
+        for (var w = from; w < to; w += 2.3) {
+          final m = measurer.layout(joined, w);
+          final expected = [
+            for (var i = 0; i < m.lineCount; i++)
+              para.spec.text
+                  .substring(m.lineAt(i).start, m.lineAt(i).end)
+                  .replaceAll('\uFFFC', '@'),
+          ];
+          m.dispose();
+          expect(
+            _texts(_lines(para, measurer, w)),
+            expected,
+            reason: '$w $body',
+          );
+        }
+      }
+    }
+  });
+
+  test('árabe partido: a letra final, mais larga, não passa da coluna', () {
+    const measurer = FlutterTextMeasurer();
+    for (final body in [
+      '«ação<sup>7</sup>»«كتاب. fim',
+      '«كتاب<sup>7</sup>كتاب fim',
+      '«ação).كتاب, fim',
+      'كتابكتاب<sup>7</sup>, كتاب',
+    ]) {
+      for (final style in ['', 'direction:rtl', 'text-align:justify']) {
+        final para = paragraphOf('<p style="$style">$body</p>', css: _css);
+        for (var w = 40.0; w < 130; w++) {
+          for (final l in _lines(para, measurer, w)) {
+            expect(
+              l.width,
+              lessThanOrEqualTo(w + 0.01),
+              reason: '$w ${l.text}',
+            );
+          }
+        }
+      }
+    }
+  });
 
   test('custo linear no número de notas', () {
     int cost(int words, String word) {
