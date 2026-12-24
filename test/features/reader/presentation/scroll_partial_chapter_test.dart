@@ -11,10 +11,13 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/memory_probe.dart';
 import '../../../support/reader_fixture.dart';
 
 const double _h = 600;
@@ -382,6 +385,88 @@ void main() {
       expect(r.scroll.pixels, 0);
       expect(r.h.state.position, before);
       await r.close();
+    });
+  });
+
+  group('cancelamento, tema e fechamento', () {
+    testWidgets('goTo longe solta o capítulo parcial, que mantém a altura; a '
+        'volta mostra o mesmo texto', (tester) async {
+      // O primeiro incompleto do livro (o 0) nunca é solto: o parcial é o 1.
+      final r = await _Reader.open(tester, [800, 800, 5, 5, 5, 5, 60], at: 1);
+      for (var i = 0; i < 6; i++) {
+        await r.tick(background: 1);
+      }
+      final model = r.sliver.strips!.model;
+      final extent = model.extentOf(1);
+      expect(model.publishedOf(1), greaterThan(0));
+      final away = r.h.controller.goTo(const DocumentPosition(6, 0, 0));
+      await r.until(() => !r.h.engine.session!.hasPendingRequest);
+      await away;
+      await r.until(() => r.paginator.partialScrollOf(1) == null);
+      await r.frame();
+      expect(r.paginator.index.isComplete(1), isFalse, reason: 'controle');
+      expect(model.publishedOf(1), 0);
+      expect(model.extentOf(1), extent);
+      final back = r.h.controller.goTo(const DocumentPosition(1, 0, 0));
+      await r.until(() => !r.h.engine.session!.hasPendingRequest);
+      await back;
+      await r.frame();
+      expect(r.topOf(1, 0), 0);
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      expect(model.extentOf(1), extent);
+      await r.close();
+    });
+
+    testWidgets('tema no meio da montagem: cor nova em todas as faixas, mesma '
+        'posição, sem recomeçar o capítulo', (tester) async {
+      const dark = ReaderTheme(
+        background: 0xFF101010,
+        text: 0xFFEEEEEE,
+        link: 0xFF88AAFF,
+      );
+      final r = await _Reader.open(tester, [800, 5]);
+      await r.scrollTo(250);
+      final strips = r.paginator.partialScrollOf(0)!.strips;
+      final position = r.h.state.position;
+      final top = r.topOf(0, 0);
+      r.h.controller.preferences = const ReaderPreferences(
+        theme: Preference(dark),
+      );
+      int? color(PageKey k) =>
+          r.h.engine.pages!.snapshotOf(k)?.paintContext?.fallbackBackground;
+      bool dressed() =>
+          r.sliver.visibleStrips.every((k) => color(k) == 0xFF101010);
+      await r.until(dressed, each: () => expect(r.topOf(0, 0), top));
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      expect(
+        r.paginator.partialScrollOf(0)!.strips,
+        greaterThanOrEqualTo(strips),
+      );
+      expect(r.h.state.position, position);
+      // As que saem depois, também.
+      for (var i = 0; i < 12; i++) {
+        await r.scrollTo(r.scroll.pixels + _h);
+        await r.until(
+          () =>
+              r.sliver.debugStripPaint.values.every((p) => p == StripPaint.ink),
+        );
+        expect(dressed(), isTrue);
+      }
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      await r.close();
+    });
+
+    testWidgets('fechar no meio da montagem: nenhum parágrafo medido fica '
+        'vivo', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      for (var i = 0; i < 4; i++) {
+        await r.tick(background: 1);
+      }
+      expect(r.paginator.index.isComplete(0), isFalse);
+      final measurer = r.h.measurer as TrackingMeasurer;
+      expect(measurer.live, greaterThan(0), reason: 'controle');
+      await r.close();
+      expect(measurer.live, 0);
     });
   });
 }
