@@ -74,6 +74,7 @@ void main() {
       const ChapterRequest(3, 1),
       const ReadingRequest(3),
       const NoteFragmentRequest(3, 7, callSuperscript: true, epoch: 1),
+      const TableFragmentRequest(3, 7, epoch: 1),
       const SummaryRequest(3),
       ColorsRequest(3, chapter.representatives),
       const StatsRequest(3),
@@ -733,6 +734,7 @@ void main() {
         'noteFragment',
         () => src.noteFragment(spine, 0, callSuperscript: false),
       );
+      await run('tableFragment', () => src.tableFragment(spine, 0));
       await run('summary', () => src.summary(spine));
       await run('languages', () => src.languages(spine));
       await run('nodeOfId', () => src.nodeOfId(spine, 'x'));
@@ -761,7 +763,7 @@ void main() {
       for (final MapEntry(:key, :value) in r.errors.entries) {
         expect(value, unavailable(3), reason: key);
       }
-      expect(r.errors.keys, hasLength(6));
+      expect(r.errors.keys, hasLength(7));
       expect(r.search.spine, 3);
       expect(r.search.matches, isEmpty);
       expect(r.quote.spine, 3);
@@ -781,6 +783,7 @@ void main() {
           'ReadingRequest',
           'ChapterRequest',
           'NoteFragmentRequest',
+          'TableFragmentRequest',
           'SummaryRequest',
           'LanguagesRequest',
           'NodeOfIdRequest',
