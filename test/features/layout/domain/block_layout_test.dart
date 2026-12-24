@@ -1619,6 +1619,18 @@ void main() {
       expect(r.height, closeTo(200 * 4 / 3, 1e-6));
     });
 
+    test('max-width:100% e height:auto do livro: vale o width', () {
+      const css = 'img{max-width:100%;height:auto}';
+      for (final attributes in ['width="90"', 'width="90" height="500"']) {
+        expect(size(image(attributes, css: css).rect), (90, 120));
+      }
+      expect(size(image('width="900"', css: css, width: 300).rect), (300, 400));
+      expect(size(image('height="120"', css: 'img{width:auto}').rect), (
+        90,
+        120,
+      ));
+    });
+
     test('maior que a página: encolhe na proporção', () {
       final r = image('width="6000" height="8000"', height: 576).rect;
       expect(r.width, lessThanOrEqualTo(400));
@@ -1678,12 +1690,16 @@ void main() {
         'height="100"',
         'width="100" height="50%"',
         'width="50%" height="100"',
+        'width="100" height="0"',
+        'width="0" height="100"',
         'width="0" height="0"',
         // Imagem declarada decorativa: some, como nos navegadores.
         'alt="" width="100" height="100"',
       ]) {
         final r = unreadable(attributes);
-        expect(_lineTop(r.page, 0), lessThan(20), reason: attributes);
+        // A linha de "depois", a última: a da imagem fica antes dela.
+        final texts = r.items<TextLinesItem>().length;
+        expect(_lineTop(r.page, texts - 1), lessThan(40), reason: attributes);
         expect(
           r.count(DiagnosticCodes.layoutImageUnreadable),
           1,
