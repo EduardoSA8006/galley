@@ -36,7 +36,10 @@ dart format --output=none --set-exit-if-changed .
 
 Performance gates run in CI on pull requests. See the
 [benchmark guide](https://github.com/EduardoSA8006/galley/blob/main/benchmark/README.md)
-for how to run them locally. A regression can be accepted only by the maintainer, with the `perf-regression-accepted` label.
+for how to run them locally. An intended change can be accepted only by the maintainer, with a label:
+
+- `output-change-accepted`: the benchmark checksums changed because the output changed on purpose. A performance regression still fails.
+- `perf-regression-accepted`: a performance regression is accepted. It also accepts changed checksums.
 
 ## Documentation
 

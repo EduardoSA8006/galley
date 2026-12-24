@@ -153,7 +153,8 @@ final class AbResult {
   /// Limite de regressão usado.
   final double threshold;
 
-  /// 2 se algum checksum diverge, 1 se algum benchmark regrediu, 0 se não.
+  /// 2 se algum checksum diverge (mesmo que algum benchmark também tenha
+  /// regredido; ver [gateSummaryLine]), 1 se só houve regressão, 0 se não.
   int get exitCode {
     if (checksumMismatches.isNotEmpty) return 2;
     if (rows.any((r) => r.verdict == AbVerdict.regressed)) return 1;
@@ -309,6 +310,18 @@ String renderAbReport(
     for (final id in r.checksumMismatches) {
       b.writeln('- `$id`');
     }
+  }
+  if (!informative) {
+    b
+      ..writeln()
+      ..writeln(
+        gateSummaryLine(
+          regressed: r.rows
+              .where((x) => x.verdict == AbVerdict.regressed)
+              .length,
+          checksum: r.checksumMismatches.length,
+        ),
+      );
   }
   return b.toString();
 }

@@ -563,7 +563,8 @@ final class GateResult {
   /// Limite usado na comparação.
   final double threshold;
 
-  /// 2 se algum checksum diverge, 1 se algum benchmark regrediu, 0 se não.
+  /// 2 se algum checksum diverge (mesmo que algum benchmark também tenha
+  /// regredido; ver [gateSummaryLine]), 1 se só houve regressão, 0 se não.
   int get exitCode {
     if (checksumMismatches.isNotEmpty) return 2;
     if (rows.any((r) => r.status == GateStatus.regressed)) return 1;
@@ -674,6 +675,14 @@ String renderReport(GateResult r, {Counter? counter}) {
       );
     }
   }
+  b
+    ..writeln()
+    ..writeln(
+      gateSummaryLine(
+        regressed: r.rows.where((x) => x.status == GateStatus.regressed).length,
+        checksum: r.checksumMismatches.length,
+      ),
+    );
   return b.toString();
 }
 
