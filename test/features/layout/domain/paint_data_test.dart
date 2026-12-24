@@ -1,14 +1,17 @@
 // Dados de pintura do layout (SP6, Task 2): itens sem cor (N2), referência
 // ao estilo computado, `alt` da imagem, parágrafo e deslocamento das
 // posições, e as consultas de ponto/intervalo do parágrafo medido.
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/conservation.dart';
@@ -244,6 +247,192 @@ void main() {
       ];
       final plain = tops(chapter(body, css: css));
       expect(tops(chapter(body, css: css, prefs: _dark)), plain);
+    });
+
+    // As linhas de uma tabela cortada pela página são pintadas por outro
+    // caminho que o da tabela inteira.
+    test('fundo nas linhas de uma tabela maior que a página: o tema guarda '
+        'as faixas de cada linha', () {
+      final body =
+          '<table>${[for (var i = 0; i < 60; i++) '<tr><td>c$i</td></tr>'].join()}</table>';
+      const css = 'body{margin:0} tr{background:#dde}';
+      final plain = chapter(body, css: css);
+      final a = paginate(plain.document, plain.styled);
+      expect(a.pages.length, greaterThan(1));
+      final tree = plain.document.tree;
+      for (final page in a.pages) {
+        expect(
+          page.items.whereType<BoxDecorationItem>().where(
+            (d) => tree.localNameOf(d.node) == 'tr' && d.hasBackground,
+          ),
+          isNotEmpty,
+        );
+      }
+      final themed = chapter(body, css: css, prefs: _dark);
+      final b = paginate(themed.document, themed.styled);
+      _expectSamePages(a.pages, b.pages, plain, themed);
+    });
+
+    // O índice das páginas é reaproveitado quando o `layoutStyleHash` não
+    // muda: o que o layout lê do estilo tem de estar nele.
+    group('layoutStyleHash cobre o que o layout lê', () {
+      // Dois valores de cada propriedade fora de `kLayoutProperties`.
+      const values = {
+        PropertyId.color: ('color', '#111', 'transparent'),
+        PropertyId.backgroundColor: ('background-color', '#dde', 'transparent'),
+        PropertyId.backgroundImage: ('background-image', 'url(a.png)', 'none'),
+        PropertyId.backgroundRepeat: (
+          'background-repeat',
+          'no-repeat',
+          'repeat',
+        ),
+        PropertyId.backgroundPosition: (
+          'background-position',
+          '10px 10px',
+          '0 0',
+        ),
+        PropertyId.backgroundSize: ('background-size', 'cover', 'auto'),
+        PropertyId.opacity: ('opacity', '0', '1'),
+        PropertyId.visibility: ('visibility', 'hidden', 'visible'),
+        PropertyId.borderTopColor: ('border-top-color', 'red', 'transparent'),
+        PropertyId.borderRightColor: (
+          'border-right-color',
+          'red',
+          'transparent',
+        ),
+        PropertyId.borderBottomColor: (
+          'border-bottom-color',
+          'red',
+          'transparent',
+        ),
+        PropertyId.borderLeftColor: ('border-left-color', 'red', 'transparent'),
+        PropertyId.textDecorationColor: (
+          'text-decoration-color',
+          'red',
+          'transparent',
+        ),
+        PropertyId.textEmphasisColor: (
+          'text-emphasis-color',
+          'red',
+          'transparent',
+        ),
+      };
+      final body = [
+        for (var i = 1; i < 16; i++)
+          '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+              '<p>${wordsForLines(i % 5 + 1)}</p></div>'
+              '<ul><li>a <u>b</u></li></ul>'
+              '<table class="${i.isEven ? 'c' : ''}"><tr><td>a</td><td>b</td>'
+              '</tr><tr><td>c</td><td>d</td></tr></table>',
+      ].join();
+
+      test('toda propriedade de fora tem um caso aqui', () {
+        expect(values.keys.toSet(), {
+          for (var p = 0; p < kPropertyCount; p++)
+            if (!kLayoutProperties.contains(p)) p,
+        });
+      });
+
+      for (final (name, one, other) in values.values) {
+        test('$name: ou muda o hash, ou não muda as páginas', () {
+          for (final target in [
+            'html',
+            'body',
+            '.f',
+            'p',
+            'table',
+            'tr',
+            'td',
+            'li',
+            'p::before',
+          ]) {
+            TestChapter styled(String value) => chapter(
+              body,
+              css:
+                  'body{margin:0} p{margin:0 0 61px} td{border:1px solid} '
+                  '.c{border-collapse:collapse} p::before{content:"x"} '
+                  '$target{$name:$value}',
+            );
+            final ca = styled(one);
+            final cb = styled(other);
+            expect(
+              ca.styled.styles.map((s) => s.stableHash).toSet(),
+              isNot(cb.styled.styles.map((s) => s.stableHash).toSet()),
+              reason: '$target: a folha não mudou o estilo',
+            );
+            if (layoutStyleHash(ca.styled) != layoutStyleHash(cb.styled)) {
+              continue;
+            }
+            _expectSamePages(
+              paginate(ca.document, ca.styled).pages,
+              paginate(cb.document, cb.styled).pages,
+              ca,
+              cb,
+              colors: false,
+            );
+          }
+        });
+      }
+
+      // A leitura que nenhum dos livros acima exercita: pelo código.
+      test('o código do layout só lê o que está no hash', () {
+        String source(String name) =>
+            File('lib/src/features/layout/domain/$name').readAsStringSync();
+        final property = RegExp(r'PropertyId\.(\w+)');
+        Set<String> read(RegExp what, String text) => {
+          for (final m in what.allMatches(text)) m[1]!,
+        };
+        final style = source('layout_style.dart');
+        final from = style.indexOf('kLayoutProperties = [');
+        final hashed = read(
+          property,
+          style.substring(from, style.indexOf('];', from)),
+        );
+        expect(hashed, hasLength(kLayoutProperties.length));
+        final properties = <String>{};
+        final members = <String>{};
+        for (final f in Directory(
+          'lib/src/features/layout/domain',
+        ).listSync().whereType<File>()) {
+          final name = f.uri.pathSegments.last;
+          // As cores (só pintura) e o verificador dos testes não fazem
+          // páginas.
+          if (name == 'chapter_colors.dart' || name == 'conservation.dart') {
+            continue;
+          }
+          final text = f.readAsStringSync();
+          properties.addAll(read(property, text));
+          members.addAll(read(RegExp(r'\bstyled\.(\w+)'), text));
+        }
+        expect(
+          properties.difference(hashed),
+          // Citadas só para dizer de que lado é a borda; quem as lê é a
+          // `ChapterColors`.
+          {
+            'borderTopColor',
+            'borderRightColor',
+            'borderBottomColor',
+            'borderLeftColor',
+          },
+          reason:
+              'propriedade lida pelo layout fora do layoutStyleHash: ponha-a '
+              'em kLayoutProperties',
+        );
+        expect(
+          members,
+          {
+            // No hash.
+            'elementStyles', 'styles', 'pseudoStyleOf', 'generatedTextOf',
+            'hasBackground',
+            // Fora: as margens têm lugar próprio na chave do capítulo, e as
+            // faces não dependem da media nem das preferências.
+            'pageMargins', 'fontFaces',
+          },
+          reason:
+              'o layout lê do StyledDocument algo novo: ponha-o no '
+              'layoutStyleHash',
+        );
+      });
     });
 
     test('estilos que só diferem em cor: mesma geometria e linhas', () {

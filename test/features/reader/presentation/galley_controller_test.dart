@@ -959,6 +959,102 @@ void main() {
       });
     }
 
+    // O livro que muda o fundo pelo esquema de cores (o do tema) muda onde a
+    // página quebra: o índice guardado de um esquema não serve ao outro.
+    for (final mode in ReadingMode.values) {
+      for (final (name, css) in [
+        (
+          'html e body',
+          '@media (prefers-color-scheme: dark){html,body{background:#111}}',
+        ),
+        (
+          'só o html',
+          'body{background:#fff} '
+              '@media (prefers-color-scheme: dark){html{background:#111}}',
+        ),
+        (
+          'as caixas',
+          '@media (prefers-color-scheme: dark){.f{background:#222}}',
+        ),
+      ]) {
+        test('claro → escuro → claro num livro com prefers-color-scheme: '
+            'nenhuma linha perdida ou repetida, nenhuma página vazia '
+            '($name, ${mode.name})', () async {
+          const light = ReaderPreferences(
+            theme: Preference(
+              ReaderTheme(
+                background: 0xFFFFFFFF,
+                text: 0xFF111111,
+                link: 0xFF0000EE,
+              ),
+            ),
+          );
+          const dark = ReaderPreferences(theme: Preference(_dark));
+          final book = await _book(
+            chapters: 2,
+            css: 'body,p,div{margin:0} p{margin-bottom:61px} $css',
+            body: (spine) => [
+              for (var i = 1; i < 24; i++)
+                '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+                    '<p>${wordsForLines(i % 5 + 1)}</p></div>',
+            ].join(),
+          );
+          Future<ControllerHarness> open(ReaderPreferences prefs) async {
+            final h = _harness(
+              layout: GalleyLayout(mode: mode),
+              preferences: prefs,
+            );
+            await h.openReady(
+              book,
+              width: mode == ReadingMode.spread ? 896 : 448,
+            );
+            await h.drain();
+            return h;
+          }
+
+          // O conteúdo de cada página do índice, como quem lê a encontra.
+          // O topo é arredondado: na rolagem ele sai de outra soma.
+          Future<List<List<String>>> read(ControllerHarness h) async {
+            final paginator = readerPaginatorOf(h.controller)!;
+            final pages = <List<String>>[];
+            for (var spine = 0; spine < 2; spine++) {
+              await h.run(() => h.controller.goToSpine(spine));
+              final first = paginator.index.firstPageOfChapter(spine);
+              for (var i = 0; i < paginator.index.pageCountOf(spine); i++) {
+                await h.run(
+                  () => h.controller.goTo(paginator.positionOf(first + i)),
+                );
+                final key = PageKey(spine, i, h.engine.session!.generation);
+                pages.add([
+                  for (final s
+                      in h.engine.pages!.snapshotOf(key)!.content.positions)
+                    '$spine/${s.node}:${s.start}-${s.end} '
+                        'em ${s.rect.top.toStringAsFixed(2)}',
+                ]);
+              }
+            }
+            return pages;
+          }
+
+          final inLight = await read(await open(light));
+          final inDark = await read(await open(dark));
+          final h = await open(light);
+          for (final (prefs, expected) in [
+            (dark, inDark),
+            (light, inLight),
+            (ReaderPreferences.none, inLight),
+            (dark, inDark),
+          ]) {
+            h.controller.preferences = prefs;
+            await h.drain();
+            final got = await read(h);
+            expect(got.where((p) => p.isEmpty), isEmpty);
+            expect(got, expected);
+          }
+        });
+      }
+    }
+
     test('restyle que falha sem ser fatal: tenta de novo com recuo e, '
         'depois de 3 tentativas, ReaderFailed', () async {
       final book = await _book();
