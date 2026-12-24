@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,8 +15,6 @@ import 'package:galley_example/features/reader/domain/speech_engine.dart';
 import 'package:galley_example/features/reader/presentation/read_aloud_controller.dart';
 import 'package:galley_example/features/reader/presentation/search_sheet.dart';
 import 'package:galley_example/features/reader/presentation/reader_providers.dart';
-
-import '../../test/support/epub_builder.dart';
 
 /// Motor de voz falso: guarda o que foi falado e deixa o teste decidir
 /// quando cada frase termina (ou termina sozinha, com [autoComplete]).
@@ -113,12 +110,9 @@ class _Harness {
   final WidgetTester tester;
   late final EpubBook book;
 
-  /// [epub] são os bytes do livro (o de exemplo, se `null`).
-  Future<void> start({SpeechEngine? engine, Uint8List? epub}) async {
+  Future<void> start({SpeechEngine? engine}) async {
     book = (await tester.runAsync(
-      () => EpubBook.fromBytes(
-        epub ?? File('assets/sample.epub').readAsBytesSync(),
-      ),
+      () => EpubBook.fromBytes(File('assets/sample.epub').readAsBytesSync()),
     ))!;
     addTearDown(() async {
       // Desmonta a árvore (cancela o relógio das barras) antes do fim.
@@ -216,28 +210,6 @@ class _Harness {
     await tester.pump();
     expect(barsVisible, isTrue);
   }
-}
-
-/// Um livro de um capítulo que começa com uma imagem.
-Future<Uint8List> _bookWithImage() async {
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawPaint(ui.Paint()..color = const Color(0xFF3366CC));
-  final image = await recorder.endRecording().toImage(600, 400);
-  final png = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  return buildEpub({
-    'OEBPS/content.opf': opf3(
-      manifest:
-          '<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>'
-          '<item id="m" href="m.png" media-type="image/png"/>',
-      spine: '<itemref idref="c"/>',
-    ),
-    'OEBPS/m.png': png!.buffer.asUint8List(),
-    'OEBPS/c.xhtml':
-        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>C</title>'
-        '</head><body><div><img src="m.png" alt="Mapa"/></div>'
-        '<p>Texto.</p></body></html>',
-  });
 }
 
 void main() {
@@ -484,11 +456,15 @@ void main() {
   testWidgets('toque duplo numa imagem a abre em tela cheia; fechar volta ao '
       'livro', (tester) async {
     final h = _Harness(tester);
-    await h.start(epub: (await tester.runAsync(_bookWithImage))!);
+    await h.start();
     await h.openReader();
+    // O mapa abre o segundo capítulo.
+    unawaited(h.controller.goToSpine(1));
+    await h.until(() => h.state.chapter?.spineIndex == 1);
+    final page = h.state.page;
+    // O meio dele: entre o título e a legenda, longe das bordas de virar.
     final reader = h.readerRect;
-    // A imagem ocupa o alto da página; longe das bordas de virar.
-    final at = Offset(reader.center.dx, reader.top + 120);
+    final at = Offset(reader.center.dx, reader.top + reader.height * 0.4);
     await tester.tapAt(at);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tapAt(at);
@@ -498,7 +474,7 @@ void main() {
     await h.until(
       () => tester.widget<RawImage>(find.byType(RawImage)).image != null,
     );
-    expect(find.bySemanticsLabel('Mapa'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Mapa da Ilha')), findsOneWidget);
     // O toque duplo da página amplia.
     final viewer = tester.widget<InteractiveViewer>(
       find.byType(InteractiveViewer),
@@ -512,7 +488,7 @@ void main() {
     await tester.tap(find.byKey(const Key('image-viewer-close')));
     await h.until(() => !_shows('image-viewer'));
     expect(h.state.status, isA<ReaderReady>());
-    expect(h.state.page, 1);
+    expect(h.state.page, page);
   });
 
   testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (

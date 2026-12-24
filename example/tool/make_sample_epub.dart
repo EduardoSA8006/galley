@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'sample_map.dart';
+
 const _chapters = <(String, String)>[
   (
     'Primeiro capítulo',
@@ -50,6 +52,7 @@ void main() {
   for (var i = 0; i < _chapters.length; i++) {
     zip.add('OEBPS/cap${i + 1}.xhtml', utf8.encode(_chapter(i)));
   }
+  zip.add('OEBPS/mapa.png', sampleMapPng());
   File('assets/sample.epub')
     ..createSync(recursive: true)
     ..writeAsBytesSync(zip.build());
@@ -66,7 +69,8 @@ const _container =
 String _opf() {
   final manifest = StringBuffer(
     '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" '
-    'properties="nav"/>',
+    'properties="nav"/>'
+    '<item id="mapa" href="mapa.png" media-type="image/png"/>',
   );
   final spine = StringBuffer();
   for (var i = 1; i <= _chapters.length; i++) {
@@ -104,6 +108,16 @@ String _nav() {
   );
 }
 
+/// O segundo capítulo traz um mapa cheio de detalhes, para experimentar o
+/// toque duplo que abre a imagem em tela cheia.
+String _figure(int i) => i == 1
+    ? '<figure style="margin:1em 0;text-align:center">'
+          '<img src="mapa.png" style="max-width:100%" '
+          'alt="Mapa da Ilha Galley, com curvas de nível e nomes de lugares"/>'
+          '<figcaption>Mapa da Ilha Galley. Toque duas vezes para '
+          'ampliar.</figcaption></figure>'
+    : '';
+
 /// Só o primeiro capítulo leva uma nota de rodapé e um link externo, para o
 /// exemplo mostrar o popup de nota e o aviso de link.
 String _intro(int i) => i == 0
@@ -120,7 +134,7 @@ String _notes(int i) => i == 0
 
 String _chapter(int i) => _xhtml(
   _chapters[i].$1,
-  '<h1>${_chapters[i].$1}</h1>${_intro(i)}'
+  '<h1>${_chapters[i].$1}</h1>${_intro(i)}${_figure(i)}'
   '<h2 id="s1">Seção ${i + 1}.1</h2>${_paragraphs(i, 0)}'
   '<h2 id="s2">Seção ${i + 1}.2</h2>${_paragraphs(i, 1)}${_notes(i)}',
 );
@@ -137,7 +151,7 @@ class _Zip {
 
   void add(String name, List<int> data) {
     final bytes = Uint8List.fromList(data);
-    _entries.add((name, bytes, _crc32(bytes)));
+    _entries.add((name, bytes, crc32(bytes)));
   }
 
   Uint8List build() {
@@ -203,14 +217,3 @@ List<int> _u32(int v) => [
   (v >> 16) & 0xff,
   (v >> 24) & 0xff,
 ];
-
-int _crc32(List<int> data) {
-  var crc = 0xffffffff;
-  for (final b in data) {
-    crc ^= b;
-    for (var k = 0; k < 8; k++) {
-      crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
-    }
-  }
-  return (crc ^ 0xffffffff) & 0xffffffff;
-}
