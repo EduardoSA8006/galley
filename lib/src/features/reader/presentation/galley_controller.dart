@@ -1550,6 +1550,8 @@ class GalleyController extends ChangeNotifier
     final spine = hit.start.spineIndex;
     if (spine < 0 || spine >= b.book.spine.items.length) return;
     b.session.marks.searchHit = (start: hit.start, end: hit.end);
+    // Antes de conferir: a inércia levaria o resultado para fora da tela.
+    b.session.stopMotion();
     if (b.session.isInView(hit.start)) return;
     _navigation++;
     await b.session.request(hit.start, PageChangeOrigin.program);

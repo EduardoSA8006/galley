@@ -597,7 +597,8 @@ final class ReaderSession {
   /// O app pediu um salto: a rolagem que ainda anda sozinha para, já no pedido
   /// e não no pouso — a inércia cancelaria um pedido que espera texto e levaria
   /// a leitura para longe do alvo. Um dedo arrastando continua a vencer.
-  /// [turn] e [request] o chamam com origem `program`.
+  /// [turn] e [request] o chamam com origem `program`; o controller, também num
+  /// resultado de busca já à vista, que não vira pedido.
   @internal
   void stopMotion() {
     if (!_disposed) onProgramRequest?.call();
