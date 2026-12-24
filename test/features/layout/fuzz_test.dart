@@ -827,7 +827,7 @@ void main() {
 
   // Job `heavy`: os 1.000 documentos em [_heavySlices] testes de 250, cada
   // um com as duas conferências. O CI reparte os testes de cada arquivo
-  // entre as fatias (`--total-shards 4`): a fatia `k` roda só o `k`-ésimo
+  // entre as fatias (`--total-shards`): a fatia `k` roda só o `k`-ésimo
   // quarto, sem refazer os 1.000. O tempo limite é o da tag `heavy`.
   for (var k = 0; k < _heavySlices; k++) {
     final from = _heavyDocs * k ~/ _heavySlices;
