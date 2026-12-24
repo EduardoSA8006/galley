@@ -213,8 +213,12 @@ deixaria sem texto a faixa do capítulo seguinte que já está na tela. Separam-
 - **sempre:** faixas visíveis, montagem delas, janela à frente, pedidos de capítulo;
 - **só com posição exata:** âncora, `position`, `PageChanged`, repouso e lugar salvo.
 
-Sem posição exata, o agendador mira a faixa publicada mais perto do topo, não a âncora antiga. Capítulo **sem nenhuma**
-faixa continua como hoje, informando o começo dele.
+Sem posição exata, o agendador mira a faixa publicada mais perto do topo, não a âncora antiga.
+
+Capítulo **sem nenhuma** faixa vale como o trecho sem texto do parcial: também não há posição exata, e fica a última.
+(Mudou em 2026-12-24, na revisão do R2. Antes informava o começo dele, como antes da rolagem progressiva: bastava abrir
+no fim do livro, ou trocar a letra ali, para o lugar salvo ir ao começo de um capítulo longo que o leitor nem abriu.)
+Um capítulo vazio de verdade, ou que falha e vira bloco de aviso, completa e volta a dar posição.
 
 **Progresso (#39).** Nada a mudar: com o capítulo incompleto, `_progressOf` já não chega a 1. Entra só o teste.
 `chapterOf` não depende do layout.

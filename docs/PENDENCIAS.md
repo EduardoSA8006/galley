@@ -381,10 +381,6 @@ Paginação, janela e rolagem:
   entre sessões, por livro e configuração; ou mostrar uma página provisória a
   partir do alvo e trocá-la quando a paginação chegar, o que muda o corte das
   páginas.
-- **Na rolagem, a 1ª faixa só sai no fim do capítulo:** o fluxo sem páginas
-  emite a página única em `_finish`, fatiada em faixas depois (`_addScroll`).
-  Desde a 0.2.5 cada parágrafo é medido uma vez, e não duas (#111), mas
-  publicar antes exige cortar no trecho já assentado (D5).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
   inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
@@ -2959,6 +2955,62 @@ zero no público dos apps):
   imagem já funciona.
 - **`grid` e colunas CSS:** 0 / 0 / 0.
 - **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
+
+### Rolagem progressiva (#134, #115)
+
+- **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
+  sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
+  vem antes. Issue própria, aberta na entrega da 0.3.0.
+- **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
+  troca volta à posição de antes. Se ela sai das faixas já pintadas, o
+  esqueleto lê o índice novo (`_pageOf` ignora a geração).
+- **Fatia de 12 ms na abertura** (opção c): só depois de medir em aparelho. Na
+  sonda, o meio cai de 17 para 7 quadros.
+- **#66** (texto em duas etapas): some desde a 0.2.3 nas sondas; falta conferir
+  em aparelho.
+- **Tabela, float ou `inline-block` que ocupa o capítulo inteiro** ainda aparece
+  só quando pronto.
+- **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
+  fim, não a do começo.
+- **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
+  layout simples. É o PR seguinte (R3 do plano).
+- **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
+  acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
+  Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
+  31 quadros de esqueleto contra 29 antes da publicação em partes. Nas outras 19
+  combinações de letra e profundidade medidas, igual ou menos (de 9 a 29).
+- **Arremesso para cima no instante em que o livro abre**, por capítulos curtos
+  (20 e 60 parágrafos): 2 quadros a mais com esqueleto a 4.000 px/s, e de 11 a
+  16 a 40.000 px/s. Com o leitor parado por 10 quadros antes, a diferença é de
+  no máximo 1 quadro. Para baixo, igual ou menos.
+- **Fatia longa em capítulo enorme:** o que um float ou uma caixa de borda
+  esquerda tracejada ou pontilhada segura sai de uma vez só, quando fecha. Na
+  lista sem float a pior fatia cai no meio do capítulo, e a causa não foi
+  investigada. Pior fatia em ms, em AOT, com orçamento de 4 ms (três voltas;
+  "antigo" é o corte de uma vez no fim do capítulo). São números de PC: um
+  celular é mais lento, e falta medir nele. Um quadro de 60 Hz tem 16,7 ms.
+
+  | Forma | Itens ou parágrafos | Novo | Antigo |
+  |---|---:|---:|---:|
+  | Float com lista | 1.000 | 6 a 13 | 8 a 9 |
+  | | 3.000 | 16 a 19 | 20 a 32 |
+  | | 6.000 | 32 a 55 | 42 a 57 |
+  | | 24.000 | 159 a 183 | 186 a 296 |
+  | Lista sem float | 1.000 | 7 a 10 | 7 a 11 |
+  | | 3.000 | 10 a 11 | 22 a 37 |
+  | | 6.000 | 12 a 15 | 33 a 36 |
+  | | 24.000 | 33 a 39 | 187 a 309 |
+  | Caixa tracejada | 1.000 | 7 a 8 | 7 |
+  | | 3.000 | 20 a 21 | 15 a 22 |
+  | | 6.000 | 37 a 43 | 40 a 59 |
+  | | 24.000 | 165 a 187 | 225 a 332 |
+  | Parágrafos comuns | 100.000 | 14 a 22 | 608 a 730 |
+
+  Uma corrida anterior, igual, deu até 290 ms na caixa de 24.000. Nos 320
+  livros do corpus público (5.331 documentos), 14 documentos têm mais de 1.000
+  parágrafos. Nenhum os tem dentro de um float nem de uma caixa tracejada ou
+  pontilhada; um os tem numa caixa de borda lateral contínua, que não segura
+  as faixas.
 
 ## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
 

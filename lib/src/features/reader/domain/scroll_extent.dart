@@ -4,6 +4,7 @@
 /// capítulo **acima** da tela muda de tamanho.
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 /// Alturas dos capítulos na rolagem contínua, em px.
@@ -24,20 +25,38 @@ import 'dart:typed_data';
 /// leitura fica no capítulo, na mesma proporção dele
 /// ([takeCorrectionAt]), em vez de cair no seguinte.
 ///
+/// **Capítulo parcial** ([setPartial]): ainda em montagem, com as primeiras
+/// faixas prontas até [publishedOf]. O começo é exato, o resto estimado; a
+/// altura nunca fica a menos de uma tela do que está pronto, e completar
+/// nunca corta ali. Com o topo no trecho sem texto, a âncora é o primeiro
+/// texto visível abaixo dele, se há.
+///
 /// Valores não finitos ou negativos não entram: uma altura inválida vira 0
 /// (exata) ou é ignorada (estimativa).
 final class ScrollExtentModel {
   /// Modelo de [chapterCount] capítulos, cada um começando com
   /// [viewportHeight] de altura.
   ScrollExtentModel({required int chapterCount, required double viewportHeight})
-    : _extents = Float64List(chapterCount < 0 ? 0 : chapterCount),
+    : _screen = _valid(viewportHeight) ? viewportHeight : 0.0,
+      _published = Float64List(chapterCount < 0 ? 0 : chapterCount),
+      _floors = Float64List(chapterCount < 0 ? 0 : chapterCount),
+      _extents = Float64List(chapterCount < 0 ? 0 : chapterCount),
       _exact = List.filled(chapterCount < 0 ? 0 : chapterCount, false),
       _starts = Float64List((chapterCount < 0 ? 0 : chapterCount) + 1) {
-    final initial = _valid(viewportHeight) ? viewportHeight : 0.0;
-    _extents.fillRange(0, _extents.length, initial);
+    _extents.fillRange(0, _extents.length, _screen);
   }
 
+  final double _screen;
   final Float64List _extents;
+
+  /// O fim das faixas prontas de cada capítulo ainda incompleto (depois de
+  /// exato, o último antes disso).
+  final Float64List _published;
+
+  /// A menor altura de cada capítulo incompleto: uma tela além do que já
+  /// esteve pronto. Fica quando o capítulo é solto, para a rolagem não mudar.
+  final Float64List _floors;
+
   final List<bool> _exact;
 
   /// `_starts[c]` = início do capítulo `c`; `_starts[n]` = total.
@@ -46,6 +65,9 @@ final class ScrollExtentModel {
 
   /// Mudanças de altura ainda não tomadas, por capítulo.
   final Map<int, double> _pending = {};
+
+  /// O [publishedOf] do último layout, dos capítulos em que mudou desde ele.
+  final Map<int, double> _shown = {};
 
   /// Número de capítulos.
   int get chapterCount => _extents.length;
@@ -64,14 +86,42 @@ final class ScrollExtentModel {
   /// ou se [extent] é inválida). Devolve se a altura mudou.
   bool setEstimate(int spine, double extent) {
     if (!_in(spine) || _exact[spine] || !_valid(extent)) return false;
-    return _set(spine, extent);
+    return _set(spine, math.max(extent, _floors[spine]));
+  }
+
+  /// Até onde o capítulo [spine] tem faixas prontas: a altura toda, se é
+  /// exato; 0, se é só estimado.
+  double publishedOf(int spine) => !_in(spine)
+      ? 0
+      : _exact[spine]
+      ? _extents[spine]
+      : _published[spine];
+
+  /// O capítulo [spine], ainda incompleto, tem faixas prontas até
+  /// [published] (0: foi solto) e a estimativa [extent] de altura. Devolve se
+  /// algo mudou. Ignorado se ele já é exato.
+  bool setPartial(int spine, double published, double extent) {
+    if (!_in(spine) || _exact[spine] || !_valid(published)) return false;
+    var changed = false;
+    if (published != _published[spine]) {
+      _shown.putIfAbsent(spine, () => _published[spine]);
+      _published[spine] = published;
+      if (published > 0) {
+        _floors[spine] = math.max(_floors[spine], published + _screen);
+      }
+      changed = true;
+    }
+    return setEstimate(spine, extent) || changed;
   }
 
   /// Altura exata (paginada) do capítulo [spine]. Devolve se a altura
   /// mudou.
   bool setExact(int spine, double extent) {
     if (!_in(spine)) return false;
-    _exact[spine] = true;
+    if (!_exact[spine]) {
+      _shown.putIfAbsent(spine, () => _published[spine]);
+      _exact[spine] = true;
+    }
     return _set(spine, _valid(extent) ? extent : 0.0);
   }
 
@@ -135,6 +185,7 @@ final class ScrollExtentModel {
       if (key < anchor) c += value;
     }
     _pending.clear();
+    _shown.clear();
     return c;
   }
 
@@ -143,11 +194,15 @@ final class ScrollExtentModel {
   /// pendentes (o do quadro em curso, que pode ter rolado desde o último
   /// layout). A [anchor] passa a ser esse capítulo.
   ///
+  /// Com o topo num trecho ainda sem texto, a âncora é o primeiro capítulo
+  /// com texto dentro de [viewport] px dele: é o que o leitor vê parado.
+  ///
   /// Se a altura nova dela não chega mais ao topo, a correção também o põe
-  /// na mesma proporção do capítulo (a 90% da estimativa, a 90% da altura
+  /// na mesma proporção do trecho que faltava, do fim do que estava pronto ao
+  /// fim do capítulo (só estimado, a 90% da estimativa, a 90% da altura
   /// real). O topo que ainda cabe não se move, nem o de um capítulo que
   /// ficou sem altura.
-  double takeCorrectionAt(double scrollOffset) {
+  double takeCorrectionAt(double scrollOffset, {double viewport = 0}) {
     var inside = 0.0;
     if (_pending.isNotEmpty && scrollOffset.isFinite) {
       // A geometria antiga: cada altura sem a mudança pendente dela.
@@ -166,18 +221,35 @@ final class ScrollExtentModel {
         start += old;
       }
       if (found >= 0) {
-        anchor = found;
         final height = _extents[found];
         final old = height - (_pending[found] ?? 0);
         final y = scrollOffset - start;
-        if (height > 0 && y >= height) {
-          inside = y * height / old - y;
+        anchor = y < _shownOf(found)
+            ? found
+            : _textBelow(found, start + old, scrollOffset + viewport) ?? found;
+        if (anchor == found && height > 0 && y >= height) {
+          final p = _published[found];
+          inside = p + (y - p) * (height - p) / (old - p) - y;
         }
       } else if (last >= 0) {
         anchor = last;
       }
     }
     return takeCorrection() + inside;
+  }
+
+  /// O [publishedOf] do último layout.
+  double _shownOf(int spine) => _shown[spine] ?? publishedOf(spine);
+
+  /// O primeiro capítulo depois de [spine] com texto no último layout que
+  /// começa antes de [end]; [start] é onde o seguinte a [spine] começava.
+  int? _textBelow(int spine, double start, double end) {
+    var at = start;
+    for (var c = spine + 1; c < chapterCount && at < end; c++) {
+      if (_shownOf(c) > 0) return c;
+      at += _extents[c] - (_pending[c] ?? 0);
+    }
+    return null;
   }
 
   bool _set(int spine, double extent) {
