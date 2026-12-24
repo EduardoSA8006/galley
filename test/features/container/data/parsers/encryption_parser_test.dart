@@ -4,6 +4,8 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/data/parsers/encryption_parser.dart';
 
+import '../../../../support/time_guard.dart';
+
 const _ns =
     'xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
     'xmlns:enc="http://www.w3.org/2001/04/xmlenc#"';
@@ -91,4 +93,17 @@ void main() {
     ]);
     expect(sink.diagnostics.map((d) => d.code), ['encryption.invalid']);
   });
+
+  test('EncryptedData aninhado: tempo linear', () {
+    // Sem algoritmo, cada um procuraria até o fim dos de dentro.
+    final xml = {
+      for (final n in [250, 4000])
+        n: '<e>${'<EncryptedData>' * n}${'</EncryptedData>' * n}</e>',
+    };
+    expectScalesLinearly(
+      (n) => parseEncryptionXml(xml[n]!, const NullDiagnosticSink()),
+      small: 250,
+      big: 4000,
+    );
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }
