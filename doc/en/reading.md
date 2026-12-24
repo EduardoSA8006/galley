@@ -134,7 +134,7 @@ class ZoomTransition extends PageTransition {
 
 ## Enlarging images and tables
 
-On a phone, a map or a diagram is often too small to read on the page. The reader can report a double tap on an image, and the app shows it in a screen of its own, with zoom and a close button:
+On a phone, a map or a diagram is often too small to read on the page. The reader can report a double tap on it, and the app shows it in a screen of its own, with zoom and a close button:
 
 <!-- snippet: reading.dart#image-activated -->
 ```dart
@@ -159,14 +159,93 @@ StreamSubscription<ReaderEvent> openImages(
 }
 ```
 
-- `doubleTapTargets` is empty by default, and then nothing changes for taps. For now, images are the only target; tables come later.
+- `doubleTapTargets` is empty by default, and then nothing changes for taps. Add `ActivationTarget.image`, `ActivationTarget.table` or both.
 - `ImageActivated` brings the `image` (its `href` in the book, its `alt` text, its `naturalSize` and its `position`) and `anchorRect`, the part of the image on screen, in the coordinates of the reader, to animate from.
 - With a target on, a single tap on an image waits for a possible second tap, about 300 ms, before it reaches `onTap`. If the page changes in the meantime, that tap is dropped. Taps anywhere else never wait.
 - The `edgeTaps` strips win: a tap there turns the page at once, even over an image. An image inside a link stays a link. Images smaller than 48 px on their longest side, and those marked as decoration (`alt=""`), are not targets.
 - Screen readers can activate an image that has an `alt` text, with the same event.
 - `load()` reads the original bytes when you call it, and Galley keeps no copy. They do not go through a `GalleyImageDecoder`, nor through any size limit: decode a large image at the size you need (`ResizeImage`). It throws `BookClosedException` once the book is closed.
 
-The example app has a complete viewer in `image_viewer_page.dart`.
+### Tables
+
+A table too wide for the page is squeezed, and its words break. A double tap can open it at its natural width, with the formatting of the book:
+
+<!-- snippet: reading.dart#table-activated -->
+```dart
+Widget readerWithTables(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image, ActivationTarget.table},
+    tableSemanticLabel: 'Table',
+  );
+}
+
+StreamSubscription<ReaderEvent> openTables(
+  GalleyController controller, {
+  required void Function(ReaderTable table) showTable,
+  required VoidCallback closeTable,
+}) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case TableActivated(:final table):
+        showTable(table);
+      case InternalLinkTapped(:final target, :final fromTable):
+        if (fromTable) closeTable();
+        unawaited(controller.goTo(target));
+      case _:
+    }
+  });
+}
+```
+
+`GalleyTableView` draws the table. It does not zoom, pan or close: put it in your own route, with a close button.
+
+<!-- snippet: reading.dart#table-view -->
+```dart
+Widget enlargedTable(GalleyController controller, ReaderTable table) {
+  return LayoutBuilder(
+    builder: (context, viewport) {
+      final content = ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: viewport.maxWidth,
+          minHeight: viewport.maxHeight,
+        ),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: GalleyTableView(
+              controller: controller,
+              table: table,
+              errorBuilder: (_) => const Text('This table cannot be shown.'),
+            ),
+          ),
+        ),
+      );
+      if (MediaQuery.accessibleNavigationOf(context)) {
+        return SingleChildScrollView(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: content,
+          ),
+        );
+      }
+      return InteractiveViewer(constrained: false, maxScale: 8, child: content);
+    },
+  );
+}
+```
+
+- Only tables that gain from it are targets: those squeezed on the page, and those whose text would wrap less with more width. A table that already fits is not a target, nor is one with a link in half of its rows or more, such as a table of contents.
+- `TableActivated` brings the `table` and `anchorRect`, as with images. Everything said above about taps holds for tables too. An image inside a table is a target of its own, and a link inside a table stays a link.
+- Links work in the view and emit the same events as on the page, with `fromTable: true`. For a link to another place in the book, close your screen before `goTo`. If you handle `onDoubleTap` around the view, to zoom for example, a tap on a link waits about 300 ms, as Flutter does for any tap.
+- Text selection, highlights and search results are not shown in the view.
+- `placeholder` shows while the table is prepared, and `errorBuilder` when it cannot be shown. Without an `errorBuilder`, the placeholder stays.
+- Keep the padding, so the text does not touch the edge of the screen, and the minimum size: an `InteractiveViewer` whose child is smaller than itself jumps to a larger scale at the first pinch. The side padding should not be larger than the side margin of the reader: with a margin of 8 and a padding of 16, a small table that fits on the page moves sideways.
+- Screen readers can activate the table. It is named by its caption, or else by `tableSemanticLabel`, or else by the start of its text. A screen reader cannot move an `InteractiveViewer`, so the snippet uses two scroll views when `accessibleNavigationOf` is true; with them it reaches every link.
+
+A very large table takes a moment to appear: see [Performance](performance.md#enlarged-tables).
+
+The example app has complete viewers, with double-tap zoom, in `image_viewer_page.dart` and `table_viewer_page.dart`.
 
 ## Opening and failures
 

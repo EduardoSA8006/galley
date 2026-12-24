@@ -93,6 +93,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/attached_note.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/float_layout.dart';
@@ -4238,12 +4239,15 @@ final class FlowLayouter {
                 );
               }
             case BlockBox():
+              final alone = f.flowAtoms ??= _atomsOnly(f);
               _stack.add(
                 _openBlock(
                   _Ctx(_Out())
                     ..owner = box.node
-                    ..atomic = true
-                    ..flowAtom = f.flowAtoms ??= _atomsOnly(f),
+                    // Numa célula que se abre, a linha dele também é partida
+                    // (#133): teto de páginas, como o float dela.
+                    ..atomic = !(alone && f.ctx.opens)
+                    ..flowAtom = alone && !f.ctx.opens,
                   box,
                   0,
                   cw,
@@ -4297,13 +4301,17 @@ final class FlowLayouter {
     }
   }
 
-  /// O parágrafo [f] é do fluxo principal paginado e só tem átomos, branco
+  /// O parágrafo [f] é do fluxo principal paginado, ou de uma célula que se
+  /// abre ([_Ctx.opens]), e só tem átomos, branco
   /// e quebras ([_ParagraphFrame.flowAtoms]): o poema, o índice ou as
   /// colunas do PG em `inline-block`. Com texto visível ou ruby, o
   /// `inline-block` alto não seria partido ([_partitionable]) e o conteúdo
   /// além de uma página só custaria.
   bool _atomsOnly(_ParagraphFrame f) {
-    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return false;
+    final cell = f.ctx.opens;
+    if (!_fragmenting || !(cell || identical(f.ctx, _rootCtx))) return false;
+    // O marcador `inside` ainda por pôr é texto na primeira linha.
+    if (cell && f.ctx.pendingInside > 0) return false;
     bool blank(String text, int start, int end) {
       for (var i = start; i < end; i++) {
         if (!_invisible(text.codeUnitAt(i))) return false;
@@ -4319,11 +4327,15 @@ final class FlowLayouter {
           if (!blank(s.text, 0, s.text.length)) return false;
         case RubySegment():
           return false;
-        case AtomicSegment() ||
-            LineBreakSegment() ||
-            InlineStart() ||
-            InlineEnd() ||
-            InlineSpace():
+        case InlineStart(:final style):
+          // O átomo dentro de um trecho deslocado não é partido.
+          if (cell && style >= 0 && shiftsInline(styled.styles[style])) {
+            return false;
+          }
+        case AtomicSegment(:final box):
+          // Numa célula, o `inline-table` tem sempre o teto de uma página.
+          if (cell && box is TableBox) return false;
+        case LineBreakSegment() || InlineEnd() || InlineSpace():
           break;
       }
     }
@@ -4694,7 +4706,9 @@ final class FlowLayouter {
         );
       }
     }
-    f.p = q;
+    f
+      ..p = q
+      ..unbroken = null;
     final text = p.spec.text;
     final objects = <int>[];
     for (var i = 0; i < text.length; i++) {
@@ -4734,7 +4748,7 @@ final class FlowLayouter {
         final slot = floats.slotAt(y0, hint, width, containerLeft: cl);
         if (!narrowed(slot)) break;
         if (slot.width > 0) {
-          unit ??= _unitWidth(p, f.resume);
+          unit ??= _unitWidth(f, f.resume);
           if (slot.width >= unit - _epsilon) break;
         }
         final next = floats.bandEnd(y0, hint);
@@ -4805,6 +4819,7 @@ final class FlowLayouter {
     var limit = lines.length;
     if (besideFloats) {
       final end = floats.maxBottom;
+      final text = y0 < end ? f.unbroken ??= _unbroken(p).text : '';
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
         final top = y0 + line.top;
@@ -4813,7 +4828,7 @@ final class FlowLayouter {
         if (!narrowed(slot)) continue;
         // Partiu a primeira unidade, ou ela (palavra, átomo em linha) passa
         // da faixa.
-        if (_holdsFirstUnit(p.spec.text, line.sourceStart, line.sourceEnd) &&
+        if (_holdsFirstUnit(text, line.sourceStart, line.sourceEnd) &&
             line.width <= slot.width + _unitTolerance) {
           continue;
         }
@@ -4836,7 +4851,7 @@ final class FlowLayouter {
     // O teto de um contexto local vale por linha, não por pedaço: a primeira
     // que começa além dele já não é posta, e o que aparece não depende do
     // tamanho do pedaço (#127). O do átomo, recortado numa página, segue por
-    // pedaço (#133).
+    // pedaço.
     if (!ctx.atomic && !identical(ctx, _rootCtx)) {
       final cap = _localCap(ctx) + _epsilon;
       if (y0 + layout.height > cap) {
@@ -5040,8 +5055,9 @@ final class FlowLayouter {
   /// Largura da unidade inquebrável que começa em [start] (até o primeiro
   /// ponto de quebra: espaço, U+00AD — com o `-` desenhado —, hífen,
   /// ideograma ou objeto), medida sem limite.
-  double _unitWidth(InlineParagraph p, int start) {
-    final text = p.spec.text;
+  double _unitWidth(_ParagraphFrame f, int start) {
+    final p = f.p!;
+    final text = f.unbroken ??= _unbroken(p).text;
     final end = _unitEnd(text, start);
     final shy = end > start && text.codeUnitAt(end - 1) == 0xAD;
     final spec = specFrom(
@@ -5134,6 +5150,9 @@ final class FlowLayouter {
     }
 
     final paged = _fragmenting && identical(ctx, _rootCtx);
+    // Só o parágrafo cujos átomos saíram sem o teto de uma página: esse teto é
+    // conferido por pedaço, e abertos eles mostrariam o que coube em cada um.
+    final opens = _fragmenting && ctx.opens && f.flowAtoms == true;
     final limited = _limited(ctx) && f.objects.isNotEmpty;
     // Linhas que faltam depois de cada uma, se o parágrafo termina nesta
     // medida (senão, viúvas satisfeitas: há mais pedaços).
@@ -5305,8 +5324,13 @@ final class FlowLayouter {
         _resolveMarkers(ctx, y0 + line.baseline, top);
       }
       // A linha partida é posta à parte e distribuída pelas páginas depois.
+      // Numa célula (#133), por quem a parte ([_CellFlow]).
+      final tallInCell =
+          opens &&
+          line.height > fragmentainerHeight + _epsilon &&
+          _partitionable(f, line);
       _Out? flowOut;
-      if (tall) {
+      if (tall || tallInCell) {
         flush();
         flowOut = ctx.out;
         ctx.out = _Out();
@@ -5376,6 +5400,7 @@ final class FlowLayouter {
         subSpans,
         indexOf,
         stretched: _stretched(m, info, line.lineInPiece, remounted == null),
+        opens: tallInCell,
       );
       if (remounted != null) flush();
       _lineSpans(
@@ -5405,7 +5430,22 @@ final class FlowLayouter {
         flush();
         final parts = ctx.out;
         ctx.out = flowOut;
-        _flowTallLine(f, line, parts);
+        if (tall) {
+          _flowTallLine(f, line, parts);
+        } else {
+          // Nas coordenadas da célula, como as [parts].
+          final bottom = top + line.height;
+          ctx.out.entries.add(
+            _Embed(
+              parts..tallLine = true,
+              0,
+              0,
+              height: bottom,
+              splitHeight: bottom,
+              anchor: top,
+            ),
+          );
+        }
       }
       ctx.lastBaseline = y0 + line.baseline;
     }
@@ -5817,7 +5857,8 @@ final class FlowLayouter {
   /// pintura: [_stretched]), os placeholders da linha vão para onde o
   /// parágrafo justificado os pinta
   /// ([MeasuredParagraph.paintedPlaceholderBoxes]), não para a medida
-  /// alinhada ao início.
+  /// alinhada ao início. Com [opens], os `inline-block` da linha podem ser
+  /// abertos ([_CellFlow]).
   void _placeholders(
     _ParagraphFrame f,
     LaidLine line,
@@ -5829,6 +5870,7 @@ final class FlowLayouter {
     List<PositionSpan> spans,
     int Function(MeasuredParagraph, SourceMap?) indexOf, {
     required bool stretched,
+    required bool opens,
   }) {
     final objects = f.objects;
     var g = _lowerBound(objects, line.sourceStart);
@@ -5861,6 +5903,9 @@ final class FlowLayouter {
               x,
               rect.top + a.edges.mt,
               height: a.height,
+              splitHeight: opens && spec.kind == PlaceholderKind.inlineBlock
+                  ? a.height
+                  : double.nan,
               anchor: rect.top + rect.height / 2,
               owner: atom.node,
             ),
@@ -6207,6 +6252,7 @@ final class FlowLayouter {
               _Ctx(_Out())
                 ..owner = t.cellAt(i).node
                 ..isCell = true
+                ..opens = f.ctx.opens || identical(f.ctx, _rootCtx)
                 ..atomic = f.ctx.atomic
                 ..inAtom = f.ctx.inAtom
                 ..absMin = _tableMinX(f) + t.cellContentLeft(i)
@@ -6662,8 +6708,7 @@ final class FlowLayouter {
     final paint = _TablePaint(g.cells.length);
     final fr = TableFragmenter(
       g,
-      cellLines: (i) =>
-          items[i] ??= _splitItems(paint, i, f.cells[i]?.out, g.cells[i].node),
+      cellLines: (i) => items[i] ??= _splitItems(paint, f, g, i, left),
       fragmentainerHeight: fragmentainerHeight,
       sink: context.sink,
       location: _subtreeLocation(f.table.node),
@@ -6679,19 +6724,27 @@ final class FlowLayouter {
     _stack.add(_SplitFrame(_rootCtx, f, g, fr, paint, items, left, top, done));
   }
 
-  /// Os itens da célula [cell], de conteúdo [out], para o [TableFragmenter]:
+  /// Os itens da célula [cell] da tabela [f] (geometria [g], borda esquerda
+  /// em [left]) para o [TableFragmenter]:
   /// os de [_itemsOf], ou os de um [_CellFlow] (guardado em [paint]) se um
   /// deles não cabe em página nenhuma e a célula tem um embutido que pode
   /// ser aberto (#127). O que cabe continua indivisível.
   List<(double, double)> _splitItems(
     _TablePaint paint,
+    _TableFrame f,
+    TableGeometry g,
     int cell,
-    _Out? out,
-    int node,
+    double left,
   ) {
+    final out = f.cells[cell]?.out;
     final items = _itemsOf(out);
     if (out == null || !_needsFlow(items, out)) return items;
-    final flow = _CellFlow(out, fragmentainerHeight);
+    final flow = _CellFlow(
+      out,
+      fragmentainerHeight,
+      originLeft + left + g.contentRects[cell].left,
+      _pageShift,
+    );
     (paint.flows ??= {})[cell] = flow;
     workUnits += flow.items.length;
     if (flow.clipped) {
@@ -6700,7 +6753,7 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message: 'cell item taller than the page: clipped',
-          location: _subtreeLocation(node),
+          location: _subtreeLocation(g.cells[cell].node),
         ),
       );
     }
@@ -6736,7 +6789,7 @@ final class FlowLayouter {
     final paint = s.paint;
     final ctx = _rootCtx;
     List<(double, double)> itemsOf(int i) =>
-        s.items[i] ??= _splitItems(paint, i, f.cells[i]?.out, g.cells[i].node);
+        s.items[i] ??= _splitItems(paint, f, g, i, s.left);
     final y = s.y;
     final left = s.left;
     final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
@@ -7435,7 +7488,7 @@ final class FlowLayouter {
                     return (width: max ? b : a, height: 0, baseline: 0);
                   },
           );
-          final m = context.measurer.layout(p.spec, double.infinity);
+          final m = context.measurer.layout(_unbroken(p), double.infinity);
           try {
             return max ? m.maxIntrinsicWidth : m.minIntrinsicWidth;
           } finally {
@@ -7444,7 +7497,7 @@ final class FlowLayouter {
         }
         if (atomics.isEmpty) {
           final p = _build(r, 0, null);
-          final m = context.measurer.layout(p.spec, double.infinity);
+          final m = context.measurer.layout(_unbroken(p), double.infinity);
           try {
             return (
               _nonNegative(m.minIntrinsicWidth),
@@ -7470,6 +7523,11 @@ final class FlowLayouter {
         return (0, 0);
     }
   }
+
+  /// O parágrafo [p] para medir as larguras intrínsecas: a palavra e a nota
+  /// colada a ela contam juntas, como no layout das linhas.
+  static ParagraphSpec _unbroken(InlineParagraph p) =>
+      p.shifted.isEmpty ? p.spec : joinNotes(p.spec);
 
   /// Contribuição de [box] para a largura intrínseca do pai: caixa de
   /// margem (`%` e `auto` valem 0).
@@ -7604,7 +7662,7 @@ final class FlowLayouter {
         baseline: 0,
       ),
     );
-    final m = context.measurer.layout(p.spec, double.infinity);
+    final m = context.measurer.layout(_unbroken(p), double.infinity);
     try {
       return _nonNegative(m.minIntrinsicWidth);
     } finally {
@@ -8197,7 +8255,8 @@ final class _CellSlicer {
 }
 
 /// Conteúdo de uma célula partida cujo item não cabe em página nenhuma por
-/// causa de um float ou de uma tabela aninhada (#127). O embutido mais alto
+/// causa de um float ou de uma tabela aninhada (#127), ou de uma linha só de
+/// `inline-block` (#133). O embutido mais alto
 /// que a página é aberto, em qualquer nível (com pilha, sem recursão), e o
 /// conteúdo vira uma lista de unidades indivisíveis: linhas (com os seus
 /// átomos e ruby), imagens, embutidos que cabem na página e as pontas das
@@ -8213,7 +8272,7 @@ final class _CellSlicer {
 /// Custo: cada entrada é visitada uma vez e cada unidade sai uma vez; por
 /// página, só mais as caixas que a atravessam.
 final class _CellFlow {
-  _CellFlow(_Out root, this._pageHeight) {
+  _CellFlow(_Out root, this._pageHeight, this._x, this._shift) {
     _open(root);
     _readContent();
     _readBoxes();
@@ -8221,6 +8280,13 @@ final class _CellFlow {
   }
 
   final double _pageHeight;
+
+  /// Onde o conteúdo da célula começa na página.
+  final double _x;
+
+  /// Quanto um embutido posto num `x` da página anda para caber nela
+  /// ([FlowLayouter._pageShift]).
+  final double Function(_Embed embed, double x) _shift;
 
   /// Os itens para o [TableFragmenter], um por unidade.
   late final List<(double, double)> items;
@@ -8315,7 +8381,17 @@ final class _CellFlow {
           case _Embed():
             final (top, bottom) = _rangeOf(e);
             if (e.splittable && _tall(bottom - top)) {
-              final child = _OpenOut(e.fragment, o.dx + e.dx, o.dy + e.dy, o);
+              // O que está num `inline-block` pode passar da borda direita: só
+              // é ajustado ao ser posto na página, cada embutido pela própria
+              // posição. Aberto, o ajuste é feito aqui, igual em todas elas.
+              final inBlock = o.inBlock || o.out.tallLine;
+              final dx = o.dx + e.dx;
+              final child = _OpenOut(
+                e.fragment,
+                inBlock ? dx + _shift(e, _x + dx) : dx,
+                o.dy + e.dy,
+                o,
+              )..inBlock = inBlock;
               byEmbed[e] = child;
               found.add(child);
             } else if (!FlowLayouter._blank(e.fragment)) {
@@ -8362,6 +8438,9 @@ final class _CellFlow {
       final others = <_FlowUnit>[];
       for (final i in o.entries) {
         final e = _entries[i].entry;
+        // O texto de uma linha partida é só branco, alto como ela: vai com o
+        // primeiro conteúdo dos átomos (abaixo).
+        if (o.out.tallLine && e is TextLinesItem) continue;
         void add(List<_FlowUnit> to, double top, double bottom, int line) {
           if (!top.isFinite || !bottom.isFinite) return;
           to.add(
@@ -8391,13 +8470,40 @@ final class _CellFlow {
       _units
         ..addAll(own)
         ..addAll(others);
+      for (final u in own.followedBy(others)) {
+        final first = o.firstUnit;
+        if (first == null || u.bottom < first.bottom) o.firstUnit = u;
+      }
       if (own.isEmpty) own.addAll(others..sort(_byTop));
       o.units = own;
+    }
+    // Os de dentro vêm depois do que os contém.
+    for (var i = _outs.length - 1; i > 0; i--) {
+      final u = _outs[i].firstUnit;
+      final parent = _outs[i].parent!;
+      final first = parent.firstUnit;
+      if (u != null && (first == null || u.bottom < first.bottom)) {
+        parent.firstUnit = u;
+      }
     }
     // Nada mensurável (alturas não finitas): as posições ainda saem.
     if (_units.isEmpty) _units.add(_FlowUnit(0, 0));
     final all = [..._units]..sort(_byTop);
     for (final o in _outs) {
+      if (o.out.tallLine) {
+        final u = o.firstUnit ?? all.first;
+        for (final i in o.entries) {
+          final e = _entries[i].entry;
+          if (e is! TextLinesItem) continue;
+          for (var l = e.firstLine; l < e.firstLine + e.lineCount; l++) {
+            u.parts.add((i, l));
+          }
+        }
+        for (var i = 0; i < o.out.positions.length; i++) {
+          u.positions.add((o, i));
+        }
+        continue;
+      }
       final units = o.units.isEmpty ? all : o.units;
       for (final i in o.entries) {
         final e = _entries[i].entry;
@@ -8636,7 +8742,14 @@ final class _CellFlow {
       return c != 0 ? c : a.$2.compareTo(b.$2);
     });
     for (final (o, i) in positions) {
-      out.positions.add(_movedPosition(o.out.positions[i], o.dx, o.dy));
+      final p = o.out.positions[i];
+      out.positions.add(
+        o.out.tallLine
+            // Alto como a linha: só até o pé desta página, para o toque e a
+            // seleção não o acharem nas outras.
+            ? _clippedPosition(p, o.dx, o.dy, top, foot)
+            : _movedPosition(p, o.dx, o.dy),
+      );
     }
     while (_nextBox < _boxes.length && _boxes[_nextBox].start.rank < to) {
       _active.add(_boxes[_nextBox++]);
@@ -8748,8 +8861,25 @@ final class _CellFlow {
     return part;
   }
 
-  static PositionSpan _movedPosition(PositionSpan p, double dx, double dy) {
-    final rect = p.rect.translate(dx, dy);
+  /// O trecho [p] de uma linha partida ([_Out.tallLine]), deslocado de ([dx],
+  /// [dy]) e recortado em `[top, foot]`.
+  static PositionSpan _clippedPosition(
+    PositionSpan p,
+    double dx,
+    double dy,
+    double top,
+    double foot,
+  ) {
+    final r = p.rect;
+    final a = math.min(math.max(r.top + dy, top), foot);
+    final b = math.max(a, math.min(r.bottom + dy, foot));
+    return _withRect(p, LayoutRect(r.left + dx, a, r.width, b - a));
+  }
+
+  static PositionSpan _movedPosition(PositionSpan p, double dx, double dy) =>
+      _withRect(p, p.rect.translate(dx, dy));
+
+  static PositionSpan _withRect(PositionSpan p, LayoutRect rect) {
     return p is _LayoutSpan
         ? _LayoutSpan(rect, p.node, p.start, p.end, p.measured, p.textStart)
         : PositionSpan(
@@ -8775,6 +8905,9 @@ final class _OpenOut {
 
   /// Tem texto, imagem ou embutido com algo dentro, em qualquer nível.
   bool hasContent = false;
+
+  /// Está dentro de um `inline-block` aberto, ou é um.
+  bool inBlock = false;
   int cursor = 0;
 
   /// Lugar na ordem de pintura dos fragmentos abertos.
@@ -8782,6 +8915,10 @@ final class _OpenOut {
 
   /// Índices das entradas dele em [_CellFlow._entries].
   final List<int> entries = [];
+
+  /// A unidade de pé mais alto, dele ou de um aberto dentro dele: a primeira
+  /// a sair.
+  _FlowUnit? firstUnit;
 
   /// As unidades em que ficam as posições dele, em ordem de topo.
   List<_FlowUnit> units = const [];
@@ -8965,6 +9102,10 @@ final class _Out {
   /// (paralela a ele; `null` = sem mapa, como a anotação de um ruby).
   final List<ParagraphSource?> sources = [];
   final List<PositionSpan> positions = [];
+
+  /// Uma linha de célula só de `inline-block` altos e branco, posta à parte
+  /// para ser partida ([_CellFlow], #133).
+  bool tallLine = false;
   final Map<MeasuredParagraph, int> _index = Map.identity();
 
   int reserve() {
@@ -9031,8 +9172,9 @@ final class _Embed {
 
   /// Altura do conteúdo de um embutido que pode ser aberto nos itens de
   /// dentro quando a célula em que está é partida ([_CellFlow]): float,
-  /// tabela aninhada, célula e legenda dela. NaN nos outros (átomos em
-  /// linha, #133): sem anulável, que alocaria um `double` por embutido.
+  /// tabela aninhada, célula e legenda dela, linha só de `inline-block`
+  /// altos e cada um deles (#133). NaN nos outros (os demais átomos em
+  /// linha): sem anulável, que alocaria um `double` por embutido.
   final double splitHeight;
 
   /// Pode ser aberto ([splitHeight]).
@@ -9143,9 +9285,14 @@ final class _Ctx {
   /// Contexto de célula de tabela.
   bool isCell = false;
 
+  /// Célula de uma tabela do fluxo principal, ou de uma tabela posta direto
+  /// noutra célula dessas: mais alta que a página, é aberta ([_CellFlow]) e
+  /// a linha só de `inline-block` altos dela é partida (#133).
+  bool opens = false;
+
   /// O conteúdo aparece como um item só, recortado numa página (átomo em
-  /// linha, ou tabela dentro de um). A tabela dentro de uma célula não: ela
-  /// é aberta ([_CellFlow]).
+  /// linha, ou tabela dentro de um). A tabela dentro de uma célula não, nem
+  /// o `inline-block` de uma linha partida dela: são abertos ([_CellFlow]).
   bool atomic = false;
 
   /// `inline-block` de uma linha do fluxo principal: se a linha passa da
@@ -9243,6 +9390,10 @@ final class _ParagraphFrame extends _Frame {
   int next = 0;
   final Map<LayoutBox, _Fragment> atomics = Map.identity();
   InlineParagraph? p;
+
+  /// O texto de [p] com cada nota colada trocada por uma letra ([joinNotes]);
+  /// `null` = ainda não pedido.
+  String? unbroken;
   Int32List objects = Int32List(0);
   int resume = 0;
 
@@ -9274,10 +9425,11 @@ final class _ParagraphFrame extends _Frame {
   /// Quantas vezes cada imagem em linha foi reduzida (Carry T8).
   final Map<ImageBox, int> shrunk = Map.identity();
 
-  /// O parágrafo é do fluxo principal paginado e só tem átomos e branco: a
-  /// linha que passar da página pode ser partida
-  /// ([FlowLayouter._flowTallLine]), então os `inline-block` dele não têm
-  /// teto de conteúdo (calculado uma vez, no primeiro).
+  /// O parágrafo é do fluxo principal paginado ou de uma célula que se abre
+  /// ([_Ctx.opens]) e só tem átomos e branco: a linha que passar da página
+  /// pode ser partida ([FlowLayouter._flowTallLine], [_CellFlow]), então os
+  /// `inline-block` dele não têm o teto de uma página (calculado uma vez, no
+  /// primeiro).
   bool? flowAtoms;
 }
 

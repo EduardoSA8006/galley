@@ -636,10 +636,59 @@ void describePageSemantics(
   }
 }
 
-/// A ação de ativar da imagem do elemento `node` na página `key`, ou `null`
-/// se ela não é um alvo (`GalleyReader.doubleTapTargets`).
+/// Uma tabela-alvo de uma página, para a semântica: o nome dela, se ele vem
+/// do livro (e está no idioma dele) ou do app, a caixa (coordenadas da
+/// página) e a ação de ativar.
 @internal
-typedef PageImageAction = VoidCallback? Function(PageKey key, int node);
+typedef PageTableNode = ({
+  String label,
+  bool ofBook,
+  Rect rect,
+  VoidCallback onTap,
+});
+
+/// O que o leitor de tela pode ativar nas páginas
+/// (`GalleyReader.doubleTapTargets`). Igual (`==`) enquanto responde igual.
+@internal
+abstract interface class PageActivationSemantics {
+  /// A ação de ativar da imagem do elemento [node] na página [key], ou `null`
+  /// se ela não é um alvo.
+  VoidCallback? imageActionOf(PageKey key, int node);
+
+  /// As tabelas-alvo da página [key].
+  List<PageTableNode> tablesOf(PageKey key);
+}
+
+/// Os nós das [tables] (reaproveita os de [previous], na ordem), deslocados
+/// por [origin]. Vão antes dos de imagem e de link: o que está dentro da
+/// tabela fica por cima dela para o toque de exploração.
+@internal
+List<SemanticsNode> pageTableNodes(
+  List<PageTableNode> tables,
+  Locale? locale,
+  TextDirection textDirection,
+  List<SemanticsNode> previous, {
+  Offset origin = Offset.zero,
+}) {
+  final out = <SemanticsNode>[];
+  for (var i = 0; i < tables.length; i++) {
+    final table = tables[i];
+    final node = i < previous.length ? previous[i] : SemanticsNode();
+    final config = SemanticsConfiguration()
+      ..isButton = true
+      ..textDirection = textDirection
+      ..attributedLabel = attributedInLocale(
+        table.label,
+        table.ofBook ? locale : null,
+      )
+      ..onTap = table.onTap;
+    node
+      ..rect = table.rect.shift(origin)
+      ..updateWith(config: config);
+    out.add(node);
+  }
+  return out;
+}
 
 /// Os nós das imagens de [data] (reaproveita os de [previous], na ordem),
 /// deslocados por [origin] (o canto da página no nó pai). [actionOf] dá a
@@ -734,7 +783,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     this.marks,
     this.language,
     this.links,
-    this.imageAction,
+    this.activation,
   });
 
   /// A página pronta, ou `null`.
@@ -762,8 +811,8 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Os links da página na semântica (`null`: nenhum).
   final PageLinkSemantics? links;
 
-  /// A ação de ativar das imagens na semântica (`null`: nenhuma).
-  final PageImageAction? imageAction;
+  /// O que o leitor de tela pode ativar (`null`: nada).
+  final PageActivationSemantics? activation;
 
   @override
   RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
@@ -776,7 +825,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
     language: language,
     links: links,
-    imageAction: imageAction,
+    activation: activation,
   );
 
   @override
@@ -791,7 +840,7 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..language = language
       ..links = links
-      ..imageAction = imageAction;
+      ..activation = activation;
   }
 }
 
@@ -813,7 +862,7 @@ final class RenderGalleyPage extends RenderBox {
     double devicePixelRatio = 1.0,
     this._language,
     this._links,
-    this._imageAction,
+    this._activation,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio {
     _requestImages();
@@ -839,6 +888,7 @@ final class RenderGalleyPage extends RenderBox {
   PageContent? _semanticsOf;
   PageSemanticsData? _semantics;
   List<SemanticsNode> _imageNodes = const [];
+  List<SemanticsNode> _tableNodes = const [];
   PageLinkSemantics? _links;
   List<SemanticsNode> _linkNodes = const [];
 
@@ -868,12 +918,12 @@ final class RenderGalleyPage extends RenderBox {
     markNeedsSemanticsUpdate();
   }
 
-  /// A ação de ativar das imagens na semântica.
-  PageImageAction? get imageAction => _imageAction;
-  PageImageAction? _imageAction;
-  set imageAction(PageImageAction? value) {
-    if (value == _imageAction) return;
-    _imageAction = value;
+  /// O que o leitor de tela pode ativar.
+  PageActivationSemantics? get activation => _activation;
+  PageActivationSemantics? _activation;
+  set activation(PageActivationSemantics? value) {
+    if (value == _activation) return;
+    _activation = value;
     markNeedsSemanticsUpdate();
   }
 
@@ -1153,20 +1203,33 @@ final class RenderGalleyPage extends RenderBox {
     final links = data == null || key == null
         ? const <PageLinkNode>[]
         : _linksOf(key);
-    if (data == null || (data.images.isEmpty && links.isEmpty)) {
+    final activation = _activation;
+    final tables = data == null || key == null || activation == null
+        ? const <PageTableNode>[]
+        : activation.tablesOf(key);
+    if (data == null ||
+        (data.images.isEmpty && links.isEmpty && tables.isEmpty)) {
+      _tableNodes = const [];
       _imageNodes = const [];
       _linkNodes = const [];
       super.assembleSemanticsNode(node, config, children);
       return;
     }
     final locale = localeOfLanguageTag(_language);
+    _tableNodes = pageTableNodes(
+      tables,
+      locale,
+      data.textDirection,
+      _tableNodes,
+    );
     try {
-      final action = _imageAction;
       _imageNodes = pageImageNodes(
         data,
         locale,
         _imageNodes,
-        actionOf: action == null || key == null ? null : (n) => action(key, n),
+        actionOf: activation == null || key == null
+            ? null
+            : (n) => activation.imageActionOf(key, n),
       );
     } on Object {
       _imageNodes = const [];
@@ -1178,7 +1241,12 @@ final class RenderGalleyPage extends RenderBox {
     }
     node.updateWith(
       config: config,
-      childrenInInversePaintOrder: [...children, ..._imageNodes, ..._linkNodes],
+      childrenInInversePaintOrder: [
+        ...children,
+        ..._tableNodes,
+        ..._imageNodes,
+        ..._linkNodes,
+      ],
     );
   }
 
@@ -1195,6 +1263,7 @@ final class RenderGalleyPage extends RenderBox {
   @override
   void clearSemantics() {
     super.clearSemantics();
+    _tableNodes = const [];
     _imageNodes = const [];
     _linkNodes = const [];
   }

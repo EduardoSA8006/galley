@@ -251,7 +251,7 @@ final subscription = controller.events.listen((event) {
 - `InternalLinkTapped`: a link to another place in the book; call `goTo` if you want to follow it.
 - `ExternalLinkTapped`: a link out of the book.
 
-Events that come from inside an open note have `fromNote: true`. A tap while a selection is active only clears the selection.
+Events that come from inside an open note have `fromNote: true`, and those from an enlarged table (see [Reading](reading.md#tables)) have `fromTable: true`. A tap while a selection is active only clears the selection.
 
 ## Notes
 

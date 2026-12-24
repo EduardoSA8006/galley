@@ -14,6 +14,12 @@ import 'package:meta/meta.dart' show internal;
 enum ActivationTarget {
   /// An image that is large enough to be worth enlarging.
   image,
+
+  /// A table that reads better at its natural width: it has at least two rows
+  /// and two columns, and it is squeezed on the page or its lines wrap a lot.
+  /// A table with a link in half of its rows or more, such as a table of
+  /// contents, is not a target.
+  table,
 }
 
 /// O maior lado desenhado de uma imagem-alvo tem ao menos estes px: menor que

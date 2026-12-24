@@ -1,5 +1,5 @@
 /// The reader's events: page changes, interactions, taps on highlights,
-/// notes and links, and activated images.
+/// notes and links, and activated images and tables.
 library;
 
 import 'dart:ui' show Rect;
@@ -8,11 +8,12 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
+import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:meta/meta.dart';
 
 /// An event emitted by the reader: a page change, an interaction, a tap on a
-/// highlight, note or link, or an activated image.
+/// highlight, note or link, or an activated image or table.
 ///
 /// This type is `sealed`, and subtypes may be added in a minor release. A
 /// `switch` that lists every subtype stops compiling when one is added:
@@ -192,8 +193,12 @@ final class HighlightTapped extends ReaderEvent {
 /// A tap on a note call.
 final class NoteTapped extends ReaderEvent {
   /// Creates the event. [fromNote] is `true` when the tap came from inside an
-  /// already open note.
-  const NoteTapped({required this.note, this.fromNote = false});
+  /// already open note, and [fromTable] when it came from a `GalleyTableView`.
+  const NoteTapped({
+    required this.note,
+    this.fromNote = false,
+    this.fromTable = false,
+  });
 
   /// The tapped note.
   final ReaderNote note;
@@ -201,21 +206,33 @@ final class NoteTapped extends ReaderEvent {
   /// Whether the tap came from inside an open note.
   final bool fromNote;
 
+  /// Whether the tap came from a table shown by a `GalleyTableView`.
+  final bool fromTable;
+
   @override
   bool operator ==(Object other) =>
-      other is NoteTapped && other.note == note && other.fromNote == fromNote;
+      other is NoteTapped &&
+      other.note == note &&
+      other.fromNote == fromNote &&
+      other.fromTable == fromTable;
 
   @override
-  int get hashCode => Object.hash(note, fromNote);
+  int get hashCode => Object.hash(note, fromNote, fromTable);
 
   @override
-  String toString() => 'NoteTapped($note, fromNote: $fromNote)';
+  String toString() =>
+      'NoteTapped($note, fromNote: $fromNote, '
+      'fromTable: $fromTable)';
 }
 
 /// A tap on an internal link that is not a note.
 final class InternalLinkTapped extends ReaderEvent {
   /// Creates the event.
-  const InternalLinkTapped({required this.target, this.fromNote = false});
+  const InternalLinkTapped({
+    required this.target,
+    this.fromNote = false,
+    this.fromTable = false,
+  });
 
   /// The target in the book.
   final DocumentPosition target;
@@ -223,23 +240,33 @@ final class InternalLinkTapped extends ReaderEvent {
   /// Whether the tap came from inside an open note.
   final bool fromNote;
 
+  /// Whether the tap came from a table shown by a `GalleyTableView`.
+  final bool fromTable;
+
   @override
   bool operator ==(Object other) =>
       other is InternalLinkTapped &&
       other.target == target &&
-      other.fromNote == fromNote;
+      other.fromNote == fromNote &&
+      other.fromTable == fromTable;
 
   @override
-  int get hashCode => Object.hash(target, fromNote);
+  int get hashCode => Object.hash(target, fromNote, fromTable);
 
   @override
-  String toString() => 'InternalLinkTapped($target, fromNote: $fromNote)';
+  String toString() =>
+      'InternalLinkTapped($target, fromNote: $fromNote, '
+      'fromTable: $fromTable)';
 }
 
 /// A tap on an external link (the app decides whether to open it).
 final class ExternalLinkTapped extends ReaderEvent {
   /// Creates the event.
-  const ExternalLinkTapped({required this.uri, this.fromNote = false});
+  const ExternalLinkTapped({
+    required this.uri,
+    this.fromNote = false,
+    this.fromTable = false,
+  });
 
   /// The address.
   final Uri uri;
@@ -247,17 +274,23 @@ final class ExternalLinkTapped extends ReaderEvent {
   /// Whether the tap came from inside an open note.
   final bool fromNote;
 
+  /// Whether the tap came from a table shown by a `GalleyTableView`.
+  final bool fromTable;
+
   @override
   bool operator ==(Object other) =>
       other is ExternalLinkTapped &&
       other.uri == uri &&
-      other.fromNote == fromNote;
+      other.fromNote == fromNote &&
+      other.fromTable == fromTable;
 
   @override
-  int get hashCode => Object.hash(uri, fromNote);
+  int get hashCode => Object.hash(uri, fromNote, fromTable);
 
   @override
-  String toString() => 'ExternalLinkTapped($uri, fromNote: $fromNote)';
+  String toString() =>
+      'ExternalLinkTapped($uri, fromNote: $fromNote, '
+      'fromTable: $fromTable)';
 }
 
 /// An image of the book was activated (double tap or screen reader action).
@@ -286,4 +319,33 @@ final class ImageActivated extends ReaderEvent {
 
   @override
   String toString() => 'ImageActivated($image, $anchorRect)';
+}
+
+/// A table of the book was activated (double tap or screen reader action).
+///
+/// Only emitted when `GalleyReader.doubleTapTargets` has
+/// `ActivationTarget.table`. Show it with a `GalleyTableView`.
+final class TableActivated extends ReaderEvent {
+  /// Creates the event.
+  const TableActivated({required this.table, required this.anchorRect});
+
+  /// The activated table.
+  final ReaderTable table;
+
+  /// Rectangle of the visible part of the table, in the local coordinates of
+  /// the `GalleyReader`. When pages are shown, only the part on the tapped
+  /// page.
+  final Rect anchorRect;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TableActivated &&
+      other.table == table &&
+      other.anchorRect == anchorRect;
+
+  @override
+  int get hashCode => Object.hash(table, anchorRect);
+
+  @override
+  String toString() => 'TableActivated($table, $anchorRect)';
 }
