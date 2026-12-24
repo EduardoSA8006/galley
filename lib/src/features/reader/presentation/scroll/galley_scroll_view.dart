@@ -1918,6 +1918,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         pages.layoutGeneration != strips.generation ||
         session.generation != strips.generation ||
         session.currentPage?.generation != strips.generation) {
+      _reportWaiting(session, strips, render);
       return;
     }
     session.setViewGeometry(render.visibleRects);
@@ -2052,6 +2053,50 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       atRest: !_scrolling && _settleTimer == null && !_settleHeld,
       endVisible: _endVisible(render, strips),
     );
+  }
+
+  /// As faixas antigas estão na tela, à espera das novas: o toque segue o que
+  /// está desenhado, e a troca, a rolagem do leitor.
+  void _reportWaiting(
+    ReaderSession session,
+    ScrollStrips strips,
+    RenderGalleyScrollSliver render,
+  ) {
+    if (_jump || session.currentPage?.generation != strips.generation) return;
+    session.setViewGeometry(render.visibleRects);
+    if (_program || !(_userMoved || _scrolling)) return;
+    final drawn = _drawnTop(strips, render.layoutScrollOffset, session.anchor);
+    if (drawn == null) return;
+    session.followScroll(
+      drawn.$1,
+      drawn.$2,
+      _accessibility
+          ? PageChangeOrigin.accessibility
+          : PageChangeOrigin.gesture,
+    );
+  }
+
+  /// Como [_topAt], só pelo conteúdo montado da faixa do topo: o índice do
+  /// paginador já é de outra geração. Com a faixa; `null` sem o conteúdo dela.
+  (DocumentPosition, PageKey)? _drawnTop(
+    ScrollStrips strips,
+    double offset,
+    DocumentPosition keep,
+  ) {
+    final loc = strips.model.locate(
+      offset + _insets.within(strips.stripHeight).top + _kEdgeSlack,
+    );
+    final local = (loc.y / strips.stripHeight).floor();
+    final key = PageKey(loc.spine, local, strips.generation);
+    final content = _snapshotOf(key)?.content;
+    if (content == null) return null;
+    final y = loc.y - _kEdgeSlack - local * strips.stripHeight + 1;
+    if (keep.spineIndex == loc.spine &&
+        _lineRects(content, keep).any((r) => r.top <= y && y < r.bottom)) {
+      return (keep, key);
+    }
+    final top = positionAtPoint(content, content.clip.left + 1, y);
+    return top == null ? null : (top, key);
   }
 
   /// O fim do conteúdo do livro está na tela (os capítulos ainda estimados

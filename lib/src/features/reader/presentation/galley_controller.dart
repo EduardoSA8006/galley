@@ -607,6 +607,7 @@ class GalleyController extends ChangeNotifier
       fontLoader: _deps.fontLoader ?? const FlutterFontLoader(),
       fontCache: _deps.fontCache,
     );
+    paginator.onPublishedReset = (spine) => _onPublishedReset(token, spine);
     scheduler = LayoutScheduler(
       paginator: paginator,
       driver: _deps.driver ?? SchedulerFrameDriver(),
@@ -1816,15 +1817,42 @@ class GalleyController extends ChangeNotifier
       keep: keep,
     );
     if (!identical(_book, b) || b.failed) return;
-    b.configs[generation] = b.paginator.config;
-    final shown = b.session.currentPage?.generation ?? generation;
-    b.configs.removeWhere((g, _) => g < shown);
     if (provider != null) b.store.trustInputPalettes();
-    b.scheduler.invalidatePages();
-    b.session.reconfigured(generation);
+    _startGeneration(b, generation);
     b.estimate.restart(
       recollectStats: kind == RestyleKind.metrics || recolorFailed,
     );
+  }
+
+  /// O índice do paginador é o da geração [generation]: a sessão mira na
+  /// posição mantida, com a tela antiga até ela ficar pronta.
+  void _startGeneration(_Book b, int generation) {
+    b.configs[generation] = b.paginator.config;
+    final shown = b.session.currentPage?.generation ?? generation;
+    b.configs.removeWhere((g, _) => g < shown);
+    b.scheduler.invalidatePages();
+    b.session.reconfigured(generation);
+  }
+
+  /// O layout do capítulo [spine] lançou depois de publicar faixas, e o layout
+  /// simples vem a seguir ([BookPaginator.onPublishedReset]). Com ele na tela,
+  /// uma geração nova, sem `reconfigure` nem estimativa nova: o texto antigo
+  /// fica até a posição de leitura estar pronta. Fora dela nada se move: só as
+  /// faixas dele já montadas são trocadas.
+  void _onPublishedReset(int token, int spine) {
+    final b = _book;
+    if (b == null || b.token != token || b.failed) return;
+    // Uma repaginação à espera recomeça tudo.
+    if (b.session.paused) return;
+    if (b.session.showsChapter(spine)) {
+      final generation = ++b.generation;
+      b.session.beginReconfigure(restyled: false);
+      _startGeneration(b, generation);
+      return;
+    }
+    b.store.forgetChapter(spine);
+    b.scheduler.invalidatePages();
+    b.session.chapterReset();
   }
 
   /// O ambiente de estilo para [config]: a largura de **uma** página (no
