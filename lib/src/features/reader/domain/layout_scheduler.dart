@@ -29,7 +29,8 @@ import 'package:meta/meta.dart';
 ///    da memória, alvo e liberação, sem layout); se a janela do alvo ainda
 ///    não está pronta, `step(target)` com o resto do orçamento;
 /// 4. com o alvo pronto (ou o livro completo e as visíveis prontas), a
-///    janela à frente do foco de agora: os capítulos pedidos com prazo
+///    janela à frente do foco de agora: o resto do capítulo na tela, se o
+///    leitor chega logo ao fim dele ([demandRest]); os capítulos pedidos com prazo
 ///    antes dela ([demandChapters] urgentes com `beforeWindow`), o
 ///    `preparePage` das páginas de [focus] `aheadPages`, em ordem de
 ///    prioridade, os trabalhos urgentes com `ahead` e os outros capítulos
@@ -41,7 +42,8 @@ import 'package:meta/meta.dart';
 /// `BookPaginator.step`.
 ///
 /// **Fatia de fundo** (sem pedir quadro): os trabalhos de
-/// [addBackgroundWork] e depois os capítulos pedidos de fundo
+/// [addBackgroundWork] e depois, alternando fatia a fatia, o resto do
+/// capítulo na tela ([demandRest]) e os capítulos pedidos de fundo
 /// ([demandChapters]).
 ///
 /// **Fatia ociosa** (com o alvo pronto): os trabalhos ociosos registrados
@@ -207,6 +209,7 @@ final class LayoutScheduler {
         if (n >= length) n,
     ]);
     if (!samePage) _stepReady = false;
+    if (_paginator.publishesInParts) _keepChapters();
     final keep = {..._wanted(), ..._windowWanted()};
     for (final k in [..._held.keys]) {
       if (!keep.contains(k)) _release(k);
@@ -227,7 +230,7 @@ final class LayoutScheduler {
     final before = _demandSpines();
     _demands = List.unmodifiable(demands);
     final spines = _demandSpines();
-    _paginator.keepChapters(spines);
+    _keepChapters();
     if (!_sameSet(before, spines)) _focusSource();
     if (_pendingDemands(urgent: true).isNotEmpty) {
       _driver.urgent(_urgentSlice);
@@ -236,6 +239,43 @@ final class LayoutScheduler {
       _driver.background(_backgroundSlice);
     }
   }
+
+  /// O capítulo na tela ainda em montagem (rolagem em partes), ou `null`: o
+  /// resto dele alterna com os capítulos de fundo, fatia a fatia, e não
+  /// depende da fatia ociosa. [urgent]: o leitor chega logo ao fim do que
+  /// está pronto; vai nas fatias urgentes, antes dos capítulos pedidos.
+  void demandRest(int? spine, {required bool urgent}) {
+    if (_disposed) return;
+    _rest = spine;
+    _restUrgent = urgent;
+    _keepChapters();
+    if (!_restPending) return;
+    if (urgent) _driver.urgent(_urgentSlice);
+    _driver.background(_backgroundSlice);
+  }
+
+  int? _rest;
+  bool _restUrgent = false;
+
+  /// A próxima fatia de fundo é do resto (senão, dos capítulos pedidos).
+  bool _restTurn = true;
+
+  bool get _restPending {
+    final c = _rest;
+    return c != null &&
+        c >= 0 &&
+        c < _paginator.chapterCount &&
+        !_paginator.index.isComplete(c);
+  }
+
+  /// Os capítulos que o paginador guarda além do alvo: os pedidos, o do
+  /// resto e, na rolagem em partes, os das faixas pedidas (nunca se larga um
+  /// capítulo com faixa na tela).
+  void _keepChapters() => _paginator.keepChapters({
+    ..._demandSpines(),
+    ?_rest,
+    if (_paginator.publishesInParts) ..._wantSpines(),
+  });
 
   /// As demandas de agora ([demandChapters]; testes).
   @visibleForTesting
@@ -357,6 +397,7 @@ final class LayoutScheduler {
     _backgroundWork.clear();
     _idleWork.clear();
     _demands = const [];
+    _rest = null;
     _paginator.keepChapters(const {});
     unawaited(_changes.close());
   }
@@ -428,15 +469,19 @@ final class LayoutScheduler {
       if (_disposed) return false;
       await _runWork(_backgroundWork, remaining, budget);
       if (_disposed) return false;
-      // Depois do trabalho de fundo: os capítulos pedidos de fundo.
-      await _stepDemands(
-        _pendingDemands(urgent: false),
-        _generation,
-        budget,
-        remaining,
-      );
+      // Depois do trabalho de fundo: o resto do capítulo na tela numa
+      // fatia, os capítulos pedidos de fundo na outra.
+      final demands = _pendingDemands(urgent: false);
+      if (_restPending && (_restTurn || demands.isEmpty)) {
+        _restTurn = false;
+        await _stepChapters([_rest!], _generation, budget, remaining);
+      } else {
+        _restTurn = true;
+        await _stepDemands(demands, _generation, budget, remaining);
+      }
       return !_disposed &&
           (_backgroundWork.isNotEmpty ||
+              _restPending ||
               _pendingDemands(urgent: false).isNotEmpty);
     });
   }
@@ -510,6 +555,20 @@ final class LayoutScheduler {
         // O foco trocou no meio da fatia: a pintura da vista nova (2) antes
         // da janela dele (4).
         await _runWork(_urgentWork, remaining, budget);
+        if (_disposed) return false;
+      }
+      // O leitor chega logo ao fim do que está pronto: a janela (o pouco que
+      // há até ali) e o resto do capítulo, antes de qualquer outro.
+      if (_restUrgent && _restPending) {
+        if (await _prepare(_windowMissing(), now, budget, remaining)) {
+          return !_disposed;
+        }
+        if (_disposed) return false;
+        await _runWork(_aheadWork, remaining, budget);
+        if (_disposed) return false;
+        if (await _stepChapters([_rest!], now, budget, remaining)) {
+          return !_disposed;
+        }
         if (_disposed) return false;
       }
       // O capítulo pedido com prazo mais cedo que o da janela vem antes
@@ -602,14 +661,26 @@ final class LayoutScheduler {
     int generation,
     int budget,
     int Function() remaining,
+  ) => _stepChapters(
+    [for (final d in demands) d.spine],
+    generation,
+    budget,
+    remaining,
+  );
+
+  Future<bool> _stepChapters(
+    List<int> spines,
+    int generation,
+    int budget,
+    int Function() remaining,
   ) async {
-    for (final d in demands) {
+    for (final spine in spines) {
       if (remaining() < _minWork(budget)) break;
       final before = _paginator.index.length;
-      await _paginator.stepChapter(d.spine, budgetMicros: remaining());
+      await _paginator.stepChapter(spine, budgetMicros: remaining());
       if (_disposed) return false;
       if (_paginator.index.length != before ||
-          _paginator.index.isComplete(d.spine)) {
+          _paginator.index.isComplete(spine)) {
         _emit();
       }
       if (generation != _generation) return true;
@@ -693,6 +764,7 @@ final class LayoutScheduler {
           !targetReady ||
           _aheadWork.isNotEmpty ||
           _windowMissing().isNotEmpty ||
+          (_restUrgent && _restPending) ||
           _pendingDemands(urgent: true).isNotEmpty);
 
   bool _needsIdle() =>

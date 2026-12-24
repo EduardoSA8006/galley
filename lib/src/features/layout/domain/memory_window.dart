@@ -5,6 +5,8 @@
 /// quando voltar a ser pedida.
 library;
 
+import 'dart:math' as math;
+
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/identity_ref_counts.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
@@ -342,7 +344,14 @@ final class MemoryWindow {
     final c = current;
     if (c == null) return spine == _anchorChapter;
     final g = _index.firstPageOfChapter(spine) + local;
-    return g >= c - pagesBehind && g <= c + kWindowPagesAhead;
+    if (g < c - pagesBehind || g > c + kWindowPagesAhead) return false;
+    // Os números se seguem, mas entre os dois ainda faltam páginas: não é
+    // vizinha da atual.
+    final to = _index.spineOf(c);
+    for (var s = math.min(spine, to) + 1; s < math.max(spine, to); s++) {
+      if (!_index.isComplete(s)) return false;
+    }
+    return true;
   }
 
   /// A página fica: na janela, na faixa com o foco dentro dela, ou na

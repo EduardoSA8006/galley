@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
@@ -1160,6 +1161,187 @@ void main() {
       expect(rig.scheduler.debugDemands, isEmpty);
       expect(rig.paginator.debugKeptChapters, isEmpty);
     });
+  });
+
+  // Rolagem que publica em partes: o resto do capítulo na tela.
+  group('rolagem em partes', () {
+    setUp(() => BookPaginator.debugProgressiveScroll = true);
+    tearDown(() => BookPaginator.debugProgressiveScroll = false);
+
+    String paragraphs(int n) => '<p>${wordsForLines(1)}</p>' * n;
+
+    Future<void> open(List<int> sizes, {LayoutConfig config = _scroll}) async {
+      rig = await Rig.open(
+        chapters: sizes.length,
+        config: config,
+        body: (s) => paragraphs(sizes[s]),
+      );
+    }
+
+    test(
+      'alvo no começo: o anterior não atrasa o alvo; depois os dois '
+      'crescem a cada par de fatias de fundo, e o do alvo acaba antes',
+      () async {
+        Future<int> chars(int previous) async {
+          await open([previous, 800, 5]);
+          rig.scheduler.focus(const DocumentPosition(1, 0, 0));
+          await rig.untilTargetReady();
+          return rig.clock.elapsedMicros;
+        }
+
+        final short = await chars(5);
+        await rig.close();
+        expect(await chars(3000), short);
+
+        final index = rig.paginator.index;
+        expect(index.isComplete(1), isFalse);
+        final idle = rig.driver.idleSlices;
+        rig.scheduler
+          ..demandChapters([(spine: 0, urgent: false, beforeWindow: false)])
+          ..demandRest(1, urgent: false);
+        while (!index.isComplete(1)) {
+          final before = (index.pageCountOf(0), index.pageCountOf(1));
+          await rig.driver.backgroundOnly(slices: 2);
+          expect(index.pageCountOf(1), greaterThan(before.$2));
+          // As duas primeiras telas ainda não publicam.
+          if (before.$1 > 0) {
+            expect(index.pageCountOf(0), greaterThan(before.$1));
+          }
+        }
+        expect(index.isStarted(0), isTrue);
+        expect(index.pageCountOf(0), greaterThan(0));
+        expect(index.isComplete(0), isFalse);
+        expect(rig.driver.idleSlices, idle);
+        // O anterior segue até o fim com todas as fatias de fundo.
+        while (rig.driver.hasBackground) {
+          await rig.driver.backgroundOnly();
+        }
+        expect(index.isComplete(0), isTrue);
+      },
+    );
+
+    test('sem vizinho pedido, as fatias de fundo completam o capítulo sem '
+        'fatia ociosa', () async {
+      await open([800, 800]);
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.untilTargetReady();
+      await rig.driver.urgentOnly();
+      final index = rig.paginator.index;
+      final idle = rig.driver.idleSlices;
+      rig.scheduler.demandRest(0, urgent: false);
+      expect(rig.driver.hasUrgent, isFalse);
+      while (rig.driver.hasBackground) {
+        final before = index.pageCountOf(0);
+        await rig.driver.backgroundOnly();
+        expect(index.pageCountOf(0), greaterThan(before));
+      }
+      expect(index.isComplete(0), isTrue);
+      expect(index.isStarted(1), isFalse);
+      expect(rig.driver.idleSlices, idle);
+    });
+
+    test('resto urgente: antes do vizinho urgente; sem urgência, o vizinho '
+        'começa na 1ª fatia', () async {
+      for (final urgent in const [true, false]) {
+        await open([800, 800, 5]);
+        rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        await rig.untilTargetReady();
+        await rig.driver.urgentOnly();
+        final index = rig.paginator.index;
+        final before = index.pageCountOf(0);
+        rig.scheduler
+          ..demandRest(0, urgent: urgent)
+          ..demandChapters([(spine: 1, urgent: true, beforeWindow: true)]);
+        await rig.driver.urgentUpTo(1);
+        // No resto do orçamento, o vizinho ainda pode ser carregado.
+        if (urgent) {
+          expect(index.pageCountOf(1), 0);
+        } else {
+          expect(index.isStarted(1), isTrue);
+        }
+        expect(index.pageCountOf(0) > before, urgent);
+        if (urgent) await rig.close();
+      }
+    });
+
+    test('com a janela pronta, a fase urgente não adianta o livro; a ociosa '
+        'o termina, a partir do capítulo do alvo', () async {
+      await open([300, 300, 300]);
+      rig.scheduler.focus(const DocumentPosition(1, 0, 0));
+      await rig.untilTargetReady();
+      final index = rig.paginator.index;
+      final pages = index.length;
+      rig.scheduler.focus(rig.paginator.positionOf(1));
+      await rig.driver.urgentOnly();
+      expect(index.length, pages);
+      while (!index.isComplete(1)) {
+        expect(index.isStarted(0), isFalse);
+        await rig.driver.idleOnly();
+      }
+      await rig.driver.drain();
+      expect(rig.paginator.complete, isTrue);
+      expect(rig.driver.hasIdle, isFalse);
+      expect(rig.driver.hasUrgent, isFalse);
+    });
+
+    test('dois vizinhos pedidos não largam o capítulo com faixa na tela, '
+        'que também não é o do alvo', () async {
+      await open([5, 800, 800, 800, 5]);
+      final index = rig.paginator.index;
+      rig.scheduler.focus(const DocumentPosition(1, 0, 0));
+      await rig.untilTargetReady();
+      final shown = index.firstPageOfChapter(1) + 1;
+      rig.scheduler
+        ..demandRest(1, urgent: false)
+        ..demandChapters([
+          (spine: 2, urgent: false, beforeWindow: false),
+          (spine: 0, urgent: false, beforeWindow: false),
+        ]);
+      await rig.driver.backgroundOnly(slices: 4);
+      final count = index.pageCountOf(1);
+      // O alvo passa ao 2; o 1 ainda aparece no alto da tela.
+      rig.scheduler
+        ..focus(const DocumentPosition(2, 0, 0), wantPages: [shown])
+        ..demandRest(2, urgent: false)
+        ..demandChapters([
+          (spine: 3, urgent: false, beforeWindow: false),
+          (spine: 1, urgent: false, beforeWindow: false),
+        ]);
+      await rig.untilTargetReady();
+      await rig.driver.urgentOnly();
+      expect(index.pageCountOf(1), greaterThanOrEqualTo(count));
+      rig.scheduler.demandChapters([
+        (spine: 3, urgent: false, beforeWindow: false),
+        (spine: 0, urgent: false, beforeWindow: false),
+      ]);
+      await rig.untilTargetReady();
+      await rig.driver.backgroundOnly(slices: 4);
+      expect(index.pageCountOf(1), greaterThanOrEqualTo(count));
+      expect(rig.scheduler.readyPage(shown), isNotNull);
+    });
+
+    test('demandRest(null) e dispose param o fundo', () async {
+      await open([800, 5]);
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.untilTargetReady();
+      rig.scheduler
+        ..demandRest(0, urgent: false)
+        ..demandRest(null, urgent: false);
+      final pages = rig.paginator.index.length;
+      await rig.driver.backgroundOnly(slices: 5);
+      expect(rig.paginator.index.length, pages);
+      expect(rig.driver.hasBackground, isFalse);
+    });
+
+    test(
+      'modo de páginas (controle): a janela tem a página anterior',
+      () async {
+        await open([20, 800], config: kRigConfig);
+        rig.scheduler.focus(const DocumentPosition(1, 0, 0));
+        await rig.untilTargetReady();
+        expect(rig.paginator.index.isComplete(0), isTrue);
+      },
+    );
   });
 }
 

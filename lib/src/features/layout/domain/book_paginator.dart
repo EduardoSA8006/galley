@@ -309,8 +309,9 @@ final class BookPaginator {
     this._fonts,
     HyphenatorLookup? hyphenators,
     this._summaries,
-    this.progressiveScroll = false,
-  }) : _sink = sink ?? const NullDiagnosticSink(),
+    bool? progressiveScroll,
+  }) : progressiveScroll = progressiveScroll ?? debugProgressiveScroll,
+       _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
        index = PageIndex(chapterCount),
@@ -332,6 +333,12 @@ final class BookPaginator {
   /// baixo já posto ([FlowLayouter.riseLimit]).
   final bool progressiveScroll;
 
+  /// O padrão de [progressiveScroll], ligável nos testes até a opção sair.
+  @visibleForTesting
+  static bool debugProgressiveScroll = const bool.fromEnvironment(
+    'GALLEY_PROGRESSIVE_SCROLL',
+  );
+
   /// Com [progressiveScroll], corta o capítulo só no fim, com o mesmo limite
   /// de subida: a referência dos testes para as faixas em partes.
   @visibleForTesting
@@ -341,6 +348,10 @@ final class BookPaginator {
   /// testes lançam daqui.
   @visibleForTesting
   void Function()? debugOnCut;
+
+  /// Um capítulo da rolagem pode ter faixas prontas antes de completar
+  /// ([partialScrollOf]).
+  bool get publishesInParts => _scroll && _inParts;
 
   bool get _inParts => progressiveScroll && !debugCutOnce;
 
@@ -665,7 +676,7 @@ final class BookPaginator {
     while (true) {
       window = _window();
       if (!wasReady && window.job == null) break;
-      final job = window.job ?? _firstIncomplete();
+      final job = window.job ?? _nextIncomplete();
       if (job == null) break;
       final ch = _chapters[job];
       if (ch == null || !index.isStarted(job)) {
@@ -1259,6 +1270,10 @@ final class BookPaginator {
       }
       needed -= n;
     }
+    // Rolagem em partes: a faixa de cima não segura o alvo. Um capítulo
+    // anterior sairia inteiro antes dele, só pelo fim que encosta no topo; a
+    // vista o pede quando está perto.
+    if (publishesInParts) return (job: null, chapters: chapters);
     // Atrás: a página anterior à do alvo.
     if (index.pageCountOf(c) == 0 || local < kPriorityPagesBehind) {
       for (var d = c - 1; d >= 0; d--) {
@@ -1273,6 +1288,15 @@ final class BookPaginator {
       }
     }
     return (job: null, chapters: chapters);
+  }
+
+  /// O capítulo a adiantar com a janela pronta: na rolagem em partes, o do
+  /// alvo antes dos outros.
+  int? _nextIncomplete() {
+    if (publishesInParts && !index.isComplete(_targetChapter)) {
+      return _targetChapter;
+    }
+    return _firstIncomplete();
   }
 
   int? _firstIncomplete() {
