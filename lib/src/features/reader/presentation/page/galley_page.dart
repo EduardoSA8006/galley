@@ -400,7 +400,7 @@ ui.Image? Function(ImageItem item) pageImageLookup(
   if (own != null) return own;
   final size = pageImageSize(item, devicePixelRatio);
   if (size == null) return null;
-  return images.lookup(item.path, size.$1, size.$2);
+  return images.lookup(item.path, size.$1, size.$2, fit: item.objectFit);
 };
 
 /// Pede ao [images] as imagens de [page] no tamanho físico (não espera:
@@ -410,12 +410,14 @@ void requestPageImages(
   DecodedImageCache images,
   double devicePixelRatio,
 ) {
-  final asked = <(String, int, int)>{};
+  final asked = <(String, int, int, int)>{};
   for (final item in page.items) {
     if (item is! ImageItem) continue;
     final size = pageImageSize(item, devicePixelRatio);
-    if (size == null || !asked.add((item.path, size.$1, size.$2))) continue;
-    unawaited(images.request(item.path, size.$1, size.$2));
+    if (size == null) continue;
+    final fit = item.objectFit;
+    if (!asked.add((item.path, size.$1, size.$2, fit))) continue;
+    unawaited(images.request(item.path, size.$1, size.$2, fit: fit));
   }
 }
 
@@ -541,7 +543,7 @@ final class PageSemanticsData {
   final TextDirection textDirection;
 
   /// As imagens com `alt`.
-  final List<({String alt, Rect rect})> images;
+  final List<({String alt, int node, Rect rect})> images;
 
   /// O início do texto, até [max] unidades (cortado num espaço quando dá):
   /// o anúncio da página nova.
@@ -583,6 +585,7 @@ PageSemanticsData? pageSemanticsDataOf(
           if (p is ImagePart && p.alt != null && p.rect != null)
             (
               alt: p.alt!,
+              node: p.node,
               rect: Rect.fromLTWH(
                 p.rect!.left,
                 p.rect!.top,
@@ -633,14 +636,21 @@ void describePageSemantics(
   }
 }
 
+/// A ação de ativar da imagem do elemento `node` na página `key`, ou `null`
+/// se ela não é um alvo (`GalleyReader.doubleTapTargets`).
+@internal
+typedef PageImageAction = VoidCallback? Function(PageKey key, int node);
+
 /// Os nós das imagens de [data] (reaproveita os de [previous], na ordem),
-/// deslocados por [origin] (o canto da página no nó pai).
+/// deslocados por [origin] (o canto da página no nó pai). [actionOf] dá a
+/// ação de toque do elemento de cada uma (`null`: nenhuma tem).
 @internal
 List<SemanticsNode> pageImageNodes(
   PageSemanticsData data,
   Locale? locale,
   List<SemanticsNode> previous, {
   Offset origin = Offset.zero,
+  VoidCallback? Function(int node)? actionOf,
 }) {
   final out = <SemanticsNode>[];
   for (var i = 0; i < data.images.length; i++) {
@@ -650,6 +660,7 @@ List<SemanticsNode> pageImageNodes(
       ..isImage = true
       ..textDirection = data.textDirection
       ..attributedLabel = attributedInLocale(image.alt, locale);
+    if (actionOf?.call(image.node) case final action?) config.onTap = action;
     node
       ..rect = image.rect.shift(origin)
       ..updateWith(config: config);
@@ -723,6 +734,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     this.marks,
     this.language,
     this.links,
+    this.imageAction,
   });
 
   /// A página pronta, ou `null`.
@@ -750,6 +762,9 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Os links da página na semântica (`null`: nenhum).
   final PageLinkSemantics? links;
 
+  /// A ação de ativar das imagens na semântica (`null`: nenhuma).
+  final PageImageAction? imageAction;
+
   @override
   RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
     snapshot: snapshot,
@@ -761,6 +776,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
     language: language,
     links: links,
+    imageAction: imageAction,
   );
 
   @override
@@ -774,7 +790,8 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..language = language
-      ..links = links;
+      ..links = links
+      ..imageAction = imageAction;
   }
 }
 
@@ -796,6 +813,7 @@ final class RenderGalleyPage extends RenderBox {
     double devicePixelRatio = 1.0,
     this._language,
     this._links,
+    this._imageAction,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio {
     _requestImages();
@@ -847,6 +865,15 @@ final class RenderGalleyPage extends RenderBox {
     if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
     _links = value;
     if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
+  /// A ação de ativar das imagens na semântica.
+  PageImageAction? get imageAction => _imageAction;
+  PageImageAction? _imageAction;
+  set imageAction(PageImageAction? value) {
+    if (value == _imageAction) return;
+    _imageAction = value;
     markNeedsSemanticsUpdate();
   }
 
@@ -1134,7 +1161,13 @@ final class RenderGalleyPage extends RenderBox {
     }
     final locale = localeOfLanguageTag(_language);
     try {
-      _imageNodes = pageImageNodes(data, locale, _imageNodes);
+      final action = _imageAction;
+      _imageNodes = pageImageNodes(
+        data,
+        locale,
+        _imageNodes,
+        actionOf: action == null || key == null ? null : (n) => action(key, n),
+      );
     } on Object {
       _imageNodes = const [];
     }

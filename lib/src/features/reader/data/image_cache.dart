@@ -11,6 +11,9 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reader/domain/image_fit.dart';
+import 'package:galley/src/features/style/domain/css_value.dart'
+    show CssKeywords;
 import 'package:meta/meta.dart';
 
 /// Teto do cache de imagens decodificadas (bytes de `w × h × 4`); valor
@@ -49,20 +52,22 @@ abstract interface class GalleyImageDecoder {
 }
 
 class _Key {
-  const _Key(this.path, this.width, this.height);
+  const _Key(this.path, this.width, this.height, this.fit);
   final String path;
   final int width;
   final int height;
+  final int fit;
 
   @override
   bool operator ==(Object other) =>
       other is _Key &&
       other.path == path &&
       other.width == width &&
-      other.height == height;
+      other.height == height &&
+      other.fit == fit;
 
   @override
-  int get hashCode => Object.hash(path, width, height);
+  int get hashCode => Object.hash(path, width, height, fit);
 }
 
 /// Cache LRU (por bytes) de `ui.Image` decodificadas no tamanho pedido.
@@ -116,22 +121,21 @@ final class DecodedImageCache {
   /// Bytes ocupados (`w × h × 4` de cada imagem guardada).
   int get bytes => _bytes;
 
-  _Key _key(String path, int width, int height) {
-    final w = math.max(1, width);
-    final h = math.max(1, height);
-    // Lado ≤ kMaxDecodeSide e área dentro do teto, mantendo a proporção.
+  _Key _key(String path, int width, int height, int fit) {
+    final (w, h) = _capped(math.max(1, width), math.max(1, height));
+    return _Key(path, w, h, fit);
+  }
+
+  /// Lado ≤ kMaxDecodeSide e área dentro do teto, mantendo a proporção.
+  (int, int) _capped(int w, int h) {
     var scale = math.max(w, h) > kMaxDecodeSide
         ? kMaxDecodeSide / math.max(w, h)
         : 1.0;
     final maxPixels = math.max(1, _maxBytes ~/ 4);
     final area = w * h * scale * scale;
     if (area > maxPixels) scale *= math.sqrt(maxPixels / area);
-    if (scale >= 1.0) return _Key(path, w, h);
-    return _Key(
-      path,
-      math.max(1, (w * scale).floor()),
-      math.max(1, (h * scale).floor()),
-    );
+    if (scale >= 1.0) return (w, h);
+    return (math.max(1, (w * scale).floor()), math.max(1, (h * scale).floor()));
   }
 
   /// Imagem já decodificada, ou `null` (e marca como recente).
@@ -139,9 +143,14 @@ final class DecodedImageCache {
   /// A imagem é emprestada do cache: vale para uso síncrono (gravar o
   /// `Picture`); não chame `dispose` nela, o cache é o dono e a libera ao
   /// despejá-la, em [clear] ou em [dispose].
-  ui.Image? lookup(String path, int width, int height) {
+  ui.Image? lookup(
+    String path,
+    int width,
+    int height, {
+    int fit = CssKeywords.fill,
+  }) {
     if (_disposed) return null;
-    return _touch(_key(path, width, height));
+    return _touch(_key(path, width, height, fit));
   }
 
   ui.Image? _touch(_Key key) {
@@ -150,13 +159,21 @@ final class DecodedImageCache {
     return image;
   }
 
-  /// Decodifica (ou devolve do cache) a imagem de [path] em [width] × [height]
-  /// px físicos; `null` se não puder. Nunca lança.
+  /// Decodifica (ou devolve do cache) a imagem de [path] para uma caixa de
+  /// [width] × [height] px físicos; `null` se não puder. Nunca lança.
+  ///
+  /// Com [fit] `fill` (o `object-fit`), sai do tamanho da caixa; com os
+  /// outros, na proporção do arquivo e sem ampliar: o pintor a ajusta.
   ///
   /// A imagem é emprestada do cache (ver [lookup]): não chame `dispose` nela.
-  Future<ui.Image?> request(String path, int width, int height) {
+  Future<ui.Image?> request(
+    String path,
+    int width,
+    int height, {
+    int fit = CssKeywords.fill,
+  }) {
     if (_disposed || _failed.contains(path)) return Future.value();
-    final key = _key(path, width, height);
+    final key = _key(path, width, height, fit);
     final cached = _touch(key);
     if (cached != null) return Future.value(cached);
     final inFlight = _pending[key];
@@ -276,14 +293,39 @@ final class DecodedImageCache {
     }
   }
 
+  /// O codec no tamanho pintado pelo `object-fit` de [key], no máximo o do
+  /// arquivo.
+  Future<ui.Codec> _fittedCodec(Uint8List bytes, _Key key) async =>
+      ui.instantiateImageCodecWithSize(
+        // O codec libera o buffer.
+        await ui.ImmutableBuffer.fromUint8List(bytes),
+        getTargetSize: (width, height) {
+          var (w, h) = fittedImageSize(
+            key.fit,
+            boxWidth: key.width.toDouble(),
+            boxHeight: key.height.toDouble(),
+            width: width.toDouble(),
+            height: height.toDouble(),
+          );
+          if (w > width) (w, h) = (width.toDouble(), height.toDouble());
+          final (tw, th) = _capped(
+            math.max(1, w.round()),
+            math.max(1, h.round()),
+          );
+          return ui.TargetImageSize(width: tw, height: th);
+        },
+      );
+
   /// Decodifica pelo Flutter. `null` = decodificação falhou de verdade;
   /// [TimeoutException] = prazo estourado (o resultado tardio é liberado).
   Future<ui.Image?> _viaFlutter(Uint8List bytes, _Key key) async {
-    final codecFuture = instantiateCodec(
-      bytes,
-      targetWidth: key.width,
-      targetHeight: key.height,
-    );
+    final codecFuture = key.fit == CssKeywords.fill
+        ? instantiateCodec(
+            bytes,
+            targetWidth: key.width,
+            targetHeight: key.height,
+          )
+        : _fittedCodec(bytes, key);
     final ui.Codec codec;
     try {
       codec = await codecFuture.timeout(_decoderTimeout);

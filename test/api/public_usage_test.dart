@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
@@ -313,8 +314,18 @@ void main() {
       InternalLinkTapped(target: b),
       ExternalLinkTapped(uri: Uri.parse('https://example.org')),
       const BookEndReached(origin: PageChangeOrigin.gesture),
+      ImageActivated(
+        image: ReaderImage(
+          href: 'm.png',
+          position: a,
+          naturalSize: const Size(20, 10),
+          alt: 'Mapa',
+          load: () async => Uint8List(0),
+        ),
+        anchorRect: rect,
+      ),
     ];
-    expect(events, hasLength(5));
+    expect(events, hasLength(6));
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');

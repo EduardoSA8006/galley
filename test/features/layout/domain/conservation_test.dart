@@ -12,6 +12,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
@@ -503,6 +504,43 @@ void main() {
         ).background(decos.first.styleRef),
         0xFFEEEEEE,
       );
+    });
+
+    // Com tema o fundo da caixa fica transparente, mas o item dela continua
+    // na página (é o que a troca de tema recolore).
+    test('com tema: caixa com fundo do livro sem o item é acusada', () {
+      const css =
+          '$_css html{background:#fff} .f,body,td,.c{background:#dde} '
+          '.c{border-collapse:collapse}';
+      final c = chapter(
+        '<div class="f"><p>a</p></div><table class="c"><tr><td>b</td></tr>'
+        '</table>',
+        css: css,
+        prefs: const ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: 0xFF000000,
+              text: 0xFFEEEEEE,
+              link: 0xFF88AAFF,
+            ),
+          ),
+        ),
+      );
+      final out = paginate(c.document, c.styled);
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      for (final name in ['body', 'div', 'td', 'table']) {
+        final node = _element(c, name);
+        final r = _check(c, [
+          for (final p in out.pages)
+            _copy(
+              p,
+              keepItem: (i) => i is! BoxDecorationItem || i.node != node,
+            ),
+        ]);
+        expect(r.violations.map((v) => (v.kind, v.node)), [
+          (ConservationKind.decorationMissing, node),
+        ], reason: name);
+      }
     });
 
     test('F3: linha de baixo de tabela colapsada no fim do capítulo', () {

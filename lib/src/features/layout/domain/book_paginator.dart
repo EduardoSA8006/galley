@@ -506,6 +506,10 @@ final class BookPaginator {
   StyledDocument? styledOf(int spine) =>
       (_chapters[spine] ?? _prefetched[spine])?.input.styled;
 
+  /// As dimensões da imagem em [path], já lidas para o layout (`null` se
+  /// ainda não foram pedidas ou se ela é ilegível).
+  ImageSize? imageSizeOf(String path) => _sizes[path];
+
   /// Rolagem: altura exata da faixa do capítulo [spine] (margens e
   /// [kScrollChapterGap] incluídos); `null` antes de o capítulo completar
   /// (ou fora da rolagem); 0 sem páginas.

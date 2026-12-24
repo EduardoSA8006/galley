@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -7,6 +8,7 @@ import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/selector.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley/src/features/style/domain/value_computer.dart';
 
 import '../../../support/style_fixture.dart';
@@ -306,6 +308,40 @@ void main() {
       final big = styleCss(_body(500), css: _css);
       expect(small.retainedBytes, greaterThan(0));
       expect(big.retainedBytes, greaterThan(small.retainedBytes));
+    });
+
+    test('fundos da editora: guardados só com tema e se o livro dá algum, e '
+        'contados nos bytes', () {
+      const themed = ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      );
+      final plain = matchCss(_body(3), css: '$_css p{background:transparent}');
+      final painted = matchCss(_body(3), css: '$_css p{background:#dde}');
+      expect(restyleChecked(plain, themed).publisherBackgrounds, isNull);
+      expect(
+        restyleChecked(painted, ReaderPreferences.none).publisherBackgrounds,
+        isNull,
+      );
+      final s = restyleChecked(painted, themed);
+      expect(s.publisherBackgrounds, hasLength(s.styles.length));
+      final without = StyledDocument(
+        styles: s.styles,
+        elementStyles: s.elementStyles,
+        pseudoElements: Int32List(0),
+        pseudoKinds: Uint8List(0),
+        pseudoStyles: Int32List(0),
+        generatedTexts: const [],
+        fontFaces: s.fontFaces,
+        pageMargins: s.pageMargins,
+        pageBackground: s.pageBackground,
+      );
+      expect(s.retainedBytes - without.retainedBytes, s.styles.length);
     });
   });
 }

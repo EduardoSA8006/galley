@@ -676,6 +676,35 @@ void main() {
       expect(layoutStyleHash(bigger), isNot(layoutStyleHash(none)));
       expect(layoutStyleHash(styledChapter(body)), layoutStyleHash(none));
     });
+
+    test('layoutStyleHash: ter ou não fundo muda; a cor dele e o tema não', () {
+      int hash(String css, [int? theme]) => layoutStyleHash(
+        styledChapter(
+          '<p>a</p>',
+          css: css,
+          prefs: theme == null
+              ? ReaderPreferences.none
+              : ReaderPreferences(
+                  theme: Preference(
+                    ReaderTheme(
+                      background: theme,
+                      text: 0xFF888888,
+                      link: 0xFF88AAFF,
+                    ),
+                  ),
+                ),
+        ),
+      );
+      final none = hash('p{color:red}');
+      final painted = hash('p{background:#eee}');
+      expect(painted, isNot(none));
+      expect(hash('p{background:#111}'), painted);
+      expect(hash('p{background:transparent}'), none);
+      for (final theme in [0xFF000000, 0xFFFFFFFF]) {
+        expect(hash('p{color:red}', theme), none);
+        expect(hash('p{background:#eee}', theme), painted);
+      }
+    });
   });
 
   group('fragmento', () {

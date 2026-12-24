@@ -32,6 +32,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/domain/image_fit.dart';
 import 'package:galley/src/features/reader/presentation/painting/unavailable_block.dart';
 import 'package:galley/src/features/style/domain/css_value.dart'
     show CssKeywords;
@@ -1036,23 +1037,18 @@ final class _ItemPainter {
     final iw = image.width.toDouble();
     final ih = image.height.toDouble();
     if (!box.isFinite || box.isEmpty || iw <= 0 || ih <= 0) return;
-    final ui.Rect dst;
-    if (item.objectFit == CssKeywords.fill) {
-      dst = box;
-    } else {
-      final contain = math.min(box.width / iw, box.height / ih);
-      final scale = switch (item.objectFit) {
-        CssKeywords.cover => math.max(box.width / iw, box.height / ih),
-        CssKeywords.none => 1.0,
-        CssKeywords.scaleDown => math.min(1.0, contain),
-        _ => contain,
-      };
-      dst = ui.Rect.fromCenter(
-        center: box.center,
-        width: iw * scale,
-        height: ih * scale,
-      );
-    }
+    final (width, height) = fittedImageSize(
+      item.objectFit,
+      boxWidth: box.width,
+      boxHeight: box.height,
+      width: iw,
+      height: ih,
+    );
+    final dst = ui.Rect.fromCenter(
+      center: box.center,
+      width: width,
+      height: height,
+    );
     canvas
       ..clipRect(box)
       ..drawImageRect(
