@@ -11,6 +11,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -266,6 +267,78 @@ String? _check(int seed, {bool blocks = false}) {
   return null;
 }
 
+/// Uma célula com um `inline-block` ou `inline-table` alto num parágrafo que
+/// tem texto, na mesma linha ou noutra: segue recortado numa página, mas o
+/// que aparece não muda com o pedaço, e a perda é avisada.
+String? _checkMixed(int seed) {
+  final rnd = math.Random(seed);
+  String text() => _words(rnd, 1 + rnd.nextInt(6));
+  final tag = rnd.nextInt(3) == 0
+      ? ('<table style="display:inline-table"><tr><td>', '</td></tr></table>')
+      : (
+          '<div style="display:inline-block;width:${40 + rnd.nextInt(80)}px;'
+              'font-size:${7 + rnd.nextInt(14)}px">',
+          '</div>',
+        );
+  final block = '${tag.$1}${_words(rnd, 400 + rnd.nextInt(400))}${tag.$2}';
+  final content = switch (rnd.nextInt(4)) {
+    0 => '${text()}<br/>$block',
+    1 => '$block<br/>${text()}',
+    2 => '${text()} $block',
+    _ =>
+      '<ul style="list-style-position:inside"><li>$block</li></ul>'
+          '<p>${text()}</p>',
+  };
+  final body =
+      '<div dir="${rnd.nextBool() ? 'rtl' : 'ltr'}"><table><tr>'
+      '<td>$content</td></tr></table><p>fim</p></div>';
+  final width = const [100.0, 200.0, 400.0][rnd.nextInt(3)];
+  final c = chapter(body, css: 'body{margin:0} p{margin:0}');
+  PaginatedChapter run(int chunk) => paginate(
+    c.document,
+    c.styled,
+    width: width,
+    height: 200,
+    chunkChars: chunk,
+  );
+  final tree = c.document.tree;
+  // O que cada página mostra inteiro.
+  List<List<(int, int, int)>> shown(PaginatedChapter r) => [
+    for (final page in r.pages)
+      [
+        for (final p in page.positions)
+          if (p.end > p.start &&
+              tree.kindOf(p.node) == NodeKind.text &&
+              p.rect.top >= -0.01 &&
+              p.rect.bottom <= 200.01)
+            (p.node, p.start, p.end),
+      ],
+  ];
+  final all = run(1 << 30);
+  // Além de 64 páginas num pedaço só, o texto depois do átomo não é posto
+  // (defeito antigo, em PENDENCIAS.md; a perda é avisada).
+  if (all.diagnostics.any((d) => d.message.startsWith('local content'))) {
+    return null;
+  }
+  _full++;
+  final whole = shown(all);
+  for (final chunk in const [100, 700, 1500, 6000]) {
+    final r = run(chunk);
+    if ('${shown(r)}' != '$whole') {
+      return '[$seed, $width] pedaço $chunk: ${r.pages.length} páginas, '
+          'inteiro ${whole.length} :: $body';
+    }
+    if (!r.diagnostics.any(
+      (d) =>
+          d.code == DiagnosticCodes.layoutOversizedContent &&
+          !d.message.startsWith('table row larger'),
+    )) {
+      return '[$seed, $width] pedaço $chunk: perda sem aviso :: $body';
+    }
+  }
+  return null;
+}
+
 void _expectClean(int from, int to, {bool blocks = false}) {
   _full = 0;
   final bad = [
@@ -282,6 +355,13 @@ void main() {
 
   test('células altas com inline-block: zero problemas', () {
     _expectClean(0, 150, blocks: true);
+  });
+
+  test('inline-block alto com texto no parágrafo: igual em todo pedaço', () {
+    _full = 0;
+    final bad = [for (var seed = 0; seed < 100; seed++) ?_checkMixed(seed)];
+    expect(_full, greaterThan(80));
+    expect(bad, isEmpty, reason: '${bad.length}: ${bad.take(3).join('\n')}');
   });
 
   test('células altas com inline-block, mais sementes (pesado)', () {

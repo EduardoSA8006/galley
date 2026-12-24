@@ -4308,10 +4308,10 @@ final class FlowLayouter {
           if (cell && style >= 0 && shiftsInline(styled.styles[style])) {
             return false;
           }
-        case AtomicSegment() ||
-            LineBreakSegment() ||
-            InlineEnd() ||
-            InlineSpace():
+        case AtomicSegment(:final box):
+          // Numa célula, o `inline-table` tem sempre o teto de uma página.
+          if (cell && box is TableBox) return false;
+        case LineBreakSegment() || InlineEnd() || InlineSpace():
           break;
       }
     }
@@ -5122,7 +5122,9 @@ final class FlowLayouter {
     }
 
     final paged = _fragmenting && identical(ctx, _rootCtx);
-    final opens = _fragmenting && ctx.opens && f.objects.isNotEmpty;
+    // Só o parágrafo cujos átomos saíram sem o teto de uma página: esse teto é
+    // conferido por pedaço, e abertos eles mostrariam o que coube em cada um.
+    final opens = _fragmenting && ctx.opens && f.flowAtoms == true;
     final limited = _limited(ctx) && f.objects.isNotEmpty;
     // Linhas que faltam depois de cada uma, se o parágrafo termina nesta
     // medida (senão, viúvas satisfeitas: há mais pedaços).
