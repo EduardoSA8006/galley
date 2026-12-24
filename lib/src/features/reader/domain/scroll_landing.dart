@@ -62,6 +62,62 @@ final class ScrollInsets {
   String toString() => 'ScrollInsets($top, $bottom)';
 }
 
+/// Onde a linha do lugar salvo fica na área descoberta: num [alignment] pedido
+/// (o salto do app) ou onde o leitor a deixou ao parar de rolar ([held]).
+@immutable
+final class LinePlace {
+  /// No [alignment], de 0 (o topo) a 1 (a base).
+  const LinePlace.aligned(this.alignment) : held = null;
+
+  /// Onde o leitor a deixou.
+  const LinePlace.held(HeldLine this.held) : alignment = 0;
+
+  /// No topo.
+  static const LinePlace top = LinePlace.aligned(0);
+
+  /// O alinhamento pedido; 0 com [held].
+  final double alignment;
+
+  /// Onde o leitor deixou a linha; `null` com um alinhamento pedido.
+  final HeldLine? held;
+}
+
+/// Uma linha onde a rolagem parou, para a repaginação a repor (#113): sem
+/// isto ela iria ao topo, e com ela voltaria o que o leitor já passou (o vão
+/// entre dois capítulos, uma imagem alta).
+@immutable
+final class HeldLine {
+  /// A linha de [height] px a [top] px do topo da área descoberta.
+  const HeldLine({
+    required this.top,
+    required this.height,
+    required this.image,
+  });
+
+  /// O topo dela, em px abaixo do topo da área descoberta (negativo: já passou
+  /// dele).
+  final double top;
+
+  /// A altura dela.
+  final double height;
+
+  /// Uma imagem ocupa a maior parte da altura dela.
+  final bool image;
+
+  /// O topo dela depois de repaginar, com [height] px, numa área descoberta de
+  /// [free] px.
+  ///
+  /// Fora do topo, a distância até ele fica em px: é um vão, que não cresce com
+  /// a letra nem com a tela. Uma imagem cortada muda de escala com a largura e
+  /// fica na mesma fração da altura: a parte à vista é a mesma. Uma linha de
+  /// texto cortada sobe inteira ao topo.
+  double topFor(double height, double free) {
+    if (top >= 0) return math.min(top, math.max(0, free - height));
+    if (top <= -this.height) return top + this.height - height;
+    return image ? top / this.height * height : 0;
+  }
+}
+
 /// O alinhamento de um salto, limitado de 0 (o topo da área descoberta) a 1 (a
 /// base); `NaN` vale 0.
 double normalizeAlignment(double value) =>

@@ -9,6 +9,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_line.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -142,6 +143,26 @@ void main() {
       isNot(keep),
       reason: 'mostrada em outra faixa',
     );
+  });
+
+  test('pouso onde a linha estava: não sobe além do começo do capítulo', () {
+    final page = _layout('<p>${wordsForLines(5)}</p>').pages.single;
+    final p = _at(page.start.node, 0);
+    final line = scrollLineOf(page, p)!;
+    double land(double top, double chapterTop) => scrollTargetLanding(
+      page,
+      p,
+      ScrollInsets(top: 10),
+      shownHere: true,
+      place: LinePlace.held(
+        HeldLine(top: top, height: line.height, image: false),
+      ),
+      viewport: 624,
+      chapterTop: chapterTop,
+    );
+    expect(land(line.top + 30, -624), -30 - 10);
+    expect(land(line.top + 30, 0), -10);
+    expect(land(line.top - 5, 0), 5 - 10);
   });
 
   test('topo no começo do livro: a linha acima do recuo fica', () {

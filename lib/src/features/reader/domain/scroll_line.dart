@@ -14,7 +14,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart'
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show positionAtPoint, rectsForRange;
 import 'package:galley/src/features/layout/domain/paint_items.dart'
-    show PageContent;
+    show ImageItem, PageContent;
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 
 /// As caixas da linha de [p] em [page]: as do caractere em [p] ou, sem caixa
@@ -74,11 +74,44 @@ bool leadsStrip(
   required bool shownHere,
 }) => shownHere && p.spineIndex == page.start.spineIndex && p < page.start;
 
+/// Onde a linha de [p] está com o topo visível [y] px abaixo do topo da faixa
+/// [page]; `null` sem a linha dele ali.
+HeldLine? heldLineAt(
+  PageContent page,
+  DocumentPosition p,
+  double y, {
+  required bool shownHere,
+}) {
+  if (page.unavailable) return null;
+  final line = scrollLineOf(
+    page,
+    p,
+    lead: leadsStrip(page, p, shownHere: shownHere),
+  );
+  if (line == null) return null;
+  final bottom = line.top + line.height;
+  final top = line.top - y;
+  return HeldLine(
+    // Até 1 px abaixo, ela já é a do topo ([scrollTopPosition]).
+    top: top > 0 && top <= 1 + kScrollEdgeSlack ? 0 : top,
+    height: line.height,
+    image: page.items.any(
+      (i) =>
+          i is ImageItem &&
+          math.min(i.rect.bottom, bottom) - math.max(i.rect.top, line.top) >
+              line.height / 2,
+    ),
+  );
+}
+
 /// O pouso ([scrollLanding]) de um salto para [p] na faixa [page], a partir do
 /// topo dela: o da linha de [p] ou, sem linha, o topo da faixa. Com [p] antes
 /// de todo o conteúdo ([leadsStrip]), também o topo da faixa, com a margem de
-/// cima; com [alignment], a primeira linha dela. Num bloco de aviso, que não
+/// cima; com alinhamento, a primeira linha dela. Num bloco de aviso, que não
 /// tem linhas, sempre o topo.
+///
+/// Uma linha onde o leitor a deixou ([LinePlace.held]) volta para lá, também
+/// sem subir a vista além do começo do capítulo.
 ///
 /// [viewport] é a altura da vista, e [chapterTop], onde o capítulo começa.
 double scrollTargetLanding(
@@ -86,15 +119,21 @@ double scrollTargetLanding(
   DocumentPosition p,
   ScrollInsets insets, {
   required bool shownHere,
-  required double alignment,
+  required LinePlace place,
   required double viewport,
   required double chapterTop,
 }) {
+  final LinePlace(:alignment, :held) = place;
   final leads = leadsStrip(page, p, shownHere: shownHere);
-  final line = page.unavailable || leads && alignment == 0
+  final line = page.unavailable || leads && alignment == 0 && held == null
       ? null
       : scrollLineOf(page, p, lead: leads);
   if (line == null) return scrollLanding(0, insets);
+  if (held != null) {
+    final free = viewport - insets.top - insets.bottom;
+    final landing = line.top - held.topFor(line.height, free);
+    return scrollLanding(math.max(landing, chapterTop), insets);
+  }
   return scrollLanding(
     line.top,
     insets,

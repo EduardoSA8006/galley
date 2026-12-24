@@ -1677,7 +1677,9 @@ void main() {
             if (i > 50) fail('a segunda troca não começa');
             await r.tick();
           }
-          final last = await roll(r, 60);
+          // 70 px: o topo cai numa linha, e não no vão entre dois parágrafos
+          // (ali a linha, que já passou, continua fora da tela).
+          final last = await roll(r, 70);
           await release(r);
           expect(line < last, isTrue, reason: 'controle');
           expect(r.h.state.resumePosition, last);
