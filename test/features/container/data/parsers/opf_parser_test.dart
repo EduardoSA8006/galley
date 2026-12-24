@@ -10,6 +10,7 @@ import 'package:galley/src/features/container/domain/models/rendition.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 
 import '../../../../support/epub_builder.dart';
+import '../../../../support/time_guard.dart';
 
 OpfDocument _parse(
   String xml,
@@ -527,5 +528,72 @@ void main() {
       final doc = _parse(opf3(title: 'A &amp; B &lt;C&gt; &#233;'), sink);
       expect(doc.metadata.title, 'A & B <C> é');
     });
+  });
+
+  group('refines em pacote grande', () {
+    String opf(int items) => opf3(
+      manifest: [
+        for (var i = 0; i < items; i++)
+          '<item id="i$i" href="h$i" media-type="text/css"/>',
+      ].join(),
+      extraMetadata: [
+        for (var i = 0; i < 500; i++)
+          '<meta refines="#i${items - 1 - i}" property="p">v</meta>',
+      ].join(),
+    );
+
+    test('para itens do manifest não gera aviso', () {
+      final doc = _parse(opf(10000), sink);
+      expect(doc.manifest, hasLength(10000));
+      expect(doc.metadata.meta, hasLength(501));
+      expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
+    });
+
+    test('tempo linear', () {
+      final xml = {
+        for (final n in [1250, 10000]) n: opf(n),
+      };
+      expectScalesLinearly(
+        (n) => parseOpf(
+          xml[n]!,
+          opfPath: 'o.opf',
+          sink: const NullDiagnosticSink(),
+        ),
+        small: 1250,
+        big: 10000,
+      );
+    });
+  });
+
+  test('refines para o id do próprio package não gera aviso', () {
+    _parse(
+      opf3(
+        packageAttrs: 'id="pk"',
+        extraMetadata:
+            '<meta refines="#pk" property="p">v</meta>'
+            '<meta refines="#falta" property="p">v</meta>',
+      ),
+      sink,
+    );
+    expect(
+      sink.diagnostics
+          .where((d) => d.code == DiagnosticCodes.opfRefinesTargetMissing)
+          .map((d) => d.message),
+      [contains('#falta')],
+    );
+  });
+
+  test('OPF sem metadata: só faltam o título e o identificador', () {
+    final doc = _parse(
+      '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+      '<manifest>$_ch1</manifest><spine><itemref idref="c1"/></spine>'
+      '</package>',
+      sink,
+    );
+    expect(doc.metadata.meta, isEmpty);
+    expect(_codes(sink), [
+      DiagnosticCodes.opfTitleMissing,
+      DiagnosticCodes.opfUniqueIdentifierMissing,
+    ]);
   });
 }
