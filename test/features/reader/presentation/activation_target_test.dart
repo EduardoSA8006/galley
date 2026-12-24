@@ -353,5 +353,40 @@ void main() {
       expect(r.h.events, isEmpty);
       await r.close();
     });
+
+    testWidgets('alvo do livro anterior, com a mesma página: nada', (
+      tester,
+    ) async {
+      final r = await _open(tester, '<div><img src="m.png"/></div>');
+      final old = r.hit(r.imageRect().center)!;
+      unawaited(r.c.open(r.book));
+      await r.ready();
+      expect(r.hit(r.imageRect().center)!.page, old.page);
+      r.h.events.clear();
+      r.session.activate(old, via: InteractionKind.tap);
+      await r.settle();
+      expect(r.h.events, isEmpty);
+      await r.close();
+    });
+  });
+
+  testWidgets('link desenhado por cima da imagem vence no ponto dele', (
+    tester,
+  ) async {
+    final r = await _open(
+      tester,
+      '<div><img src="m.png"/></div><p style="margin-top:-60px">'
+      '<a href="http://x">Um link por cima</a></p>',
+    );
+    final rect = r.imageRect();
+    Offset? over;
+    for (var y = rect.top; y < rect.bottom; y += 4) {
+      final p = Offset(rect.left + 20, y);
+      if (r.session.hasLinkAt(p)) over ??= p;
+    }
+    expect(over, isNotNull);
+    expect(r.hit(over!), isNull);
+    expect(r.hit(rect.topLeft + const Offset(20, 5)), isNotNull);
+    await r.close();
   });
 }

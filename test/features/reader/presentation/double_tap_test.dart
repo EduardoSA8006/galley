@@ -412,11 +412,41 @@ void main() {
         unawaited(r.c.open(r.book));
         await r.ready();
         r.taps.clear();
+        r.h.events.clear();
         await t.tapAt(c);
         await r.wait();
         expect(r.activated, isEmpty);
         expect(r.taps, [c]);
+        // O toque no livro antigo não conta no novo.
+        expect(r.events<ReaderInteraction>(), hasLength(1));
         expect(t.takeException(), isNull);
+        await r.close();
+      });
+
+      testWidgets('o toque noutro lugar não herda a espera da imagem', (
+        t,
+      ) async {
+        final r = await _open(t, layout: layout);
+        final rect = r.imageRect();
+        final c = rect.bottomCenter - const Offset(0, 6);
+        final below = rect.bottomCenter + const Offset(0, 6);
+        // O segundo toque na imagem vira toque longo: o primeiro se perde.
+        await t.tapAt(c);
+        await t.pump(_short);
+        await t.longPressAt(c);
+        await r.settle();
+        r.c.clearSelection();
+        r.taps.clear();
+        await t.tapAt(below);
+        expect(r.taps, [below]);
+        // Um dedo no texto enquanto outro toca a imagem.
+        r.taps.clear();
+        const text = Offset(200, 500);
+        final finger = await t.startGesture(text);
+        await t.tapAt(c, pointer: 78);
+        await t.pump(_past);
+        await finger.up();
+        expect(r.taps, [text]);
         await r.close();
       });
 
