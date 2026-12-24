@@ -469,8 +469,9 @@ void main() {
     bool linked(String label) =>
         find.semantics.byLabel(label).evaluate().isNotEmpty;
 
-    /// O centro do link [label], na tela.
-    Offset centerOf(String label) {
+    /// Um ponto no começo da última linha do link [label], na tela: num link
+    /// quebrado em duas, o centro pode cair fora dele.
+    Offset pointOf(WidgetTester tester, String label) {
       final node = find.semantics.byLabel(label).evaluate().single;
       var rect = node.rect;
       for (SemanticsNode? n = node; n != null; n = n.parent) {
@@ -479,10 +480,12 @@ void main() {
           rect = MatrixUtils.transformRect(transform, rect);
         }
       }
-      return rect.center;
+      // A raiz da semântica está em pixels físicos.
+      return rect.bottomLeft / tester.view.devicePixelRatio +
+          const Offset(3, -6);
     }
 
-    /// Abre o capítulo [spine] e segura o link [label].
+    /// Abre o capítulo [spine] e segura o link [label], na página dele.
     Future<_Harness> hold(WidgetTester tester, int spine, String label) async {
       final h = _Harness(tester);
       await h.start();
@@ -490,12 +493,19 @@ void main() {
       unawaited(h.controller.goToSpine(spine));
       await h.until(() => h.state.chapter?.spineIndex == spine);
       await h.settleSheet();
-      for (var i = 0; i < 5 && !linked(label); i++) {
+      // Os links da página só existem depois do texto do capítulo.
+      final r = h.readerRect;
+      await h.until(
+        () => h.controller.positionAt(r.size.center(Offset.zero)) != null,
+      );
+      while (!linked(label)) {
+        final page = h.state.page!;
         unawaited(h.controller.next());
+        await h.until(() => h.state.page! > page);
         await h.settleSheet();
+        expect(h.state.chapter?.spineIndex, spine);
       }
-      await h.until(() => linked(label));
-      await tester.longPressAt(centerOf(label));
+      await tester.longPressAt(pointOf(tester, label));
       return h;
     }
 
