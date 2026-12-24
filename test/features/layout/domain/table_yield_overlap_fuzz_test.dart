@@ -1,9 +1,11 @@
 // O padding que uma tabela apertada cede não pode pôr texto sobre texto nem
 // fora da página: cada tabela aleatória é medida com a regra e sem ela, e a
-// regra não pode piorar nenhuma das duas contas.
+// regra não pode piorar nenhuma das duas contas. As mesmas tabelas com `%` nas
+// células também não podem ficar piores do que sem ele.
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/table_layout.dart';
 
@@ -14,17 +16,46 @@ const double _width = 340;
 
 typedef _Rect = ({double l, double t, double r, double b});
 
-/// Linhas de texto e marcadores de lista de [page].
+/// Os pedaços de [line] fora de [holes], as caixas em linha: o que há nelas
+/// tem retângulo próprio.
+Iterable<_Rect> _pieces(_Rect line, Iterable<LayoutRect> holes) sync* {
+  final inside = [
+    for (final h in holes)
+      if (min(line.b, h.bottom) - max(line.t, h.top) > 0) h,
+  ]..sort((a, b) => a.left.compareTo(b.left));
+  var l = line.l;
+  for (final h in inside) {
+    if (h.left > l) yield (l: l, t: line.t, r: min(h.left, line.r), b: line.b);
+    l = max(l, h.right);
+  }
+  if (line.r > l) yield (l: l, t: line.t, r: line.r, b: line.b);
+}
+
+/// Linhas de texto, imagens e marcadores de lista de [page].
 List<_Rect> _rects(PageContent page) => [
   for (final item in page.items)
     if (item is TextLinesItem)
       for (var k = item.firstLine; k < item.firstLine + item.lineCount; k++)
-        () {
+        ...() {
           final line = page.paragraphs[item.paragraph].lineAt(k);
           final l = item.dx + line.left;
           final t = item.dy + line.top;
-          return (l: l, t: t, r: l + line.width, b: t + line.height);
+          return _pieces(
+            (l: l, t: t, r: l + line.width, b: t + line.height),
+            [
+              for (final h
+                  in page.paragraphs[item.paragraph].paintedPlaceholderBoxes)
+                h.translate(item.dx, item.dy),
+            ],
+          );
         }()
+    else if (item is ImageItem)
+      (
+        l: item.rect.left,
+        t: item.rect.top,
+        r: item.rect.right,
+        b: item.rect.bottom,
+      )
     else if (item is ListMarkerItem)
       (
         l: item.x,
@@ -54,6 +85,10 @@ List<_Rect> _rects(PageContent page) => [
   }
   return (over: over, outside: outside);
 }
+
+/// Onde começam os textos da primeira página.
+String _left(PaginatedChapter chapter) =>
+    _rects(chapter.pages.first).map((r) => r.l.toStringAsFixed(1)).join(' ');
 
 PaginatedChapter _run(String body, {required bool yields}) {
   TableLayouter.debugYieldsPadding = yields;
@@ -114,8 +149,104 @@ final Map<String, _Cell> _contents = {
       '<p style="margin-left:-${r.nextInt(30)}%">$t</p>',
 };
 
-void _fuzz(_Cell content, {required bool rtl, required int tables}) {
+/// Só com `%` nas células: o conteúdo cuja largura não acompanha a da célula, e
+/// o que parece com ele. A regra do padding não trata destes.
+final Map<String, _Cell> _percentContents = {
+  'width:100% com padding': (r, t) =>
+      '<div style="width:100%;padding:0 12px">$t</div>',
+  'width:100% com margem': (r, t) =>
+      '<div style="width:100%;margin-left:16px">$t</div>',
+  'width:100% com borda, à direita': (r, t) =>
+      '<div style="width:100%;border-left:9px solid;text-align:right">$t</div>',
+  'width:100% com padding em %': (r, t) =>
+      '<div style="width:100%;padding-left:20%;text-align:right">$t</div>',
+  'border-box com margem': (r, t) =>
+      '<div style="width:100%;box-sizing:border-box;padding:0 9px;'
+      'margin-left:9px;text-align:right">$t</div>',
+  'width acima de 100%': (r, t) =>
+      '<div style="width:150%;text-align:right">$t</div>',
+  'width menor com padding': (r, t) =>
+      '<div style="width:80%;padding-left:30px;text-align:right">$t</div>',
+  'min-width acima de 100%': (r, t) =>
+      '<div style="min-width:130%;text-align:right">$t</div>',
+  'calc': (r, t) =>
+      '<div style="width:calc(100% + 20px);text-align:right">$t</div>',
+  'width em px menor que o texto': (r, t) =>
+      '<div style="width:${r.nextInt(60)}px">$t</div>',
+  'max-width em px': (r, t) =>
+      '<div style="max-width:${r.nextInt(60)}px">$t</div>',
+  'width em % simples': (r, t) => '<div style="width:60%">$t</div>',
+  'width:100% simples': (r, t) => '<div style="width:100%">$t</div>',
+  'tabela interna com margem': (r, t) =>
+      '<table style="width:100%;margin-left:15px"><tr><td>$t</td></tr></table>',
+  'tabela interna acima de 100%': (r, t) =>
+      '<table style="width:140%"><tr><td>$t</td><td>$t</td></tr></table>',
+  for (final (columns, width) in [(2, 100), (4, 100), (3, 60)])
+    'tabela fixed de $columns colunas, $width%': (r, t) =>
+        '<table style="table-layout:fixed;width:$width%"><tr>'
+        '${'<td>${t.split(' ').first}</td>' * columns}</tr></table>',
+  'float com padding': (r, t) =>
+      '<div style="float:left;width:100%;padding:0 9px">$t</div>',
+  'imagem': (r, t) =>
+      '<img src="a.png" alt="x" style="width:${r.nextInt(150)}%;'
+      'margin-left:${r.nextInt(12)}px"/>$t',
+  'inline-block': (r, t) =>
+      '<span style="display:inline-block">$t</span> ${t.split(' ').first}',
+  'inline-block com margem negativa': (r, t) =>
+      '<span style="display:inline-block;margin:0 -${r.nextInt(20)}px">$t'
+      '</span>',
+  'inline-block com lista': (r, t) =>
+      '<span style="display:inline-block">'
+      '${_list('ul', 'margin:0;padding:0', t)}</span>',
+  'inline-block com recuo': (r, t) =>
+      '<span style="display:inline-block;text-indent:-2em">$t</span>',
+  'inline-block com padding': (r, t) =>
+      '<span style="display:inline-block;width:100%;padding:0 12px">$t</span>',
+  'lista na coluna do meio': (r, t) =>
+      '<table cellpadding="0" cellspacing="0"><tr><td>$t</td><td>'
+      '${_list('ul', 'margin:0;padding:0', t)}</td><td>a</td></tr></table>',
+  'lista na legenda': (r, t) =>
+      '<table><caption>${_list('ul', 'margin:0;padding:0', t)}</caption>'
+      '<tr><td>a</td></tr></table>',
+  'recuo positivo': (r, t) => '<p style="text-indent:3em">$t</p>',
+  'padding em %': (r, t) => '<p style="padding:0 20%">$t</p>',
+  'nowrap': (r, t) => '<span style="white-space:nowrap">$t</span>',
+  'margem em % e px': (r, t) => '<p style="margin:0 10% 0 9px">$t</p>',
+};
+
+/// Os de [_percentContents] que acompanham a célula: recebem os `%`.
+const _following = [
+  'width em % simples',
+  'width:100% simples',
+  'inline-block',
+  'recuo positivo',
+  'padding em %',
+  'nowrap',
+];
+
+const _percents = [
+  '',
+  '5%',
+  '20%',
+  '33.3%',
+  '50%',
+  '70%',
+  '100%',
+  '90px',
+  '300px',
+];
+
+void _fuzz(
+  _Cell content, {
+  required bool rtl,
+  required int tables,
+  bool percent = false,
+  bool yields = true,
+}) {
   final r = Random(5);
+  // À parte: as tabelas são as mesmas com e sem `%`.
+  final p = Random(7);
+  var changed = 0;
   String word() => 'abcdefghijklmnopqrst'.substring(0, 1 + r.nextInt(14));
   var yielded = 0;
   for (var n = 0; n < tables; n++) {
@@ -135,17 +266,48 @@ void _fuzz(_Cell content, {required bool rtl, required int tables}) {
         var text = [for (var k = 0; k <= r.nextInt(3); k++) word()].join(' ');
         if (r.nextBool()) text = content(r, text);
         b.write(
-          '<td$span style="padding-left:${left}px;padding-right:${right}px;'
+          '<td$span style="${percent ? '%${p.nextInt(_percents.length)}%' : ''}'
+          'padding-left:${left}px;padding-right:${right}px;'
           '$border">$text</td>',
         );
       }
       b.write('</tr>');
     }
     b.write('</table>');
-    if (_check('$b')) yielded++;
+    if (!percent) {
+      if (_check('$b')) yielded++;
+      continue;
+    }
+    final mark = RegExp(r'%(\d)%(?=padding-left)');
+    String widths({required bool all}) => '$b'.replaceAllMapped(mark, (m) {
+      final w = _percents[int.parse(m[1]!)];
+      return w.isEmpty || !all && w.endsWith('%') ? '' : 'width:$w;';
+    });
+    final plain = widths(all: false);
+    final body = widths(all: true);
+    // Larguras em px à parte: a regra do padding não as cobre aqui.
+    if (yields && !body.contains(RegExp(r'width:\d+px')) && _check(body)) {
+      yielded++;
+    }
+    final before = _run(plain, yields: true);
+    final after = _run(body, yields: true);
+    final x = _faults(before);
+    final y = _faults(after);
+    expect(
+      y.over <= x.over && y.outside <= x.outside,
+      isTrue,
+      reason: 'com %: $x → $y\n$body',
+    );
+    if (_left(before) != _left(after)) changed++;
+  }
+  // Conteúdo que sai da célula desliga os `%` em quase toda tabela.
+  if (percent &&
+      (identical(content, _contents['texto']) ||
+          _following.any((name) => content == _percentContents[name]))) {
+    expect(changed, greaterThan(tables ~/ 10));
   }
   // O caso só prova algo se a regra agiu.
-  expect(yielded, greaterThan(0));
+  if (yields) expect(yielded, greaterThan(0));
 }
 
 void main() {
@@ -170,10 +332,36 @@ void main() {
     }
   });
 
+  for (final MapEntry(key: name, value: content) in _percentContents.entries) {
+    for (final rtl in [false, true]) {
+      final title = '$name, ${rtl ? 'rtl' : 'ltr'}, só com %';
+      test(
+        title,
+        () =>
+            _fuzz(content, rtl: rtl, tables: 60, percent: true, yields: false),
+      );
+      test(
+        '$title, mais tabelas (pesado)',
+        () =>
+            _fuzz(content, rtl: rtl, tables: 700, percent: true, yields: false),
+        tags: 'heavy',
+      );
+    }
+  }
+
   for (final MapEntry(key: name, value: content) in _contents.entries) {
     for (final rtl in [false, true]) {
       final title = '$name, ${rtl ? 'rtl' : 'ltr'}';
       test(title, () => _fuzz(content, rtl: rtl, tables: 60));
+      test(
+        '$title, com %',
+        () => _fuzz(content, rtl: rtl, tables: 60, percent: true),
+      );
+      test(
+        '$title, com %, mais tabelas (pesado)',
+        () => _fuzz(content, rtl: rtl, tables: 700, percent: true),
+        tags: 'heavy',
+      );
       test(
         '$title, mais tabelas (pesado)',
         () => _fuzz(content, rtl: rtl, tables: 700),

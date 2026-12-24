@@ -31,8 +31,15 @@
 /// padding lateral das células (até um piso, só o necessário) e, por fim, as
 /// palavras.
 ///
+/// `%` no `width` de célula e de coluna (CSS Tables 3 §3.8 e §3.9): a coluna
+/// recebe o seu `%` da largura sem a moldura e os espaços, sem ficar abaixo da
+/// mínima; o que a soma passar de 100 não conta. Ao lado dela, a largura em px
+/// de outra coluna cede até o conteúdo. A tabela sem largura própria
+/// cresce até as colunas terem o seu `%`, no máximo a área, mas
+/// [TableLayouter.intrinsicWidths] não conta esse crescimento. Se o conteúdo de
+/// uma célula pode sair dela, os `%` da tabela não contam.
+///
 /// Simplificações: `%` em `padding` e bordas de tabela e célula valem 0;
-/// `%` no `width` de célula e de coluna só vale no layout `fixed`;
 /// `vertical-align: baseline` alinha pelo topo; bordas de grupos de
 /// linhas e de colunas não participam do colapso, e posições da grade sem
 /// célula só recebem a borda da tabela.
@@ -109,6 +116,10 @@ final class TableStyles {
 
   /// O estilo do capítulo.
   final StyledDocument styled;
+
+  /// As tabelas já olhadas: se o conteúdo de alguma célula delas, ou das de
+  /// dentro, pode sair da célula ([TableLayouter._spillsOver]).
+  final Map<TableBox, bool> _spilling = Map.identity();
 
   /// Largura da página, base de `vw`.
   final double viewportWidth;
@@ -734,12 +745,10 @@ final class TableLayouter {
       return (min: sum, max: sum);
     }
     _columnBounds();
-    var min = overhead;
-    var max = overhead;
-    for (var c = 0; c < _columns; c++) {
-      min += _colMin![c];
-      max += _colMax![c];
-    }
+    final yielding = _pixels != null && !(_spills ??= _spillsOver());
+    final min = overhead + _sum(yielding ? _yieldingMin! : _colMin!);
+    var max = overhead + _sum(yielding ? _yieldingMax! : _colMax!);
+    if (max < min) max = min;
     if (specified.isFinite) {
       final w = specified > min ? specified : min;
       return (min: w, max: w);
@@ -899,9 +908,23 @@ final class TableLayouter {
       var colMax = _colMax!;
       var sumMin = _sum(colMin);
       var sumMax = _sum(colMax);
+      final percents = _percents == null || (_spills ??= _spillsOver())
+          ? null
+          : _percents;
+      // Com `%`, as larguras em px das outras colunas também cedem.
+      final pixels = percents == null ? null : _pixels;
+      if (pixels != null) {
+        colMin = _yieldingMin!;
+        colMax = _yieldingMax!;
+        sumMin = _sum(colMin);
+        sumMax = _sum(colMax);
+      }
+      final wanted = percents == null || specified.isFinite
+          ? sumMax
+          : _percentTarget(percents, colMax, sumMax, cap);
       var target = specified.isFinite
           ? specified - overhead
-          : (sumMax < available - overhead ? sumMax : available - overhead);
+          : (wanted < available - overhead ? wanted : available - overhead);
       if (target < sumMin) target = sumMin;
       // A tabela não cabe na área: abaixo da largura mínima, cada coluna
       // fica com a sua mínima até a parte igual da área, e o resto vai na
@@ -920,6 +943,9 @@ final class TableLayouter {
             colMax = max;
             sumMin = _sum(min);
             sumMax = _sum(max);
+          } else if (pixels != null) {
+            colMin = _colMin!;
+            sumMin = _sum(colMin);
           }
         }
       }
@@ -948,6 +974,8 @@ final class TableLayouter {
             widths[c] += rest * (colMin[c] - widths[c]) / short;
           }
         }
+      } else if (percents != null) {
+        _percentColumns(widths, target, percents, pixels, colMin, colMax);
       } else if (target <= sumMax) {
         final range = sumMax - sumMin;
         final extra = target - sumMin;
@@ -985,6 +1013,264 @@ final class TableLayouter {
     }
     _colX = x;
     _limitInsets();
+  }
+
+  /// O conteúdo de alguma célula, desta tabela ou das de dentro, pode sair do
+  /// padding dela: a largura dele não acompanha a da célula. Ele só não cobre
+  /// o texto vizinho nem sai da página conforme a largura das colunas, e os
+  /// `%` não contam nessa tabela. Na dúvida, `true`. Não depende da largura
+  /// dela.
+  ///
+  /// Cada caixa do capítulo é olhada uma vez, em qualquer profundidade: o que
+  /// se sabe de cada tabela fica em [TableStyles._spilling].
+  bool _spillsOver() {
+    final known = styles._spilling;
+    if (known[table] case final spills?) return spills;
+    final found = [table];
+    final outer = [0];
+    final spilling = [false];
+    // Cada caixa com o espaço que tem à esquerda e à direita até sair da
+    // célula, e com a tabela dela (índice em [found]).
+    final stack = <(LayoutBox, double, double, int)>[];
+
+    void push(LayoutBox box, double left, double right, int at) {
+      final inner = box is FloatBox ? box.content : box;
+      final s = styles.own(inner);
+      var l = left;
+      var r = right;
+      if (s != null) {
+        if (!_followsWidth(inner, s)) spilling[at] = true;
+        // O `%` conta só se negativo, sobre a maior largura possível.
+        double margin(int property) {
+          final v = styles.length(s[property], double.nan);
+          if (v.isFinite) return v;
+          final most = styles.length(s[property], styles.viewportWidth);
+          return most < 0 ? most : 0;
+        }
+
+        l += margin(PropertyId.marginLeft);
+        r += margin(PropertyId.marginRight);
+        if (inner is BlockBox) {
+          l += _nonNegative(
+            styles.length(s[PropertyId.paddingLeft], double.nan),
+          );
+          r += _nonNegative(
+            styles.length(s[PropertyId.paddingRight], double.nan),
+          );
+        }
+      }
+      stack.add((inner, l, r, at));
+    }
+
+    void pushCells(TableBox box, int at) {
+      for (final row in box.rows) {
+        for (final cell in row.cells) {
+          final s = styles.own(cell);
+          double padding(int property) => s == null
+              ? 0
+              : _nonNegative(styles.length(s[property], double.nan));
+          stack.add((
+            cell,
+            padding(PropertyId.paddingLeft),
+            padding(PropertyId.paddingRight),
+            at,
+          ));
+        }
+      }
+      if (box.caption case final caption?) push(caption, 0, 0, at);
+    }
+
+    void pushInline(List<InlineSegment> segments, int at) {
+      final rest = [segments];
+      while (rest.isNotEmpty) {
+        for (final segment in rest.removeLast()) {
+          // O texto antes e depois dela na linha não deixa espaço certo.
+          if (segment is AtomicSegment) push(segment.box, 0, 0, at);
+          if (segment is RubySegment) rest.add(segment.base);
+        }
+      }
+    }
+
+    pushCells(table, 0);
+    while (stack.isNotEmpty) {
+      final (box, l, r, at) = stack.removeLast();
+      debugOverhangVisits++;
+      if (l < -1e-6 || r < -1e-6) spilling[at] = true;
+      switch (box) {
+        case TableBox():
+          if (known[box] case final spills?) {
+            if (spills) spilling[at] = true;
+            continue;
+          }
+          found.add(box);
+          outer.add(at);
+          spilling.add(false);
+          pushCells(box, found.length - 1);
+        case BlockBox():
+          if (styles.inherited(box) case final s?) {
+            final indent = styles.length(
+              s[PropertyId.textIndent],
+              styles.viewportWidth,
+            );
+            final marker = _outsideMarker(box, s);
+            final out = indent < -marker ? -indent : marker;
+            final rtl =
+                _keyword(s, PropertyId.direction, CssKeywords.ltr) ==
+                CssKeywords.rtl;
+            if (out > (rtl ? r : l) + 1e-6) spilling[at] = true;
+          }
+          for (final child in box.children) {
+            if (child is InlineContentBox) {
+              pushInline(child.segments, at);
+            } else {
+              push(child, l, r, at);
+            }
+          }
+        default:
+          break;
+      }
+    }
+    // As de dentro vêm depois das de fora.
+    for (var i = found.length - 1; i >= 0; i--) {
+      if (spilling[i]) spilling[outer[i]] = true;
+      known[found[i]] = spilling[i];
+    }
+    return spilling[0];
+  }
+
+  /// [_spillsOver], depois da primeira vez.
+  bool? _spills;
+
+  /// A largura de [box] (estilo [s]) acompanha a do espaço dela: nada em `%`
+  /// que, com as margens, o padding e as bordas, possa passar dele. Em px não
+  /// passa: a coluna nunca fica menor.
+  bool _followsWidth(LayoutBox box, ComputedStyle s) {
+    final own =
+        _mostPercent(s[PropertyId.width]) > _mostPercent(s[PropertyId.minWidth])
+        ? _mostPercent(s[PropertyId.width])
+        : _mostPercent(s[PropertyId.minWidth]);
+    if (own == 0) return true;
+    if (own > 100) return false;
+    // A mínima dela não conta o texto, que então transborda as colunas.
+    if (box is TableBox &&
+        _keyword(s, PropertyId.tableLayout, CssKeywords.auto) ==
+            CssKeywords.fixed) {
+      return false;
+    }
+    bool used(int property) => styles.length(s[property], 100).abs() > 0;
+    if (used(PropertyId.marginLeft) || used(PropertyId.marginRight)) {
+      return false;
+    }
+    if (_keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox) {
+      return true;
+    }
+    bool border(int width, int style) {
+      final kind = _keyword(s, style, CssKeywords.none);
+      return kind != CssKeywords.none &&
+          kind != CssKeywords.hidden &&
+          used(width);
+    }
+
+    return !used(PropertyId.paddingLeft) &&
+        !used(PropertyId.paddingRight) &&
+        !border(PropertyId.borderLeftWidth, PropertyId.borderLeftStyle) &&
+        !border(PropertyId.borderRightWidth, PropertyId.borderRightStyle);
+  }
+
+  /// O `%` de [v]; infinito se ele se soma a outra medida (`calc`), 0 sem `%`.
+  static double _mostPercent(CssValue v) {
+    if (v is! CssLength || v.percent == 0) return 0;
+    return v.px == 0 && v.vw == 0 && v.vh == 0 ? v.percent : double.infinity;
+  }
+
+  /// A soma das colunas que uma tabela sem largura própria quer: a que dá a
+  /// cada coluna com `%` ([percents]) o máximo dela e às outras, no resto, os
+  /// delas; no mínimo [sumMax] e no máximo [cap].
+  double _percentTarget(
+    Float64List percents,
+    Float64List colMax,
+    double sumMax,
+    double cap,
+  ) {
+    var wanted = sumMax;
+    var left = 100.0;
+    var others = 0.0;
+    for (var c = 0; c < _columns; c++) {
+      final p = percents[c];
+      if (p > 0) {
+        left -= p;
+        final whole = colMax[c] * 100 / p;
+        if (whole > wanted) wanted = whole;
+      } else {
+        others += colMax[c];
+      }
+    }
+    if (others > 0) {
+      final whole = left > 0 ? others * 100 / left : double.infinity;
+      if (whole > wanted) wanted = whole;
+    }
+    return wanted < cap ? wanted : (cap.isFinite ? cap : sumMax);
+  }
+
+  /// Reparte [target] (ao menos a soma de [colMin]) entre as colunas. Primeiro
+  /// as com `%` ([percents]) vão da mínima ao seu `%`; depois as com largura em
+  /// px ([pixels]) e, por fim, as outras vão da mínima à máxima. A sobra é das
+  /// outras; sem elas, das em px; sem nenhuma, das com `%`.
+  void _percentColumns(
+    Float64List widths,
+    double target,
+    Float64List percents,
+    Float64List? pixels,
+    Float64List colMin,
+    Float64List colMax,
+  ) {
+    // 0: com `%`; 1: em px; 2: sem largura.
+    int kindOf(int c) => percents[c] > 0
+        ? 0
+        : pixels != null && pixels[c] >= 0
+        ? 1
+        : 2;
+    final count = [0, 0, 0];
+    final range = [0.0, 0.0, 0.0]; // o que cada tipo pede acima da mínima
+    final weight = [0.0, 0.0, 0.0]; // a sobra é na proporção dele
+    double wanted(int c, int kind) {
+      if (kind > 0) return colMax[c];
+      final w = target * percents[c] / 100;
+      return w > colMin[c] ? w : colMin[c];
+    }
+
+    var rest = target;
+    for (var c = 0; c < _columns; c++) {
+      final kind = kindOf(c);
+      widths[c] = colMin[c];
+      rest -= colMin[c];
+      count[kind]++;
+      range[kind] += wanted(c, kind) - colMin[c];
+      weight[kind] += kind == 0 ? percents[c] : colMax[c];
+    }
+    for (var kind = 0; kind < 3 && rest > 0; kind++) {
+      if (!(range[kind] > 0)) continue;
+      final share = rest < range[kind] ? rest / range[kind] : 1.0;
+      for (var c = 0; c < _columns; c++) {
+        if (kindOf(c) != kind) continue;
+        widths[c] += (wanted(c, kind) - colMin[c]) * share;
+      }
+      rest -= range[kind];
+    }
+    if (!(rest > 0)) return;
+    final last = count[2] > 0
+        ? 2
+        : count[1] > 0
+        ? 1
+        : 0;
+    for (var c = 0; c < _columns; c++) {
+      if (kindOf(c) != last) continue;
+      final own = last == 0 ? percents[c] : colMax[c];
+      widths[c] += weight[last] > 0
+          ? rest * own / weight[last]
+          : rest / count[last];
+    }
   }
 
   /// O padding da esquerda e o da direita das células, todos na mesma
@@ -1142,7 +1428,6 @@ final class TableLayouter {
   /// [squeezed]: as palavras não vão caber, e o layout da célula reduz as
   /// margens e o padding dos blocos dela; o espaço que eles dão não conta. O
   /// `%` negativo é sobre [width], a maior largura que a célula pode ter.
-  ///
   /// `null` se há tabelas demais uma dentro da outra ([_kMaxNestedTables]).
   (double, double)? _overhang(
     TableCellBox cell,
@@ -1909,6 +2194,68 @@ final class TableLayouter {
   /// conteúdo.
   bool _anyDeclaredWidth = false;
 
+  /// O `%` de cada coluna no layout `auto` (0 = sem), com a soma até 100;
+  /// `null` se nenhuma tem. Calculado com as [_colMax].
+  Float64List? _percents;
+
+  /// Só em tabela com `%` e larguras em px: a largura em px de cada coluna
+  /// (−1 = sem), e as mínimas e máximas em que ela não conta como mínimo.
+  Float64List? _pixels;
+  Float64List? _yieldingMin;
+  Float64List? _yieldingMax;
+
+  /// Alguma coluna tem `%`.
+  @visibleForTesting
+  bool get debugHasPercents => _percents != null;
+
+  /// O `width` em `%` de [s], limitado pelo `max-width` em `%`; 0 sem ele.
+  static double _percentOf(ComputedStyle s) {
+    double pure(CssValue v) =>
+        v is CssLength && v.px == 0 && v.vw == 0 && v.vh == 0 && v.percent > 0
+        ? v.percent
+        : 0;
+    final width = pure(s[PropertyId.width]);
+    if (width == 0) return 0;
+    final max = pure(s[PropertyId.maxWidth]);
+    return max > 0 && max < width ? max : width;
+  }
+
+  /// Dá às colunas da célula [i] que ainda não têm `%` o que falta às outras
+  /// para o [percent] dela, na proporção das máximas [colMax]; por igual se
+  /// são 0.
+  void _spreadPercent(
+    int i,
+    double percent,
+    Float64List percents,
+    Float64List colMax,
+  ) {
+    final start = _cellCol[i];
+    final end = start + _colspan[i];
+    var missing = percent;
+    var sumMax = 0.0;
+    var free = 0;
+    for (var c = start; c < end; c++) {
+      missing -= percents[c];
+      if (percents[c] > 0) continue;
+      sumMax += colMax[c];
+      free++;
+    }
+    if (free == 0 || !(missing > 0)) return;
+    for (var c = start; c < end; c++) {
+      if (percents[c] > 0) continue;
+      percents[c] = sumMax > 0 ? missing * colMax[c] / sumMax : missing / free;
+    }
+  }
+
+  /// Corta os `%` da primeira coluna para a última, quando a soma chega a 100.
+  static void _capPercents(Float64List percents) {
+    var left = 100.0;
+    for (var c = 0; c < percents.length; c++) {
+      if (percents[c] > left) percents[c] = left;
+      left -= percents[c];
+    }
+  }
+
   /// `false` mede a tabela sem [_yieldPadding], para comparar.
   @visibleForTesting
   static bool debugYieldsPadding = true;
@@ -1924,9 +2271,27 @@ final class TableLayouter {
   void _columnBounds() {
     if (_colMin != null) return;
     _anyDeclaredWidth = false;
-    final (min, max) = _bounds(declared: true, inset: _insetDeclared);
+    _percents = null;
+    final (min, max) = _bounds(
+      declared: true,
+      inset: _insetDeclared,
+      percents: true,
+    );
     _colMin = min;
     _colMax = max;
+    _pixels = null;
+    if (_percents != null && _anyDeclaredWidth) {
+      final pixels = Float64List(_columns)..fillRange(0, _columns, -1);
+      final (min, max) = _bounds(
+        declared: true,
+        inset: _insetDeclared,
+        percents: true,
+        pixels: pixels,
+      );
+      _pixels = pixels;
+      _yieldingMin = min;
+      _yieldingMax = max;
+    }
   }
 
   /// Mínimos e máximos das colunas (layout `auto`): células de uma coluna
@@ -1935,10 +2300,15 @@ final class TableLayouter {
   /// de alcance, cada uma repartindo o excesso igualmente pelas colunas
   /// que cobre.
   /// Sem [declared], só o conteúdo: nenhum `width` conta. [inset]: os recuos
-  /// das células (padrão: os correntes, [_inset]).
+  /// das células (padrão: os correntes, [_inset]). Com [percents], guarda
+  /// também o `%` das colunas em [_percents]. Com [pixels], as larguras em px
+  /// vão para ele e não contam como mínimo, só como preferidas: a da coluna
+  /// vale mais que o texto das células dela.
   (Float64List, Float64List) _bounds({
     required bool declared,
     Float64List? inset,
+    bool percents = false,
+    Float64List? pixels,
   }) {
     debugBoundsPasses++;
     final insets = inset ?? _inset;
@@ -1948,6 +2318,9 @@ final class TableLayouter {
     final n = _cells.length;
     final outMin = Float64List(n);
     final outMax = Float64List(n);
+    // O `%` das colunas e o das células de colspan.
+    Float64List? shares;
+    Float64List? spanShares;
     // Ordenação por contagem do colspan (≤ colunas).
     final count = Int32List(cols + 2);
     for (var i = 0; i < n; i++) {
@@ -1956,9 +2329,24 @@ final class TableLayouter {
       var max = _maxW[i] + extra;
       final w = declared ? _cellOuterWidth(i, double.nan, insets) : double.nan;
       if (w.isFinite) {
-        if (w > min) min = w;
+        if (pixels == null) {
+          if (w > min) min = w;
+        } else if (_colspan[i] == 1 && w > pixels[_cellCol[i]]) {
+          pixels[_cellCol[i]] = w;
+        }
         max = w;
         _anyDeclaredWidth = true;
+      } else if (percents) {
+        final s = styles.own(_cells[i]);
+        final p = s == null ? 0.0 : _percentOf(s);
+        if (p > 0) {
+          shares ??= Float64List(cols);
+          if (_colspan[i] > 1) {
+            (spanShares ??= Float64List(n))[i] = p;
+          } else if (p > shares[_cellCol[i]]) {
+            shares[_cellCol[i]] = p;
+          }
+        }
       }
       if (max < min) max = min;
       outMin[i] = min;
@@ -1974,10 +2362,25 @@ final class TableLayouter {
     final styled = table.columnStyles.length;
     for (var c = 0; declared && c < styled && c < cols; c++) {
       final w = _columnWidth(c, double.nan);
-      if (!w.isFinite) continue;
+      if (!w.isFinite) {
+        final style = table.columnStyles[c];
+        if (!percents || style < 0) continue;
+        final p = _percentOf(styles.styled.styles[style]);
+        if (p > 0 && p > (shares ??= Float64List(cols))[c]) shares[c] = p;
+        continue;
+      }
       _anyDeclaredWidth = true;
+      if (pixels != null) {
+        if (w > pixels[c]) pixels[c] = w;
+        continue;
+      }
       if (w > colMin[c]) colMin[c] = w;
       colMax[c] = w > colMin[c] ? w : colMin[c];
+    }
+    for (var c = 0; pixels != null && c < cols; c++) {
+      if (pixels[c] >= 0) {
+        colMax[c] = pixels[c] > colMin[c] ? pixels[c] : colMin[c];
+      }
     }
     for (var k = 1; k < count.length; k++) {
       count[k] += count[k - 1];
@@ -1990,6 +2393,9 @@ final class TableLayouter {
       final start = _cellCol[i];
       final span = _colspan[i];
       final end = start + span;
+      if (spanShares != null && spanShares[i] > 0) {
+        _spreadPercent(i, spanShares[i], shares!, colMax);
+      }
       var sumMin = (span - 1) * _hsForSpan;
       var sumMax = sumMin;
       for (var c = start; c < end; c++) {
@@ -2006,6 +2412,10 @@ final class TableLayouter {
     }
     for (var c = 0; c < cols; c++) {
       if (colMax[c] < colMin[c]) colMax[c] = colMin[c];
+    }
+    if (shares != null) {
+      _capPercents(shares);
+      _percents = shares;
     }
     return (colMin, colMax);
   }

@@ -359,14 +359,16 @@ void main() {
       expect(of('-5'), 58);
     });
 
-    test('width em px de célula e de col vale; em %, só no layout fixo', () {
+    test('width de célula e de col, em px e em %', () {
       List<double> of(String table, String col, String cell) => _layout(
         '<table $table><col $col/><col/><tr><td $cell>aa</td><td>aaaa</td>'
         '</tr></table>',
       ).columnWidths;
       expect(of('', '', 'width="100"'), [100, 32]);
       expect(of('', 'width="100"', ''), [100, 32]);
-      expect(of('', 'width="20%"', ''), [16, 32]);
+      expect(of('', 'width="20%"', ''), [16, 64]);
+      expect(of('width="400"', 'width="20%"', ''), [80, 320]);
+      expect(of('width="400"', '', 'width="40%"'), [160, 240]);
       const fixed = 'width="400" style="table-layout:fixed"';
       expect(of(fixed, 'width="20%"', ''), [80, 320]);
       expect(of(fixed, '', 'width="40%"'), [160, 240]);

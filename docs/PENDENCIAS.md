@@ -534,8 +534,8 @@ Floats (Task 9):
 - Faltam testes de `clear` com float adiado para a página seguinte.
 
 Tabelas (Task 10):
-- `%` de célula ignorado no algoritmo automático; `height` da tabela (que
-  vale como mínimo) e `height` em `%` da linha ignorados.
+- `height` da tabela (que vale como mínimo) e `height` em `%` da linha
+  ignorados.
 - No colapso, o recuo do conteúdo usa a maior borda da linha da grade
   inteira, não os segmentos da própria célula.
 - Legenda no topo é uma unidade separada da primeira linha: pode ficar
@@ -2768,10 +2768,49 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
   Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
 - **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
   o que falta está em "Contadores do CSS".
-- **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
-  `TableTapped` dos eventos novos.
+- **Tabelas:** largura de célula em `%` (feito; ver "`%` em célula e coluna") e
+  o `TableTapped` dos eventos novos.
 
 O resto está em "Fora da 0.3.0".
+
+### `%` em célula e coluna (PR 10)
+
+Feito, pelas regras da §4 da spec `2026-12-23-galley-030-sp8-recorte-design.md`.
+Limites:
+
+- **Conteúdo que sai da célula:** os `%` da tabela não contam se, em alguma
+  célula dela ou das tabelas de dentro, um marcador de lista, recuo ou margem
+  negativa passa do padding, ou se um bloco ou imagem tem largura em `%` que
+  pode passar da célula (acima de 100%, em `calc`, ou com margem, padding ou
+  borda somados), ou se há tabela com `table-layout: fixed` e largura em `%`
+  dentro. Na dúvida, não contam. Os navegadores os aplicam, e o texto
+  pode cobrir a coluna vizinha. Decidido em 2026-12-24: não cobrir vale mais que
+  a proporção.
+- **Rótulos e valores em duas células, com `<br>`:** se os rótulos quebram, os
+  valores desalinham. No `7a633fee`:2 (PG), o "Total" fica linhas abaixo do valor
+  dele. O Chromium faz o mesmo de 340 a 600 px: é a forma do livro.
+- **`<colgroup width="10%">` por atributo** não vale; por CSS, vale.
+- **`<colgroup>` com `width` e `<col>` dentro:** a `<col>` sem largura herda a do
+  grupo; no Chromium, não.
+- **`min-width` em px da célula é ignorado:** `width: 10%; min-width: 200px` dá
+  40 px em 400; no Chromium, 200.
+- **`min-width` e `max-width` da tabela são ignorados.**
+- **Página contra rolagem, defeito anterior e sem relação com `%`:** numa tabela
+  aninhada que não cabe, o layout pode diferir entre a página, a rolagem e a
+  montagem em pedaços. Causa não investigada. Exemplo, em 200 px:
+  `<table style="font-size:1.17em"><tr><td>a aaaaaaaaa</td><td>aaaaaaaaa</td><td><table><tr><td><table><tr><td colspan="2">aa aaaaaa</td><td>aa</td><td>aaaaaaaaa</td></tr></table></td></tr></table></td></tr></table>`
+- **Células de `colspan` com `%` e px:** o que falta a elas é repartido por igual
+  entre as colunas, como já era sem `%`; os navegadores repartem por tipo de
+  coluna. Em 449 tabelas sorteadas, 17 saem diferentes do Chromium, todas com
+  `colspan`.
+- **Defeito anterior, sem relação com `%`:** com largura em px nas células, ceder
+  padding pode estreitar a coluna de uma lista sem `padding` e pôr o marcador
+  3 px fora da página (tabela da direita para a esquerda, em 340 px). Achado ao
+  ampliar o fuzz; a mesma tabela falha sem nenhum `%`.
+- **`%` não cede ao não caber:** se palavras se partem, a tabela segue o caminho
+  de antes, sem os `%`.
+- **Direita para a esquerda:** a tabela não é espelhada (a primeira coluna fica à
+  esquerda), com `%` ou sem.
 
 ### Conteúdo fora da tela (PR 1)
 
