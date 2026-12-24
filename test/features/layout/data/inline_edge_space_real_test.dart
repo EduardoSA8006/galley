@@ -3,6 +3,7 @@
 // `letterSpacing` (quebra, avanço no começo da linha, palavra, altura).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
@@ -182,6 +183,65 @@ void main() {
       width('padding-right:80px'),
       closeTo(_measure(p).maxIntrinsicWidth, 0.1),
     );
+  });
+
+  test('justificado: espaço pendurado antes de <br/> ou no fim do parágrafo '
+      'não estica a linha', () {
+    const ltr =
+        '<a style="padding-right:90%"><b style="padding-right:1em">'
+        'Chapter One</b></a>';
+    const rtl = '<i style="padding-left:150px">דהו זחט</i>';
+    for (final (dir, body, line, width) in [
+      ('ltr', '$ltr<br/>x', 0, 276.0),
+      ('ltr', ltr, 0, 276.0),
+      ('ltr', 'aaaa aaaa aaaa aaaa $ltr', 1, 200.0),
+      ('rtl', '$rtl<br/>א', 0, 170.0),
+      ('rtl', 'אבג $rtl', 0, 200.0),
+    ]) {
+      double of(String align) {
+        final laid = layoutParagraph(
+          paragraphOf(
+            '<p style="direction:$dir;text-align:$align">$body</p>',
+            css: _css,
+            containingWidth: width,
+          ),
+          measurer: const FlutterTextMeasurer(),
+          slots: (_, _) => LineSlot(0, width),
+          overflow: (_) => (hyphenator: null),
+        );
+        addTearDown(laid.dispose);
+        return laid.lines[line].width;
+      }
+
+      expect(of('justify'), closeTo(of('start'), 0.1), reason: '$dir $body');
+      expect(of('justify'), lessThan(150), reason: '$dir $body');
+    }
+  });
+
+  test('sem espaço em linha, a palavra que não cabe depois do recuo vai '
+      'inteira para a linha seguinte, como antes', () {
+    for (final (dir, word, rest) in [
+      ('ltr', 'aaaaaa', 'bb'),
+      ('rtl', 'אבגדהו', 'אב'),
+    ]) {
+      for (final (body, lines) in [
+        ('<i>$word</i> <b>$rest</b>', ['', '$word ', rest]),
+        // A última palavra do parágrafo, sem espaço em branco depois.
+        ('<i>$word</i>', ['', word]),
+      ]) {
+        final p = paragraphOf(
+          '<p style="direction:$dir;text-indent:28px">$body</p>',
+          css: _css,
+          containingWidth: 60,
+        );
+        for (final measurer in [
+          const FlutterTextMeasurer(),
+          FakeTextMeasurer(),
+        ]) {
+          expect(laidTexts(p, measurer, 60), lines, reason: '$dir $body');
+        }
+      }
+    }
   });
 
   group('linha vazia', () {

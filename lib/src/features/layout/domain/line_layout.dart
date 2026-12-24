@@ -1222,7 +1222,10 @@ final class _LineLayouter {
       if (text.codeUnitAt(k) == _space) spaces++;
     }
     var wordSpacing = 0.0;
-    if (p.spec.align == TextAlignSpec.justify && spaces > 0) {
+    // A última linha e a que acaba numa quebra forçada (com um espaço de
+    // elemento pendurado) não são esticadas.
+    final ends = sourceEnd >= n || text.codeUnitAt(sourceEnd - 1) == 0x0A;
+    if (p.spec.align == TextAlignSpec.justify && spaces > 0 && !ends) {
       wordSpacing = math.max(0, (width - natural) / spaces);
     }
     // A linha remontada é um parágrafo bidi próprio: sem a marca, o fim
