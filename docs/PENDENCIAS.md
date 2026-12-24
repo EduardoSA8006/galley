@@ -2853,15 +2853,34 @@ zero no público dos apps):
   fim, não a do começo.
 - **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
   layout simples. É o PR seguinte (R3 do plano).
-- **Fatia longa quando algo enorme fecha:** o que um float ou uma caixa
-  tracejada segura sai de uma vez só. Em AOT no PC, com orçamento de 4 ms, a
-  pior fatia foi de 175 a 182 ms com uma lista de 24 mil itens num float, e de
-  196 a 290 ms com uma caixa tracejada em volta de 24 mil parágrafos. Um
-  capítulo comum de 100 mil parágrafos teve pior fatia de 14 a 22 ms (antes,
-  com o corte no fim, de 608 a 730 ms).
-- **Lista de 24 mil itens, sem float:** pior fatia de 37 a 39 ms na mesma
-  medição, com 4 a 6 fatias acima de 16,6 ms em cerca de 550. Não é a última
-  fatia, e a causa não foi investigada.
+- **Fatia longa em capítulo enorme:** o que um float ou uma caixa de borda
+  esquerda tracejada ou pontilhada segura sai de uma vez só, quando fecha. Na
+  lista sem float a pior fatia cai no meio do capítulo, e a causa não foi
+  investigada. Pior fatia em ms, em AOT, com orçamento de 4 ms (três voltas;
+  "antigo" é o corte de uma vez no fim do capítulo). São números de PC: um
+  celular é mais lento, e falta medir nele. Um quadro de 60 Hz tem 16,7 ms.
+
+  | Forma | Itens ou parágrafos | Novo | Antigo |
+  |---|---:|---:|---:|
+  | Float com lista | 1.000 | 6 a 13 | 8 a 9 |
+  | | 3.000 | 16 a 19 | 20 a 32 |
+  | | 6.000 | 32 a 55 | 42 a 57 |
+  | | 24.000 | 159 a 183 | 186 a 296 |
+  | Lista sem float | 1.000 | 7 a 10 | 7 a 11 |
+  | | 3.000 | 10 a 11 | 22 a 37 |
+  | | 6.000 | 12 a 15 | 33 a 36 |
+  | | 24.000 | 33 a 39 | 187 a 309 |
+  | Caixa tracejada | 1.000 | 7 a 8 | 7 |
+  | | 3.000 | 20 a 21 | 15 a 22 |
+  | | 6.000 | 37 a 43 | 40 a 59 |
+  | | 24.000 | 165 a 187 | 225 a 332 |
+  | Parágrafos comuns | 100.000 | 14 a 22 | 608 a 730 |
+
+  Uma corrida anterior, igual, deu até 290 ms na caixa de 24.000. Nos 320
+  livros do corpus público (5.331 documentos), 14 documentos têm mais de 1.000
+  parágrafos. Nenhum os tem dentro de um float nem de uma caixa tracejada ou
+  pontilhada; um os tem numa caixa de borda lateral contínua, que não segura
+  as faixas.
 
 ## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
 
