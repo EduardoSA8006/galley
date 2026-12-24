@@ -2967,8 +2967,12 @@ zero no público dos apps):
   vêm do layout simples: na passagem, texto pode repetir ou faltar. Já era
   assim antes da 0.3.0. Na rolagem está resolvido (`onPublishedReset`).
 - **Erro interno com o capítulo na tela, na rolagem:** ao entrar o layout
-  simples, a linha de leitura vai ao topo da tela. Se estava cortada nele, o
-  texto anda até uma linha, como numa troca de letra.
+  simples, a linha de leitura do quadro anterior vai ao topo da tela. Se estava
+  cortada nele, o texto anda até uma linha, como numa troca de letra. Em
+  movimento, a troca segue a rolagem enquanto há texto antigo montado no topo
+  (a faixa da tela e as vizinhas); num arremesso que passe delas antes da
+  troca, ela volta ao último texto mostrado. O pé da tela pode mostrar
+  esqueleto antes disso (visto a 6.000 px/s com 4 quadros de espera).
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
