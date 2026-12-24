@@ -310,7 +310,6 @@ final class BookPaginator {
     HyphenatorLookup? hyphenators,
     this._summaries,
     this.holdsWhole = false,
-    this.progressiveScroll = false,
   }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
@@ -338,14 +337,8 @@ final class BookPaginator {
   bool _holds(int paragraphs) =>
       holdsWhole || paragraphs <= kScrollHoldMaxParagraphs;
 
-  /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
-  /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
-  /// conteúdo com margem negativa sobe no máximo uma tela acima do ponto mais
-  /// baixo já posto ([FlowLayouter.riseLimit]).
-  final bool progressiveScroll;
-
-  /// Com [progressiveScroll], corta o capítulo só no fim, com o mesmo limite
-  /// de subida: a referência dos testes para as faixas em partes.
+  /// Rolagem: corta o capítulo só no fim, com o mesmo limite de subida: a
+  /// referência dos testes para as faixas em partes.
   @visibleForTesting
   bool debugCutOnce = false;
 
@@ -354,7 +347,11 @@ final class BookPaginator {
   @visibleForTesting
   void Function()? debugOnCut;
 
-  bool get _inParts => progressiveScroll && !debugCutOnce;
+  /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
+  /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
+  /// conteúdo com margem negativa sobe no máximo uma tela acima do ponto mais
+  /// baixo já posto ([FlowLayouter.riseLimit]).
+  bool get publishesInParts => _scroll && !debugCutOnce;
 
   /// Direção de progressão das páginas (ordem do lado a lado).
   final PageProgressionDirection direction;
@@ -551,7 +548,7 @@ final class BookPaginator {
     return index.scrollExtentOf(spine);
   }
 
-  /// Rolagem em partes ([progressiveScroll]): as faixas já prontas do
+  /// Rolagem em partes ([publishesInParts]): as faixas já prontas do
   /// capítulo [spine], ainda em montagem, e a altura somada delas; `null` se
   /// nenhuma, ou com o capítulo completo ([scrollExtentOf]). O capítulo tem
   /// ainda pelo menos uma tela depois delas.
@@ -681,7 +678,7 @@ final class BookPaginator {
     while (true) {
       window = _window();
       if (!wasReady && window.job == null) break;
-      final job = window.job ?? _firstIncomplete();
+      final job = window.job ?? _nextIncomplete();
       if (job == null) break;
       final ch = _chapters[job];
       if (ch == null || !index.isStarted(job)) {
@@ -1250,7 +1247,7 @@ final class BookPaginator {
     // Rolagem (#52): sem as faixas em partes, a vista só desenha (e só salta
     // para) capítulo completo.
     if (!index.isComplete(c) &&
-        (_scroll && !_inParts || !index.isDetermined(c, t))) {
+        (_scroll && debugCutOnce || !index.isDetermined(c, t))) {
       return (job: c, chapters: chapters);
     }
     // À frente: as páginas depois da do alvo no capítulo dele, depois os
@@ -1275,6 +1272,10 @@ final class BookPaginator {
       }
       needed -= n;
     }
+    // Rolagem em partes: a faixa de cima não segura o alvo. Um capítulo
+    // anterior sairia inteiro antes dele, só pelo fim que encosta no topo; a
+    // vista o pede quando está perto.
+    if (publishesInParts) return (job: null, chapters: chapters);
     // Atrás: a página anterior à do alvo.
     if (index.pageCountOf(c) == 0 || local < kPriorityPagesBehind) {
       for (var d = c - 1; d >= 0; d--) {
@@ -1289,6 +1290,15 @@ final class BookPaginator {
       }
     }
     return (job: null, chapters: chapters);
+  }
+
+  /// O capítulo a adiantar com a janela pronta: na rolagem em partes, o do
+  /// alvo antes dos outros.
+  int? _nextIncomplete() {
+    if (publishesInParts && !index.isComplete(_targetChapter)) {
+      return _targetChapter;
+    }
+    return _firstIncomplete();
   }
 
   int? _firstIncomplete() {
@@ -1797,9 +1807,7 @@ final class BookPaginator {
             ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
             : 0,
         enlargedTable: _config.enlargedTable,
-        riseLimit: _scroll && progressiveScroll
-            ? _config.pageHeight
-            : double.infinity,
+        riseLimit: _scroll ? _config.pageHeight : double.infinity,
         toStrips: _scroll,
       );
     } on GalleyException {
@@ -1855,6 +1863,11 @@ final class BookPaginator {
   /// Faz unidades do capítulo [ch] dentro do orçamento de [run]; `true` se
   /// o passo deve parar (orçamento acabou ou [ready] ficou verdadeiro),
   /// `false` se o capítulo terminou com orçamento sobrando.
+  ///
+  /// Rolagem: com [ready], as faixas saem assim que ficam prontas, para parar
+  /// na que ele espera. Sem ele, saem juntas quando o orçamento acaba: de fora
+  /// só se vê o que há entre um passo e outro, e cada publicação tem um custo
+  /// fixo.
   bool _runUnits(_Chapter ch, _Run run, bool Function()? ready) {
     while (true) {
       final flow = ch.flow;
@@ -1869,14 +1882,19 @@ final class BookPaginator {
       }
       flow.chunkChars = _chunkFor(run.budget);
       final chars = flow.nextUnitChars;
-      if (_wouldOverrun(run, chars)) return true;
+      final over = _wouldOverrun(run, chars);
+      if (over && !_scroll) return true;
       final t0 = _clock.elapsedMicros;
-      FlowStep r;
+      // `null`: só publicar.
+      final FlowStep? r;
       var cut = false;
       try {
-        r = flow.unit();
-        if (_scroll) {
-          cut = _cutSettled(ch, flow, ch.cut ??= _ScrollCut(), r is FlowEnd);
+        r = over ? null : flow.unit();
+        if (_scroll && (over || ready != null || r is FlowEnd)) {
+          final open = ch.cut ??= _ScrollCut();
+          // Uma tentativa por fatia não precisa de espera.
+          if (over) open.retry = 0;
+          cut = _cutSettled(ch, flow, open, r is FlowEnd);
         }
       } on GalleyException {
         rethrow;
@@ -1905,6 +1923,9 @@ final class BookPaginator {
           ended = true;
         case FlowPaused():
           stop = cut && ready != null && ready();
+        case null:
+          run.spent += _clock.elapsedMicros - t0;
+          return true;
       }
       _account(run, chars, _clock.elapsedMicros - t0);
       if (stop) return true;
@@ -1978,7 +1999,7 @@ final class BookPaginator {
   /// Rolagem: passa ao cortador o que [flow] pôs, se já há faixa nova pronta
   /// (ou no fim, [ended]), e publica as prontas; `true` se publicou.
   bool _cutSettled(_Chapter ch, FlowLayouter flow, _ScrollCut cut, bool ended) {
-    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    if (!ended && (debugCutOnce || !cut.due(flow.reachedY))) return false;
     debugOnCut?.call();
     final spine = ch.spine;
     final first = index.pageCountOf(spine);
@@ -1988,6 +2009,8 @@ final class BookPaginator {
     if (ended) {
       index.setScrollExtent(spine, ch.extent);
       _deliverScroll(spine, first, strips, cut.paragraphs(flow), null);
+      // Os que a vista espera ficam até o foco chegar a eles.
+      if (!_kept.contains(spine)) memory.closeHold(spine);
       return true;
     }
     index.setOpenLimit(spine, cut.openLimit(flow));
@@ -2015,7 +2038,7 @@ final class BookPaginator {
       final count = (settled / h - 1).ceil() - 1;
       // Algo aberto segura a altura assentada: tenta de novo mais adiante.
       if (count <= (cut.started ? cut.cutter.published : 0)) {
-        cut.next = flow.reachedY + h / 4;
+        cut.retry = flow.reachedY + h / 4;
         return const [];
       }
       if (!cut.started) {
@@ -2025,7 +2048,7 @@ final class BookPaginator {
       flow.drainTo(cutter);
       // Sem o começo do texto, a posição de leitura da 1ª faixa não se sabe.
       if (!cutter.hasContent || !flow.hasStart) {
-        cut.next = flow.reachedY + h / 4;
+        cut.retry = flow.reachedY + h / 4;
         return const [];
       }
       flow.drainOpenBoxes(cutter, count - 1);
@@ -2470,13 +2493,17 @@ final class BookPaginator {
     int want,
     bool ended,
   ) {
-    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    if (!ended && (debugCutOnce || !cut.due(flow.reachedY))) return false;
     final parts = cut.parts..addAll(_takeSettled(ch, flow, cut, ended));
     if (parts.isEmpty) return ended;
     final paragraphs = cut.paragraphs(flow);
     final spine = ch.spine;
     final partial = !index.isComplete(spine);
     final known = index.pageCountOf(spine);
+    // Com o capítulo ainda em montagem, o refazer pode chegar ao fim do fluxo:
+    // uma caixa que segura tudo até fechar perto dele, com pedaços maiores que
+    // os da montagem. Valem só as faixas que o índice já tem, e nada fica
+    // preso como capítulo inteiro.
     if (!ended) {
       if (!partial && _holds(paragraphs)) return false;
       cut.dropBehind(want);
@@ -2834,6 +2861,13 @@ final class _ScrollCut {
 
   /// Altura do conteúdo a partir da qual pode haver faixa nova pronta.
   double next = 0;
+
+  /// Algo aberto segurava a altura assentada: a altura a partir da qual vale
+  /// tentar de novo, para não tentar a cada unidade.
+  double retry = 0;
+
+  /// Vale tentar com o conteúdo em [reachedY].
+  bool due(double reachedY) => reachedY >= next && reachedY >= retry;
 
   /// Refazendo: as faixas prontas, a partir da faixa local [first].
   final List<PageContent> parts = [];

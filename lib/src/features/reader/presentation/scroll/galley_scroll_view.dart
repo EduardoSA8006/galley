@@ -123,9 +123,10 @@ final class ScrollStrips {
 
   final Int32List _counts;
 
-  /// Faixas do capítulo [spine] (0 enquanto não é exato).
+  /// Faixas prontas do capítulo [spine]: todas, se ele é exato; as que já
+  /// saíram, se é parcial; 0, se é só estimado.
   int countOf(int spine) =>
-      spine >= 0 && spine < _counts.length && model.isExact(spine)
+      spine >= 0 && spine < _counts.length && model.publishedOf(spine) > 0
       ? _counts[spine]
       : 0;
 
@@ -156,7 +157,8 @@ final class ScrollStrips {
       if (start >= to) break;
       final count = countOf(c);
       if (count == 0) continue;
-      final end = start + model.extentOf(c);
+      // Além das faixas prontas de um capítulo parcial não há nenhuma dele.
+      final end = start + model.publishedOf(c);
       if (end <= from) continue;
       final a = ((from - start) / stripHeight).floor().clamp(0, count - 1);
       final b = ((math.min(to, end) - start - 1e-6) / stripHeight)
@@ -588,6 +590,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       // mover a linha que o leitor vê.
       final c = model.takeCorrectionAt(
         constraints.scrollOffset + _visibleTop(constraints) + _kEdgeSlack,
+        viewport: constraints.viewportMainAxisExtent - _visibleTop(constraints),
       );
       if (c.isFinite && c != 0) {
         // Nunca além do fim (com o deslocamento corrigido, a física não
@@ -1315,6 +1318,19 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
+
+  /// O último topo informado estava além das faixas prontas do capítulo:
+  /// a posição da sessão ([_reported]) é a de antes.
+  bool _topUnknown = false;
+
+  /// O topo informado é só o começo do capítulo ou da faixa, e não onde a
+  /// tela está; e os [ReaderSession.landings] de então.
+  bool _topInexact = false;
+  int _landings = 0;
+
+  /// A origem da rolagem que levou o topo além do que está pronto: o
+  /// movimento só conta quando o texto chega a ele.
+  PageChangeOrigin? _heldMove;
   bool _reportScheduled = false;
 
   /// Testes: o salto e o topo não acham o conteúdo da faixa (como um
@@ -1392,6 +1408,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
+    _topUnknown = false;
+    _heldMove = null;
   }
 
   /// Liga a vista à sessão do livro aberto (ou a nenhuma).
@@ -1468,6 +1486,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Trocando de modo (paginado → rolagem): espera a geração da rolagem.
     if (paginator.config.mode != ReadingMode.scroll) return;
     var strips = _strips;
+    // A sessão ainda mostra a página antiga: as faixas antigas ficam na tela
+    // até a posição de leitura ter texto novo (#115), sem esqueleto no meio.
+    final shown = session.currentPage;
+    if (strips != null &&
+        shown != null &&
+        shown.generation == strips.generation &&
+        shown.generation != session.generation) {
+      return;
+    }
     var changed = false;
     var fresh = false;
     if (strips == null || strips.generation != session.generation) {
@@ -1483,6 +1510,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       );
       _reported = null;
       _reportedKeys = const [];
+      _topUnknown = false;
+      _heldMove = null;
+      _rest = null;
       changed = true;
       fresh = true;
       _render?.strips = strips;
@@ -1496,30 +1526,67 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         strips.setCount(c, index.pageCountOf(c));
         changed = model.setExact(c, exact) || changed;
       } else {
-        final estimate = paginator.estimatedPagesOf(c);
-        if (estimate > 0) {
+        final estimate = paginator.estimatedPagesOf(c) * strips.stripHeight;
+        final partial = paginator.partialScrollOf(c);
+        if (partial != null) strips.setCount(c, partial.strips);
+        // Sem faixa e com alguma antes: o capítulo foi solto.
+        final before = model.publishedOf(c);
+        if (partial != null || before > 0) {
+          final extent = model.extentOf(c);
+          final ready = partial?.extent ?? 0.0;
+          // Texto novo só abaixo da tela não pede quadro.
           changed =
-              model.setEstimate(c, estimate * strips.stripHeight) || changed;
+              model.setPartial(c, ready, estimate) &&
+                  (model.extentOf(c) != extent ||
+                      _onScreen(
+                        model,
+                        c,
+                        math.min(before, ready),
+                        math.max(before, ready),
+                      )) ||
+              changed;
+        } else if (estimate > 0) {
+          changed = model.setEstimate(c, estimate) || changed;
         }
       }
     }
     // O preenchimento do modelo novo não é mudança da tela: sem correção no
     // primeiro layout da geração.
     if (fresh) model.takeCorrection();
-    // Uma troca pedida: a âncora não é mais o topo que esta vista informou.
+    // Uma troca pedida: a âncora não é mais o topo que esta vista informou, ou
+    // o pedido volta a ela com o topo no esqueleto.
     final current = session.currentPage;
     if (current != null &&
         current.generation == strips.generation &&
-        session.anchor != _reported &&
+        (session.anchor != _reported ||
+            (_topUnknown && !session.topUnknown) ||
+            (_topInexact && session.landings != _landings)) &&
         !_jump) {
       _jump = true;
+      _topUnknown = false;
+      _heldMove = null;
+      _rest = null;
       _reported = session.anchor;
       _reportedKeys = const [];
       // O salto não é arraste: a velocidade medida até aqui não vale mais.
       _resetVelocity();
       changed = true;
     }
-    if (changed) _render?.markNeedsLayout();
+    if (changed) {
+      _render?.markNeedsLayout();
+    } else {
+      _refreshRest();
+    }
+  }
+
+  /// O trecho de [from] a [to] px do começo do capítulo [spine] cruza a tela
+  /// do último layout.
+  bool _onScreen(ScrollExtentModel model, int spine, double from, double to) {
+    final render = _render;
+    if (render == null) return true;
+    final start = model.offsetOf(spine);
+    final top = render.layoutScrollOffset;
+    return start + from < top + render.viewportExtent && start + to > top;
   }
 
   /// O deslocamento do salto pedido (a linha da âncora no topo da área
@@ -1533,7 +1600,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (session == null || strips == null || pages == null) return null;
     final key = session.currentPage;
     if (key == null || key.generation != strips.generation) return null;
-    if (!strips.model.isExact(key.spine)) return null;
+    if (key.local >= strips.countOf(key.spine)) return null;
     final content = _debugHideContent
         ? null
         : pages.snapshotOf(key)?.content ?? _pageOf(key);
@@ -1704,6 +1771,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       first,
       model.locate(math.max(offset, offset + extent - 1e-6)).spine,
     );
+    _rest = (first, last, offset + extent, velocity);
+    _demandRest(session, strips, paginator);
     session.demandChapters(
       chapterDemandsInView(
         top: offset,
@@ -1724,6 +1793,55 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         ),
       ),
     );
+  }
+
+  /// O primeiro e o último capítulo da tela, o pé dela e a velocidade, no
+  /// último relatório.
+  (int first, int last, double bottom, double velocity)? _rest;
+
+  /// Chegou texto sem mudar a tela: o prazo do resto do capítulo é outro.
+  void _refreshRest() {
+    final session = _session;
+    final strips = _strips;
+    final paginator = _engine.paginator;
+    if (session == null || strips == null || paginator == null) return;
+    if (session.generation != strips.generation) return;
+    _demandRest(session, strips, paginator);
+  }
+
+  /// Pede o resto do primeiro capítulo da tela ainda em montagem. Urgente
+  /// quando o fim do que está pronto fica a até uma tela do pé da vista ou
+  /// a [kChapterUrgentHorizonSeconds] de movimento. O capítulo de baixo que
+  /// está na tela sem texto nenhum divide as fatias com ele.
+  void _demandRest(
+    ReaderSession session,
+    ScrollStrips strips,
+    BookPaginator paginator,
+  ) {
+    final rest = _rest;
+    if (rest == null) return;
+    final (first, last, bottom, velocity) = rest;
+    if (!paginator.publishesInParts) return;
+    final model = strips.model;
+    for (var c = first; c <= last && c < paginator.chapterCount; c++) {
+      if (paginator.index.isComplete(c)) continue;
+      final ready = model.offsetOf(c) + model.publishedOf(c) - bottom;
+      int? beside;
+      for (var d = c + 1; d <= last && d < paginator.chapterCount; d++) {
+        if (paginator.index.isComplete(d) || strips.countOf(d) > 0) continue;
+        beside = d;
+        break;
+      }
+      session.demandRest(
+        c,
+        beside: beside,
+        urgent:
+            ready <= strips.stripHeight ||
+            (velocity > 0 && ready <= velocity * kChapterUrgentHorizonSeconds),
+      );
+      return;
+    }
+    session.demandRest(null, urgent: false);
   }
 
   /// Os segundos até a 1ª faixa da janela sem snapshot entrar na tela no
@@ -1802,6 +1920,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
     final (top, exact) = _topAt(strips, offset, keep: session.anchor);
+    // Com um pedido esperando, o texto pode chegar aqui sem que a posição seja
+    // informada: o lugar vale até lá.
+    final place = _placeOf(strips, offset);
+    if (place != null || !session.hasPendingRequest) session.topPlace = place;
     var keys = render.visibleStrips;
     if (keys.isEmpty) {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
@@ -1813,7 +1935,18 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
             .spine,
       );
       if (near == null) return;
-      keys = [near];
+      // Enquanto nada chega à tela, a mesma: seguir a última a sair refocaria
+      // a cada publicação, e as fatias iriam para faixas que ninguém vê em
+      // vez de para o texto que falta.
+      final held = _topUnknown ? _reportedKeys.firstOrNull : null;
+      keys = [
+        if (held != null &&
+            held.generation == near.generation &&
+            held.spine == near.spine)
+          held
+        else
+          near,
+      ];
     }
     final interaction = _program || _userMoved || _scrolling;
     // Com um pedido do app esperando, só a rolagem do usuário informa o
@@ -1836,8 +1969,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Só a rolagem do usuário move a leitura: o salto já foi contado pelo
     // pedido que o causou (ou, de propósito, não: a fala na mesma faixa, a
     // repaginação), e um relayout sem gesto só refina o topo.
-    final moved = !_program && (_userMoved || _scrolling);
-    if (moved) session.noteUserMove(origin);
+    final held = _heldMove;
+    final moved = !_program && (_userMoved || _scrolling || held != null);
+    if (!_program && (_userMoved || _scrolling)) session.noteUserMove(origin);
     // O salto assenta já (não há notificação de rolagem); a rolagem do
     // usuário assenta depois da pausa ([_settleAfterScroll]). Um relayout
     // sem interação nunca assenta por si: `_settleDue` só nasce de uma
@@ -1852,15 +1986,38 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _accessibility = false;
       _userMoved = false;
     }
-    if (top != _reported || !listEquals(keys, _reportedKeys)) {
+    _topInexact = !exact;
+    _landings = session.landings;
+    if (top == null) {
+      // O topo passou do que está pronto: monta e pede o que aparece, e a
+      // posição (o movimento e o repouso dela) espera o texto chegar.
+      if (moved) _heldMove = held ?? origin;
+      if (!_topUnknown || !listEquals(keys, _reportedKeys)) {
+        _topUnknown = true;
+        _reportedKeys = keys;
+        session.focusScroll(
+          null,
+          keys,
+          origin: origin,
+          moved: false,
+          window: window,
+        );
+      } else {
+        session.updateScrollWindow(window);
+      }
+    } else if (top != _reported ||
+        _topUnknown ||
+        !listEquals(keys, _reportedKeys)) {
       _reported = top;
       _reportedKeys = keys;
-      _lastOrigin = origin;
+      _topUnknown = false;
+      _heldMove = null;
+      _lastOrigin = held ?? origin;
       // `focusScroll` publica antes: o evento leva o progresso novo.
       session.focusScroll(
         top,
         keys,
-        origin: origin,
+        origin: held ?? origin,
         moved: moved,
         current: _currentStrip(render, strips),
         window: window,
@@ -1938,16 +2095,34 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _settleDue = _settleHeld = false;
   }
 
+  /// A faixa em que o topo está, se ela ainda não existe
+  /// ([ReaderSession.topPlace]).
+  PageKey? _placeOf(ScrollStrips strips, double offset) {
+    final model = strips.model;
+    final loc = model.locate(
+      offset + _insets.within(strips.stripHeight).top + _kEdgeSlack,
+    );
+    if (model.isExact(loc.spine) || loc.y < model.publishedOf(loc.spine)) {
+      return null;
+    }
+    return PageKey(
+      loc.spine,
+      (loc.y / strips.stripHeight).floor(),
+      strips.generation,
+    );
+  }
+
   /// A posição no topo visível (deslocamento [offset]; abaixo do recuo de
   /// cima da área segura, #88): `positionAtPoint` na faixa do topo — ou
   /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
   /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
   /// o topo da faixa no topo; no começo do livro, também uma linha acima
   /// do topo, sob o recuo: a rolagem não a desce mais), ou se a faixa do
-  /// topo é o bloco de aviso da página dele; num capítulo ainda
-  /// estimado, o início dele. `exact` é falso quando o topo
-  /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
-  (DocumentPosition, bool exact) _topAt(
+  /// topo é o bloco de aviso da página dele; `null` num trecho ainda sem
+  /// faixa: além das prontas do capítulo (nunca a última delas), ou num
+  /// capítulo sem nenhuma (nunca o começo dele). `exact` é falso quando o topo é só o
+  /// início do capítulo ou da faixa (sem o conteúdo dela), ou `null`.
+  (DocumentPosition?, bool exact) _topAt(
     ScrollStrips strips,
     double offset, {
     DocumentPosition? keep,
@@ -1956,6 +2131,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final inset = _insets.within(strips.stripHeight).top;
     final loc = model.locate(offset + inset + _kEdgeSlack);
     final count = strips.countOf(loc.spine);
+    if (!model.isExact(loc.spine) && loc.y >= model.publishedOf(loc.spine)) {
+      return (null, false);
+    }
+    // Completo e vazio: não tem altura, mas o topo pode cair nele.
     if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
     final local = (loc.y / h).floor().clamp(0, count - 1);

@@ -5,6 +5,8 @@
 /// quando voltar a ser pedida.
 library;
 
+import 'dart:math' as math;
+
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/identity_ref_counts.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
@@ -291,8 +293,22 @@ final class MemoryWindow {
     return _index.spineOf(c);
   }
 
-  /// O capítulo [spine] pode ficar inteiro preso: `atual ± 1`.
-  bool _holds(int spine) => (spine - _currentChapter).abs() <= 1;
+  /// O capítulo [spine] pode ficar inteiro preso: `atual ± 1`, ou ainda em
+  /// montagem, onde quer que esteja. As faixas prontas dele saíram do layout em
+  /// andamento, que não as refaz: soltá-las obrigava a montar o capítulo de
+  /// novo desde o começo quando a tela chegava a ele (um salto para longe). O
+  /// paginador larga o que não interessa mais, e aí elas saem ([dropChapter]).
+  bool _holds(int spine) => _near(spine) || !_index.isComplete(spine);
+
+  bool _near(int spine) => (spine - _currentChapter).abs() <= 1;
+
+  /// O capítulo [spine] terminou: longe da página atual, deixa de ficar preso,
+  /// salvo se foi pedido ([hold]).
+  void closeHold(int spine) {
+    if (spine == _looseHeld || _near(spine)) return;
+    final held = _takeHeld(spine);
+    if (held != null) _release(held);
+  }
 
   /// Prende o capítulo [spine] (rolagem): [strips] são as faixas dele, todas
   /// ou as prontas até agora ([holdMore]), com as posições de leitura do
@@ -342,7 +358,14 @@ final class MemoryWindow {
     final c = current;
     if (c == null) return spine == _anchorChapter;
     final g = _index.firstPageOfChapter(spine) + local;
-    return g >= c - pagesBehind && g <= c + kWindowPagesAhead;
+    if (g < c - pagesBehind || g > c + kWindowPagesAhead) return false;
+    // Os números se seguem, mas entre os dois ainda faltam páginas: não é
+    // vizinha da atual.
+    final to = _index.spineOf(c);
+    for (var s = math.min(spine, to) + 1; s < math.max(spine, to); s++) {
+      if (!_index.isComplete(s)) return false;
+    }
+    return true;
   }
 
   /// A página fica: na janela, na faixa com o foco dentro dela, ou na

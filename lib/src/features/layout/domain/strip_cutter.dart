@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -75,6 +76,11 @@ final class StripCutter {
   int _gathered = -1;
   int _lineCount = 0;
   final List<(int, ListMarkerItem)> _markers = [];
+
+  /// Marcadores com a linha de base abaixo da faixa [_gathered], pela faixa
+  /// dela: como as linhas, só entram na conta quando chega a vez.
+  final SplayTreeMap<int, List<(int, ListMarkerItem)>> _laterMarkers =
+      SplayTreeMap();
 
   _Strip _at(int k) {
     final i = k - _base;
@@ -174,17 +180,25 @@ final class StripCutter {
       case ListMarkerItem():
         // Espera as linhas em volta: a faixa dele é a da linha que contém a
         // linha de base dele.
-        _markers.add((
+        final y = item.baseline + dy;
+        if (!y.isFinite) return;
+        final marker = (
           order,
           ListMarkerItem(
             item.text,
             item.style,
             item.x + dx,
-            item.baseline + dy,
+            y,
             textStyle: item.textStyle,
             node: item.node,
           ),
-        ));
+        );
+        final k = (y / stripHeight).floor();
+        if (k <= _gathered) {
+          _markers.add(marker);
+        } else {
+          (_laterMarkers[k] ??= []).add(marker);
+        }
     }
   }
 
@@ -201,9 +215,11 @@ final class StripCutter {
     final x = item.dx + dx;
     final y = item.dy + dy;
     final end = item.firstLine + item.lineCount;
+    // Pode estar em mais de uma faixa ([_lastStrip]).
+    var split = item.lineCount < m.lineCount;
     void put(int k, int first, int count) {
       final s = _at(k);
-      if (tracked && k > (_lastStrip[m] ?? -1)) _lastStrip[m] = k;
+      if (tracked && split && k > (_lastStrip[m] ?? -1)) _lastStrip[m] = k;
       s.add(
         order,
         TextLinesItem(s.indexOf(m, source), first, count, x, y - k * h),
@@ -231,6 +247,7 @@ final class StripCutter {
       return;
     }
     // Senão, por faixa, as linhas seguidas que caem nela.
+    split = true;
     final runs = <_Run>[
       if (l > item.firstLine) _Run(only, item.firstLine, l - item.firstLine),
     ];
@@ -405,12 +422,15 @@ final class StripCutter {
         : (node: s.restNode, offset: s.restOffset);
   }
 
-  /// A última faixa que usa cada parágrafo ([tracked]).
+  /// A última faixa que usa cada parágrafo entregue aos pedaços ou em mais de
+  /// uma ([tracked]). O que coube inteiro numa só (quase todos) fica de fora:
+  /// nenhuma outra o usa.
   final Map<MeasuredParagraph, int> _lastStrip = Map.identity();
 
   /// Dos parágrafos de [lists], todos de faixas já entregues, os que as
   /// abertas também usam, uma vez cada. Os outros são esquecidos.
   List<MeasuredParagraph> stillOpen(Iterable<List<MeasuredParagraph>> lists) {
+    if (_lastStrip.isEmpty) return const [];
     final out = Set<MeasuredParagraph>.identity();
     for (final list in lists) {
       for (final p in list) {
@@ -505,8 +525,15 @@ final class StripCutter {
       _lines.addAll(s.lines);
       s.lines = const [];
     }
+    for (
+      var k = _laterMarkers.firstKey();
+      k != null && (k <= upTo || !settled.isFinite);
+      k = _laterMarkers.firstKey()
+    ) {
+      _markers.addAll(_laterMarkers.remove(k)!);
+    }
     if (upTo > _gathered) _gathered = upTo;
-    visits += _lines.length;
+    visits += _lines.length + _markers.length;
     // Mesmo topo: a que entrou antes.
     _lines.sort((a, b) {
       final c = a.$1.compareTo(b.$1);
