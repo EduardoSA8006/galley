@@ -569,9 +569,8 @@ InlineParagraph buildInlineParagraph(
   AtomicSize? atomicSize,
   void Function(int node)? onLimited,
 }) {
-  _Context context({required bool dropsStarts}) => _Context(
+  final ctx = _Context(
     tree: tree,
-    dropsStarts: dropsStarts,
     styled: styled,
     fonts: fonts,
     measurer: measurer,
@@ -585,13 +584,11 @@ InlineParagraph buildInlineParagraph(
     viewportWidth: viewportWidth,
     viewportHeight: viewportHeight,
   );
-  var ctx = context(dropsStarts: false);
   var paragraph = ctx.build(box, containingWidth);
-  if (ctx.keptStart && ctx.droppedStart) {
+  if (ctx.mixesStarts) {
     // Um espaço de começo largo demais derruba os do parágrafo inteiro, já
     // escritos ou não: senão os versos de uma estrofe alternam de lado.
-    ctx = context(dropsStarts: true);
-    paragraph = ctx.build(box, containingWidth);
+    paragraph = (ctx..restartWithoutStarts()).build(box, containingWidth);
   }
   if (ctx.spacingLimited) onLimited?.call(box.node);
   return paragraph;
@@ -637,7 +634,6 @@ final class _Context {
     required this.blockNode,
     required this.containingWidth,
     required this.columnWidth,
-    required this.dropsStarts,
     required this.viewportWidth,
     required this.viewportHeight,
   }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
@@ -661,14 +657,6 @@ final class _Context {
 
   /// Largura da coluna de texto da página.
   final double columnWidth;
-
-  /// Descarta todo espaço de começo de elemento em linha
-  /// ([dropsInlineSpace]).
-  final bool dropsStarts;
-
-  /// Algum espaço de começo ficou, e algum foi descartado.
-  bool keptStart = false;
-  bool droppedStart = false;
 
   /// Base de `vw` (a mesma do SP4: a largura da página do
   /// `StyleEnvironment`).
@@ -695,7 +683,7 @@ final class _Context {
   /// descartado inteiro (uma parte dele só estreitaria o texto), com os
   /// outros do parágrafo.
   bool dropsInlineSpace(double width) =>
-      dropsStarts ||
+      _marks & _dropsStarts != 0 ||
       width > columnWidth / 2 + 1e-6 ||
       (_hasColumn && width >= containingWidth);
 
@@ -722,7 +710,7 @@ final class _Context {
         math.max(0.0, length(padding, containingWidth)) +
         length(margin, containingWidth);
     if (!end || space <= maxInlineEndSpace) return math.max(0, space);
-    spacingLimited = true;
+    _marks |= _limited;
     return maxInlineEndSpace;
   }
 
@@ -734,13 +722,49 @@ final class _Context {
 
   /// Algum `letter-spacing`/`word-spacing` negativo, ou espaço lateral de
   /// elemento em linha maior que o limite, foi reduzido ou descartado.
-  bool spacingLimited = false;
+  bool get spacingLimited => _marks & _limited != 0;
 
-  final List<AtomicSegment> atomics = [];
-  final List<RubySegment> rubies = [];
-  final List<RubyText> rubyTexts = [];
-  final List<ParagraphSpec> shifted = [];
-  final List<SourceMap> shiftedSources = [];
+  /// Um campo só para as quatro marcas: há um contexto por parágrafo, e o
+  /// de uma tabela grande tem dezenas de milhares.
+  int _marks = 0;
+  static const int _limited = 1;
+
+  /// Algum espaço de começo ficou.
+  static const int _keptStart = 2;
+
+  /// Algum espaço de começo foi descartado.
+  static const int _droppedStart = 4;
+
+  /// Descarta todo espaço de começo ([dropsInlineSpace]).
+  static const int _dropsStarts = 8;
+
+  /// Espaços de começo mantidos e descartados no mesmo parágrafo.
+  bool get mixesStarts =>
+      _marks & (_keptStart | _droppedStart) == _keptStart | _droppedStart;
+
+  // Vazias em quase todo parágrafo: só são criadas com [_append].
+  List<AtomicSegment> atomics = const [];
+  List<RubySegment> rubies = const [];
+  List<RubyText> rubyTexts = const [];
+  List<ParagraphSpec> shifted = const [];
+  List<SourceMap> shiftedSources = const [];
+
+  static List<T> _append<T>(List<T> list, T item) =>
+      list.isEmpty ? [item] : (list..add(item));
+
+  static List<T> _frozen<T>(List<T> list) =>
+      list.isEmpty ? const [] : List.unmodifiable(list);
+
+  /// Esquece o que [build] juntou, para montar o parágrafo de novo sem os
+  /// espaços de começo ([_dropsStarts]).
+  void restartWithoutStarts() {
+    _marks = _limited | _dropsStarts;
+    atomics = const [];
+    rubies = const [];
+    rubyTexts = const [];
+    shifted = const [];
+    shiftedSources = const [];
+  }
 
   final Map<int, String?> _declaredLang = {};
   final Map<(int, int, String?), TextStyleSpec> _specs = {};
@@ -828,13 +852,13 @@ final class _Context {
     final minLetter = kMinLetterSpacingEm * size;
     if (letterSpacing < minLetter) {
       letterSpacing = minLetter;
-      spacingLimited = true;
+      _marks |= _limited;
     }
     var wordSpacing = length(s[PropertyId.wordSpacing], fontSize / 4);
     final minWord = math.min(0.0, -(kSpaceAdvanceEm * size + letterSpacing));
     if (wordSpacing < minWord) {
       wordSpacing = minWord;
-      spacingLimited = true;
+      _marks |= _limited;
     }
     return TextStyleSpec(
       fontFamilies: fonts.familiesFor(
@@ -903,11 +927,11 @@ final class _Context {
         baseStyle: baseStyle,
       ),
       source: sink.toSourceMap(box.node),
-      atomics: List.unmodifiable(atomics),
-      rubies: List.unmodifiable(rubies),
-      rubyTexts: List.unmodifiable(rubyTexts),
-      shifted: List.unmodifiable(shifted),
-      shiftedSources: List.unmodifiable(shiftedSources),
+      atomics: _frozen(atomics),
+      rubies: _frozen(rubies),
+      rubyTexts: _frozen(rubyTexts),
+      shifted: _frozen(shifted),
+      shiftedSources: _frozen(shiftedSources),
       indent: indent,
       firstLineStyle: firstLineIndex == null
           ? null
@@ -1424,12 +1448,10 @@ final class _Flow {
     final width = edges.start;
     edges.start = 0;
     if (ctx.dropsInlineSpace(width)) {
-      ctx
-        ..spacingLimited = true
-        ..droppedStart = true;
+      ctx._marks |= _Context._limited | _Context._droppedStart;
       return;
     }
-    ctx.keptStart = true;
+    ctx._marks |= _Context._keptStart;
     if (ctx.rtl || next.take(_strongReach).any(_isRtl)) {
       out.spaceBox(width, _currentSpec());
     } else {
@@ -1521,7 +1543,7 @@ final class _Flow {
   void _atomic(AtomicSegment s) {
     final size = ctx.atomicSize?.call(s);
     final ref = ctx.atomics.length;
-    ctx.atomics.add(s);
+    ctx.atomics = _Context._append(ctx.atomics, s);
     _object(
       PlaceholderSpec(
         width: _finite(size?.width),
@@ -1591,8 +1613,8 @@ final class _Flow {
       baseline = m.ascent + ctx.length(v, lineHeight);
     }
     final ref = ctx.shifted.length;
-    ctx.shifted.add(spec);
-    ctx.shiftedSources.add(source);
+    ctx.shifted = _Context._append(ctx.shifted, spec);
+    ctx.shiftedSources = _Context._append(ctx.shiftedSources, source);
     _object(
       PlaceholderSpec(
         width: m.width,
@@ -1642,8 +1664,8 @@ final class _Flow {
     final b = ctx.measureLine(base);
     final a = ctx.measureLine(annotation);
     final ref = ctx.rubies.length;
-    ctx.rubies.add(s);
-    ctx.rubyTexts.add((
+    ctx.rubies = _Context._append(ctx.rubies, s);
+    ctx.rubyTexts = _Context._append(ctx.rubyTexts, (
       base: base,
       baseSource: baseSource,
       annotation: annotation,

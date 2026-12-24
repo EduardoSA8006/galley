@@ -506,6 +506,23 @@ void main() {
       }
     });
 
+    test('átomos, ruby e `sup` do parágrafo descartado não se repetem', () {
+      final p = paragraphOf(
+        '<p><i style="padding-left:2em">ab</i> <img src="x.png" alt="x"/> '
+        '<ruby>ab<rt>cd</rt></ruby> <sup>ab</sup> '
+        '<i style="padding-left:${half + 1}px">ab</i></p>',
+        css: _css,
+      );
+      expect(_x(p, 0), 0);
+      expect(p.atomics.length, lessThanOrEqualTo(1));
+      expect([p.rubies.length, p.rubyTexts.length], [1, 1]);
+      expect([p.shifted.length, p.shiftedSources.length], [1, 1]);
+      expect(
+        p.spec.placeholders,
+        hasLength(p.atomics.length + p.rubies.length + p.shifted.length),
+      );
+    });
+
     test('um parágrafo descartado não afeta o vizinho', () {
       final body =
           '<p>${verses([2])}</p><p>${verses([2, 24])}</p>'
