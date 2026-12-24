@@ -1286,6 +1286,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// último topo informado.
   bool _userMoved = false;
 
+  /// A rolagem do usuário mudou o deslocamento desde o último topo informado,
+  /// e não houve um salto depois: o lugar salvo passa a ser o topo. Só o início
+  /// de uma rolagem não basta (um toque, um arraste preso no fim do livro).
+  bool _scrolled = false;
+
   /// A origem do último topo informado: um relayout sem interação (um
   /// capítulo ficando exato, a área mudando) que refina a posição herda a
   /// origem do movimento que a causou, em vez de inventar um gesto.
@@ -1315,7 +1320,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// é zerada e sai um relatório (a janela volta ao repouso).
   Timer? _dragStillTimer;
 
-  /// O último topo e as faixas informados à sessão.
+  /// O último topo e as faixas informados à sessão (`null` desde o salto).
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
 
@@ -1324,9 +1329,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   bool _topUnknown = false;
 
   /// O topo informado é só o começo do capítulo ou da faixa, e não onde a
-  /// tela está; e os [ReaderSession.landings] de então.
+  /// tela está.
   bool _topInexact = false;
-  int _landings = 0;
+
+  /// Os [ReaderSession.landings] já levados à tela (-1: nenhum, com faixas
+  /// novas).
+  int _landings = -1;
 
   /// A origem da rolagem que levou o topo além do que está pronto: o
   /// movimento só conta quando o texto chega a ele.
@@ -1403,6 +1411,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _session = null;
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
+    _scrolled = false;
     _cancelSettle();
     _resetVelocity();
     _lastOrigin = PageChangeOrigin.program;
@@ -1508,11 +1517,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         stripHeight: config.pageHeight,
         stripWidth: config.pageWidth,
       );
-      _reported = null;
-      _reportedKeys = const [];
-      _topUnknown = false;
-      _heldMove = null;
-      _rest = null;
+      _landings = -1;
       changed = true;
       fresh = true;
       _render?.strips = strips;
@@ -1553,20 +1558,18 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // O preenchimento do modelo novo não é mudança da tela: sem correção no
     // primeiro layout da geração.
     if (fresh) model.takeCorrection();
-    // Uma troca pedida: a âncora não é mais o topo que esta vista informou, ou
-    // o pedido volta a ela com o topo no esqueleto.
+    // Um pedido atendido, ou faixas novas: salta para a âncora. Nunca por ela
+    // diferir do topo informado: perto do fim do livro, difere sempre.
     final current = session.currentPage;
     if (current != null &&
         current.generation == strips.generation &&
-        (session.anchor != _reported ||
-            (_topUnknown && !session.topUnknown) ||
-            (_topInexact && session.landings != _landings)) &&
-        !_jump) {
+        session.landings != _landings) {
+      _landings = session.landings;
       _jump = true;
-      _topUnknown = false;
+      _topUnknown = _topInexact = false;
       _heldMove = null;
       _rest = null;
-      _reported = session.anchor;
+      _reported = null;
       _reportedKeys = const [];
       // O salto não é arraste: a velocidade medida até aqui não vale mais.
       _resetVelocity();
@@ -1598,7 +1601,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final strips = _strips;
     final pages = _engine.pages;
     if (session == null || strips == null || pages == null) return null;
-    final key = session.currentPage;
+    final key = session.targetStrip;
     if (key == null || key.generation != strips.generation) return null;
     if (key.local >= strips.countOf(key.spine)) return null;
     final content = _debugHideContent
@@ -1609,6 +1612,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (content == null) return null;
     _jump = false;
     _program = true;
+    // O que o usuário rolou antes do salto já não conta.
+    _scrolled = false;
     final top = strips.topOf(key);
     final insets = _insets.within(strips.stripHeight);
     // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
@@ -1952,8 +1957,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _accessibility = false;
       _userMoved = false;
     }
-    _topInexact = !exact;
-    _landings = session.landings;
+    final refine = _topInexact;
+    _topInexact = top != null && !exact;
     if (top == null) {
       // O topo passou do que está pronto: monta e pede o que aparece, e a
       // posição (o movimento e o repouso dela) espera o texto chegar.
@@ -1978,6 +1983,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _reportedKeys = keys;
       _topUnknown = false;
       _heldMove = null;
+      final scrolled = _scrolled;
+      _scrolled = false;
       _lastOrigin = held ?? origin;
       // `focusScroll` publica antes: o evento leva o progresso novo.
       session.focusScroll(
@@ -1985,6 +1992,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         keys,
         origin: held ?? origin,
         moved: moved,
+        scrolled: scrolled,
+        refine: refine,
         current: _currentStrip(render, strips),
         window: window,
       );
@@ -1992,6 +2001,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // Só a janela pode ter mudado (degrau de `N`, sentido, parada); a
       // sessão ignora a igual.
       session.updateScrollWindow(window);
+      if (_scrolled) {
+        _scrolled = false;
+        session.releaseTarget(origin);
+      }
     }
     _demandChapters(session, render, strips, paginator, offset, velocity);
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
@@ -2020,7 +2033,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   ) {
     if (_jump || session.currentPage?.generation != strips.generation) return;
     session.setViewGeometry(render.visibleRects);
-    if (_program || !(_userMoved || _scrolling)) return;
+    if (_program || !_scrolled) return;
     final drawn = _drawnTop(strips, render.layoutScrollOffset, session.anchor);
     if (drawn == null) return;
     session.followScroll(
@@ -2030,6 +2043,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           ? PageChangeOrigin.accessibility
           : PageChangeOrigin.gesture,
     );
+    // Levado ao pedido: só outra rolagem o muda.
+    if (session.anchor == drawn.$1) _scrolled = false;
   }
 
   /// Como [_topAt], só pelo conteúdo montado da faixa do topo: o índice do
@@ -2212,6 +2227,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           }
         } else if (n is ScrollUpdateNotification) {
           _userMoved = true;
+          _scrolled = _scrolled || _moves(n);
         } else if (n is ScrollEndNotification) {
           _scrolling = false;
           _endedNow = true;
@@ -2273,6 +2289,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         ),
       ),
     );
+  }
+
+  /// [n] mudou o deslocamento, e não só esticou a borda do livro ou a soltou
+  /// (iOS).
+  static bool _moves(ScrollUpdateNotification n) {
+    final m = n.metrics;
+    double clamped(double v) => v.clamp(
+      m.minScrollExtent,
+      math.max(m.minScrollExtent, m.maxScrollExtent),
+    );
+    return clamped(m.pixels) != clamped(m.pixels - (n.scrollDelta ?? 0));
   }
 
   /// O toque simples em [p]. O que esperou pelo segundo ([waited]) não parou
