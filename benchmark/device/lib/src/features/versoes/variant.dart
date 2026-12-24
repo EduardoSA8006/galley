@@ -7,14 +7,7 @@ import 'dart:io';
 import 'package:galley_device_meter/src/core/git_environment.dart';
 import 'package:path/path.dart' as p;
 
-/// Prefixo dos apps do medidor, sem o ponto final.
-const String appOrg = 'online.eduardoalves.galleybench';
-
-/// As variantes. O `c` serve só para pôr a mesma versão dos dois lados.
-const Set<String> variantSlots = {'a', 'b', 'c'};
-
-/// Pacote Android da variante [slot].
-String packageOf(String slot) => '$appOrg.$slot';
+export 'package:galley_device_meter/src/core/app_id.dart';
 
 /// Plataforma do `flutter build` para a [abi] do aparelho.
 String targetPlatformOf(String abi) => switch (abi) {

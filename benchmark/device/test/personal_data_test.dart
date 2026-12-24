@@ -246,4 +246,37 @@ void main() {
       expect(() => repositoryFiles(outside), throwsStateError);
     });
   });
+
+  test(
+    '--sem-adb confere sem chamar o adb',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('medidor-scan');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final called = File('${tmp.path}/chamado');
+      final adb = File('${tmp.path}/adb')
+        ..writeAsStringSync('#!/bin/sh\n: > "${called.path}"\n');
+      Process.runSync('chmod', ['+x', adb.path]);
+      // O PATH só tem o `adb` falso e o `git`: onde a pasta temporária não deixa
+      // executar, o teste falha, em vez de chegar ao `adb` de verdade.
+      Link('${tmp.path}/git').createSync(
+        Platform.environment['PATH']!
+            .split(':')
+            .map((dir) => '$dir/git')
+            .firstWhere((path) => File(path).existsSync()),
+      );
+      for (final (args, calls) in [
+        (['--sem-adb'], false),
+        (<String>[], true),
+      ]) {
+        final r = await Process.run(
+          Platform.resolvedExecutable,
+          ['tool/scan_personal.dart', ...args],
+          environment: {'PATH': tmp.path},
+        );
+        expect(called.existsSync(), calls, reason: '$args ${r.stderr}');
+      }
+    },
+    testOn: 'linux',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }
