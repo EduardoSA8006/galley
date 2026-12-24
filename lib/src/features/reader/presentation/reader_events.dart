@@ -1,5 +1,5 @@
-/// The reader's events: page changes, interactions, and taps on highlights,
-/// notes and links.
+/// The reader's events: page changes, interactions, taps on highlights,
+/// notes and links, and activated images.
 library;
 
 import 'dart:ui' show Rect;
@@ -7,11 +7,12 @@ import 'dart:ui' show Rect;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:meta/meta.dart';
 
-/// An event emitted by the reader: a page change, an interaction, or a tap on
-/// a highlight, note or link.
+/// An event emitted by the reader: a page change, an interaction, a tap on a
+/// highlight, note or link, or an activated image.
 ///
 /// This type is `sealed`, and subtypes may be added in a minor release. A
 /// `switch` that lists every subtype stops compiling when one is added:
@@ -257,4 +258,32 @@ final class ExternalLinkTapped extends ReaderEvent {
 
   @override
   String toString() => 'ExternalLinkTapped($uri, fromNote: $fromNote)';
+}
+
+/// An image of the book was activated (double tap or screen reader action).
+///
+/// Only emitted when `GalleyReader.doubleTapTargets` has
+/// `ActivationTarget.image`.
+final class ImageActivated extends ReaderEvent {
+  /// Creates the event.
+  const ImageActivated({required this.image, required this.anchorRect});
+
+  /// The activated image.
+  final ReaderImage image;
+
+  /// Rectangle of the visible part of the image, in the local coordinates of
+  /// the `GalleyReader`.
+  final Rect anchorRect;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ImageActivated &&
+      other.image == image &&
+      other.anchorRect == anchorRect;
+
+  @override
+  int get hashCode => Object.hash(image, anchorRect);
+
+  @override
+  String toString() => 'ImageActivated($image, $anchorRect)';
 }

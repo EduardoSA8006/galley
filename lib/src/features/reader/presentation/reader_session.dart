@@ -40,6 +40,7 @@ import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -243,6 +244,7 @@ final class ReaderSession {
     this.repaginatingDelay = kRepaginatingDelay,
     this._chapters,
     this._releaseEpoch,
+    this._imageOf,
   }) : _readings = readings,
        _scheduler = scheduler,
        _pages = pages,
@@ -275,6 +277,9 @@ final class ReaderSession {
   /// Quem decide se um link interno leva a uma nota (`noteFragment`) e
   /// acha o nó do alvo (`nodeOfId`); sem ela, link interno não é tocável.
   final ChapterSource? _chapters;
+
+  /// Cria o [ReaderImage] dos eventos; sem ela, nenhuma imagem é ativada.
+  final ReaderImageFactory? _imageOf;
 
   /// Libera a época de um fragmento de nota que saiu de uso.
   final void Function(int styleEpoch)? _releaseEpoch;
@@ -1406,6 +1411,47 @@ final class ReaderSession {
     } on Object {
       return false;
     }
+  }
+
+  /// Ativa [hit] (toque duplo ou leitor de tela, [via]): emite o
+  /// [ReaderInteraction] e o evento do alvo, com o retângulo de agora. Nada
+  /// sai se o alvo é de outro livro ou saiu da tela. Nunca lança.
+  void activate(ActivationHit hit, {required InteractionKind via}) {
+    if (_disposed || !identical(hit.owner, this)) return;
+    try {
+      switch (hit.target) {
+        case ActivationTarget.image:
+          _activateImage(hit, via);
+      }
+    } on Object {
+      // Sem evento.
+    }
+  }
+
+  void _activateImage(ActivationHit hit, InteractionKind via) {
+    final item = _imageOn(hit.page, hit.node);
+    final rect = _visibleImageRect(hit.page, hit.node);
+    final size = item == null ? null : _paginator.imageSizeOf(item.path);
+    final create = _imageOf;
+    if (item == null || rect == null || size == null || create == null) return;
+    final image = create(
+      href: item.path,
+      position: _withHref(DocumentPosition(hit.spine, hit.node, 0)),
+      naturalSize: ui.Size(size.width, size.height),
+      alt: item.alt?.trim(),
+    );
+    reportInteraction(via);
+    _events.add(ImageActivated(image: image, anchorRect: rect));
+  }
+
+  /// A imagem do elemento [node] na página [key], ou `null`.
+  ImageItem? _imageOn(PageKey key, int node) {
+    final content = _pages.snapshotOf(key)?.content;
+    if (content == null) return null;
+    for (final item in content.items) {
+      if (item is ImageItem && item.node == node) return item;
+    }
+    return null;
   }
 
   ActivationHit? _targetUnder(ui.Offset viewportPoint) {

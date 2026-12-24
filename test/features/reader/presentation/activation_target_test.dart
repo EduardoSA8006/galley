@@ -1,17 +1,25 @@
 // O alvo de ativação sob um ponto (0.3.0): que imagens respondem ao toque
 // duplo, o que vence a imagem e o retângulo que o evento leva.
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/activation_rig.dart';
+import '../../../support/counting_byte_source.dart';
 import '../../../support/reader_fixture.dart';
 
 /// O texto dos capítulos não está no raiz (como logo depois de trocar a
@@ -35,6 +43,7 @@ Future<ActivationRig> _open(
   String spineAttrs = '',
   Size size = const Size(448, 624),
   bool readings = true,
+  ByteSource Function(ByteSource inner)? source,
 }) => ActivationRig.open(
   tester,
   body: (_) => body,
@@ -44,6 +53,7 @@ Future<ActivationRig> _open(
   spineAttrs: spineAttrs,
   size: size,
   wrap: readings ? null : _NoReadings.new,
+  source: source,
 );
 
 void main() {
@@ -248,5 +258,100 @@ void main() {
     expect(cut.anchorRect.top, 0);
     expect(cut.anchorRect.bottom, closeTo(whole.bottom - 200, 0.01));
     await r.close();
+  });
+
+  group('evento', () {
+    testWidgets('campos, ordem e bytes; nada é lido antes de load()', (
+      tester,
+    ) async {
+      late CountingByteSource source;
+      final bytes = pngOf(200, 150);
+      final r = await _open(
+        tester,
+        '<p>Começo.</p><div><img src="m.png" alt=" Mapa "/></div>',
+        source: (inner) => source = CountingByteSource(inner),
+      );
+      final rect = r.imageRect();
+      final hit = r.hit(rect.center)!;
+      r.h.events.clear();
+      final reads = source.reads;
+      r.session.activate(hit, via: InteractionKind.tap);
+      await r.settle();
+      expect(r.h.events, hasLength(2));
+      expect(
+        r.h.events.first,
+        const ReaderInteraction(kind: InteractionKind.tap),
+      );
+      final e = r.h.events.last as ImageActivated;
+      expect(e.anchorRect, rect);
+      expect(e.image.href, 'OEBPS/m.png');
+      expect(e.image.alt, 'Mapa');
+      expect(e.image.naturalSize, const Size(200, 150));
+      expect(e.image.position, DocumentPosition(0, hit.node, 0));
+      expect(e.image.position.href, 'OEBPS/ch0.xhtml');
+      expect(e.image.bookFingerprint, r.book.contentFingerprint);
+      expect(source.reads, reads);
+      expect(await tester.runAsync(e.image.load), bytes);
+      expect(source.reads, greaterThan(reads));
+      await r.close();
+      // O leitor fechou, o livro não: os bytes continuam ao alcance.
+      expect(await tester.runAsync(e.image.load), bytes);
+      await tester.runAsync(r.book.close);
+      await tester.runAsync(
+        () => expectLater(e.image.load(), throwsA(isA<BookClosedException>())),
+      );
+    });
+
+    testWidgets('SVG que embrulha: o arquivo de dentro e o tamanho dele', (
+      tester,
+    ) async {
+      final r = await _open(
+        tester,
+        '<div><svg xmlns="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" width="300" '
+        'height="100"><image width="300" height="100" '
+        'xlink:href="m.png"/></svg></div>',
+      );
+      r.session.activate(
+        r.hit(r.imageRect().center)!,
+        via: InteractionKind.tap,
+      );
+      await r.settle();
+      final image = r.events<ImageActivated>().single.image;
+      expect(image.href, 'OEBPS/m.png');
+      expect(image.naturalSize, const Size(200, 150));
+      expect(image.alt, isNull);
+      await r.close();
+    });
+
+    testWidgets('igual depois de trocar a fonte e de reabrir o livro; o alvo '
+        'antigo não vale no livro reaberto', (tester) async {
+      final r = await _open(tester, '<div><img src="m.png"/></div>');
+      Future<ImageActivated> activate() async {
+        r.h.events.clear();
+        r.session.activate(
+          r.hit(r.imageRect().center)!,
+          via: InteractionKind.tap,
+        );
+        await r.settle();
+        return r.events<ImageActivated>().single;
+      }
+
+      final before = (await activate()).image;
+      r.c.preferences = const ReaderPreferences(
+        fontSize: Preference(24, policy: PreferencePolicy.force),
+      );
+      await r.settle();
+      expect((await activate()).image, before);
+      final old = r.hit(r.imageRect().center)!;
+      unawaited(r.c.open(r.book));
+      await r.ready();
+      expect((await activate()).image, before);
+      r.h.events.clear();
+      r.session.activate(old, via: InteractionKind.tap);
+      await r.settle();
+      expect(r.h.events, isEmpty);
+      await r.close();
+    });
   });
 }

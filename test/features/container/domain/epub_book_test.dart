@@ -9,6 +9,7 @@ import 'package:galley/src/features/container/data/zip/byte_source.dart';
 
 import '../../../support/epub_builder.dart';
 import '../../../support/faulty_file.dart';
+import '../../../support/reader_fixture.dart';
 
 const String _uuid = '12345678-1234-1234-1234-123456789abc';
 const String _identifier = 'urn:uuid:$_uuid';
@@ -127,6 +128,21 @@ final Uint8List _font = Uint8List.fromList([
 ]);
 
 void main() {
+  test('resourceDetached: fechar o livro durante a leitura dá '
+      'BookClosedException', () async {
+    for (final size in [100, 600 * 1024]) {
+      final book = await readerBook(
+        chapters: 1,
+        extra: {'OEBPS/m.png': List.filled(size, 7)},
+      );
+      expect(await book.resourceDetached('OEBPS/m.png'), hasLength(size));
+      final pending = book.resourceDetached('OEBPS/m.png');
+      final closed = expectLater(pending, throwsA(isA<BookClosedException>()));
+      await book.close();
+      await closed;
+    }
+  });
+
   group('EPUB 3 completo', () {
     late EpubBook book;
 

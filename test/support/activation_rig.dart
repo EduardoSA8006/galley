@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/data/zip/crc32.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -71,6 +72,7 @@ final class ActivationRig {
     String css = kRigCss,
     Size size = const Size(448, 624),
     ProbeChapterSource Function(ChapterSource inner)? wrap,
+    ByteSource Function(ByteSource inner)? source,
   }) async {
     tester.view
       ..physicalSize = size
@@ -83,6 +85,7 @@ final class ActivationRig {
         spineAttrs: spineAttrs,
         body: body,
         extra: extra,
+        source: source,
       ),
     ))!;
     final h = ControllerHarness(layout: layout, wrap: wrap)
