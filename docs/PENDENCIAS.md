@@ -758,8 +758,17 @@ aqui se explica sozinho).
   mover a fachada para fora de `domain/`.
 
 **Pintura e tema**
-- `BoxDecorationItem` só existe para caixa com fundo ou borda **no layout**:
-  o tema não cria fundo de caixa.
+- `BoxDecorationItem` só existe para caixa com borda ou com fundo **no livro**
+  (`StyledDocument.hasBackground`): o tema não cria nem tira caixa. Esse fundo
+  entra no `layoutStyleHash`: num livro que o muda por `prefers-color-scheme`,
+  trocar entre tema claro e escuro repagina.
+- Posição salva com tema até a 0.2.5, numa página que começava com a sobra de
+  uma linha de tabela (só fundo, borda ou espaço vazio): ela é a do começo da
+  linha, cujo texto está na página anterior, então o livro pode abrir uma
+  página antes. Não se perde texto. Medido: 7 de 85 páginas num livro sintético
+  feito para isso, 0 de 294 em 2 livros reais. Sem conserto porque a posição
+  salva não diz se a pessoa via o texto da linha ou só a sobra dela: avançar
+  uma página erraria para quem parou no começo da linha.
 - Bordas `groove`/`ridge`/`inset`/`outset` pintam como `solid`; o padrão de
   traço e ponto recomeça em cada lado e, nas bordas colapsadas, em cada
   célula.
@@ -2875,11 +2884,13 @@ a 60).
   cada quadro do teste espera 5 ms reais, então o worker tem só uns 50 ms de
   relógio para responder. Ideia: contar os quadros a partir da resposta do
   worker, ou usar a fonte de capítulos falsa com resposta controlada.
-- **`example/test/reader_page_test.dart`, "toque no centro alterna as barras" e
-  "mudar o tema não muda a página":** relógio real (binding ao vivo). As barras
-  somem sozinhas em 3 s, e abrir o livro sob carga pode passar disso (hipótese,
-  falta confirmar). Ideia: abrir o livro antes de contar o tempo, ou injetar a
-  duração.
+- **`example/test/reader_page_test.dart`, "toque no centro alterna as barras":**
+  relógio real (binding ao vivo). As barras somem sozinhas em 3 s, e abrir o
+  livro sob carga pode passar disso. Em "mudar o tema não muda a página" foi
+  isso, confirmado: o toque que as traria de volta caía no meio da virada, que
+  o engole; o teste agora espera a virada acabar, e pedir as barras já
+  visíveis recomeça os 3 s. Ideia para o outro: abrir o
+  livro antes de contar o tempo, ou injetar a duração.
 - **`scroll_fling_blank_strips_widget_test.dart`, "capítulo longo a 8.000 px/s,
   montagem 5× mais cara, no tempo real":** falha sob carga também na main (1 em
   2). Mede a fatia no relógio real; já vale o menor máximo de até 5 rodadas.

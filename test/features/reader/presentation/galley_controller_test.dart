@@ -891,6 +891,170 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
     });
 
+    // O layout não vê o tema: as páginas postas depois da troca são as do
+    // índice de antes dela. Margens grandes, para a borda da página cair
+    // nelas; o fundo do `body` e o das caixas são os que o tema troca.
+    for (final (name, css) in [
+      ('livro sem fundo', ''),
+      ('fundo no body', 'body{background:#faebd7}'),
+      ('fundo nas caixas', '.f{background:#dde;padding:20px 0}'),
+    ]) {
+      test('sem tema → tema → sem tema com o livro aberto: nenhuma linha '
+          'perdida ou repetida, nenhuma página vazia ($name)', () async {
+        final book = await _book(
+          css: 'body,p,div{margin:0} p{margin-bottom:61px} $css',
+          body: (spine) => [
+            for (var i = 1; i < 24; i++)
+              '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+                  '<p>${wordsForLines(i % 5 + 1)}</p></div>'
+                  '<p>${wordsForLines(i % 11 + 1)}</p>',
+          ].join(),
+        );
+        final h = _harness();
+        await h.openReady(book);
+        await h.drain();
+
+        List<String> shown() {
+          final key = h.currentPage!;
+          return [
+            for (final s in h.engine.pages!.snapshotOf(key)!.content.positions)
+              '${key.spine}/${s.node}:${s.start}-${s.end} ${s.rect}',
+          ];
+        }
+
+        // O livro todo, página a página, como quem lê; volta a [at] no fim.
+        Future<List<List<String>>> read(DocumentPosition at) async {
+          await h.run(() => h.controller.goTo(const DocumentPosition(0, 0, 0)));
+          final pages = [shown()];
+          while (!h.state.isLastPage) {
+            await h.run(h.controller.next);
+            pages.add(shown());
+          }
+          await h.run(() => h.controller.goTo(at));
+          return pages;
+        }
+
+        await h.run(() => h.controller.goToSpine(1));
+        await h.run(h.controller.next);
+        await h.run(h.controller.next);
+        final at = h.state.position!;
+        final page = h.state.page;
+        final before = await read(at);
+        expect(before.length, greaterThan(15));
+
+        for (final prefs in const [
+          ReaderPreferences(theme: Preference(_dark)),
+          ReaderPreferences.none,
+        ]) {
+          h.controller.preferences = prefs;
+          await h.drain();
+          expect(h.state.position, at);
+          expect(h.state.page, page);
+          final after = await read(at);
+          expect(after.where((p) => p.isEmpty), isEmpty);
+          expect(after, before);
+          expect(h.state.position, at);
+          expect(h.state.page, page);
+        }
+      });
+    }
+
+    // O livro que muda o fundo pelo esquema de cores (o do tema) muda onde a
+    // página quebra: o índice guardado de um esquema não serve ao outro.
+    for (final mode in ReadingMode.values) {
+      for (final (name, css) in [
+        (
+          'html e body',
+          '@media (prefers-color-scheme: dark){html,body{background:#111}}',
+        ),
+        (
+          'só o html',
+          'body{background:#fff} '
+              '@media (prefers-color-scheme: dark){html{background:#111}}',
+        ),
+        (
+          'as caixas',
+          '@media (prefers-color-scheme: dark){.f{background:#222}}',
+        ),
+      ]) {
+        test('claro → escuro → claro num livro com prefers-color-scheme: '
+            'nenhuma linha perdida ou repetida, nenhuma página vazia '
+            '($name, ${mode.name})', () async {
+          const light = ReaderPreferences(
+            theme: Preference(
+              ReaderTheme(
+                background: 0xFFFFFFFF,
+                text: 0xFF111111,
+                link: 0xFF0000EE,
+              ),
+            ),
+          );
+          const dark = ReaderPreferences(theme: Preference(_dark));
+          final book = await _book(
+            chapters: 2,
+            css: 'body,p,div{margin:0} p{margin-bottom:61px} $css',
+            body: (spine) => [
+              for (var i = 1; i < 24; i++)
+                '<div class="f"><p>${wordsForLines(i % 7 + 1)}</p>'
+                    '<p>${wordsForLines(i % 5 + 1)}</p></div>',
+            ].join(),
+          );
+          Future<ControllerHarness> open(ReaderPreferences prefs) async {
+            final h = _harness(
+              layout: GalleyLayout(mode: mode),
+              preferences: prefs,
+            );
+            await h.openReady(
+              book,
+              width: mode == ReadingMode.spread ? 896 : 448,
+            );
+            await h.drain();
+            return h;
+          }
+
+          // O conteúdo de cada página do índice, como quem lê a encontra.
+          // O topo é arredondado: na rolagem ele sai de outra soma.
+          Future<List<List<String>>> read(ControllerHarness h) async {
+            final paginator = readerPaginatorOf(h.controller)!;
+            final pages = <List<String>>[];
+            for (var spine = 0; spine < 2; spine++) {
+              await h.run(() => h.controller.goToSpine(spine));
+              final first = paginator.index.firstPageOfChapter(spine);
+              for (var i = 0; i < paginator.index.pageCountOf(spine); i++) {
+                await h.run(
+                  () => h.controller.goTo(paginator.positionOf(first + i)),
+                );
+                final key = PageKey(spine, i, h.engine.session!.generation);
+                pages.add([
+                  for (final s
+                      in h.engine.pages!.snapshotOf(key)!.content.positions)
+                    '$spine/${s.node}:${s.start}-${s.end} '
+                        'em ${s.rect.top.toStringAsFixed(2)}',
+                ]);
+              }
+            }
+            return pages;
+          }
+
+          final inLight = await read(await open(light));
+          final inDark = await read(await open(dark));
+          final h = await open(light);
+          for (final (prefs, expected) in [
+            (dark, inDark),
+            (light, inLight),
+            (ReaderPreferences.none, inLight),
+            (dark, inDark),
+          ]) {
+            h.controller.preferences = prefs;
+            await h.drain();
+            final got = await read(h);
+            expect(got.where((p) => p.isEmpty), isEmpty);
+            expect(got, expected);
+          }
+        });
+      }
+    }
+
     test('restyle que falha sem ser fatal: tenta de novo com recuo e, '
         'depois de 3 tentativas, ReaderFailed', () async {
       final book = await _book();
