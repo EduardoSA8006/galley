@@ -569,8 +569,9 @@ InlineParagraph buildInlineParagraph(
   AtomicSize? atomicSize,
   void Function(int node)? onLimited,
 }) {
-  final ctx = _Context(
+  _Context context({required bool dropsStarts}) => _Context(
     tree: tree,
+    dropsStarts: dropsStarts,
     styled: styled,
     fonts: fonts,
     measurer: measurer,
@@ -584,7 +585,14 @@ InlineParagraph buildInlineParagraph(
     viewportWidth: viewportWidth,
     viewportHeight: viewportHeight,
   );
-  final paragraph = ctx.build(box, containingWidth);
+  var ctx = context(dropsStarts: false);
+  var paragraph = ctx.build(box, containingWidth);
+  if (ctx.keptStart && ctx.droppedStart) {
+    // Um espaço de começo largo demais derruba os do parágrafo inteiro, já
+    // escritos ou não: senão os versos de uma estrofe alternam de lado.
+    ctx = context(dropsStarts: true);
+    paragraph = ctx.build(box, containingWidth);
+  }
   if (ctx.spacingLimited) onLimited?.call(box.node);
   return paragraph;
 }
@@ -629,6 +637,7 @@ final class _Context {
     required this.blockNode,
     required this.containingWidth,
     required this.columnWidth,
+    required this.dropsStarts,
     required this.viewportWidth,
     required this.viewportHeight,
   }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
@@ -653,6 +662,14 @@ final class _Context {
   /// Largura da coluna de texto da página.
   final double columnWidth;
 
+  /// Descarta todo espaço de começo de elemento em linha
+  /// ([dropsInlineSpace]).
+  final bool dropsStarts;
+
+  /// Algum espaço de começo ficou, e algum foi descartado.
+  bool keptStart = false;
+  bool droppedStart = false;
+
   /// Base de `vw` (a mesma do SP4: a largura da página do
   /// `StyleEnvironment`).
   final double viewportWidth;
@@ -675,8 +692,10 @@ final class _Context {
   /// O espaço [width] no começo da linha ou no meio dela, somados os
   /// elementos aninhados, foi pensado para uma página mais larga: passa de
   /// metade da coluna, ou não cabe no bloco (uma célula estreita). É
-  /// descartado inteiro; uma parte dele só estreitaria o texto.
+  /// descartado inteiro (uma parte dele só estreitaria o texto), com os
+  /// outros do parágrafo.
   bool dropsInlineSpace(double width) =>
+      dropsStarts ||
       width > columnWidth / 2 + 1e-6 ||
       (_hasColumn && width >= containingWidth);
 
@@ -1405,9 +1424,12 @@ final class _Flow {
     final width = edges.start;
     edges.start = 0;
     if (ctx.dropsInlineSpace(width)) {
-      ctx.spacingLimited = true;
+      ctx
+        ..spacingLimited = true
+        ..droppedStart = true;
       return;
     }
+    ctx.keptStart = true;
     if (ctx.rtl || next.take(_strongReach).any(_isRtl)) {
       out.spaceBox(width, _currentSpec());
     } else {

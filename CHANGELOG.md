@@ -16,7 +16,7 @@
 
 ### Fixed
 
-* Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. Space at the start of an element that is wider than half of the text column is ignored, since it was meant for a wider page.
+* Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. If any space at the start of an element is wider than half of the text column, all of them are ignored in that paragraph, since they were meant for a wider page.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.

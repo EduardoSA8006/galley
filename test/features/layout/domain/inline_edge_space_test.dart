@@ -13,6 +13,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
+import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
 const String _css = 'body{margin:0} p{margin:0} td,table{padding:0;border:0}';
@@ -463,6 +464,71 @@ void main() {
       );
       final b = pages.single.positions.firstWhere((s) => s.end > s.start);
       expect(b.rect.width, greaterThanOrEqualTo(60));
+    });
+
+    /// Onde fica cada `a` de [body] numa coluna de [width] px.
+    List<double> starts(String body, double width) {
+      final c = chapter(body, css: _css);
+      final out = <double>[];
+      for (final page in paginate(c.document, c.styled, width: width).pages) {
+        for (final item in page.items.whereType<TextLinesItem>()) {
+          final paragraph = page.paragraphs[item.paragraph];
+          final text = fakeParagraphText(paragraph)!;
+          for (var k = 0; k < item.lineCount; k++) {
+            final line = paragraph.lineAt(item.firstLine + k);
+            for (var i = line.start; i < line.end; i++) {
+              if (text[i] != 'a') continue;
+              out.add(item.dx + paragraph.boxesFor(i, i + 1).single.left);
+            }
+          }
+        }
+      }
+      return out;
+    }
+
+    String verses(List<int> ems) => [
+      for (final em in ems) '<span style="margin-left:${em}em">ab</span><br/>',
+    ].join();
+
+    test('uma linha que passa derruba os do parágrafo inteiro', () {
+      final stanza = '<p>${verses([23, 24, 23, 24])}</p>';
+      // Meia coluna: 138, 368 (23em) e 384 px (24em).
+      expect(starts(stanza, 276).toSet(), {0});
+      expect(starts(stanza, 736).toSet(), {0});
+      expect(starts(stanza, 768).toSet(), {23 * 16, 24 * 16});
+      // Em qualquer ordem, também em `sup` e em ruby.
+      for (final last in [
+        verses([24]),
+        'ab <sup>${verses([40])}</sup>',
+        '<ruby>${verses([24])}<rt>cd</rt></ruby>',
+      ]) {
+        expect(starts('<p>${verses([2, 23])}$last</p>', 736).first, 0);
+      }
+    });
+
+    test('um parágrafo descartado não afeta o vizinho', () {
+      final body =
+          '<p>${verses([2])}</p><p>${verses([2, 24])}</p>'
+          '<p>${verses([23])}</p>';
+      expect(starts(body, 736), [32, 0, 0, 23 * 16]);
+    });
+
+    test('numa célula, a coluna medida é a das linhas montadas', () {
+      final x = '<td>${verses([2, 6])}</td><td>cd</td>';
+      final kept = starts('<table><tr>$x</tr></table>', 736);
+      expect(kept[1] - kept[0], 4 * 16);
+      // Não cabe 6em na célula: caem os dois, e o texto não passa dela.
+      final tight =
+          '<table style="width:100px;table-layout:fixed"><tr>$x</tr></table>';
+      final dropped = starts(tight, 736);
+      expect(dropped, [kept.first - 32, kept.first - 32]);
+      // Acima de meia coluna da página, a célula é medida já sem o espaço.
+      final wide = '<td>${verses([2, 24])}</td><td>cd</td>';
+      final plain = '<td>${verses([0, 0])}</td><td>cd</td>';
+      expect(
+        starts('<table><tr>$wide</tr></table>', 736),
+        starts('<table><tr>$plain</tr></table>', 736),
+      );
     });
 
     test('registra o diagnóstico só quando descarta', () {
