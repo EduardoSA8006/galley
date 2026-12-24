@@ -461,13 +461,16 @@ void main() {
     // O mapa abre o segundo capítulo.
     unawaited(h.controller.goToSpine(1));
     await h.until(() => h.state.chapter?.spineIndex == 1);
-    final page = h.state.page;
+    // A animação da virada termina.
+    await h.settleSheet();
+    final place = h.state.resumePosition;
     // O meio dele: entre o título e a legenda, longe das bordas de virar.
     final reader = h.readerRect;
     final at = Offset(reader.center.dx, reader.top + reader.height * 0.4);
     await tester.tapAt(at);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tapAt(at);
+    await tester.pump();
     await h.until(() => _shows('image-viewer'));
     await h.settleSheet();
     await h.until(() => find.byType(RawImage).evaluate().isNotEmpty);
@@ -488,7 +491,7 @@ void main() {
     await tester.tap(find.byKey(const Key('image-viewer-close')));
     await h.until(() => !_shows('image-viewer'));
     expect(h.state.status, isA<ReaderReady>());
-    expect(h.state.page, page);
+    expect(h.state.resumePosition, place);
   });
 
   testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (

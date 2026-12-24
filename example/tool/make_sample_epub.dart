@@ -112,7 +112,8 @@ String _nav() {
 /// toque duplo que abre a imagem em tela cheia.
 String _figure(int i) => i == 1
     ? '<figure style="margin:1em 0;text-align:center">'
-          '<img src="mapa.png" style="max-width:100%" '
+          '<img src="mapa.png" style="display:block;margin:0 auto;max-width:100%;'
+          'max-height:20em" '
           'alt="Mapa da Ilha Galley, com curvas de nível e nomes de lugares"/>'
           '<figcaption>Mapa da Ilha Galley. Toque duas vezes para '
           'ampliar.</figcaption></figure>'
