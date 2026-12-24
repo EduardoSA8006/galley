@@ -2724,10 +2724,10 @@ própria.
   tela trava uma vez, na abertura. Com 12.000 células (6.000×2), em AOT num PC,
   uma unidade do layout leva 63 a 70 ms e a vista demora cerca de 10 s; com
   1.800, menos de 16 ms e cerca de 2 s, quase tudo espera entre quadros (fatias
-  de 4 ms). A unidade é a que junta o capítulo na página única da rolagem e a
-  corta em faixas (`_emitPage` e `_strips`), a mesma do leitor na rolagem
-  contínua, e cresce na proporção do tamanho. O R2/R3 da rolagem progressiva
-  pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
+  de 4 ms). A unidade é a que passa o capítulo inteiro ao cortador de faixas
+  (`drainTo` e `StripCutter`; medido antes dele, com `_emitPage` e `_strips`),
+  a mesma do leitor na rolagem contínua, e cresce na proporção do tamanho. O
+  R2/R3 da rolagem progressiva pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
   espera, a vista mostra o `placeholder` do app (sem ele, um indicador) e pode
   ser fechada.
 - **Célula com dezenas de milhares de palavras:** a medida é uma caixa de texto
@@ -2871,6 +2871,28 @@ zero no público dos apps):
   imagem já funciona.
 - **`grid` e colunas CSS:** 0 / 0 / 0.
 - **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
+
+## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
+
+Defeito antigo, achado na revisão da rolagem progressiva (R1); não vem dela.
+Com margem negativa enorme depois de um float, o mesmo capítulo quebra as
+linhas de um jeito ou de outro conforme o tamanho dos pedaços em que o texto é
+medido. Os pedaços seguem o orçamento de tempo, e refazer uma faixa que saiu da
+memória usa os maiores: num capítulo acima do teto de memória, o texto pode
+mudar de lugar ao voltar para ele.
+
+- **Caso mínimo:** `<span style="float:right">aaaa</span>`, 41 palavras,
+  `<div style="margin-top:-3000px"></div>` e mais 4 palavras.
+- **Causa:** `FloatContext.release` esquece os floats acima da última altura
+  medida, e o comentário dele já avisa que margem negativa que volta para cima
+  não os vê. Essa altura depende do pedaço. Sem o `release`, o caso mínimo e os
+  sorteados ficam iguais nos dois tamanhos.
+- **Alcance:** 8 de 400 capítulos com CSS ao acaso; nenhum dos 5.314 capítulos
+  de 320 livros públicos (4,4 milhões de linhas, tela de 340×600). Só a rolagem
+  foi medida.
+- **Ideia:** só soltar o float quando nada mais puder subir até ele (guardar os
+  que terminam até uma tela acima, como no limite de subida da rolagem), ou
+  fazer o piso não depender do pedaço. Medir o custo com muitos floats.
 
 ## Testes que dependem da carga da máquina (deixar robustos)
 
