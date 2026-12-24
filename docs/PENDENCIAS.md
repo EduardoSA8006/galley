@@ -2922,6 +2922,26 @@ públicos. Fora:
   não têm o espaço garantido.
 - **`%` nas larguras mínima e máxima da coluna** vale 0, como nos blocos.
 
+## Nota colada à palavra (0.3.0)
+
+A palavra e a nota (`palavra<sup>1</sup>`) só se separam onde um texto comum
+quebraria. Ficam de fora, por raros:
+
+- **Não cabem juntas na linha:** a palavra é partida, menos quando é curta
+  demais para isso (até três letras) ou em `white-space: pre` e `nowrap`. Aí a
+  nota desce sozinha, como antes. Várias notas seguidas mais largas que a
+  coluna também se separam entre si.
+- **U+00A0 em coluna de tabela muito estreita** (poucas letras): quando nem a
+  palavra cabe, ele pode ficar sozinho na linha, que parece vazia. Acontece
+  também sem nota.
+- **Parêntese aberto e espaço depois da nota** (`palavra<sup>1</sup>( outra`):
+  a linha ainda pode acabar na nota. Um texto comum não quebraria ali, mas a
+  medida para no primeiro espaço.
+- **CJK:** a nota pode começar a linha, como o mesmo texto sem `vertical-align`
+  no motor. Não foi comparado com o Chrome nem com o Kindle.
+- **Custo:** linear, mas uma palavra só com milhares de notas, em coluna muito
+  estreita, mede até cerca de 60 vezes os caracteres do texto comum.
+
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
