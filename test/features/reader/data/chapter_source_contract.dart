@@ -1026,6 +1026,131 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     });
   });
 
+  group('fragmento de tabela', () {
+    late EpubBook b;
+
+    setUp(() async {
+      b = await readerBook(
+        chapters: 2,
+        css:
+            'table{color:#123456;border:2px solid #aa0000}'
+            '.solta{float:right} .linha{display:inline-table}'
+            '.bloco{display:block}',
+        body: (_) =>
+            '<p id="antes">Antes.</p>'
+            '<table id="fora"><caption>Legenda</caption>'
+            '<tr><td>um</td><td><table id="dentro"><tr><td>dois</td></tr>'
+            '</table></td></tr></table>'
+            '<table id="solta" class="solta"><tr><td>três</td></tr></table>'
+            '<p><table id="linha" class="linha"><tr><td>quatro</td></tr>'
+            '</table></p>'
+            '<table id="bloco" class="bloco"><tr><td>cinco</td></tr></table>'
+            '<p>Depois.</p>',
+      );
+    });
+
+    tearDown(() => b.close());
+
+    Future<int> node(String id) async =>
+        (await source.chapter(0)).document.tree.elementById(id)!;
+
+    test('só as caixas da tabela, com o estilo, a paleta e uma época '
+        'próprios', () async {
+      await start(from: b);
+      final chapter = await source.chapter(0);
+      final table = await node('fora');
+      final f = (await source.tableFragment(0, table))!;
+      final tree = f.document.tree;
+      expect(boxesText(tree, f.boxes!), 'Legendaumdois');
+      final root = f.boxes!.root;
+      expect(root, isA<TableBox>());
+      expect(root.node, table);
+      // O estilo da raiz é o da tabela: a borda e a cor dela não se perdem.
+      expect(root.style, chapter.styled.elementStyles[table]);
+      _expectSameStyle(f.styled, chapter.styled);
+      expect(f.colors, chapter.colors);
+      expect(f.styleEpoch, isNot(chapter.styleEpoch));
+      expect(await source.colors(0, f.styleEpoch), isNotNull);
+    });
+
+    test('aninhada: só a pedida; float e em linha saem como tabela', () async {
+      await start(from: b);
+      for (final (id, text) in [
+        ('dentro', 'dois'),
+        ('solta', 'três'),
+        ('linha', 'quatro'),
+      ]) {
+        final table = await node(id);
+        final f = (await source.tableFragment(0, table))!;
+        expect(f.boxes!.root, isA<TableBox>(), reason: id);
+        expect(f.boxes!.root.node, table, reason: id);
+        expect(boxesText(f.document.tree, f.boxes!), text, reason: id);
+      }
+    });
+
+    test('nó que não é tabela, ou fora da faixa → null', () async {
+      await start(from: b);
+      final tree = (await source.chapter(0)).document.tree;
+      final p = tree.elementById('antes')!;
+      for (final n in [
+        p,
+        p + 1, // o texto dele
+        tree.elementById('bloco')!,
+        0,
+        -1,
+        tree.nodeCount,
+        1 << 40,
+      ]) {
+        expect(await source.tableFragment(0, n), isNull, reason: '$n');
+      }
+    });
+
+    test('spine inválido → InvalidPositionException', () async {
+      await start(from: b);
+      for (final spine in [-1, 2]) {
+        await expectLater(
+          source.tableFragment(spine, 0),
+          throwsA(isA<InvalidPositionException>()),
+        );
+      }
+    });
+
+    test('restyle no meio: o próximo pedido vem com o estilo novo', () async {
+      await start(from: b);
+      final table = await node('fora');
+      final before = source.tableFragment(0, table);
+      final kind = source.restyle(
+        const ReaderPreferences(fontSize: Preference(2)),
+        kLayoutTestEnvironment,
+      );
+      final old = (await before)!;
+      expect(await kind, RestyleKind.metrics);
+      final now = (await source.tableFragment(0, table))!;
+      expect(now.styleEpoch, isNot(old.styleEpoch));
+      final chapter = await source.chapter(0);
+      _expectSameStyle(now.styled, chapter.styled);
+      expect(await source.colors(0, now.styleEpoch), isNotNull);
+    });
+
+    test('worker cai durante o pedido: o pedido é refeito', () async {
+      await start(from: b);
+      final table = await node('fora');
+      crash(source, true);
+      final f = await source.tableFragment(0, table);
+      expect(f!.boxes!.root.node, table);
+    });
+
+    test('fonte descartada → BookClosedException', () async {
+      await start(from: b);
+      final table = await node('fora');
+      await source.dispose();
+      await expectLater(
+        source.tableFragment(0, table),
+        throwsA(isA<BookClosedException>()),
+      );
+    });
+  });
+
   group('busca', () {
     SupervisedChapterSource sup() => source as SupervisedChapterSource;
 

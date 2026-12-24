@@ -94,6 +94,37 @@ final class ChapterColors {
     return table.build(_pageBackground(current, reps.htmlNode, reps.bodyNode));
   }
 
+  /// Esta paleta com o fundo da página trocado pelo que há atrás do elemento
+  /// [node] no livro: o do app ([fallback]), o da página e os fundos dos
+  /// ancestrais, um sobre o outro, como o layout os pinta. [layoutStyles] é o estilo em
+  /// cujos índices está a paleta, e [tree], a árvore dele.
+  ChapterColors behind(
+    int node, {
+    required StyledDocument layoutStyles,
+    required DocumentTree tree,
+    required int fallback,
+  }) {
+    final (html, body) = _pageElements(tree);
+    int? of(int n) => n >= 0 && n < layoutStyles.elementStyles.length
+        ? background(layoutStyles.elementStyles[n])
+        : null;
+    final layers = <int>[];
+    for (var n = tree.parentOf(node); n > 0; n = tree.parentOf(n)) {
+      // O do `html` é o da página; sem ele, o do `body` também.
+      if (n == html || n == body && of(html) == null) continue;
+      final argb = of(n);
+      if (argb == null) continue;
+      final style = layoutStyles.styles[layoutStyles.elementStyles[n]];
+      if (_paintsBox(style[PropertyId.display])) layers.add(argb);
+    }
+    // Opaca: é pintada na vista toda e de novo em cada faixa.
+    var color = _over(pageBackground ?? fallback, fallback);
+    for (final argb in layers.reversed) {
+      color = _over(argb, color);
+    }
+    return ChapterColors._(_text, _decoration, _background, _borders, color);
+  }
+
   final Uint32List _text;
   final Uint32List _decoration;
 
@@ -283,6 +314,32 @@ int? _argb(CssValue v) => v is CssColor ? v.argb : null;
 /// ARGB de uma cor com alfa > 0 (o fundo que o layout pinta), ou `null`.
 int? _visible(CssValue v) =>
     v is CssColor && (v.argb >>> 24) != 0 ? v.argb : null;
+
+/// Um elemento com este `display` tem caixa própria, em que o layout pinta o
+/// fundo atrás de uma tabela de dentro dele.
+bool _paintsBox(CssValue display) =>
+    display is! CssKeyword ||
+    !const {
+      CssKeywords.inline,
+      CssKeywords.contents,
+      CssKeywords.ruby,
+      CssKeywords.tableRowGroup,
+      CssKeywords.tableHeaderGroup,
+      CssKeywords.tableFooterGroup,
+    }.contains(display.id);
+
+/// A cor [top] pintada sobre [bottom] (ARGB, alfa não multiplicado).
+int _over(int top, int bottom) {
+  final a = top >>> 24;
+  if (a == 0xFF) return top;
+  final under = (bottom >>> 24) * (0xFF - a) ~/ 0xFF;
+  final alpha = a + under;
+  if (alpha == 0) return 0;
+  int channel(int shift) =>
+      (((top >> shift) & 0xFF) * a + ((bottom >> shift) & 0xFF) * under) ~/
+      alpha;
+  return alpha << 24 | channel(16) << 16 | channel(8) << 8 | channel(0);
+}
 
 /// O elemento raiz e o `body` filho dele (−1 se faltar), como o construtor
 /// de caixas os acha.
