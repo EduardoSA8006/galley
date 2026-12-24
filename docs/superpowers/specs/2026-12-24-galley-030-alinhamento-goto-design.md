@@ -1,7 +1,7 @@
 # Onde o trecho aparece depois do `goTo` (#88)
 
-Data: 2026-12-24. Estado: **escrito, espera a aprovação do usuário**. As decisões de base foram aprovadas em
-2026-12-24. **(minha)** marca escolha do autor da spec que o usuário ainda não viu.
+Data: 2026-12-24. Estado: **aprovado pelo usuário em 2026-12-24**. **(minha)** marca escolha do autor
+da spec.
 
 Parte da rolagem progressiva completa. Nada aqui foi testado em aparelho.
 
@@ -71,8 +71,8 @@ continua a devolver o lugar assentado. Abrir o livro num lugar salvo conta como 
 mexer. Hoje, girar no fim do livro para uma tela mais alta o muda e emite um `PageChanged`; isto fecha essa pendência.
 
 **Salto durante um arremesso.** Hoje o salto pousa, mas a inércia segue dali e o alvo se perde sem ninguém tocar na
-tela. Um salto pedido pelo app para a inércia antes de pousar; um dedo arrastando continua a vencer. **Proposta, a
-confirmar com o usuário.**
+tela. Um salto pedido pelo app para a inércia antes de pousar; um dedo arrastando continua a vencer.
+Confirmado pelo usuário.
 
 **Para construir:**
 

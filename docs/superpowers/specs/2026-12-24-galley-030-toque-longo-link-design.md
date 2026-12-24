@@ -1,7 +1,7 @@
 # Toque longo em link na 0.3.0
 
-Data: 2026-12-24. Estado: **escrito, espera a aprovação do usuário**. As decisões de base foram aprovadas em
-2026-12-24. **(minha)** marca escolha do autor da spec que o usuário ainda não viu.
+Data: 2026-12-24. Estado: **aprovado pelo usuário em 2026-12-24**. **(minha)** marca escolha do autor
+da spec.
 
 Spec irmã do toque duplo: `2026-12-23-galley-030-ampliar-imagem-tabela-design.md`. Nada aqui foi testado em aparelho
 nem com leitor de tela real.
