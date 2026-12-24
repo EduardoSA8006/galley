@@ -44,7 +44,9 @@ OpfDocument parseOpf(
       .where((e) => isOpfElement(e, 'metadata'))
       .firstOrNull;
   final metadata = parseOpfMetadata(
-    metadataElement ?? XmlElement(XmlName('metadata')),
+    // Lista comum, e não a `const` do construtor: com os dois tipos, o AOT
+    // deixa de fixar a chamada, e toda leitura de XML custava +0,3%.
+    metadataElement ?? XmlElement(XmlName('metadata'), attributes: []),
     version: version,
     uniqueIdentifierId: package.getAttribute('unique-identifier'),
     packageLanguage: xmlLang(package),
