@@ -534,8 +534,8 @@ Floats (Task 9):
 - Faltam testes de `clear` com float adiado para a página seguinte.
 
 Tabelas (Task 10):
-- `%` de célula ignorado no algoritmo automático; `height` da tabela (que
-  vale como mínimo) e `height` em `%` da linha ignorados.
+- `height` da tabela (que vale como mínimo) e `height` em `%` da linha
+  ignorados.
 - No colapso, o recuo do conteúdo usa a maior borda da linha da grade
   inteira, não os segmentos da própria célula.
 - Legenda no topo é uma unidade separada da primeira linha: pode ficar
@@ -2764,10 +2764,27 @@ Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livro
   Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
 - **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
   o que falta está em "Contadores do CSS".
-- **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
-  `TableTapped` dos eventos novos.
+- **Tabelas:** largura de célula em `%` (feito; ver "`%` em célula e coluna") e
+  o `TableTapped` dos eventos novos.
 
 O resto está em "Fora da 0.3.0".
+
+### `%` em célula e coluna (PR 10)
+
+Feito, pelas regras da §4 da spec `2026-12-23-galley-030-sp8-recorte-design.md`.
+Limites:
+
+- **Conteúdo que sai da célula:** se um marcador de lista, recuo ou margem
+  negativa passa do padding de alguma célula, os `%` da tabela não contam. Os
+  navegadores os aplicam, e o texto pode cobrir a coluna vizinha.
+- **`%` ao lado de largura em px:** o px continua valendo como mínimo da coluna;
+  nos navegadores, não. `50%` e `300px` em 340 px dão 40 e 300, e lá, 170 e 170.
+- **Sobra entre colunas sem `%`:** as de largura em px também a recebem; nos
+  navegadores, só se não houver outra.
+- **`%` não cede ao não caber:** se as larguras em px não cabem, ou se palavras
+  se partem, a tabela segue o caminho de antes, sem os `%`.
+- **Direita para a esquerda:** a tabela não é espelhada (a primeira coluna fica à
+  esquerda), com `%` ou sem.
 
 ### Conteúdo fora da tela (PR 1)
 
