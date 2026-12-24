@@ -1400,6 +1400,70 @@ void main() {
       await r.close();
     });
 
+    for (final (name, theme) in const <(String, ReaderTheme?)>[
+      ('sem tema', null),
+      // Os do app de exemplo.
+      (
+        'claro',
+        ReaderTheme(background: 0xFFFFFFFF, text: 0xFF1A1A1A, link: 0xFF1A5FB4),
+      ),
+      (
+        'sépia',
+        ReaderTheme(background: 0xFFF4ECD8, text: 0xFF5B4636, link: 0xFF8A4B14),
+      ),
+      (
+        'escuro',
+        ReaderTheme(background: 0xFF121212, text: 0xFFD6D6D6, link: 0xFF8AB4F8),
+      ),
+      // O texto no limite de leitura (4,5:1).
+      (
+        'pouco contraste',
+        ReaderTheme(background: 0xFFFFFFFF, text: 0xFF767676, link: 0xFF767676),
+      ),
+    ]) {
+      testWidgets('o indicador tem contraste de 3:1 ou mais: $name', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, _wide(5, 5));
+        if (theme != null) {
+          r.h.controller.preferences = ReaderPreferences(
+            theme: Preference(theme),
+          );
+          await r.settle();
+        }
+        final gate = r.h.source.holdTable = Completer<void>();
+        await r.pumpFree(
+          GalleyTableView(
+            controller: r.h.controller,
+            table: await r.table('t'),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 310));
+        final painted = <Symbol, Color>{};
+        expect(
+          find.descendant(
+            of: inView(TableSpinner),
+            matching: find.byType(CustomPaint),
+          ),
+          paints..everything((method, arguments) {
+            for (final paint in arguments.whereType<Paint>()) {
+              painted[method] = paint.color;
+            }
+            return true;
+          }),
+        );
+        final disc = painted[#drawCircle]!;
+        final arc = Color.alphaBlend(painted[#drawArc]!, disc);
+        final (a, b) = (arc.computeLuminance(), disc.computeLuminance());
+        final contrast = (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
+        expect(disc.a, 1);
+        expect(contrast, greaterThanOrEqualTo(3));
+        gate.complete();
+        await r.settle();
+        await r.close();
+      });
+    }
+
     testWidgets('sem placeholder: pronta antes de 300 ms, nada pisca', (
       tester,
     ) async {

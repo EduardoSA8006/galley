@@ -117,8 +117,9 @@ Size _visibleSize(BuildContext context, BoxConstraints constraints) {
 }
 
 /// Um arco que gira, na cor do texto do tema sobre um disco da cor do fundo:
-/// legível também com o app de outra cor em volta. Parado se o sistema pede
-/// sem animações.
+/// legível também com o app de outra cor em volta. A cor vai inteira, porque
+/// translúcida o contraste cai abaixo de 3:1 no sépia. Parado se o sistema
+/// pede sem animações.
 @internal
 class TableSpinner extends StatefulWidget {
   /// Um indicador de [color] sobre [background].
@@ -189,7 +190,7 @@ final class _SpinnerPainter extends CustomPainter {
         1.5 * math.pi,
         false,
         Paint()
-          ..color = color.withValues(alpha: 0.6)
+          ..color = color
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2
           ..strokeCap = StrokeCap.round,
