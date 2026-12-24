@@ -211,6 +211,8 @@ void main() {
   group('alvo pronto só na faixa final', () {
     final tall = List.filled(60, _p(2)).join();
     final after = List.filled(80, _p(2)).join();
+    const verse =
+        '<span style="margin-left:1em">aaaa aaaa</span><br/>aaaa aaaa<br/>';
     // Colunas de 150 px: 18 caracteres por linha.
     final cases = <String, String>{
       'fim de um float alto com texto ao lado':
@@ -227,6 +229,15 @@ void main() {
       'primeiro de dois floats altos':
           '<div style="float:left;width:150px">$tall<p>zzz fim</p></div>'
           '<div style="float:left;width:150px">$tall</div>$after',
+      // As formas dos dois capítulos do corpus público em que a regra antiga
+      // mais errava, com texto inventado.
+      'poema bilíngue em duas colunas de tabela':
+          '${_p(3)}<table><tr><td style="width:40%"><p>${verse * 90}<b>zzz '
+          'fim</b></p></td><td style="width:40%"><p>${verse * 90}</p></td>'
+          '</tr></table>$after',
+      'poema num div inline-block entre parágrafos':
+          '${_p(3)}<div style="display:inline-block;margin-bottom:1em">'
+          '<p>${verse * 90}</p><p>zzz fim</p></div>$after',
     };
     cases.forEach((name, body) {
       test(name, () async {
