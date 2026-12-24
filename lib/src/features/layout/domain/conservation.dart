@@ -288,12 +288,22 @@ const _Side _noSide = (width: 0, style: 0, color: 0);
 
 /// Caixa decorada esperada.
 final class _Deco {
-  _Deco(this.node, this.background, this.sides, {this.collapsed = false});
+  _Deco(
+    this.node,
+    this.background,
+    this.sides, {
+    this.hasBackground = false,
+    this.collapsed = false,
+  });
 
   final int node;
 
   /// Cor ARGB do fundo, ou `null`.
   final int? background;
+
+  /// O livro dá fundo à caixa: o item dela é cobrado mesmo quando o tema o
+  /// deixa transparente ([background] `null`).
+  final bool hasBackground;
 
   /// Os lados (topo, direita, baixo, esquerda). Tabela com bordas
   /// colapsadas ([collapsed]): os da própria tabela, que cobram as linhas
@@ -584,7 +594,9 @@ final class _Checker {
     bool borders = true,
     bool collapsed = false,
   }) {
-    final bg = background ? _background(s) : null;
+    final hasBackground =
+        background && styled.hasBackground(styled.elementStyles[node]);
+    final bg = hasBackground ? _background(s) : null;
     final sides = List<_Side>.filled(4, _noSide);
     final textColor = s[PropertyId.color];
     var any = false;
@@ -606,8 +618,14 @@ final class _Checker {
         any = true;
       }
     }
-    if (bg == null && !any) return null;
-    final d = _Deco(node, bg, sides, collapsed: collapsed);
+    if (!hasBackground && !any) return null;
+    final d = _Deco(
+      node,
+      bg,
+      sides,
+      hasBackground: hasBackground,
+      collapsed: collapsed,
+    );
     _decos.add(d);
     return d;
   }
@@ -673,8 +691,13 @@ final class _Checker {
     }
     // Fundo do `body` propagado para a página quando o `html` não tem.
     final html = container != docElement ? rootStyle : null;
-    final propagated = _background(html) == null;
-    if (!_hidden(s)) _deco(container, s, background: !propagated);
+    // Pelo livro, não pelo tema (como no layout): o fundo que o tema dá à
+    // raiz e ao `body` é o da página, fora dos itens.
+    final paints =
+        html != null &&
+        styled.hasBackground(styled.elementStyles[docElement]) &&
+        styled.hasBackground(styled.elementStyles[container]);
+    if (!_hidden(s)) _deco(container, s, background: paints);
     _pseudo(container);
     final rootFlags = _zeroSized(s) ? _zeroBox : 0;
     var flags = rootFlags;
@@ -1701,7 +1724,7 @@ final class _Checker {
       // (só quando o meio pinta algo: fundo, ou borda dos lados fora do
       // modelo colapsado).
       final middle =
-          d.background != null ||
+          d.hasBackground ||
           (!d.collapsed && (d.sides[1].width > 0 || d.sides[3].width > 0));
       for (var k = 1; middle && k < items.length; k++) {
         final gap = items[k].$1 - items[k - 1].$1;
@@ -1718,8 +1741,12 @@ final class _Checker {
         // Tabela com bordas colapsadas: o fundo e as linhas de fora da
         // grade dos lados em que ela tem borda (o traço é centrado na linha
         // e pode passar do recorte: basta aparecer).
-        if (d.background != null &&
-            !items.any((e) => _paintedBackground(e.$2) == d.background)) {
+        if (d.hasBackground &&
+            !items.any(
+              (e) =>
+                  e.$2.hasBackground &&
+                  _paintedBackground(e.$2) == d.background,
+            )) {
           _decoMissing(d, 'sem o fundo');
         }
         if (d.sides[0].width > 0 &&
@@ -1791,6 +1818,7 @@ final class _Checker {
       }
       final signature = items.any(
         (e) =>
+            (e.$2.hasBackground || !d.hasBackground) &&
             _paintedBackground(e.$2) == d.background &&
             _sameSide(e.$2.sides[1], 1, d.sides[1]) &&
             _sameSide(e.$2.sides[3], 3, d.sides[3]),

@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,21 @@ String _describe(ReaderEvent e) => switch (e) {
   ExternalLinkTapped() => 'external',
   PositionSettled() => 'settled',
   BookEndReached() => 'end',
+  ImageActivated() => 'image',
 };
+
+ReaderImage _image({
+  String href = 'm.png',
+  int node = 3,
+  Size size = const Size(20, 10),
+  String? book = 'aa',
+}) => ReaderImage(
+  href: href,
+  position: DocumentPosition(0, node, 0, href: 'c0.xhtml'),
+  naturalSize: size,
+  load: () async => Uint8List(0),
+  bookFingerprint: book,
+);
 
 void _equalPair(Object a, Object b, Object different) {
   expect(a, b);
@@ -44,6 +59,22 @@ void main() {
       InteractionKind.speech,
       InteractionKind.key,
     ]);
+  });
+
+  test('ReaderImage: igual pelo lugar e pelo livro, com outro load', () {
+    _equalPair(_image(), _image(size: const Size(1, 1)), _image(node: 4));
+    expect(_image(), isNot(_image(href: 'n.png')));
+    expect(_image(), isNot(_image(book: 'bb')));
+    const rect = Rect.fromLTWH(0, 0, 10, 10);
+    _equalPair(
+      ImageActivated(image: _image(), anchorRect: rect),
+      ImageActivated(image: _image(), anchorRect: rect),
+      ImageActivated(image: _image(), anchorRect: Rect.zero),
+    );
+    expect(
+      _describe(ImageActivated(image: _image(), anchorRect: rect)),
+      'image',
+    );
   });
 
   test('igualdade por valor de estilo e marcação', () {

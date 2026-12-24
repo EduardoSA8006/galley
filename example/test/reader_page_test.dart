@@ -205,7 +205,11 @@ class _Harness {
   bool get barsVisible => container.read(barsVisibleProvider);
 
   Future<void> showBars() async {
-    if (barsVisible) return;
+    if (barsVisible) {
+      // Já na tela, mas podem sumir antes do próximo toque: recomeça os 3 s.
+      container.read(barsVisibleProvider.notifier).show();
+      return;
+    }
     await tester.tapAt(tester.getCenter(find.byType(GalleyReader)));
     await tester.pump();
     expect(barsVisible, isTrue);
@@ -269,8 +273,15 @@ void main() {
     await h.start();
     await h.openReader();
     await h.until(() => h.state.estimatedTotalPages > 2);
+    // Espera a virada acabar: um toque no meio dela só a assenta. Se abrir o
+    // livro passou dos 3 s das barras, o toque que as mostra se perderia.
+    var settled = false;
+    final events = h.controller.events.listen((e) {
+      if (e is PositionSettled) settled = true;
+    });
+    addTearDown(events.cancel);
     unawaited(h.controller.next());
-    await h.until(() => h.state.page == 2);
+    await h.until(() => settled && h.state.page == 2);
     final before = h.state.position;
     await h.showBars();
     await tester.tap(find.byKey(const Key('reader-preferences')));
@@ -451,6 +462,47 @@ void main() {
     await h.settleSheet();
     expect(find.text('Ir para a nota'), findsOneWidget);
     expect(find.byType(GalleyNoteView), findsOneWidget);
+  });
+
+  testWidgets('toque duplo numa imagem a abre em tela cheia; fechar volta ao '
+      'livro', (tester) async {
+    final h = _Harness(tester);
+    await h.start();
+    await h.openReader();
+    // O mapa abre o segundo capítulo.
+    unawaited(h.controller.goToSpine(1));
+    await h.until(() => h.state.chapter?.spineIndex == 1);
+    // A animação da virada termina.
+    await h.settleSheet();
+    final place = h.state.resumePosition;
+    // O meio dele: entre o título e a legenda, longe das bordas de virar.
+    final reader = h.readerRect;
+    final at = Offset(reader.center.dx, reader.top + reader.height * 0.4);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(at);
+    await tester.pump();
+    await h.until(() => _shows('image-viewer'));
+    await h.settleSheet();
+    await h.until(() => find.byType(RawImage).evaluate().isNotEmpty);
+    await h.until(
+      () => tester.widget<RawImage>(find.byType(RawImage)).image != null,
+    );
+    expect(find.bySemanticsLabel(RegExp('^Mapa da Ilha')), findsOneWidget);
+    // O toque duplo da página amplia.
+    final viewer = tester.widget<InteractiveViewer>(
+      find.byType(InteractiveViewer),
+    );
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 2.5);
+    await tester.tap(find.byKey(const Key('image-viewer-close')));
+    await h.until(() => !_shows('image-viewer'));
+    expect(h.state.status, isA<ReaderReady>());
+    expect(h.state.resumePosition, place);
   });
 
   testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (

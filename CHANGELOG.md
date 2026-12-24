@@ -4,7 +4,8 @@
 
 * `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
 * `GalleyController.progressOf(position)` and `GalleyController.chapterOf(position)` give the reading progress and the chapter (with its table-of-contents entry) of any position, such as a bookmark, a highlight or a search result, without going there. `progressOf` uses the calculation of `ReaderState.progress` and returns `null`, never a guess, until the page estimate of the book arrives; `chapterOf` answers as soon as the book is open. The `href` of the position wins over its index, and one that is not in the book gives `null` (#39).
-* Added BookEndReached, emitted once per opened book when the reader reaches its end.
+* Added `BookEndReached`, emitted once per opened book when the reader reaches its end. A `switch` that lists every `ReaderEvent` subtype needs the new case.
+* Added `GalleyReader.doubleTapTargets`: a double tap on an image emits `ImageActivated`, with the image path, its alternative text, its rectangle and `load()` for the original bytes. Off by default; when on, only a tap on an image waits for a possible second tap. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 
 ### Changed
 
@@ -17,11 +18,13 @@
 ### Fixed
 
 * Fixed the horizontal `padding` and `margin` of inline elements (`span`, `a`, `code`…) being ignored, which glued together the columns of some tables and removed the indentation of poems, indexes and tables of contents that rely on it. If any space at the start of an element is wider than half of the text column, or does not fit in its block or table cell, all of them are ignored in that paragraph, since they were meant for a wider page.
+* Fixed images with `object-fit` (`contain`, `cover`, `none`, `scale-down`), or with both `width` and `height` attributes, being stretched to fill their box.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
+* Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme, except in books whose own CSS changes the layout with `prefers-color-scheme`. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text, but one saved right after a table may open one page earlier.
 
 ## 0.2.5
 
