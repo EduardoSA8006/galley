@@ -976,7 +976,8 @@ final class FlowLayouter {
           final y = outer.clearY(clear);
           if (y > ctx.y + ctx.strutPos + ctx.strutNeg) {
             _resolve(ctx);
-            ctx.y = y;
+            // O limite de subida pode tê-lo deixado abaixo dos floats.
+            ctx.y = _limited(ctx) ? math.max(ctx.y, y) : y;
           }
         }
         if (bfc && !outer.isEmpty) {

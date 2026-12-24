@@ -159,6 +159,15 @@ void main() {
     );
   });
 
+  test('`clear` de um float antigo não leva o bloco acima do limite', () {
+    final r = _check(
+      '<div style="float:left;width:50px;height:50px"></div>${_ps(120)}'
+      '<div style="clear:both;margin-top:-6900px">zzz</div>${_ps(3)}',
+    );
+    // O primeiro parágrafo, ao lado do float, tem uma linha a mais.
+    expect(r.topOf('zzz'), closeTo((120 * 3 + 1) * 19.2 - _screen, 0.01));
+  });
+
   for (final (name, html) in [
     (
       'float',
