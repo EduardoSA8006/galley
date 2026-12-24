@@ -171,6 +171,21 @@ String _tallCell(math.Random rnd) {
       '<td>aaaa</td></tr></table>';
 }
 
+/// Célula mais alta que a página com uma linha só de `inline-block` altos
+/// (#133), um ou dois lado a lado, nas duas direções. Gerador à parte, como
+/// [_tallCell].
+String _tallBlocks(math.Random rnd) {
+  String block() =>
+      '<div style="display:inline-block;width:${60 + rnd.nextInt(90)}px;'
+      'font-size:${9 + rnd.nextInt(12)}px;margin:${rnd.nextInt(12)}px 0;'
+      '${rnd.nextBool() ? 'vertical-align:top;' : ''}'
+      '${rnd.nextBool() ? 'border:1px solid;' : ''}">'
+      '${_words(rnd, 100 + rnd.nextInt(200))}</div>';
+  return '<table dir="${rnd.nextBool() ? 'rtl' : 'ltr'}"><tr><td>'
+      '<div>${block()}${rnd.nextBool() ? ' ${block()}' : ''}</div>'
+      '<p>${_words(rnd, rnd.nextInt(90))}</p></td><td>aaaa</td></tr></table>';
+}
+
 /// Tabela com `%` em células e colunas, com outra dentro ou não. Gerador à
 /// parte, como [_tallCell]. A tabela em float fica de fora: mais alta
 /// que a página, é recortada no meio de uma linha, com `%` ou sem.
@@ -298,7 +313,8 @@ void _expectInvariant(int from, int to) {
     final src =
         '${_gen(math.Random(seed), 0)}'
         '${_tallCell(math.Random(seed * 31 + 5))}'
-        '${_percentTable(math.Random(seed * 37 + 3))}<p>fim</p>';
+        '${_percentTable(math.Random(seed * 37 + 3))}'
+        '${_tallBlocks(math.Random(seed * 41 + 7))}<p>fim</p>';
     final ref = _run(src, () => 6000);
     final rnd = math.Random(seed * 7 + 1);
     final variants = <String, int Function()>{

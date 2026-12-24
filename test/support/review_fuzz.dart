@@ -887,7 +887,7 @@ void reviewFuzz({
 }
 
 /// Fatias de cada semente no job `heavy`: o CI reparte os testes de cada
-/// arquivo entre as 4 fatias (`--total-shards 4`), então a fatia `k` roda
+/// arquivo entre as fatias (`--total-shards`), então a fatia `k` roda
 /// o `k`-ésimo quarto de cada semente.
 const int kReviewFuzzSlices = 4;
 
