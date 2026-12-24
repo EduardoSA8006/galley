@@ -58,7 +58,7 @@ await controller.goToTocEntry(book.navigation.toc.first);
 
 ## Page number and progress
 
-`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. `progress` is that of the start of the page, and before the estimate of the whole book arrives it only counts what is laid out (see [Save](reading-position.md#save)). The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
+`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. `progress` is that of the start of the page, and before the estimate of the whole book arrives it only counts what is laid out (see [Save](reading-position.md#save)). In scroll mode, `pagesLeftInChapter` is `null` while the chapter is still being laid out. The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart

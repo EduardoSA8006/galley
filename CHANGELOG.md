@@ -21,6 +21,8 @@
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
+* Fixed scroll mode showing nothing until a whole chapter was laid out. Text now appears as soon as the reading position is ready, however long the chapter is (#134).
+* Fixed a change of font, margins or screen size in scroll mode waiting for the whole chapter. The previous text stays on screen until the new one is ready (#115).
 
 ## 0.2.5
 

@@ -419,10 +419,6 @@ Paginação, janela e rolagem:
   entre sessões, por livro e configuração; ou mostrar uma página provisória a
   partir do alvo e trocá-la quando a paginação chegar, o que muda o corte das
   páginas.
-- **Na rolagem, a 1ª faixa só sai no fim do capítulo:** o fluxo sem páginas
-  emite a página única em `_finish`, fatiada em faixas depois (`_addScroll`).
-  Desde a 0.2.5 cada parágrafo é medido uma vez, e não duas (#111), mas
-  publicar antes exige cortar no trecho já assentado (D5).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
   inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
@@ -2835,6 +2831,22 @@ zero no público dos apps):
   imagem já funciona.
 - **`grid` e colunas CSS:** 0 / 0 / 0.
 - **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
+
+### Rolagem progressiva (#134, #115)
+
+- **Começar a montar o capítulo na posição de leitura:** issue própria (texto em
+  `.superpowers/release-0.3.0/issue-abrir-no-meio.md`; pôr o número).
+- **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
+  troca volta à posição de antes. Se ela sai das faixas já pintadas, o
+  esqueleto lê o índice novo (`_pageOf` ignora a geração).
+- **Fatia de 12 ms na abertura** (opção c): só depois de medir em aparelho. Na
+  sonda, o meio cai de 17 para 7 quadros.
+- **#66** (texto em duas etapas): some desde a 0.2.3 nas sondas; falta conferir
+  em aparelho.
+- **Tabela, float ou `inline-block` que ocupa o capítulo inteiro** ainda aparece
+  só quando pronto.
+- **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
+  fim, não a do começo.
 
 ## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
 
