@@ -2679,8 +2679,9 @@ renderizar não pode sentir nada:
   - Limite aceito: um toque numa imagem seguido, em menos de 300 ms, de um
     arraste ou toque longo começado na mesma imagem não chega ao `onTap` (o
     gesto seguinte funciona). É o comportamento do toque duplo do Flutter.
-  - O livro de exemplo não tem imagem: o visualizador do app de exemplo só
-    aparece com outro livro (o teste monta um).
+  - `object-fit` com um `GalleyImageDecoder` do app: o gancho recebe o tamanho
+    da caixa, sem saber do `object-fit`; se decodificar nesse tamanho exato, a
+    imagem ainda sai esticada. `object-position` não é aplicado (centrada).
 - **`TableTapped`** (toque longo numa tabela espremida ou larga): o leitor
   de celular não lê bem a tabela reduzida. O evento traz o retângulo e um
   meio de o app mostrá-la na largura natural com rolagem lateral
