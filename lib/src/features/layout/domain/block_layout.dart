@@ -106,6 +106,7 @@ import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/overflow_word.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/strip_cutter.dart';
 import 'package:galley/src/features/layout/domain/table_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
@@ -231,6 +232,8 @@ final class FlowLayouter {
     this.originLeft = 0,
     this.originTop = 0,
     this.unpagedBreakGap = 0,
+    this.riseLimit = double.infinity,
+    this.toStrips = false,
     this.warmIntrinsics = true,
   }) : chunkChars = context.chunkChars,
        contentWidth = _area(contentWidth),
@@ -301,6 +304,16 @@ final class FlowLayouter {
   /// algum conteúdo vira este espaço vertical, em px, somado depois das
   /// margens pendentes (o paginador passa 2em da fonte da raiz).
   final double unpagedBreakGap;
+
+  /// Sem páginas: o quanto o conteúdo seguinte pode subir (margem negativa)
+  /// acima do ponto mais baixo a que o fluxo principal já chegou, em px; o
+  /// que subiria mais desce ([DiagnosticCodes.layoutContentLimited]), como
+  /// no topo de uma página. É o que deixa mostrar o começo de um capítulo
+  /// antes do fim dele ([settledY]). Infinito: sem limite.
+  final double riseLimit;
+
+  /// Sem páginas: o conteúdo sai por [drainTo], não numa [FlowPage] no fim.
+  final bool toStrips;
 
   /// Mede as larguras intrínsecas em unidades antes de abrir um bloco que
   /// pode pedi-las ([_startWarm], Task 16b). `false` só em testes: o
@@ -499,6 +512,7 @@ final class FlowLayouter {
         _cut(_pageTop + fragmentainerHeight);
       }
     }
+    if (toStrips) return;
     final out = _rootCtx.out;
     if (_pageHasContent || out.entries.any((e) => e != null)) {
       final h = fragmentainerHeight.isFinite
@@ -528,6 +542,293 @@ final class FlowLayouter {
     final pages = (_pendingFloats.first.minY - _pageTop) / h;
     if (!pages.isFinite || pages < 2) return;
     _pageTop += (pages.floor() - 1) * h;
+  }
+
+  // ------------------------------------------------------ rolagem em partes
+
+  /// O ponto mais baixo a que o fluxo principal já chegou.
+  double _low = 0;
+  double _lowest() {
+    final y = _rootCtx.y;
+    if (y > _low) _low = y;
+    return _low;
+  }
+
+  /// O topo acima do qual nada entra no fluxo principal: o da página ou, sem
+  /// páginas, o de [riseLimit].
+  double get _ceiling => riseLimit == double.infinity
+      ? _pageTop
+      : math.max(_pageTop, _lowest() - riseLimit);
+
+  /// Entradas do fluxo principal já entregues, a ordem de pintura das que
+  /// eram lugares reservados e as que ganharam tamanho depois.
+  int _drained = 0;
+  final Map<int, int> _slotOrders = {};
+  final List<(int, BoxDecorationItem)> _lateBoxes = [];
+
+  /// O capítulo tem marcador de lista.
+  bool get hasMarkers {
+    final stack = <LayoutBox>[tree.root];
+    while (stack.isNotEmpty) {
+      switch (stack.removeLast()) {
+        case final BlockBox b:
+          if (b.kind == BlockKind.listItem && b.markerText != null) {
+            return true;
+          }
+          stack.addAll(b.children);
+        case FloatBox(:final content):
+          stack.add(content);
+        case TableBox(:final rows, :final caption):
+          stack.addAll(rows);
+          if (caption != null) stack.add(caption);
+        case TableRowBox(:final cells):
+          stack.addAll(cells);
+        case InlineContentBox(:final segments):
+          for (final s in segments) {
+            if (s is AtomicSegment) stack.add(s.box);
+          }
+        case ImageBox():
+          break;
+      }
+    }
+    return false;
+  }
+
+  /// Até onde o fluxo principal já desceu, na faixa contínua (com
+  /// [originTop]).
+  double get reachedY => originTop + _lowest();
+
+  /// O fim do conteúdo posto, na faixa contínua.
+  double get contentBottom =>
+      originTop + math.max(1.0, math.max(_rootCtx.y, _flowFloatBottom));
+
+  /// Já há conteúdo que dá o início do capítulo ([contentStart]).
+  bool get hasStart => _pageStart != null || _carryStart != null;
+
+  /// O início do capítulo: o do primeiro conteúdo.
+  DocumentPosition get contentStart =>
+      _pageStart ??
+      _carryStart ??
+      DocumentPosition(spineIndex, tree.root.node, 0);
+
+  /// Nada que ainda vai ser posto muda o que está acima daqui, na faixa
+  /// contínua (com [riseLimit]). Além do limite de subida, seguram as caixas
+  /// abertas cujo desenho em cima depende do que falta: o marcador de lista
+  /// por pôr, o canto arredondado que a altura ainda pode encolher (e a
+  /// curva do pé) e a borda esquerda tracejada, traçada do pé para o topo.
+  double get settledY {
+    final floor = _lowest() - riseLimit;
+    var y = floor;
+    for (final f in _stack) {
+      if (f is _ParagraphFrame && !f.ceiling.isNaN) y = math.min(y, f.ceiling);
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.top.isNaN) {
+        continue;
+      }
+      if (f.marker != null) y = math.min(y, f.top);
+      if (f.slot < 0) continue;
+      final s = f.style!;
+      final (w, style) = _borderProps[3];
+      if (_nonNegative(_length(s[w], double.nan)) > 0) {
+        final line = _keyword(s, style, CssKeywords.none);
+        if (line == CssKeywords.dashed || line == CssKeywords.dotted) {
+          y = math.min(y, f.top);
+        }
+      }
+      var radius = 0.0;
+      for (final p in _radiusProps) {
+        radius = math.max(radius, _nonNegative(_length(s[p], f.width)));
+      }
+      if (radius > 0) {
+        y = math.min(
+          y,
+          floor - f.top >= 2 * f.width
+              ? floor - math.min(radius, f.width)
+              : f.top,
+        );
+      }
+    }
+    return originTop + y;
+  }
+
+  /// A primeira posição do que está em montagem e ainda não foi posto: um
+  /// float, uma tabela, um átomo em linha ou o resto do parágrafo aberto;
+  /// `null` se nada.
+  ({int node, int offset})? get pendingStart {
+    for (final f in _stack) {
+      switch (f) {
+        case _BlockFrame():
+          if (!identical(f.ctx, _rootCtx)) return _startOf(f.box);
+        case _ParagraphFrame():
+          return f.state < 2 ? _startOf(f.box) : _resumeOf(f);
+        case _TableFrame():
+          return _startOf(f.table);
+        case _SplitFrame():
+          break;
+      }
+    }
+    return null;
+  }
+
+  /// Passa a [cutter] o que o fluxo principal pôs desde a última vez, com as
+  /// posições finais ([toStrips]). Cada entrada é entregue uma vez e
+  /// esquecida.
+  void drainTo(StripCutter cutter) {
+    final out = _rootCtx.out;
+    final entries = out.entries;
+    for (final (slot, item) in _lateBoxes) {
+      if (!cutter.hasContent) {
+        cutter.hasContent = _paintsIn(
+          _moved(item, originLeft, originTop, 0) as BoxDecorationItem,
+          originTop,
+          double.infinity,
+        );
+      }
+      cutter.addLateBox(
+        _slotOrders.remove(slot)!,
+        item,
+        dx: originLeft,
+        dy: originTop,
+      );
+    }
+    _lateBoxes.clear();
+    final height = _finished ? contentBottom - originTop : double.infinity;
+    final embeds = <(_Out, double, double)>[];
+    void paint(PaintItem item, _Out from, double dx, double dy) {
+      final order = cutter.nextOrder++;
+      switch (item) {
+        case TextLinesItem(:final paragraph):
+          cutter
+            ..hasContent = true
+            ..add(
+              order,
+              item,
+              dx: dx,
+              dy: dy,
+              paragraph: from.paragraphs[paragraph],
+              source: from.sources[paragraph],
+            );
+        case TableRegionItem():
+          // Não pinta: não conta como conteúdo.
+          // Com limite de subida, quem a recorta no fim do capítulo é sempre
+          // o cortador, tenha ela saído antes do fim ou não.
+          final part = _regionOnPage(
+            item,
+            dx,
+            dy,
+            riseLimit == double.infinity ? height : double.infinity,
+          );
+          if (part != null) cutter.add(order, part);
+        case BoxDecorationItem():
+          if (!cutter.hasContent) {
+            final moved = _moved(item, dx, dy, 0) as BoxDecorationItem;
+            cutter.hasContent = _paintsIn(moved, originTop, originTop + height);
+          }
+          cutter.add(order, item, dx: dx, dy: dy);
+        case ImageItem() || ListMarkerItem():
+          cutter
+            ..hasContent = true
+            ..add(order, item, dx: dx, dy: dy);
+      }
+    }
+
+    final stack = <_Flatten>[];
+    void open(_Embed e, double x, double y, {required bool here}) {
+      if (e.solid && !_blank(e.fragment)) cutter.hasContent = true;
+      final inPlace = here && !e.continuation;
+      // A ordem das somas é a de [_emitPage]: o último dígito decide a faixa
+      // do que cai na divisa de duas.
+      final dx = x + (e.dx + _pageShift(e, x + e.dx));
+      final dy =
+          y + (e.dy + (inPlace ? _pageShiftV(e, y + e.dy, height) : 0.0));
+      cutter.paragraphs += e.fragment.paragraphs.length;
+      embeds.add((e.fragment, dx, dy));
+      stack.add(_Flatten(e.fragment, dx, dy, 0)..here = inPlace);
+    }
+
+    for (; _drained < entries.length; _drained++) {
+      final entry = entries[_drained];
+      if (entry == null) {
+        _slotOrders[_drained] = cutter.nextOrder++;
+        continue;
+      }
+      entries[_drained] = null;
+      if (entry is PaintItem) {
+        paint(entry, out, originLeft, originTop);
+        continue;
+      }
+      open(
+        entry as _Embed,
+        originLeft,
+        originTop,
+        here: entry.anchor >= -_epsilon,
+      );
+      while (stack.isNotEmpty) {
+        final top = stack.last;
+        final list = top.out.entries;
+        if (top.index >= list.length) {
+          stack.removeLast();
+          continue;
+        }
+        final e = list[top.index++];
+        if (e is PaintItem) {
+          paint(e, top.out, top.dx, top.dy);
+        } else if (e is _Embed) {
+          open(e, top.dx, top.dy, here: top.here);
+        }
+      }
+      for (final (fragment, dx, dy) in embeds) {
+        for (final p in fragment.positions) {
+          cutter.addPosition(
+            p,
+            dx: dx,
+            dy: dy,
+            paragraph: p is _LayoutSpan ? p.measured : null,
+            embedded: true,
+          );
+        }
+        if (fragment.positions.isNotEmpty) cutter.hasContent = true;
+      }
+      embeds.clear();
+    }
+    final positions = out.positions;
+    if (positions.isEmpty) return;
+    cutter.hasContent = true;
+    for (final p in positions) {
+      cutter.addPosition(
+        p,
+        dx: originLeft,
+        dy: originTop,
+        paragraph: p is _LayoutSpan ? p.measured : null,
+      );
+    }
+    positions.clear();
+  }
+
+  /// Parágrafos do fluxo principal já postos (sem os dos embutidos).
+  int get rootParagraphs => _rootCtx.out.paragraphs.length;
+
+  /// Põe em [cutter], nas faixas ainda abertas até [strip], as caixas do
+  /// fluxo principal que não fecharam, com uma altura provisória que passa
+  /// do pé de [strip]: o desenho até ali é o final ([settledY]).
+  void drainOpenBoxes(StripCutter cutter, int strip) {
+    for (final f in _stack) {
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.top.isNaN) {
+        continue;
+      }
+      final order = _slotOrders[f.slot];
+      if (order == null) continue;
+      final foot = (strip + 1) * cutter.stripHeight - originTop;
+      final item = _boxOf(f, foot + 2 * f.width + cutter.stripHeight);
+      if (item != null) {
+        cutter.addLateBox(
+          order,
+          item,
+          dx: originLeft,
+          dy: originTop,
+          upTo: strip,
+        );
+      }
+    }
   }
 
   // ------------------------------------------------------------- despacho
@@ -688,7 +989,8 @@ final class FlowLayouter {
           final y = outer.clearY(clear);
           if (y > ctx.y + ctx.strutPos + ctx.strutNeg) {
             _resolve(ctx);
-            ctx.y = y;
+            // O limite de subida pode tê-lo deixado abaixo dos floats.
+            ctx.y = _limited(ctx) ? math.max(ctx.y, y) : y;
           }
         }
         if (bfc && !outer.isEmpty) {
@@ -1187,10 +1489,26 @@ final class FlowLayouter {
   /// ([_lineRise]) e a tabela com legenda descem do mesmo modo. A página
   /// só move algo ao ser montada como rede de segurança ([_pageShiftV]).
   double _intoPageV(int node, double top, String message) {
-    final up = _pageTop - top;
+    final up = _ceiling - top;
     if (up <= _epsilon) return 0;
     _reportLimited(node, message);
     return up;
+  }
+
+  /// [ctx] é o fluxo principal com limite de subida ([riseLimit]).
+  bool _limited(_Ctx ctx) =>
+      riseLimit != double.infinity && identical(ctx, _rootCtx);
+
+  /// Quanto [fragment], posto em [top] no fluxo principal, desce para o
+  /// conteúdo dele (aninhado inclusive) não passar do limite de subida.
+  double _intoLimit(int node, double top, _Out fragment) {
+    final rise = _deepV(fragment, bare: true).top;
+    if (!(rise < 0)) return 0;
+    return _intoPageV(
+      node,
+      top + rise,
+      'negative margin that put content too far above its place: reduced',
+    );
   }
 
   /// Rede de segurança: deslocamento vertical que traz para a página um
@@ -1267,7 +1585,14 @@ final class FlowLayouter {
   /// vertical olha o conteúdo inteiro, aninhado inclusive (um float dentro
   /// de um float, uma tabela dentro de uma célula), porque o contexto
   /// aninhado não conhece a própria posição na página.
-  static ({double top, double bottom, double point}) _deepV(_Out out) {
+  ///
+  /// [bare]: conta também o que não tem texto nem pintura própria — posição
+  /// vazia (elemento, imagem), região de tabela e linha de base de marcador
+  /// de lista. Com o limite de subida, nada pode subir além dele.
+  static ({double top, double bottom, double point}) _deepV(
+    _Out out, {
+    bool bare = false,
+  }) {
     var lo = double.infinity;
     var hi = double.negativeInfinity;
     var point = double.negativeInfinity;
@@ -1284,7 +1609,7 @@ final class FlowLayouter {
         if (p.rect.height < _pointHeight && dy + p.rect.top > point) {
           point = dy + p.rect.top;
         }
-        if (p.end > p.start) {
+        if (p.end > p.start || bare) {
           span(dy + p.rect.top, dy + p.rect.bottom);
         }
       }
@@ -1296,6 +1621,10 @@ final class FlowLayouter {
             span(dy + e.rect.top, dy + e.rect.bottom);
           case ImageItem():
             span(dy + e.rect.top, dy + e.rect.bottom);
+          case TableRegionItem() when bare:
+            span(dy + e.rect.top, dy + e.rect.bottom);
+          case ListMarkerItem() when bare:
+            span(dy + e.baseline, dy + e.baseline);
           default:
             break;
         }
@@ -1512,14 +1841,7 @@ final class FlowLayouter {
     if (f.marker != null) _emitMarker(f, double.nan, f.top + e.bt + e.pt);
     if (f.slot >= 0) {
       final pageTop = ctx.paged ? _pageTop : double.negativeInfinity;
-      final top = math.max(f.top, pageTop);
-      final item = _decoration(
-        f.box.style,
-        LayoutRect(f.left, top, f.width, math.max(0, bottom - top)),
-        node: f.box.node,
-        top: f.top >= pageTop - _epsilon,
-        background: !f.suppressBackground,
-      );
+      final item = _boxOf(f, bottom);
       if (f.top < pageTop - _epsilon) {
         _continuation(item);
       } else if (item != null) {
@@ -1527,7 +1849,11 @@ final class FlowLayouter {
         // (<hr>, div decorada): uma quebra forçada depois dela corta.
         _mark(ctx, f.box.node, 0);
       }
-      ctx.out.entries[f.slot] = item;
+      if (toStrips && identical(ctx, _rootCtx) && f.slot < _drained) {
+        if (item != null) _lateBoxes.add((f.slot, item));
+      } else {
+        ctx.out.entries[f.slot] = item;
+      }
     }
     final deliver = f.deliver;
     if (f.local) {
@@ -1548,6 +1874,19 @@ final class FlowLayouter {
     } else {
       _addMargin(ctx, e.mb);
     }
+  }
+
+  /// Fundo e borda de [f], na página corrente, até [bottom]; `null` sem eles.
+  BoxDecorationItem? _boxOf(_BlockFrame f, double bottom) {
+    final pageTop = f.ctx.paged ? _pageTop : double.negativeInfinity;
+    final top = math.max(f.top, pageTop);
+    return _decoration(
+      f.box.style,
+      LayoutRect(f.left, top, f.width, math.max(0, bottom - top)),
+      node: f.box.node,
+      top: f.top >= pageTop - _epsilon,
+      background: !f.suppressBackground,
+    );
   }
 
   /// O fim de [f] (margem de baixo do último filho, padding de baixo,
@@ -3410,6 +3749,10 @@ final class FlowLayouter {
       fcw = cw;
       fit();
     }
+    if (_limited(ctx) && refit == null) {
+      // Sem páginas a tabela não é partida: desce por todo o conteúdo dela.
+      top += _intoLimit(node, top, fragment.out);
+    }
     // Trava vertical comum, antes de pôr a caixa (onda A2, C1): o conteúdo
     // acima dela não começa acima do topo da página — a caixa desce.
     if (paged && rise > 0) {
@@ -3599,6 +3942,7 @@ final class FlowLayouter {
       y0 += _intoPageV(p.box.node, y0, what);
       if (mt < 0) mt += _intoPageV(p.box.node, y0 + mt, what);
     }
+    if (_limited(ctx)) mt += _intoLimit(p.box.node, y0 + mt, fragment.out);
     // Margem de baixo negativa de um float mais alto que a página: a caixa
     // de margem não fica menor que o conteúdo (o corte entre páginas segue
     // a caixa de margem e o resto sumiria; Ruling T17b).
@@ -4485,7 +4829,15 @@ final class FlowLayouter {
       ctx.y = y0 + next.top;
       // Trava vertical comum: a linha que ficou acima do topo de uma página
       // nova (o corte passou do topo dela, [_lineCut]) recomeça nele.
-      if (_fragmenting && identical(ctx, _rootCtx)) {
+      if (!f.ceiling.isNaN) {
+        final lift = f.ceiling + f.rise - ctx.y;
+        if (lift > 0) ctx.y += lift;
+        _reportLimited(
+          f.block.box.node,
+          'negative margin that put inline box content too far above its '
+          'line: the line moves down',
+        );
+      } else if (_fragmenting && identical(ctx, _rootCtx)) {
         ctx.y += _intoPageV(
           f.block.box.node,
           ctx.y,
@@ -4757,6 +5109,7 @@ final class FlowLayouter {
     }
 
     final paged = _fragmenting && identical(ctx, _rootCtx);
+    final limited = _limited(ctx) && f.objects.isNotEmpty;
     // Linhas que faltam depois de cada uma, se o parágrafo termina nesta
     // medida (senão, viúvas satisfeitas: há mais pedaços).
     final ends =
@@ -4768,11 +5121,10 @@ final class FlowLayouter {
       final top = y0 + line.top;
       // Trava vertical comum, antes do corte (onda A2, C1): o conteúdo dos
       // átomos da linha que sobe acima dela ([rise]) não começa acima do
-      // topo da página — se começaria, a linha desce ([shift]). Com ele
+      // topo da página — se começaria, a linha desce (abaixo). Com ele
       // no topo da página, a linha está no topo dela: cortar antes não a
       // faz caber (na página seguinte ela desceria o mesmo tanto).
-      final rise = paged ? _lineRise(f, line, pieces) : 0.0;
-      double shift() => rise > 0 ? math.max(0.0, _pageTop - (top - rise)) : 0.0;
+      final rise = paged || limited ? _lineRise(f, line, pieces) : 0.0;
       if (paged) {
         final start = DocumentPosition(
           spineIndex,
@@ -4858,11 +5210,22 @@ final class FlowLayouter {
       }
       // A linha desce: medida de novo a partir do topo novo
       // ([_layoutChunk], com [_ParagraphFrame.rise]).
-      if (shift() > _epsilon) {
-        f.rise = rise;
-        break;
-      }
       if (rise > 0) {
+        // Sem páginas, o limite de subida conta do topo da linha: não
+        // depende de em quantos pedaços o parágrafo é medido.
+        final ceiling = !limited
+            ? _pageTop
+            : f.ceiling.isNaN
+            ? math.max(_ceiling, top - riseLimit)
+            : f.ceiling;
+        if (ceiling - (top - rise) > _epsilon) {
+          f.rise = rise;
+          if (limited) f.ceiling = ceiling;
+          break;
+        }
+      }
+      if (limited) f.ceiling = double.nan;
+      if (paged && rise > 0) {
         _risenLines
           ..removeWhere((l) => l.$1 < _pageTop - _epsilon)
           ..add((top, rise));
@@ -5404,7 +5767,8 @@ final class FlowLayouter {
 
   /// O topo de [_deepV] de [out] (fragmento já entregue, que não muda),
   /// guardado por fragmento.
-  double _deepTop(_Out out) => _deepTops[out] ??= _deepV(out).top;
+  double _deepTop(_Out out) =>
+      _deepTops[out] ??= _deepV(out, bare: riseLimit != double.infinity).top;
 
   final Map<_Out, double> _deepTops = Map.identity();
 
@@ -8819,6 +9183,10 @@ final class _ParagraphFrame extends _Frame {
   /// ela tem de descer para ele não começar acima do topo da página
   /// ([FlowLayouter._lineRise]); 0 nos outros casos.
   double rise = 0;
+
+  /// Com limite de subida ([FlowLayouter.riseLimit]), onde esse conteúdo
+  /// passa a começar; NaN sem linha à espera.
+  double ceiling = double.nan;
   int orphans = 2;
   int widows = 2;
 
