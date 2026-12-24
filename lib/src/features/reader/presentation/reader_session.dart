@@ -29,7 +29,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart'
     show LayoutRect;
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
-    show rectsForRange, wordRangeAtPoint;
+    show wordRangeAtPoint;
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
@@ -39,6 +39,7 @@ import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/scroll_line.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
@@ -2911,13 +2912,12 @@ final class ReaderSession {
   /// [key], em ordem de leitura. Segue a `GalleyScrollView`: o salto leva
   /// ao topo da área descoberta ([scrollLanding], logo abaixo do recuo de
   /// cima de [scrollInsets]) o topo da faixa quando [target] vem antes de
-  /// todo o conteúdo dela (o `_leads` da vista: o começo da seção, ou um
+  /// todo o conteúdo dela ([leadsStrip]: o começo da seção, ou um
   /// elemento no vão entre duas faixas) e, fora disso, a linha de
   /// [target]; sob o recuo, acima dela, ficam as faixas de cima (#88). A
   /// rolagem para nas bordas do livro. A tela tem a altura de uma faixa
-  /// inteira. Sem a linha (a página ainda não montada, ou um nó de
-  /// elemento), conta com ela em qualquer ponto da faixa: pode sobrar faixa
-  /// montada fora da tela, nunca faltar. Para numa faixa ainda fora do
+  /// inteira. Sem a página montada, conta com a linha em qualquer
+  /// ponto da faixa: pode sobrar faixa montada fora da tela, nunca faltar. Para numa faixa ainda fora do
   /// índice (`_Move.unknown`); `partial` diz que ela é, para baixo, do
   /// capítulo de [key]: a troca a espera. Um capítulo vizinho, ou a faixa
   /// de cima, não segura a troca (o sumário não espera o capítulo
@@ -2943,21 +2943,10 @@ final class ReaderSession {
     if (!leads) {
       final page =
           _pages.snapshotOf(key)?.content ?? _paginator.pageIfReady(global);
-      final rects = page == null
-          ? null
-          : rectsForRange(
-              page,
-              target,
-              DocumentPosition(
-                target.spineIndex,
-                target.node,
-                target.offset + 1,
-              ),
-            );
-      if (rects == null || rects.isEmpty) {
+      if (page == null) {
         hi = height(key);
       } else {
-        lo = hi = rects.map((r) => r.top).reduce(math.min);
+        lo = hi = scrollLineOf(page, target)?.top ?? 0;
       }
     }
     // Onde o topo da tela pode cair: o pouso de cada uma.

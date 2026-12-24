@@ -60,12 +60,12 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart'
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
-import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/scroll_line.dart';
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
@@ -79,15 +79,6 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
-
-/// Folga (px) ao decidir em que faixa ou capítulo está uma borda da tela.
-///
-/// Um salto põe o topo de uma faixa no topo da área descoberta, mas as somas
-/// em ponto flutuante (as alturas, o recuo, a correção da rolagem) podem
-/// parar ~1e-12 px antes dele: sem a folga, a borda cairia na faixa de cima,
-/// que nem aparece. Muito acima desse erro e muito abaixo de um pixel físico:
-/// uma rolagem de verdade até a faixa de cima continua valendo.
-const double _kEdgeSlack = 1e-3;
 
 /// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
 /// e quantas faixas cada capítulo paginado tem.
@@ -589,7 +580,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       // ainda estimado (o anterior ao do salto), e a mudança dele não pode
       // mover a linha que o leitor vê.
       final c = model.takeCorrectionAt(
-        constraints.scrollOffset + _visibleTop(constraints) + _kEdgeSlack,
+        constraints.scrollOffset + _visibleTop(constraints) + kScrollEdgeSlack,
         viewport: constraints.viewportMainAxisExtent - _visibleTop(constraints),
       );
       if (c.isFinite && c != 0) {
@@ -624,9 +615,9 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _scrollOffset = from;
     _viewportExtent = constraints.remainingPaintExtent;
     model.anchor = model
-        .locate(from + _visibleTop(constraints) + _kEdgeSlack)
+        .locate(from + _visibleTop(constraints) + kScrollEdgeSlack)
         .spine;
-    _visible = s.stripsIn(from + _kEdgeSlack, from + paintExtent);
+    _visible = s.stripsIn(from + kScrollEdgeSlack, from + paintExtent);
     // As faixas andaram (ou um snapshot chegou): os nós delas mudam.
     markNeedsSemanticsUpdate();
     onLayout?.call();
@@ -1622,63 +1613,28 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final insets = _insets.within(strips.stripHeight);
     // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
     // vão entre duas faixas): o topo dela, com a margem de cima.
-    if (_leads(content, key, session.anchor)) {
-      return scrollLanding(top, insets);
-    }
-    final line = _lineTop(content, session.anchor);
-    return scrollLanding(line == null ? top : top + line, insets);
-  }
-
-  /// [p] vem antes de todo o conteúdo de [page] (a faixa [key]) e é dela —
-  /// a página que o mostra é a da próxima posição mostrada: o começo da
-  /// seção (nós sem texto antes do primeiro) ou um elemento no vão entre
-  /// esta faixa e a anterior. Não vale para uma posição mostrada numa
-  /// faixa anterior (o resto de um parágrafo que atravessa faixas).
-  bool _leads(PageContent page, PageKey key, DocumentPosition p) {
-    if (p.spineIndex != key.spine || !(p < page.start)) return false;
-    final paginator = _engine.paginator;
-    if (paginator == null) return false;
-    final global = paginator.index.firstPageOfChapter(key.spine) + key.local;
-    return paginator.pageOf(p) == global;
-  }
-
-  /// O topo da linha de [p] em [page], ou `null` se ela não aparece ali.
-  static double? _lineTop(PageContent page, DocumentPosition p) {
-    final rects = _lineRects(page, p);
-    if (rects.isEmpty) return null;
-    return rects.map((r) => r.top).reduce(math.min);
-  }
-
-  /// As caixas de [p] em [page]: as do caractere em [p] ou, sem caixa
-  /// própria (fim do nó, espaço colapsado), as da primeira linha do resto
-  /// do nó — só se [p] não vem antes da página: de uma página anterior do
-  /// mesmo nó, o resto dele cobriria cada linha desta. Num nó de elemento
-  /// (sem texto próprio: o texto dele é dos nós seguintes) ou com [lead]
-  /// ([p] antes de todo o conteúdo da página, ver [_leads]), as da
-  /// primeira linha do conteúdo depois de [p] na página.
-  static List<LayoutRect> _lineRects(
-    PageContent page,
-    DocumentPosition p, {
-    bool lead = false,
-  }) {
-    final spine = p.spineIndex;
-    final rects = rectsForRange(
-      page,
-      p,
-      DocumentPosition(spine, p.node, p.offset + 1),
+    final anchor = session.anchor;
+    final leads = leadsStrip(
+      content,
+      anchor,
+      shownHere: _shows(key, content, anchor),
     );
-    if (rects.isNotEmpty || (p < page.start && !lead)) return rects;
-    var rest = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
-    if (rest.isEmpty && (p.offset == 0 || lead)) {
-      rest = rectsForRange(page, p, DocumentPosition(spine + 1, 0, 0));
+    final line = leads ? null : scrollLineOf(content, anchor);
+    return scrollLanding(top + (line?.top ?? 0), insets);
+  }
+
+  /// [key], de conteúdo [page], é a faixa que mostra [p] (a da próxima posição
+  /// mostrada). Só procura no índice quando a resposta conta: com [p] antes do
+  /// conteúdo, ou no bloco de aviso.
+  bool _shows(PageKey key, PageContent page, DocumentPosition p) {
+    final paginator = _engine.paginator;
+    if (paginator == null ||
+        p.spineIndex != key.spine ||
+        !(page.unavailable || p < page.start)) {
+      return false;
     }
-    if (rest.isEmpty) return rest;
-    // Só a linha de cima: o resto inteiro casaria com qualquer linha dele.
-    final first = rest.reduce((a, b) => b.top < a.top ? b : a);
-    return [
-      for (final r in rest)
-        if (r.top < first.bottom && r.bottom > first.top) r,
-    ];
+    return paginator.pageOf(p) ==
+        paginator.index.firstPageOfChapter(key.spine) + key.local;
   }
 
   PageContent? _pageOf(PageKey key) {
@@ -2084,18 +2040,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     DocumentPosition keep,
   ) {
     final loc = strips.model.locate(
-      offset + _insets.within(strips.stripHeight).top + _kEdgeSlack,
+      offset + _insets.within(strips.stripHeight).top + kScrollEdgeSlack,
     );
     final local = (loc.y / strips.stripHeight).floor();
     final key = PageKey(loc.spine, local, strips.generation);
     final content = _snapshotOf(key)?.content;
     if (content == null) return null;
-    final y = loc.y - _kEdgeSlack - local * strips.stripHeight + 1;
-    if (keep.spineIndex == loc.spine &&
-        _lineRects(content, keep).any((r) => r.top <= y && y < r.bottom)) {
-      return (keep, key);
-    }
-    final top = positionAtPoint(content, content.clip.left + 1, y);
+    final y = loc.y - kScrollEdgeSlack - local * strips.stripHeight;
+    final top = scrollTopPosition(content, y, keep: keep);
     return top == null ? null : (top, key);
   }
 
@@ -2112,7 +2064,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   PageKey? _currentStrip(RenderGalleyScrollSliver render, ScrollStrips strips) {
     final inset = _insets.within(strips.stripHeight).top;
     for (final (key, rect) in render.visibleRects) {
-      if (rect.bottom > inset + _kEdgeSlack) return key;
+      if (rect.bottom > inset + kScrollEdgeSlack) return key;
     }
     return null;
   }
@@ -2154,7 +2106,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   PageKey? _placeOf(ScrollStrips strips, double offset) {
     final model = strips.model;
     final loc = model.locate(
-      offset + _insets.within(strips.stripHeight).top + _kEdgeSlack,
+      offset + _insets.within(strips.stripHeight).top + kScrollEdgeSlack,
     );
     if (model.isExact(loc.spine) || loc.y < model.publishedOf(loc.spine)) {
       return null;
@@ -2167,15 +2119,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }
 
   /// A posição no topo visível (deslocamento [offset]; abaixo do recuo de
-  /// cima da área segura, #88): `positionAtPoint` na faixa do topo — ou
-  /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
-  /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
-  /// o topo da faixa no topo; no começo do livro, também uma linha acima
-  /// do topo, sob o recuo: a rolagem não a desce mais), ou se a faixa do
-  /// topo é o bloco de aviso da página dele; `null` num trecho ainda sem
+  /// cima da área segura, #88), com [keep] preferido na linha dele:
+  /// [scrollTopPosition] na faixa do topo; `null` num trecho ainda sem
   /// faixa: além das prontas do capítulo (nunca a última delas), ou num
-  /// capítulo sem nenhuma (nunca o começo dele). `exact` é falso quando o topo é só o
-  /// início do capítulo ou da faixa (sem o conteúdo dela), ou `null`.
+  /// capítulo sem nenhuma (nunca o começo dele). `exact` é falso quando o
+  /// topo é só o início do capítulo ou da faixa (sem o conteúdo dela), ou
+  /// `null`.
   (DocumentPosition?, bool exact) _topAt(
     ScrollStrips strips,
     double offset, {
@@ -2183,7 +2132,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }) {
     final model = strips.model;
     final inset = _insets.within(strips.stripHeight).top;
-    final loc = model.locate(offset + inset + _kEdgeSlack);
+    final loc = model.locate(offset + inset + kScrollEdgeSlack);
     final count = strips.countOf(loc.spine);
     if (!model.isExact(loc.spine) && loc.y >= model.publishedOf(loc.spine)) {
       return (null, false);
@@ -2199,30 +2148,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final paginator = _engine.paginator!;
     final global = paginator.index.firstPageOfChapter(loc.spine) + local;
     if (content == null) return (paginator.positionOf(global), false);
-    final y = loc.y - _kEdgeSlack - local * h + 1;
-    if (keep != null && keep.spineIndex == loc.spine) {
-      // O bloco de aviso não tem linhas: o lugar salvo fica enquanto a faixa
-      // dele é a do topo (e não o capítulo inteiro, que pode ter várias
-      // faixas de aviso: ali a posição acompanha a rolagem).
-      if (content.unavailable && paginator.pageOf(keep) == global) {
-        return (keep, true);
-      }
-      // Antes de todo o conteúdo da faixa, a margem de cima dela também é
-      // a linha de [keep] (o salto pôs o topo da faixa no topo).
-      final lead = _leads(content, key, keep);
-      final rects = _lineRects(content, keep, lead: lead);
-      if (rects.any((r) => (lead || r.top <= y) && y < r.bottom)) {
-        return (keep, true);
-      }
-      // No começo do livro, a rolagem não desce a linha de [keep] para
-      // baixo do recuo (a margem de cima do livro é medida da borda): ela é
-      // o topo que o salto alcança, e a abertura sem lugar salvo fica em
-      // (0,0,0).
-      if (inset > 0 && offset <= 0 && rects.any((r) => r.top < y)) {
-        return (keep, true);
-      }
-    }
-    final hit = positionAtPoint(content, content.clip.left + 1, y);
+    final hit = scrollTopPosition(
+      content,
+      loc.y - kScrollEdgeSlack - local * h,
+      keep: keep,
+      shownHere: keep != null && _shows(key, content, keep),
+      // A margem de cima do livro é medida da borda: a abertura sem lugar
+      // salvo fica em (0,0,0).
+      atBookStart: inset > 0 && offset <= 0,
+    );
     return (hit ?? paginator.positionOf(global), true);
   }
 
