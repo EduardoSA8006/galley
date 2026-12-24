@@ -1339,7 +1339,13 @@ final class _LineLayouter {
       final from = notes.start;
       if (from <= start) break;
       final cut = _chooseCut(start, from, width, map, attached: true);
-      if (cut != null && cut.at < from && !_tearsNote(cut.at)) return cut;
+      // Uma linha só com U+00A0 ficaria vazia.
+      if (cut != null &&
+          cut.at < from &&
+          !_tearsNote(cut.at) &&
+          text.substring(start, cut.at).trim().isNotEmpty) {
+        return cut;
+      }
       i = from;
     }
     return null;

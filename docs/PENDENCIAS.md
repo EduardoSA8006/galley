@@ -2928,6 +2928,9 @@ quebraria. Ficam de fora, por raros:
   demais para isso (até três letras) ou em `white-space: pre` e `nowrap`. Aí a
   nota desce sozinha, como antes. Várias notas seguidas mais largas que a
   coluna também se separam entre si.
+- **U+00A0 em coluna de tabela muito estreita** (poucas letras): quando nem a
+  palavra cabe, ele pode ficar sozinho na linha, que parece vazia. Acontece
+  também sem nota.
 - **Parêntese aberto e espaço depois da nota** (`palavra<sup>1</sup>( outra`):
   a linha ainda pode acabar na nota. Um texto comum não quebraria ali, mas a
   medida para no primeiro espaço.

@@ -70,6 +70,11 @@ void main() {
       InlineParagraph p(String body, {String style = ''}) =>
           paragraphOf('<p style="$style">$body</p>', css: _css);
 
+      test('espaço que não quebra não fica sozinho na linha', () {
+        final para = p('\u00a05<sup>14</sup>/<sub>45</sub>');
+        expect(_texts(_lines(para, measurer, 20)).first, '\u00a05');
+      });
+
       /// Em toda largura em que [unit] cabe, as linhas de [body] nunca partem
       /// [unit] e nenhuma fica vazia.
       void whole(String body, String unit, {String style = ''}) {
