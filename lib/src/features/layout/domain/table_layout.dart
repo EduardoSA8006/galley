@@ -116,6 +116,10 @@ final class TableStyles {
   /// O estilo do capítulo.
   final StyledDocument styled;
 
+  /// Quanto o conteúdo de cada tabela passa dela, à esquerda e à direita: as
+  /// de dentro das que têm `%` ([TableLayouter]).
+  final Map<TableBox, (double, double)> _tableOverhangs = Map.identity();
+
   /// Largura da página, base de `vw`.
   final double viewportWidth;
 
@@ -905,7 +909,9 @@ final class TableLayouter {
       var colMax = _colMax!;
       var sumMin = _sum(colMin);
       var sumMax = _sum(colMax);
-      final percents = _percents == null || _spillsOver(cap) ? null : _percents;
+      final percents = _percents == null || (_spills ??= _spillsOver())
+          ? null
+          : _percents;
       final wanted = percents == null || specified.isFinite
           ? sumMax
           : _percentTarget(percents, colMax, sumMax, cap);
@@ -1002,17 +1008,79 @@ final class TableLayouter {
   /// O conteúdo de uma célula passa do padding dela para fora
   /// ([_overhang]): marcador de lista, recuo ou margem negativa. Ele só não
   /// cobre o texto vizinho nem sai da página conforme a largura das colunas, e
-  /// os `%` não contam nessa tabela.
-  bool _spillsOver(double width) {
+  /// os `%` não contam nessa tabela. Não depende da largura dela.
+  bool _spillsOver() {
+    _measureInnerTables();
     final padding = _cellSides.padding;
     for (var i = 0; i < _cells.length; i++) {
-      final (left, right) = _overhang(_cells[i], width, squeezed: false);
+      final (left, right) = _knownOverhang(_cells[i]);
       if (left > padding[i * 4 + _left] + 1e-6 ||
           right > padding[i * 4 + _right] + 1e-6) {
         return true;
       }
     }
     return false;
+  }
+
+  /// [_spillsOver], depois da primeira vez.
+  bool? _spills;
+
+  /// [_overhang] de [box] com as tabelas de dentro já medidas
+  /// ([_measureInnerTables]); o `%` negativo, sobre a página.
+  (double, double) _knownOverhang(BlockBox box) => _overhang(
+    box,
+    styles.viewportWidth,
+    squeezed: false,
+    known: styles._tableOverhangs,
+  )!;
+
+  /// Mede o que avança das tabelas dentro desta que ainda não estão em
+  /// [TableStyles._tableOverhangs], das mais fundas para fora: cada uma é
+  /// medida uma vez no capítulo, e o trabalho é linear em qualquer
+  /// profundidade.
+  void _measureInnerTables() {
+    final known = styles._tableOverhangs;
+    final found = <TableBox>[];
+    final stack = <LayoutBox>[..._cells];
+    while (stack.isNotEmpty) {
+      final box = stack.removeLast();
+      debugOverhangVisits++;
+      switch (box) {
+        case TableBox():
+          if (known.containsKey(box)) continue;
+          found.add(box);
+          for (final row in box.rows) {
+            stack.addAll(row.cells);
+          }
+          if (box.caption case final caption?) stack.add(caption);
+        case BlockBox():
+          for (final child in box.children) {
+            if (child is! InlineContentBox) stack.add(child);
+          }
+        case FloatBox():
+          stack.add(box.content);
+        default:
+          break;
+      }
+    }
+    for (final table in found.reversed) {
+      var left = 0.0;
+      var right = 0.0;
+      void add(BlockBox box, {bool first = true, bool last = true}) {
+        final (l, r) = _knownOverhang(box);
+        if (first && l > left) left = l;
+        if (last && r > right) right = r;
+      }
+
+      for (final row in table.rows) {
+        final cells = row.cells;
+        if (cells.isEmpty) continue;
+        add(cells.first, last: cells.length == 1);
+        if (cells.length > 1) add(cells.last, first: false);
+      }
+      if (table.caption case final caption?) add(caption);
+      known[table] = (left, right);
+    }
   }
 
   /// A soma das colunas que uma tabela sem largura própria quer: a que dá a
@@ -1262,11 +1330,14 @@ final class TableLayouter {
   /// margens e o padding dos blocos dela; o espaço que eles dão não conta. O
   /// `%` negativo é sobre [width], a maior largura que a célula pode ter.
   ///
-  /// `null` se há tabelas demais uma dentro da outra ([_kMaxNestedTables]).
+  /// Com [known], o que cada tabela de dentro avança sai dali. Sem ele, elas
+  /// são percorridas: `null` se há demais uma dentro da outra
+  /// ([_kMaxNestedTables]).
   (double, double)? _overhang(
-    TableCellBox cell,
+    BlockBox cell,
     double width, {
     required bool squeezed,
+    Map<TableBox, (double, double)>? known,
   }) {
     var left = 0.0;
     var right = 0.0;
@@ -1291,6 +1362,12 @@ final class TableLayouter {
       if (l < -left) left = -l;
       if (r < -right) right = -r;
       if (box is TableBox) {
+        if (known != null) {
+          final (outL, outR) = known[box]!;
+          if (l - outL < -left) left = outL - l;
+          if (r - outR < -right) right = outR - r;
+          continue;
+        }
         // O padding das células de dentro cede por conta própria.
         if (tables == _kMaxNestedTables) return null;
         for (final row in box.rows) {

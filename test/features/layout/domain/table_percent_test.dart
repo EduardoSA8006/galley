@@ -521,20 +521,73 @@ void main() {
     expect(used, greaterThan(300));
   });
 
-  test('custo: 2.000 linhas e 200 tabelas aninhadas, uma passada em cada', () {
+  test('custo: uma passada em cada tabela, e cada caixa olhada umas poucas '
+      'vezes em qualquer profundidade e largura', () {
     final rows = List.filled(2000, '${_td('30%')}${_td('', 'aa')}');
-    expect(_layouter(_table(rows)).debugBoundsPasses, 1);
-    final b = StringBuffer();
-    for (var i = 0; i < 200; i++) {
-      b.write('<table><tr><td width="50%">a</td><td>');
+    TableLayouter.debugOverhangVisits = 0;
+    final wide = _layouter(_table(rows));
+    expect(wide.debugBoundsPasses, 1);
+    final once = TableLayouter.debugOverhangVisits;
+    expect(once, inInclusiveRange(4000, 12000));
+    for (var w = 100; w < 400; w++) {
+      wide.resolveWidths(w.toDouble());
     }
-    b.write('a');
-    for (var i = 0; i < 200; i++) {
-      b.write('</td></tr></table>');
+    expect(TableLayouter.debugOverhangVisits, once);
+
+    double visits(String shape, int depth) {
+      final cut = shape.indexOf('@');
+      final c = chapter(
+        '${shape.substring(0, cut) * depth}aaaa'
+        '${shape.substring(cut + 1) * depth}',
+        css: _css,
+      );
+      TableLayouter.debugOverhangVisits = 0;
+      // Só as visitas dos `%`; as do padding que cede têm teste próprio.
+      TableLayouter.debugYieldsPadding = false;
+      addTearDown(() => TableLayouter.debugYieldsPadding = true);
+      final p = paginate(c.document, c.styled, width: 400);
+      final count = TableLayouter.debugOverhangVisits;
+      expect(conservationOf(c, p.pages, p.diagnostics).violations, isEmpty);
+      return count / depth;
     }
-    final c = chapter('$b', css: _css);
-    final p = paginate(c.document, c.styled, width: 400);
-    expect(conservationOf(c, p.pages, p.diagnostics).violations, isEmpty);
+
+    for (final shape in [
+      '<table><tr><td width="50%">@</td></tr></table>',
+      '<table><tr><td width="50%">a</td><td>@</td></tr></table>',
+      '<table><tr><td width="50%"><div>@</div></td><td>a</td></tr></table>',
+      '<table><tr><td>a</td><td width="50%">@</td><td>a</td></tr></table>',
+      '<table><caption>@</caption><tr><td width="50%">a</td></tr></table>',
+    ]) {
+      // Raso primeiro: o que dobra por nível falha aqui, sem travar.
+      for (final depth in [12, 200]) {
+        expect(
+          visits(shape, depth),
+          inExclusiveRange(1, 20),
+          reason: '$depth níveis de $shape',
+        );
+      }
+    }
+  });
+
+  test('o que sai de duas tabelas aninhadas conta na de fora', () {
+    const list = '<ul style="margin:0;padding:0"><li>aaaa</li></ul>';
+    bool applies(String inside, {String padding = '0'}) {
+      final c = chapter(
+        '<table class="x"><tr><td width="20%">aaaa</td>'
+        '<td style="padding:0 $padding"><table><tr><td><table><tr>'
+        '$inside</tr></table></td></tr></table></td></tr></table>',
+        css: '$_css table.x{background-color:#ccc}',
+      );
+      final page = paginate(c.document, c.styled, width: 400).pages.first;
+      final width = page.items.whereType<BoxDecorationItem>().first.rect.width;
+      return width > 159;
+    }
+
+    expect(applies('<td>aaaa</td>'), isTrue);
+    expect(applies('<td>$list</td><td>aaaa</td>'), isFalse);
+    // Com padding na de fora, ou na coluna do meio, não sai dela.
+    expect(applies('<td>$list</td><td>aaaa</td>', padding: '40px'), isTrue);
+    expect(applies('<td>aaaa</td><td>$list</td><td>aaaa</td>'), isTrue);
   });
 
   test('conservação: nada some nem espreme com o % de um livro comum', () {
