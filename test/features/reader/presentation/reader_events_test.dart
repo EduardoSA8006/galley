@@ -27,6 +27,7 @@ String _describe(ReaderEvent e) => switch (e) {
   BookEndReached() => 'end',
   ImageActivated() => 'image',
   TableActivated() => 'table',
+  LinkLongPressed() => 'held',
 };
 
 ReaderImage _image({
@@ -178,6 +179,102 @@ void main() {
         );
     _equalPair(event(3), event(3, width: 20), event(4));
     expect(event(3), isNot(event(3, left: 1)));
+  });
+
+  test('ReaderLink e LinkLongPressed: igualdade por valor e toString', () {
+    ExternalLink external({int start = 1, int end = 2, String text = 'a'}) =>
+        ExternalLink(
+          start: _pos(0, start),
+          end: _pos(0, end),
+          text: text,
+          uri: Uri.parse('https://a.b'),
+        );
+    InternalLink internal({int start = 1, int end = 2, String text = 'a'}) =>
+        InternalLink(
+          start: _pos(0, start),
+          end: _pos(0, end),
+          text: text,
+          target: _pos(1),
+        );
+    NoteLink note({int start = 1, int end = 2, String text = 'a'}) => NoteLink(
+      start: _pos(0, start),
+      end: _pos(0, end),
+      text: text,
+      note: _note(),
+    );
+    for (final make in [external, internal, note]) {
+      _equalPair(make(), make(), make(start: 0));
+      expect(make(), isNot(make(end: 3)));
+      expect(make(), isNot(make(text: 'b')));
+    }
+    expect(
+      external(),
+      isNot(
+        ExternalLink(
+          start: _pos(0, 1),
+          end: _pos(0, 2),
+          text: 'a',
+          uri: Uri.parse('https://a.c'),
+        ),
+      ),
+    );
+    expect(
+      internal(),
+      isNot(
+        InternalLink(
+          start: _pos(0, 1),
+          end: _pos(0, 2),
+          text: 'a',
+          target: _pos(2),
+        ),
+      ),
+    );
+    expect(
+      note(),
+      isNot(
+        NoteLink(
+          start: _pos(0, 1),
+          end: _pos(0, 2),
+          text: 'a',
+          note: _note(id: '0:b'),
+        ),
+      ),
+    );
+    expect(
+      external().toString(),
+      'ExternalLink(${_pos(0, 1)}..${_pos(0, 2)}, "a", https://a.b)',
+    );
+    expect(
+      internal().toString(),
+      'InternalLink(${_pos(0, 1)}..${_pos(0, 2)}, "a", ${_pos(1)})',
+    );
+    expect(
+      note().toString(),
+      'NoteLink(${_pos(0, 1)}..${_pos(0, 2)}, "a", ${_note()})',
+    );
+
+    const rect = Rect.fromLTWH(0, 0, 10, 10);
+    LinkLongPressed held({
+      ReaderLink? link,
+      Rect anchorRect = rect,
+      bool fromNote = false,
+      bool fromTable = false,
+    }) => LinkLongPressed(
+      link: link ?? external(),
+      anchorRect: anchorRect,
+      fromNote: fromNote,
+      fromTable: fromTable,
+    );
+    _equalPair(held(), held(), held(link: internal()));
+    expect(held(), isNot(held(anchorRect: Rect.zero)));
+    expect(held(), isNot(held(fromNote: true)));
+    expect(held(), isNot(held(fromTable: true)));
+    expect(_describe(held()), 'held');
+    expect(
+      held().toString(),
+      'LinkLongPressed(${external()}, $rect, fromNote: false, '
+      'fromTable: false)',
+    );
   });
 
   test('PositionSettled: igualdade por valor e toString', () {

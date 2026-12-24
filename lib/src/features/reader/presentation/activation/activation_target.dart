@@ -1,11 +1,13 @@
-/// O que, na página, responde a um gesto de ativação (toque duplo ou ação
-/// do leitor de tela), e o alvo achado sob um ponto.
+/// O que, na página, responde a um gesto do leitor (toque duplo, toque longo
+/// ou ação do leitor de tela), e o alvo achado sob um ponto.
 library;
 
 import 'dart:ui' as ui;
 
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
+import 'package:galley/src/features/reading/domain/chapter_links.dart'
+    show LinkEntry;
 import 'package:meta/meta.dart' show internal;
 
 /// Content that can answer a gesture of the reader.
@@ -20,6 +22,14 @@ enum ActivationTarget {
   /// A table with a link in half of its rows or more, such as a table of
   /// contents, is not a target.
   table,
+}
+
+/// Content that can answer a long press of the reader.
+///
+/// Values may be added in a minor release: end a `switch` with `case _`.
+enum LongPressTarget {
+  /// A link: a note call, a link to another place in the book or an address.
+  link,
 }
 
 /// O maior lado desenhado de uma imagem-alvo tem ao menos estes px: menor que
@@ -66,4 +76,31 @@ final class ActivationHit {
       other.target == target &&
       other.spine == spine &&
       other.node == node;
+}
+
+/// O link sob um ponto, quando ele toma o toque longo.
+@internal
+final class LinkHit {
+  /// Cria o achado.
+  const LinkHit({
+    required this.owner,
+    required this.spine,
+    required this.entry,
+  });
+
+  /// A sessão que o achou: o link não vale para outro livro.
+  final Object owner;
+
+  /// O capítulo.
+  final int spine;
+
+  /// O link.
+  final LinkEntry entry;
+
+  /// [other] é o mesmo link do mesmo livro aberto.
+  bool isSameAs(LinkHit? other) =>
+      other != null &&
+      identical(other.owner, owner) &&
+      other.spine == spine &&
+      other.entry.element == entry.element;
 }

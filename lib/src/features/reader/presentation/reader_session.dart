@@ -42,6 +42,7 @@ import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -151,6 +152,10 @@ final class _NoPages extends _Resolution {
   const _NoPages();
 }
 
+/// O toque longo que espera a resposta: o texto do link e a caixa dele, lida
+/// ao emitir (`null`: nada sai).
+typedef _LinkHold = ({String text, ui.Rect? Function() anchorRect});
+
 /// Um pedido de nota de um toque: a chamada [entry] do capítulo [spine].
 final class _NoteAsk {
   _NoteAsk(
@@ -160,6 +165,7 @@ final class _NoteAsk {
     this.generation, {
     this.fromNote = false,
     this.fromTable = false,
+    this.hold,
   });
   final int token;
   final int spine;
@@ -171,6 +177,9 @@ final class _NoteAsk {
 
   /// O toque veio de uma tabela ampliada (`GalleyTableView`).
   final bool fromTable;
+
+  /// O toque foi longo; `null` no simples.
+  final _LinkHold? hold;
 }
 
 /// Tamanho do nome que o leitor de tela dá a uma tabela, tirado do livro.
@@ -470,6 +479,10 @@ final class ReaderSession {
   bool _again = false;
   bool _disposed = false;
 
+  /// Conta as viradas, os saltos e as repaginações, pedidos ou atendidos: a
+  /// resposta de um toque longo não sai sobre outra página.
+  int _viewChanges = 0;
+
   ReaderState _state = const ReaderState(status: ReaderOpening());
 
   /// Último foco pedido ao agendador (não repete o mesmo).
@@ -569,6 +582,7 @@ final class ReaderSession {
   /// se outro pedido o superou, ou se a sessão acabou.
   Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    _viewChanges++;
     // Virada por gesto ou acessibilidade: a resposta de link pendente não
     // sai sobre a página nova. A virada por teclado cancela pelo relato do
     // app (`reportInteraction(key)` antes de `next()`), não pela origem.
@@ -633,6 +647,7 @@ final class ReaderSession {
   /// [turn].
   Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    _viewChanges++;
     _urged = null;
     _window = kRestingWindow;
     _dropDemands();
@@ -1328,8 +1343,8 @@ final class ReaderSession {
 
   // ------------------------------------------------------- links e notas
 
-  /// Descarta a resposta de link pendente: o `NoteTapped` ou o
-  /// `InternalLinkTapped` de um toque anterior não sai mais (o pedido que
+  /// Descarta a resposta de link pendente: o `NoteTapped`, o
+  /// `InternalLinkTapped` ou o `LinkLongPressed` anterior não sai mais (o pedido que
   /// já está no worker termina, e o fragmento vai ao cache).
   void cancelPendingLink() {
     _linkToken++;
@@ -1361,7 +1376,7 @@ final class ReaderSession {
   bool hasLinkAt(ui.Offset viewportPoint) {
     try {
       final link = _linkUnder(viewportPoint);
-      return link != null && _takesTap(link.$2);
+      return link != null && takesLink(link.$2);
     } on Object {
       return false;
     }
@@ -1397,12 +1412,80 @@ final class ReaderSession {
     return null;
   }
 
-  /// O link [entry] fica com o toque (ver [_activateLink]).
-  bool _takesTap(LinkEntry entry) => switch (entry.kind) {
+  /// O link [entry] leva a algum lugar: fica com o toque (ver
+  /// [_activateLink]) e com o toque longo.
+  bool takesLink(LinkEntry entry) => switch (entry.kind) {
     LinkKind.external => entry.external != null,
     LinkKind.internal =>
       _chapters != null && _spineOfPath.containsKey(entry.targetPath),
   };
+
+  /// O link que toma o toque longo em [viewportPoint] (coordenadas da área do
+  /// leitor), ou `null`: fora de link, num sem destino no livro ou com seleção
+  /// ativa, que fica com o gesto. Nunca lança.
+  LinkHit? linkHitAt(ui.Offset viewportPoint) {
+    if (_disposed || selection.isActive) return null;
+    try {
+      final link = _linkUnder(viewportPoint);
+      return link != null && takesLink(link.$2)
+          ? LinkHit(owner: this, spine: link.$1, entry: link.$2)
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// O link [hit] da página foi segurado: [longPressLink] com o texto e a
+  /// caixa dele na área do leitor. Nada sai se a página mudar antes da
+  /// resposta. Nunca lança.
+  void longPressHit(LinkHit hit, {required InteractionKind via}) {
+    if (_disposed || !identical(hit.owner, this)) return;
+    try {
+      final reading = _readings?.peek(hit.spine);
+      if (reading == null) return;
+      final (start, end) = _linkRange(hit.spine, hit.entry);
+      final view = _viewChanges;
+      longPressLink(
+        hit.spine,
+        hit.entry,
+        text: _linkLabel(reading.text, start, end),
+        anchorRect: () {
+          if (view != _viewChanges) return null;
+          final rect = unionRect(start, end);
+          return rect.isEmpty ? null : rect;
+        },
+        via: via,
+      );
+    } on Object {
+      // Um gesto não derruba o leitor.
+    }
+  }
+
+  /// O link [entry] do capítulo [spine] foi segurado, na página, numa nota
+  /// ([fromNote]) ou numa tabela ampliada ([fromTable]): relata a interação e
+  /// emite [LinkLongPressed]. O externo sai já; o interno, quando o worker diz
+  /// se é nota, como em [tapLink]. [anchorRect] é lida ao emitir; `null`: não
+  /// emite. `false` se o link não toma o gesto.
+  bool longPressLink(
+    int spine,
+    LinkEntry entry, {
+    required String text,
+    required ui.Rect? Function() anchorRect,
+    required InteractionKind via,
+    bool fromNote = false,
+    bool fromTable = false,
+  }) {
+    if (_disposed || !takesLink(entry)) return false;
+    // Antes do pedido: depois, o relato cancelaria a própria resposta.
+    reportInteraction(via);
+    return _activateLink(
+      spine,
+      entry,
+      fromNote: fromNote,
+      fromTable: fromTable,
+      hold: (text: text, anchorRect: anchorRect),
+    );
+  }
 
   // ------------------------------------------------- alvos de ativação
 
@@ -1689,7 +1772,7 @@ final class ReaderSession {
     final reading = _readings?.peek(spine);
     if (reading != null) {
       final entry = reading.links.linkAt(node);
-      return entry != null && _takesTap(entry);
+      return entry != null && takesLink(entry);
     }
     final tree = _paginator.treeOf(spine);
     if (tree == null) return false;
@@ -1885,13 +1968,14 @@ final class ReaderSession {
   /// Capítulos cujo texto foi pedido para os links.
   final Set<int> _linksRequested = {};
 
-  /// Ativa o link [entry] de [spine] (toque ou semântica); `true` se ficou
-  /// com o toque. Um toque novo invalida a resposta pendente do anterior.
+  /// Ativa o link [entry] de [spine] (toque ou semântica; toque longo, com
+  /// [hold]); `true` se ficou com o toque. Um toque novo invalida a resposta pendente do anterior.
   bool _activateLink(
     int spine,
     LinkEntry entry, {
     bool fromNote = false,
     bool fromTable = false,
+    _LinkHold? hold,
   }) {
     if (_disposed) return false;
     switch (entry.kind) {
@@ -1900,6 +1984,16 @@ final class ReaderSession {
         if (uri == null) return false;
         _linkToken++;
         _nextNote = null;
+        if (hold != null) {
+          final (start, end) = _linkRange(spine, entry);
+          _emitHold(
+            hold,
+            ExternalLink(start: start, end: end, text: hold.text, uri: uri),
+            fromNote: fromNote,
+            fromTable: fromTable,
+          );
+          return true;
+        }
         _events.add(
           ExternalLinkTapped(
             uri: uri,
@@ -1931,6 +2025,7 @@ final class ReaderSession {
             _noteGeneration,
             fromNote: fromNote,
             fromTable: fromTable,
+            hold: hold,
           ),
         );
         return true;
@@ -1993,22 +2088,52 @@ final class ReaderSession {
     }
   }
 
+  /// Emite [LinkLongPressed] com [link], se a caixa de [hold] ainda vale.
+  void _emitHold(
+    _LinkHold hold,
+    ReaderLink link, {
+    required bool fromNote,
+    required bool fromTable,
+  }) {
+    final rect = hold.anchorRect();
+    if (rect == null) return;
+    _events.add(
+      LinkLongPressed(
+        link: link,
+        anchorRect: rect,
+        fromNote: fromNote,
+        fromTable: fromTable,
+      ),
+    );
+  }
+
   /// Emite o resultado de [ask] (o último toque): [NoteTapped] com
   /// [fragment], ou [InternalLinkTapped] para o alvo (o nó do `id` pelo
-  /// worker; sem ele, o início do capítulo).
+  /// worker; sem ele, o início do capítulo). No toque longo, o mesmo num
+  /// [LinkLongPressed].
   void _emitNote(_NoteAsk ask, NoteFragment? fragment) {
     if (fragment != null) {
       final (start, end) = _linkRange(ask.spine, ask.entry);
+      final note = ReaderNote(
+        id: '${ask.spine}:${ask.entry.element}',
+        referenceStart: start,
+        referenceEnd: end,
+        target: _withHref(fragment.target),
+        anchorRect: unionRect(start, end),
+        detection: fragment.detection,
+      );
+      if (ask.hold case final hold?) {
+        _emitHold(
+          hold,
+          NoteLink(start: start, end: end, text: hold.text, note: note),
+          fromNote: ask.fromNote,
+          fromTable: ask.fromTable,
+        );
+        return;
+      }
       _events.add(
         NoteTapped(
-          note: ReaderNote(
-            id: '${ask.spine}:${ask.entry.element}',
-            referenceStart: start,
-            referenceEnd: end,
-            target: _withHref(fragment.target),
-            anchorRect: unionRect(start, end),
-            detection: fragment.detection,
-          ),
+          note: note,
           fromNote: ask.fromNote,
           fromTable: ask.fromTable,
         ),
@@ -2032,9 +2157,20 @@ final class ReaderSession {
       }
     }
     if (_disposed || ask.token != _linkToken) return;
+    final target = _withHref(DocumentPosition(spine, node, 0));
+    if (ask.hold case final hold?) {
+      final (start, end) = _linkRange(ask.spine, ask.entry);
+      _emitHold(
+        hold,
+        InternalLink(start: start, end: end, text: hold.text, target: target),
+        fromNote: ask.fromNote,
+        fromTable: ask.fromTable,
+      );
+      return;
+    }
     _events.add(
       InternalLinkTapped(
-        target: _withHref(DocumentPosition(spine, node, 0)),
+        target: target,
         fromNote: ask.fromNote,
         fromTable: ask.fromTable,
       ),
@@ -2360,6 +2496,7 @@ final class ReaderSession {
   /// tela passa a partir da posição de leitura.
   void beginReconfigure() {
     if (_disposed) return;
+    _viewChanges++;
     _paused = true;
     _urged = null;
     // Os capítulos pedidos são da configuração velha: soltos já.
@@ -2587,6 +2724,8 @@ final class ReaderSession {
   ) {
     final previous = _current;
     final wasReady = _status is ReaderReady;
+    // Também aqui: o salto pode ter sido pedido antes do toque longo.
+    _viewChanges++;
     _request = null;
     _current = key;
     _view = view;

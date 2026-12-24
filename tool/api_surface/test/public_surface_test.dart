@@ -59,6 +59,9 @@ const _required = <String>{
   // Ampliar (0.3.0)
   'ImageActivated', 'ReaderImage', 'ActivationTarget',
   'TableActivated', 'ReaderTable', 'GalleyTableView',
+  // Toque longo em link (0.3.0)
+  'LongPressTarget', 'LinkLongPressed', 'ReaderLink', 'ExternalLink',
+  'InternalLink', 'NoteLink',
   // Busca e fala (7b)
   'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
   'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',
