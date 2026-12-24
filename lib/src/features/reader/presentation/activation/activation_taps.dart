@@ -89,11 +89,13 @@ final class ActivationTaps {
   PageActivationSemantics? semantics({required String? label}) {
     final s = session();
     final asked = targets();
-    if (s == null || asked.isEmpty) return null;
+    final links = _holdsLinks;
+    if (s == null || asked.isEmpty && !links) return null;
     return _ActivationSemantics(
       s,
       images: asked.contains(ActivationTarget.image),
       tables: asked.contains(ActivationTarget.table),
+      links: links,
       label: label,
     );
   }
@@ -160,12 +162,14 @@ final class _ActivationSemantics implements PageActivationSemantics {
     this.session, {
     required this.images,
     required this.tables,
+    required this.links,
     required this.label,
   });
 
   final ReaderSession session;
   final bool images;
   final bool tables;
+  final bool links;
   final String? label;
 
   @override
@@ -177,14 +181,19 @@ final class _ActivationSemantics implements PageActivationSemantics {
       tables ? session.tableNodesOf(key, label: label) : const [];
 
   @override
+  VoidCallback? linkLongPressOf(PageKey key, int element) =>
+      links ? session.linkLongPressActionOf(key, element) : null;
+
+  @override
   bool operator ==(Object other) =>
       other is _ActivationSemantics &&
       identical(other.session, session) &&
       other.images == images &&
       other.tables == tables &&
+      other.links == links &&
       other.label == label;
 
   @override
   int get hashCode =>
-      Object.hash(identityHashCode(session), images, tables, label);
+      Object.hash(identityHashCode(session), images, tables, links, label);
 }

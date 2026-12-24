@@ -470,6 +470,68 @@ void main() {
       await r.close();
     });
 
+    testWidgets('leitor de tela: a ação no link que leva a algum lugar', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final targets = ValueNotifier<Set<LongPressTarget>>(const {});
+      addTearDown(targets.dispose);
+      final r = await _open(
+        tester,
+        () async => (await notesBook({
+          'cap1.xhtml':
+              '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a>.</p>'
+              '<aside epub:type="footnote" id="n1"><p>Ver '
+              '<a href="fora.xhtml">lá fora</a> e '
+              '<a href="http://x">o site</a>.</p></aside>',
+        })).book,
+      );
+      final note = await r.tapNote('r1');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: _noteWidth,
+              child: ValueListenableBuilder(
+                valueListenable: targets,
+                builder: (_, value, _) => GalleyNoteView(
+                  controller: r.c,
+                  note: note,
+                  longPressTargets: value,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await r.settle();
+      bool held(String label) => find.semantics
+          .byLabel(label)
+          .evaluate()
+          .single
+          .getSemanticsData()
+          .hasAction(SemanticsAction.longPress);
+      expect((held('o site'), held('lá fora')), (false, false));
+      targets.value = links;
+      await r.settle();
+      expect((held('o site'), held('lá fora')), (true, false));
+      r.h.events.clear();
+      tester.semantics.longPress(find.semantics.byLabel('o site'));
+      await r.settle();
+      expect(r.h.events, [
+        const ReaderInteraction(kind: InteractionKind.accessibility),
+        isA<LinkLongPressed>().having((e) => e.fromNote, 'nota', isTrue),
+      ]);
+      r.h.events.clear();
+      tester.semantics.tap(find.semantics.byLabel('o site'));
+      await r.settle();
+      expect(r.events<ExternalLinkTapped>(), hasLength(1));
+      await r.close();
+      semantics.dispose();
+    });
+
     testWidgets('desligado: nenhum reconhecedor; segurar e soltar abre, como '
         'hoje', (tester) async {
       final r = await _open(tester, _nestedNotes);

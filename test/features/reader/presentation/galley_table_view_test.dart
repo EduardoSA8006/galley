@@ -1498,6 +1498,39 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('leitor de tela: a ação no link que leva a algum lugar', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, body, css: 'td{padding:0}');
+      final table = await r.table('t');
+      bool held(String label) => find.semantics
+          .byLabel(label)
+          .evaluate()
+          .single
+          .getSemanticsData()
+          .hasAction(SemanticsAction.longPress);
+      await r.show(r.view(table));
+      expect((held('elo'), held('solto')), (false, false));
+      await r.show(r.view(table, longPressTargets: links));
+      expect((held('elo'), held('solto')), (true, false));
+      r.h.events.clear();
+      tester.semantics.longPress(find.semantics.byLabel('elo'));
+      await r.settle();
+      expect(r.h.events, [
+        const ReaderInteraction(kind: InteractionKind.accessibility),
+        isA<LinkLongPressed>()
+            .having((e) => e.fromTable, 'tabela', isTrue)
+            .having((e) => e.anchorRect, 'caixa', boxOf('elo')),
+      ]);
+      r.h.events.clear();
+      tester.semantics.tap(find.semantics.byLabel('elo'));
+      await r.settle();
+      expect(r.h.events.whereType<InternalLinkTapped>(), hasLength(1));
+      semantics.dispose();
+      await r.close();
+    });
+
     testWidgets('desligado: segurar e soltar abre, como hoje', (tester) async {
       final semantics = tester.ensureSemantics();
       final r = await _Rig.open(tester, body, css: 'td{padding:0}');

@@ -706,6 +706,9 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             data.textDirection,
             _linkNodes[key] ?? const [],
             origin: Offset(0, top),
+            longPressOf: activation == null
+                ? null
+                : (n) => activation.linkLongPressOf(key, n),
           );
           _linkNodes[key] = links;
           final stripConfig = SemanticsConfiguration();

@@ -747,7 +747,16 @@ class _FragmentViewState extends State<FragmentView> {
         entry.element > range.end.node) {
       return null;
     }
-    final rects = pageGeometryOf(page).rectsFor(
+    return _boxOf(pageGeometryOf(page), layout, strip, entry);
+  }
+
+  static Rect? _boxOf(
+    PageGeometry geometry,
+    FragmentLayout layout,
+    int strip,
+    LinkEntry entry,
+  ) {
+    final rects = geometry.rectsFor(
       DocumentPosition(0, entry.element, 0),
       DocumentPosition(0, entry.subtreeEnd, 0),
     );
@@ -769,7 +778,7 @@ class _FragmentViewState extends State<FragmentView> {
     if (kit == null) return const [];
     final links = kit.readings.peek(shown.layout.spine)?.links;
     if (links == null || links.entries.isEmpty) return const [];
-    final of = (shown.layout, links, locale);
+    final of = (shown.layout, links, locale, _holdsLinks);
     if (_linkNodesOf != of) {
       _linkNodesOf = of;
       _stripLinks.clear();
@@ -800,16 +809,10 @@ class _FragmentViewState extends State<FragmentView> {
         continue;
       }
       FragmentView.debugLinkNodes++;
-      final rects = geometry.rectsFor(
-        DocumentPosition(0, entry.element, 0),
-        DocumentPosition(0, entry.subtreeEnd, 0),
-      );
-      if (rects.isEmpty) continue;
+      final rect = _boxOf(geometry, layout, strip, entry);
+      if (rect == null) continue;
       final label = _linkLabel(tree, entry);
       if (label.isEmpty) continue;
-      final rect = rects
-          .reduce((a, b) => a.expandToInclude(b))
-          .shift(Offset(0, layout.tops[strip] - layout.top));
       out.add(
         Positioned.fromRect(
           rect: rect,
@@ -822,6 +825,14 @@ class _FragmentViewState extends State<FragmentView> {
               kit.session.reportInteraction(InteractionKind.accessibility);
               widget.source.onLink(kit, spine, entry);
             },
+            onLongPress: _holdsLinks && kit.session.takesLink(entry)
+                ? () => _longPress(
+                    kit,
+                    spine,
+                    entry,
+                    InteractionKind.accessibility,
+                  )
+                : null,
             child: const SizedBox.expand(),
           ),
         ),

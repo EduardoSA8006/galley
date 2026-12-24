@@ -23,6 +23,8 @@ import 'package:galley/src/features/reading/domain/page_semantics.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
@@ -800,6 +802,94 @@ void main() {
       handle.dispose();
     });
   });
+
+  for (final mode in [ReadingMode.singlePage, ReadingMode.scroll]) {
+    testWidgets('${mode.name}: com o alvo de link, a ação de toque longo no '
+        'link que leva a algum lugar', (tester) async {
+      final handle = tester.ensureSemantics();
+      final r = await _Rig.open(
+        tester,
+        body: (i) => i > 0
+            ? _words(i)
+            : '<p>Veja <a href="http://x">o site</a>, <a href="#s2">a '
+                  'seção</a> e <a href="fora.xhtml">lá fora</a>.</p>'
+                  '<h2 id="s2">Seção</h2>${_words(0)}',
+        layout: GalleyLayout(mode: mode),
+      );
+      Future<void> show(Set<LongPressTarget> targets) async {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: _w,
+                height: _h,
+                child: GalleyReader(
+                  controller: r.h.controller,
+                  longPressTargets: targets,
+                ),
+              ),
+            ),
+          ),
+        );
+        await r.h.drain();
+        await tester.pump();
+      }
+
+      List<(String, bool, bool)> actions() => [
+        for (final n in _descendants(
+          tester.getSemantics(find.byType(GalleyReader)),
+        ))
+          if (n.getSemanticsData() case final d when d.flagsCollection.isLink)
+            (
+              d.label,
+              d.hasAction(SemanticsAction.tap),
+              d.hasAction(SemanticsAction.longPress),
+            ),
+      ];
+
+      const off = [
+        ('o site', true, false),
+        ('a seção', true, false),
+        ('lá fora', true, false),
+      ];
+      const on = [
+        ('o site', true, true),
+        ('a seção', true, true),
+        ('lá fora', true, false),
+      ];
+      await show(const {});
+      expect(actions(), off);
+      r.h.events.clear();
+      await show(const {LongPressTarget.link});
+      expect(actions(), on);
+      expect(r.h.events, isEmpty, reason: 'ligar não vira a página');
+
+      tester.semantics.longPress(find.semantics.byLabel('a seção'));
+      await r.h.drain();
+      await tester.pump();
+      expect(r.h.events, [
+        const ReaderInteraction(kind: InteractionKind.accessibility),
+        isA<LinkLongPressed>()
+            .having((e) => e.link, 'link', isA<InternalLink>())
+            .having((e) => e.link.text, 'texto', 'a seção')
+            .having((e) => e.anchorRect.isEmpty, 'caixa vazia', isFalse),
+      ]);
+      r.h.events.clear();
+      tester.semantics.tap(find.semantics.byLabel('o site'));
+      await tester.pump();
+      expect(r.h.events, [
+        const ReaderInteraction(kind: InteractionKind.accessibility),
+        isA<ExternalLinkTapped>(),
+      ]);
+
+      await show(const {});
+      expect(actions(), off);
+      await r.close();
+      handle.dispose();
+    });
+  }
 
   testWidgets('rolagem: links que falham não derrubam o nó da faixa', (
     tester,

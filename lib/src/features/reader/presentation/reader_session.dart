@@ -2266,6 +2266,7 @@ final class ReaderSession {
       final label = _linkLabel(reading.text, start, end);
       if (label.isEmpty) continue;
       out.add((
+        element: entry.element,
         label: label,
         rect: rects.reduce((a, b) => a.expandToInclude(b)),
         url: entry.kind == LinkKind.external ? entry.external : null,
@@ -2277,6 +2278,19 @@ final class ReaderSession {
       ));
     }
     return out;
+  }
+
+  /// A ação de toque longo do leitor de tela para o link do elemento
+  /// [element] na página [key], ou `null` se ele não toma o gesto. Nunca
+  /// lança.
+  ui.VoidCallback? linkLongPressActionOf(PageKey key, int element) {
+    if (_disposed) return null;
+    final entry = _readings?.peek(key.spine)?.links.linkAt(element);
+    if (entry == null || entry.element != element || !takesLink(entry)) {
+      return null;
+    }
+    final hit = LinkHit(owner: this, spine: key.spine, entry: entry);
+    return () => longPressHit(hit, via: InteractionKind.accessibility);
   }
 
   /// O rótulo de um link: o texto dele; sem texto (só imagem), os `alt`
