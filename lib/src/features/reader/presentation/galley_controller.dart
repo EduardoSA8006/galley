@@ -1544,7 +1544,10 @@ class GalleyController extends ChangeNotifier
   /// with origin `program`). Completes when its page is on screen. Only the
   /// layers repaint: the page is not re-recorded. Does nothing without an
   /// open book.
-  Future<void> showSearchHit(SearchHit hit) async {
+  ///
+  /// [alignment] is where the start of [hit] lands on the screen, as in
+  /// [goTo]. A result already in view does not move, whatever its height.
+  Future<void> showSearchHit(SearchHit hit, {double alignment = 0}) async {
     final b = _book;
     if (_disposed || b == null || b.failed) return;
     final spine = hit.start.spineIndex;
@@ -1552,7 +1555,11 @@ class GalleyController extends ChangeNotifier
     b.session.marks.searchHit = (start: hit.start, end: hit.end);
     if (b.session.isInView(hit.start)) return;
     _navigation++;
-    await b.session.request(hit.start, PageChangeOrigin.program);
+    await b.session.request(
+      hit.start,
+      PageChangeOrigin.program,
+      alignment: alignment,
+    );
   }
 
   /// Clears the search highlight: the chosen result and all the others
@@ -1566,12 +1573,33 @@ class GalleyController extends ChangeNotifier
   }
 
   /// Goes to [position], checked against the spine as in [open].
-  Future<void> goTo(DocumentPosition position) {
+  ///
+  /// In [ReadingMode.scroll], [alignment] is where the line of [position]
+  /// lands in the area the system bars leave uncovered: 0, the default, is
+  /// the top, 0.5 the middle and 1 the bottom. A value outside that range is
+  /// clamped to it. The other modes show the page of [position] and ignore
+  /// it.
+  ///
+  /// The line lands higher near the start of a chapter, since the jump shows
+  /// nothing of the chapter before, and lower near the end of the book, where
+  /// the scrolling stops. A line or an image taller than the area lands at
+  /// the top.
+  ///
+  /// `ReaderState.resumePosition` is then [position], and
+  /// `ReaderState.position` the top of the screen. The line keeps its height
+  /// when the text is laid out again (a new font size, a rotation) until the
+  /// reader moves, but the height is not saved: opening the book at
+  /// `resumePosition` puts the line at the top.
+  Future<void> goTo(DocumentPosition position, {double alignment = 0}) {
     _navigation++;
     return _withBook((b) async {
       final hrefs = [for (final s in b.book.spine.items) s.item.path];
       final resolved = resolveSavedPosition(position, hrefs, sink: _sink);
-      await b.session.request(resolved.position, PageChangeOrigin.program);
+      await b.session.request(
+        resolved.position,
+        PageChangeOrigin.program,
+        alignment: alignment,
+      );
     });
   }
 

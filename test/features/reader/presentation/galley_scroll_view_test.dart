@@ -2108,8 +2108,8 @@ void main() {
       double alignment = 0,
     }) async {
       var done = false;
-      final f = h.engine.session!
-          .request(target, PageChangeOrigin.program, alignment: alignment)
+      final f = h.controller
+          .goTo(target, alignment: alignment)
           .whenComplete(() => done = true);
       var blank = 0;
       var shown = 0;
@@ -3981,6 +3981,27 @@ void main() {
       final h = await _open(tester, book, at: at(7), faults: plan);
       plan.crashOn(1, times: 2);
       await h.run(() => h.controller.goTo(at(1, 5, 3)));
+      await _rest(tester, h);
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(h.currentPage, block);
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles.map((e) => e.position), [at(1, 5, 3)]);
+      // A faixa de cima, a menos de 1e-9 px da tela, não está na vista (nem
+      // na semântica dela).
+      expect(sliver(tester).visibleStrips, [block]);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo para um lugar do capítulo que caiu depois de paginado: '
+        'com alinhamento, o aviso no topo', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(at(1, 5, 3), alignment: 0.5));
       await _rest(tester, h);
       final block = PageKey(1, 0, _gen(h));
       expect(_content(h, block).unavailableSpine, 1);

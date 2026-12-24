@@ -131,6 +131,9 @@ void main() {
     await until(() => controller.value.page == 1);
     unawaited(controller.goTo(restored));
     await until(() => controller.value.position == saved);
+    // Com a altura na tela (#88): fora da rolagem, a mesma página.
+    await controller.goTo(restored, alignment: 1 / 3);
+    expect(controller.value.position, saved);
 
     // Capítulo e progresso de uma posição qualquer, sem ir até ela (#39).
     await until(() => controller.progressOf(saved) != null);
@@ -671,7 +674,7 @@ void main() {
       'Capítulo',
     );
     // O resultado do capítulo 0 já está na tela: só o destaque.
-    await controller.showSearchHit(hits.first);
+    await controller.showSearchHit(hits.first, alignment: 1 / 3);
     expect(controller.value.chapter!.spineIndex, 0);
     controller.clearSearchHighlight();
 
