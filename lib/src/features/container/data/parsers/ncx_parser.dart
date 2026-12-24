@@ -6,7 +6,7 @@ import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import 'nav_parser.dart';
-import 'tolerant_xml.dart';
+import 'tolerant_xml_package.dart';
 
 /// Lê um NCX (EPUB 2).
 ///

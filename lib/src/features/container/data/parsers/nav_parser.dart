@@ -6,7 +6,7 @@ import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import '../../../../core/path/epub_path.dart';
-import 'tolerant_xml.dart';
+import 'tolerant_xml_package.dart';
 
 const String _opsNamespace = 'http://www.idpf.org/2007/ops';
 

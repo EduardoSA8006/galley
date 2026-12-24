@@ -13,7 +13,7 @@ import '../../domain/models/spine.dart';
 import '../../../../core/path/epub_path.dart';
 import 'opf_metadata_parser.dart';
 import 'opf_xml.dart';
-import 'tolerant_xml.dart';
+import 'tolerant_xml_package.dart';
 
 /// Interpreta o OPF em [xml], localizado em [opfPath] dentro do zip.
 ///

@@ -4,7 +4,7 @@ import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
-import 'tolerant_xml.dart';
+import 'tolerant_xml_package.dart';
 
 const String _opfMediaType = 'application/oebps-package+xml';
 
