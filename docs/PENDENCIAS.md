@@ -2705,26 +2705,22 @@ própria.
 
 `GalleyTableView`, ainda fora da API (o PR 6b publica). Limites conhecidos:
 
-- **Imagem muito larga numa célula** (1.800 px): a coluna da imagem fica com a
-  largura dela e as de texto caem na mínima, uma palavra por linha. É o que a
-  fórmula aprovada dá: a largura mínima da tabela não tem teto.
-- **Fundo escuro posto num elemento de fora da tabela, com letra clara, e
-  leitor sem tema:** a vista mostra só a tabela, então a letra clara fica sobre
-  o fundo do app. Com tema, a cor do tema vale. Ideia: levar o fundo do
-  ancestral mais próximo que o tenha.
 - **Leitor de tela:** o texto é o da tabela inteira, mas um link só existe
   quando a linha dele está à vista: o Flutter tira da semântica o que o
-  `InteractiveViewer` recorta, e ele não anda pelo leitor de tela.
+  `InteractiveViewer` recorta, e ele não anda pelo leitor de tela. Requisito
+  do PR 6b.
 - **`toImage` da vista inteira** sai com buracos fora da parte à vista: só ela
   e a vizinhança ficam montadas.
-- **Tabela enorme demora a aparecer:** 1.800 células levam de 1,8 s a 2,9 s num
-  PC, em AOT, quase tudo espera entre quadros (medir e montar soma 0,2 a 0,4 s,
-  em fatias de 4 ms). O app mostra o `placeholder`. Falta medir em celular.
-- **Tabela de mais de umas 3.000 células:** uma unidade do layout passa de um
-  quadro, uma vez, ao abrir (12.000 células: 63 a 70 ms em AOT). É a que junta
-  o capítulo na página única da rolagem e a corta em faixas (`_emitPage` e
-  `_strips`), a mesma do leitor na rolagem contínua. Cresce na proporção do
-  tamanho. Fatiá-la mexe no layout de todos os livros.
+- **Tabela de mais de umas 3.000 células (aceito nesta versão, 2026-12-24):** a
+  tela trava uma vez, na abertura. Com 12.000 células (6.000×2), em AOT num PC,
+  uma unidade do layout leva 63 a 70 ms e a vista demora cerca de 10 s; com
+  1.800, menos de 16 ms e cerca de 2 s, quase tudo espera entre quadros (fatias
+  de 4 ms). A unidade é a que junta o capítulo na página única da rolagem e a
+  corta em faixas (`_emitPage` e `_strips`), a mesma do leitor na rolagem
+  contínua, e cresce na proporção do tamanho. O R2/R3 da rolagem progressiva
+  pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
+  espera, a vista mostra o `placeholder` do app (sem ele, nada) e pode ser
+  fechada.
 - **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
   refeito, e a vista segue com a largura da página antiga até ele voltar.
 

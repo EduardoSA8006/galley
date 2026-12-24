@@ -834,6 +834,159 @@ void main() {
     });
   });
 
+  testWidgets('tabela enorme: o placeholder fica à vista toda a espera, e o '
+      'botão do app fecha no meio dela, parando o trabalho', (tester) async {
+    const rows = 2000;
+    final r = await _Rig.open(
+      tester,
+      '<table id="t">${'<tr><td>a</td><td>b</td></tr>' * rows}</table>',
+      microsPerChar: 20,
+    );
+    final open = ValueNotifier(true);
+    addTearDown(open.dispose);
+    final view = r.view(await r.table('t'));
+    r.measurer.calls = 0;
+    await r.pump(
+      ValueListenableBuilder(
+        valueListenable: open,
+        builder: (_, shown, _) => !shown
+            ? const SizedBox()
+            : Column(
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => open.value = false,
+                    child: const SizedBox(
+                      key: Key('fechar'),
+                      width: 40,
+                      height: 40,
+                    ),
+                  ),
+                  Expanded(
+                    child: InteractiveViewer(constrained: false, child: view),
+                  ),
+                ],
+              ),
+      ),
+    );
+    // No meio da medida das células.
+    await r.until(() {
+      expect(r.waiting, isTrue);
+      return r.measurer.calls > rows;
+    });
+    expect(r.measurer.calls, lessThan(2 * rows));
+    await tester.tap(find.byKey(const Key('fechar')));
+    await r.frame();
+    expect(find.byType(GalleyTableView), findsNothing);
+    final calls = r.measurer.calls;
+    await r.settle();
+    expect(r.measurer.calls, calls);
+
+    open.value = true;
+    await tester.pump();
+    await r.until(() {
+      expect(r.waiting, r.strips().isEmpty);
+      return !r.waiting;
+    });
+    await r.close();
+  });
+
+  group('atrás da tabela, o fundo que ela tinha no livro:', () {
+    const table = '<table id="t"><tr><td>dado</td><td>valor</td></tr></table>';
+    int behind(_Rig r) {
+      final s = r.strips().single;
+      final page =
+          s.colors.pageBackground ?? s.paintContext!.fallbackBackground;
+      // Também fora das faixas montadas.
+      final box = r.tester.widget<ColoredBox>(
+        find.descendant(
+          of: find.byType(GalleyTableView),
+          matching: find.byType(ColoredBox),
+        ),
+      );
+      expect(box.color.toARGB32(), page);
+      return page;
+    }
+
+    for (final (name, css, body, wanted) in [
+      (
+        'fundo escuro de um ancestral',
+        '.e{background:#222;color:#fff}',
+        '<div class="e"><div>$table</div></div>',
+        0xFF222222,
+      ),
+      (
+        'o mais de dentro',
+        '.a{background:#222} .b{background:#ddeeff}',
+        '<div class="a"><div class="b">$table</div></div>',
+        0xFFDDEEFF,
+      ),
+      (
+        'translúcido sobre o do body',
+        'body{background:#ffffff} .e{background:rgba(0,0,0,0.5)}',
+        '<div class="e">$table</div>',
+        0xFF7F7F7F,
+      ),
+      (
+        'célula da tabela de fora',
+        'td.e{background:#334455}',
+        '<table><tr><td class="e">$table</td><td>x</td></tr></table>',
+        0xFF334455,
+      ),
+      ('body claro', 'body{background:#fffbe6;color:#111}', table, 0xFFFFFBE6),
+      (
+        'html e body',
+        'html{background:#eeeeee} body{background:#204060}',
+        table,
+        0xFF204060,
+      ),
+      (
+        'o de uma caixa em linha não conta',
+        'span{background:#222}',
+        '<p><span>a</span></p>$table',
+        0xFFFFFFFF,
+      ),
+      (
+        'página translúcida',
+        'body{background:rgba(0,0,0,0.5)}',
+        table,
+        0xFF7F7F7F,
+      ),
+      ('nenhum', '', table, 0xFFFFFFFF),
+    ]) {
+      testWidgets(name, (tester) async {
+        final r = await _Rig.open(tester, body, css: css);
+        await r.show(r.view(await r.table('t')));
+        expect(behind(r).toRadixString(16), wanted.toRadixString(16));
+        await r.close();
+      });
+    }
+
+    testWidgets('com tema, o do tema; a troca só refaz a pintura', (
+      tester,
+    ) async {
+      final r = await _Rig.open(
+        tester,
+        '<div class="e">$table</div>',
+        css: '.e{background:#222;color:#fff}',
+      );
+      await r.show(r.view(await r.table('t')));
+      expect(behind(r), 0xFF222222);
+      final content = r.strips().single.content;
+      final size = tester.getSize(find.byType(GalleyTableView));
+      r.h.controller.preferences = _dark;
+      await r.settle();
+      // O que o tema deixa do livro, igual ao da página.
+      expect(behind(r), 0xFF101010);
+      expect(r.strips().single.content, same(content));
+      expect(tester.getSize(find.byType(GalleyTableView)), size);
+      r.h.controller.preferences = const ReaderPreferences();
+      await r.settle();
+      expect(behind(r), 0xFF222222);
+      await r.close();
+    });
+  });
+
   group('no meio do trabalho:', () {
     /// Passo do trabalho em que o cenário corta.
     for (final frames in [0, 1, 3, 8, 20, 45]) {

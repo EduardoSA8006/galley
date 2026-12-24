@@ -65,6 +65,7 @@ class _GalleyTableViewState extends State<GalleyTableView> {
     what: 'table',
     consumeTaps: false,
     onlyVisible: true,
+    bookBackground: true,
   );
 }
 

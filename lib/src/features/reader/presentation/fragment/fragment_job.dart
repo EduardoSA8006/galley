@@ -209,6 +209,7 @@ final class FragmentJob {
     required this.what,
     required this.range,
     required this.onDone,
+    this.bookBackground = false,
   }) : _shown = null;
 
   /// Trabalho parado que monta só a faixa [strip] do que já está na tela.
@@ -219,6 +220,7 @@ final class FragmentJob {
     required this.what,
     required this.onDone,
   }) : _shown = shown,
+       bookBackground = false,
        layout = shown.layout,
        context = shown.context,
        serial = shown.serial,
@@ -242,6 +244,10 @@ final class FragmentJob {
 
   /// O que o fragmento é, no diagnóstico de falha ('note', 'table').
   final String what;
+
+  /// O fundo é o que há atrás do fragmento no livro, com os dos ancestrais
+  /// dele, e não só o da página.
+  final bool bookBackground;
 
   /// A primeira e a última faixa a montar do layout completo; lida a cada
   /// passo, porque a parte à vista anda durante o trabalho.
@@ -339,7 +345,17 @@ final class FragmentJob {
       layout.complete = true;
     }
     if (_colors == null) {
-      _colors = await _palette();
+      final colors = await _palette();
+      final input = layout.input;
+      final root = input.boxes?.root;
+      _colors = bookBackground && root != null
+          ? colors.behind(
+              root.node,
+              layoutStyles: input.styled,
+              tree: input.document.tree,
+              fallback: context.fallbackBackground,
+            )
+          : colors;
       return true;
     }
     if (_builder == null) {

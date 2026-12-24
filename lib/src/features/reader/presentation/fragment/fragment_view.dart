@@ -86,6 +86,7 @@ class FragmentView extends StatefulWidget {
     this.what = 'note',
     this.consumeTaps = true,
     this.onlyVisible = false,
+    this.bookBackground = false,
   });
 
   /// O controller do livro.
@@ -107,6 +108,10 @@ class FragmentView extends StatefulWidget {
   /// Monta só a parte do conteúdo que está à vista e a vizinhança dela: um
   /// fragmento longo não pesa na memória nem atrasa o quadro em que aparece.
   final bool onlyVisible;
+
+  /// Pinta em toda a vista o fundo que o fragmento tem no livro, com os dos
+  /// ancestrais dele: sem isso, a letra clara de um quadro escuro some.
+  final bool bookBackground;
 
   /// Links cuja caixa e rótulo foram calculados, somando todas as vistas.
   @visibleForTesting
@@ -483,6 +488,7 @@ class _FragmentViewState extends State<FragmentView> {
       serial: ++_serials,
       what: widget.what,
       range: (layout) => _stripsAround(layout, 0),
+      bookBackground: widget.bookBackground,
       onDone: _onJobDone,
     );
     kit.scheduler.addUrgentWork(job.slice);
@@ -715,6 +721,15 @@ class _FragmentViewState extends State<FragmentView> {
             child: Stack(
               clipBehavior: Clip.hardEdge,
               children: [
+                if (widget.bookBackground)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: Color(
+                        shown.colors.pageBackground ??
+                            shown.context.fallbackBackground,
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: 0,
                   top: -layout.top,
