@@ -235,10 +235,25 @@ final class PageIndex {
   /// com o capítulo em andamento: alguma página registrada mostra uma
   /// posição ≥ [p] (provisório só para posição não mostrada num vão que uma
   /// página seguinte ainda venha a mostrar, como um float adiado).
+  ///
+  /// Com [setOpenLimit] (rolagem em partes), só se quem responde por [p] não
+  /// pode mais mudar: o trecho o mostra, ou vem antes de tudo o que falta
+  /// pôr. Compara-se o trecho, não [p]: um elemento (alvo do sumário e dos
+  /// links) não aparece ele mesmo, e o texto dele pode estar por pôr
+  /// enquanto o que está ao lado, posterior, já saiu.
   bool isDetermined(int spine, DocumentPosition p) {
     if (_counts[spine] == 0) return false;
     final runs = _runCounts[spine];
     if (runs == 0) return false;
+    final limit = _openLimits[spine];
+    if (limit != null) {
+      final k = _firstEndAfter(spine, p.node, p.offset);
+      if (k == runs) return false;
+      final node = _runNodes[spine]![k];
+      final start = _runStarts[spine]![k];
+      return _compare(node, start, p.node, p.offset) <= 0 ||
+          _compare(node, start, limit.node, limit.offset) < 0;
+    }
     final last = runs - 1;
     return _compare(
           _runNodes[spine]![last],
@@ -248,6 +263,16 @@ final class PageIndex {
         ) >
         0;
   }
+
+  /// Por capítulo em andamento na rolagem em partes, a primeira posição
+  /// ainda por mostrar.
+  final Map<int, ({int node, int offset})> _openLimits = {};
+
+  /// O que falta mostrar do capítulo [spine] (em andamento) vem de [limit]
+  /// em diante, na ordem do documento: conteúdo posterior pode já ter saído,
+  /// ao lado dele. Vale até a próxima chamada ou o capítulo terminar.
+  void setOpenLimit(int spine, ({int node, int offset}) limit) =>
+      _openLimits[spine] = limit;
 
   /// Rolagem: extensão (px) da faixa do capítulo [spine]; 0 se ainda não
   /// se sabe.
@@ -264,6 +289,7 @@ final class PageIndex {
 
   /// O capítulo [spine] começa (de novo) a paginar: as páginas dele somem.
   void beginChapter(int spine) {
+    _openLimits.remove(spine);
     _counts[spine] = 0;
     _extents[spine] = 0;
     _nodes[spine] = Int32List(8);
@@ -463,6 +489,7 @@ final class PageIndex {
   /// juntam (o vão entre elas já ia para essa página), os inícios das
   /// faixas saem e os arranjos são aparados ao tamanho.
   void completeChapter(int spine) {
+    _openLimits.remove(spine);
     final n = _counts[spine];
     if (n == 0) {
       _nodes[spine] = null;
@@ -549,6 +576,7 @@ final class PageIndex {
 
   /// Volta o capítulo [spine] a "não paginado", sem páginas.
   void resetChapter(int spine) {
+    _openLimits.remove(spine);
     _counts[spine] = 0;
     _extents[spine] = 0;
     _nodes[spine] = null;

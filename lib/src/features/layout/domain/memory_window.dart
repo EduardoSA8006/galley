@@ -73,9 +73,9 @@ const int kReplayReserveMaxPages = 256;
 /// parágrafo conta as páginas vivas que o mostram, então soltar uma página
 /// custa os parágrafos dela, não os vivos.
 ///
-/// Rolagem (Ruling T13): o capítulo atual fica inteiro posto ([hold]: a
-/// página única dele, de altura infinita, e as faixas, que são fatias dela
-/// sem layout próprio), com os parágrafos contados em [paragraphCount]; os
+/// Rolagem (Ruling T13): o capítulo atual fica inteiro posto ([hold]: as
+/// faixas dele, também conforme ficam prontas — [holdMore]), com os
+/// parágrafos contados em [paragraphCount]; os
 /// capítulos presos fora de `atual ± 1` (capítulo) são descartados. Acima
 /// do teto de parágrafos, o refazer guarda uma faixa de faixas em volta da
 /// pedida ([beginBand], [offer] com `band`), que fica enquanto o foco está
@@ -123,9 +123,9 @@ final class MemoryWindow {
   /// A página pedida fora da janela (guardada até o próximo foco).
   (int, int)? _loose;
 
-  /// Capítulos inteiros presos (rolagem): capítulo → (página única,
-  /// faixas).
-  final Map<int, (PageContent, List<PageContent>)> _held = {};
+  /// Capítulos inteiros presos (rolagem): capítulo → as faixas dele (no
+  /// capítulo ainda em montagem, as prontas).
+  final Map<int, List<PageContent>> _held = {};
 
   /// Capítulo preso pedido fora da janela (guardado até o próximo foco).
   int? _looseHeld;
@@ -138,9 +138,9 @@ final class MemoryWindow {
 
   final Expando<bool> _disposed = Expando('discarded');
 
-  /// Páginas vivas (guardadas, presas e a página única de cada capítulo
-  /// preso; as faixas são fatias dela) que mostram cada parágrafo. Uma
-  /// página em dois lugares conta duas vezes. Sem entrada: nenhuma.
+  /// Páginas vivas (guardadas, presas e as faixas de cada capítulo preso)
+  /// que mostram cada parágrafo. Uma página em dois lugares conta duas
+  /// vezes. Sem entrada: nenhuma.
   final IdentityRefCounts _refs = IdentityRefCounts();
 
   void _ref(PageContent page) {
@@ -189,9 +189,9 @@ final class MemoryWindow {
   }
 
   /// Tira o capítulo preso [spine], sem descartá-lo.
-  (PageContent, List<PageContent>)? _takeHeld(int spine) {
+  List<PageContent>? _takeHeld(int spine) {
     final h = _held.remove(spine);
-    if (h != null) _unref(h.$1);
+    h?.forEach(_unref);
     return h;
   }
 
@@ -241,8 +241,10 @@ final class MemoryWindow {
         seen.addAll(page.paragraphs);
       }
     }
-    for (final h in _held.values) {
-      seen.addAll(h.$1.paragraphs);
+    for (final strips in _held.values) {
+      for (final strip in strips) {
+        seen.addAll(strip.paragraphs);
+      }
     }
     return seen.length;
   }
@@ -256,9 +258,8 @@ final class MemoryWindow {
     for (final chapter in _pages.values) {
       yield* chapter.values;
     }
-    for (final h in _held.values) {
-      yield h.$1;
-      yield* h.$2;
+    for (final strips in _held.values) {
+      yield* strips;
     }
     yield* _pinned.values;
   }
@@ -276,8 +277,8 @@ final class MemoryWindow {
   /// capítulo preso).
   PageContent? lookup(int spine, int local) {
     final held = _held[spine];
-    if (held != null && local >= 0 && local < held.$2.length) {
-      return held.$2[local];
+    if (held != null && local >= 0 && local < held.length) {
+      return held[local];
     }
     return _pages[spine]?[local];
   }
@@ -292,32 +293,46 @@ final class MemoryWindow {
   /// O capítulo [spine] pode ficar inteiro preso: `atual ± 1`.
   bool _holds(int spine) => (spine - _currentChapter).abs() <= 1;
 
-  /// Prende o capítulo [spine] inteiro (rolagem): [whole] é a página única
-  /// dele e [strips] as faixas (fatias de [whole], com as posições de
-  /// leitura do índice). Fica se o capítulo está em `atual ± 1` ou se
-  /// [requested] (até o próximo foco); senão é descartado.
-  void hold(
-    int spine,
-    PageContent whole,
-    List<PageContent> strips, {
-    bool requested = false,
-  }) {
+  /// Prende o capítulo [spine] (rolagem): [strips] são as faixas dele, todas
+  /// ou as prontas até agora ([holdMore]), com as posições de leitura do
+  /// índice. Fica se o capítulo está em `atual ± 1` ou se [requested] (até o
+  /// próximo foco); senão é descartado.
+  void hold(int spine, List<PageContent> strips, {bool requested = false}) {
     final old = _takeHeld(spine);
     if (requested) {
       _looseHeld = spine;
     } else if (!_holds(spine)) {
-      if (old != null) _release([old.$1, ...old.$2]);
-      _release([whole, ...strips]);
+      _release([...?old, ...strips]);
       return;
     }
-    _held[spine] = (whole, strips);
-    _ref(whole);
+    _held[spine] = [...strips];
+    strips.forEach(_ref);
     final pages = _takeChapter(spine);
     for (final k in [..._reserve.keys]) {
       if (k.$1 == spine) _forgetReserve(k);
     }
-    final out = <PageContent>[?old?.$1, ...?old?.$2, ...pages];
-    _release(out);
+    _release([...?old, ...pages]);
+  }
+
+  /// Acrescenta [strips], a partir da faixa [first], ao capítulo [spine], se
+  /// ele está preso até ali; `false` se não (a janela saiu dele).
+  bool holdMore(int spine, int first, List<PageContent> strips) {
+    final held = _held[spine];
+    if (held == null || held.length != first) return false;
+    held.addAll(strips);
+    strips.forEach(_ref);
+    return true;
+  }
+
+  /// Deixa de prender o capítulo [spine]: ficam só as faixas da janela.
+  void releaseHold(int spine) {
+    final held = _takeHeld(spine);
+    if (held == null) return;
+    batch(() {
+      for (var i = 0; i < held.length; i++) {
+        offer(spine, i, held[i]);
+      }
+    });
   }
 
   /// A página (capítulo [spine], local [local]) está na janela.
@@ -522,7 +537,7 @@ final class MemoryWindow {
     for (final k in [..._reserve.keys]) {
       if (k.$1 == spine) _forgetReserve(k);
     }
-    _release([...chapter, ?held?.$1, ...?held?.$2]);
+    _release([...chapter, ...?held]);
     if (_loose?.$1 == spine) _loose = null;
     if (_looseHeld == spine) _looseHeld = null;
   }
@@ -534,8 +549,7 @@ final class MemoryWindow {
       all.addAll(_takeChapter(spine));
     }
     for (final spine in [..._held.keys]) {
-      final h = _takeHeld(spine)!;
-      all.addAll([h.$1, ...h.$2]);
+      all.addAll(_takeHeld(spine)!);
     }
     _reserve.clear();
     _reserveParagraphs = 0;
@@ -585,8 +599,7 @@ final class MemoryWindow {
     }
     for (final spine in [..._held.keys]) {
       if (spine == _looseHeld || _holds(spine)) continue;
-      final h = _takeHeld(spine)!;
-      out.addAll([h.$1, ...h.$2]);
+      out.addAll(_takeHeld(spine)!);
     }
     _release(out);
   }

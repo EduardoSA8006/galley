@@ -41,6 +41,7 @@ import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/memory_window.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/strip_cutter.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart'
     show StableHasher;
@@ -308,6 +309,7 @@ final class BookPaginator {
     this._fonts,
     HyphenatorLookup? hyphenators,
     this._summaries,
+    this.progressiveScroll = false,
   }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
@@ -323,6 +325,24 @@ final class BookPaginator {
 
   /// Quantidade de itens do spine.
   final int chapterCount;
+
+  /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
+  /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
+  /// conteúdo com margem negativa sobe no máximo uma tela acima do ponto mais
+  /// baixo já posto ([FlowLayouter.riseLimit]).
+  final bool progressiveScroll;
+
+  /// Com [progressiveScroll], corta o capítulo só no fim, com o mesmo limite
+  /// de subida: a referência dos testes para as faixas em partes.
+  @visibleForTesting
+  bool debugCutOnce = false;
+
+  /// Chamado antes de cada corte, dentro da guarda de erros do layout: os
+  /// testes lançam daqui.
+  @visibleForTesting
+  void Function()? debugOnCut;
+
+  bool get _inParts => progressiveScroll && !debugCutOnce;
 
   /// Direção de progressão das páginas (ordem do lado a lado).
   final PageProgressionDirection direction;
@@ -515,12 +535,23 @@ final class BookPaginator {
     return index.scrollExtentOf(spine);
   }
 
+  /// Rolagem em partes ([progressiveScroll]): as faixas já prontas do
+  /// capítulo [spine], ainda em montagem, e a altura somada delas; `null` se
+  /// nenhuma, ou com o capítulo completo ([scrollExtentOf]). O capítulo tem
+  /// ainda pelo menos uma tela depois delas.
+  ({int strips, double extent})? partialScrollOf(int spine) {
+    if (!_scroll || index.isComplete(spine)) return null;
+    final n = index.pageCountOf(spine);
+    return n == 0 ? null : (strips: n, extent: n * _config.pageHeight);
+  }
+
   /// Rolagem: altura da faixa [page] (a da tela, exceto a última do
   /// capítulo, que leva o resto).
   double scrollStripHeightOf(int page) {
     final spine = index.spineOf(page);
     final local = page - index.firstPageOfChapter(spine);
     final h = _config.pageHeight;
+    if (!index.isComplete(spine)) return h;
     return math.max(1.0, math.min(h, index.scrollExtentOf(spine) - local * h));
   }
 
@@ -1200,11 +1231,10 @@ final class BookPaginator {
     final c = _targetChapter;
     final t = _targetInBook;
     final chapters = <int>{c};
-    // Rolagem (#52): a vista só desenha (e só salta para) capítulo
-    // completo. As faixas saem todas juntas com a página única de altura
-    // infinita; depois dela falta só o FlowEnd (barato), que não pode
-    // ficar para a fatia ociosa.
-    if (!index.isComplete(c) && (_scroll || !index.isDetermined(c, t))) {
+    // Rolagem (#52): sem as faixas em partes, a vista só desenha (e só salta
+    // para) capítulo completo.
+    if (!index.isComplete(c) &&
+        (_scroll && !_inParts || !index.isDetermined(c, t))) {
       return (job: c, chapters: chapters);
     }
     // À frente: as páginas depois da do alvo no capítulo dele, depois os
@@ -1278,7 +1308,9 @@ final class BookPaginator {
     _abandon(ch.replay);
     ch
       ..flow = null
-      ..replay = null;
+      ..cut = null
+      ..replay = null
+      ..replayCut = null;
   }
 
   /// Larga o layout [flow]: solta a página presa por ele e descarta os
@@ -1316,7 +1348,9 @@ final class BookPaginator {
       return;
     }
     _simple[spine] = false;
-    ch.flow = _makeFlow(ch, quiet: false);
+    ch
+      ..cut = null
+      ..flow = _makeFlow(ch, quiet: false);
     _chapters[spine] = ch;
     memory.dropChapter(spine);
     index.beginChapter(spine);
@@ -1713,6 +1747,10 @@ final class BookPaginator {
         unpagedBreakGap: _scroll
             ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
             : 0,
+        riseLimit: _scroll && progressiveScroll
+            ? _config.pageHeight
+            : double.infinity,
+        toStrips: _scroll,
       );
     } on GalleyException {
       rethrow;
@@ -1784,8 +1822,12 @@ final class BookPaginator {
       if (_wouldOverrun(run, chars)) return true;
       final t0 = _clock.elapsedMicros;
       FlowStep r;
+      var cut = false;
       try {
         r = flow.unit();
+        if (_scroll) {
+          cut = _cutSettled(ch, flow, ch.cut ??= _ScrollCut(), r is FlowEnd);
+        }
       } on GalleyException {
         rethrow;
       } on Object catch (e) {
@@ -1794,6 +1836,7 @@ final class BookPaginator {
         _abandon(flow);
         ch
           ..flow = null
+          ..cut = null
           ..simple = true;
         index.beginChapter(ch.spine);
         continue;
@@ -1804,18 +1847,14 @@ final class BookPaginator {
         case FlowPage(page: final raw):
           final page = _unwrap(raw, ch.input.styleEpoch);
           memory.pin(flow, page);
-          if (_scroll) {
-            _addScroll(ch, page);
-          } else {
-            _addPaged(ch, page);
-          }
+          _addPaged(ch, page);
           (flow.context.measurer as _FlowMeasurer).prune();
           stop = ready != null && ready();
         case FlowEnd():
           _finishChapter(ch);
           ended = true;
         case FlowPaused():
-          break;
+          stop = cut && ready != null && ready();
       }
       _account(run, chars, _clock.elapsedMicros - t0);
       if (stop) return true;
@@ -1886,37 +1925,126 @@ final class BookPaginator {
     memory.offer(ch.spine, local, _addPage(ch, page));
   }
 
-  /// Rolagem: registra as faixas da página única [whole] de [ch] no índice
-  /// e as entrega à [memory] — o capítulo inteiro preso, se tem até
-  /// [kScrollHoldMaxParagraphs] parágrafos; senão as faixas uma a uma.
-  void _addScroll(_Chapter ch, PageContent whole) {
-    final first = index.pageCountOf(ch.spine);
-    final strips = [for (final s in _strips(ch, whole)) _addPage(ch, s)];
-    index.setScrollExtent(ch.spine, ch.extent);
-    _deliverScroll(ch.spine, first, whole, strips, null);
+  /// Rolagem: passa ao cortador o que [flow] pôs, se já há faixa nova pronta
+  /// (ou no fim, [ended]), e publica as prontas; `true` se publicou.
+  bool _cutSettled(_Chapter ch, FlowLayouter flow, _ScrollCut cut, bool ended) {
+    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    debugOnCut?.call();
+    final spine = ch.spine;
+    final first = index.pageCountOf(spine);
+    final raw = _takeSettled(ch, flow, cut, ended);
+    if (raw.isEmpty) return false;
+    final strips = [for (final s in raw) _addPage(ch, s)];
+    if (ended) {
+      index.setScrollExtent(spine, ch.extent);
+      _deliverScroll(spine, first, strips, cut.paragraphs(flow), null);
+      return true;
+    }
+    index.setOpenLimit(spine, cut.openLimit(flow));
+    memory.batch(() {
+      memory.pin(flow, cut.crossing(strips));
+      _deliverScroll(spine, first, strips, cut.paragraphs(flow), null);
+    });
+    (flow.context.measurer as _FlowMeasurer).prune();
+    return true;
+  }
+
+  /// As faixas de [ch] prontas desde a última vez: as que têm mais uma tela
+  /// de conteúdo assentado abaixo delas ([FlowLayouter.settledY]) — a altura
+  /// do capítulo nunca fica aquém do que elas mostram — ou, no fim ([ended]),
+  /// as que faltam.
+  List<PageContent> _takeSettled(
+    _Chapter ch,
+    FlowLayouter flow,
+    _ScrollCut cut,
+    bool ended,
+  ) {
+    final h = _config.pageHeight;
+    if (!ended) {
+      final settled = flow.settledY;
+      final count = (settled / h - 1).ceil() - 1;
+      // Algo aberto segura a altura assentada: tenta de novo mais adiante.
+      if (count <= (cut.started ? cut.cutter.published : 0)) {
+        cut.next = flow.reachedY + h / 4;
+        return const [];
+      }
+      if (!cut.started) cut.start(_cutterFor(ch, flow));
+      final cutter = cut.cutter;
+      flow.drainTo(cutter);
+      if (!cutter.hasContent) {
+        cut.next = flow.reachedY + h / 4;
+        return const [];
+      }
+      flow.drainOpenBoxes(cutter, count - 1);
+      cut.next = (count + 3) * h;
+      return cutter.takeUntil(count, settled, flow.contentStart);
+    }
+    if (!cut.started) cut.start(_cutterFor(ch, flow));
+    final cutter = cut.cutter;
+    flow.drainTo(cutter);
+    if (!cutter.hasContent) return const [];
+    final bottom = flow.contentBottom;
+    return cutter.finish(_extentTo(ch, bottom), bottom, flow.contentStart);
+  }
+
+  StripCutter _cutterFor(_Chapter ch, FlowLayouter? flow) => StripCutter(
+    stripHeight: _config.pageHeight,
+    clip: LayoutRect(
+      flow?.originLeft ?? ch.area.left,
+      0,
+      flow?.contentWidth ?? ch.area.width,
+      0,
+    ),
+    styleEpoch: ch.input.styleEpoch,
+    unwrap: (p) => p is _Owned ? p.inner : p,
+    markers: flow?.hasMarkers ?? false,
+  );
+
+  /// Extensão da faixa contínua de [ch] com o conteúdo até [bottom]: mais a
+  /// margem de baixo e, exceto no último capítulo, [kScrollChapterGap].
+  double _extentTo(_Chapter ch, double bottom) => ch.extent =
+      bottom +
+      math.max(0.0, _config.pageHeight - ch.area.bottom) +
+      (ch.spine < chapterCount - 1 ? kScrollChapterGap : 0.0);
+
+  /// Rolagem: as faixas da página única [page] do layout simples de [ch] e
+  /// quantos parágrafos ela tem.
+  (List<PageContent>, int) _simpleStrips(_Chapter ch, PageContent page) {
+    final cutter = _cutterFor(ch, null)..addPage(page);
+    final bottom = page.clip.bottom;
+    return (
+      cutter.finish(_extentTo(ch, bottom), bottom, page.start),
+      page.paragraphs.length,
+    );
   }
 
   /// A última faixa pedida da rolagem (capítulo, página local): dá o
   /// sentido em que se rola.
   (int, int)? _lastBandWant;
 
-  /// Entrega as faixas [strips] (a primeira é a página local [first]) da
-  /// página única [whole] do capítulo [spine]: o capítulo inteiro preso,
-  /// se cabe no teto; senão as faixas uma a uma, e num refazer (com a
-  /// pedida [want]) uma faixa em volta da pedida, com até
+  /// Entrega as faixas [strips] (a primeira é a página local [first]) do
+  /// capítulo [spine], que tem até aqui [paragraphs] parágrafos: o capítulo
+  /// inteiro preso, se cabe no teto ([hold]); senão as faixas uma a uma, e
+  /// num refazer (com a pedida [want]) uma faixa em volta da pedida, com até
   /// [kScrollHoldMaxParagraphs] parágrafos e [kReplayReserveMaxPages]
   /// páginas ([_bandAround]): sem ela, cada faixa fora da janela refazia o
   /// capítulo inteiro.
   void _deliverScroll(
     int spine,
     int first,
-    PageContent whole,
     List<PageContent> strips,
-    int? want,
-  ) {
-    if (first == 0 && whole.paragraphs.length <= kScrollHoldMaxParagraphs) {
-      memory.hold(spine, whole, strips, requested: want != null);
-      return;
+    int paragraphs,
+    int? want, {
+    bool hold = true,
+  }) {
+    if (hold && paragraphs <= kScrollHoldMaxParagraphs) {
+      if (first == 0) {
+        memory.hold(spine, strips, requested: want != null);
+        return;
+      }
+      if (memory.holdMore(spine, first, strips)) return;
+    } else if (hold && first > 0) {
+      memory.releaseHold(spine);
     }
     var lo = 0;
     var hi = -1;
@@ -2039,7 +2167,9 @@ final class BookPaginator {
   /// [_Chapter.provisional]) e, fora da janela, descarta o estado dele.
   void _finishChapter(_Chapter ch) {
     _abandon(ch.flow);
-    ch.flow = null;
+    ch
+      ..flow = null
+      ..cut = null;
     index.completeChapter(ch.spine);
     if (!ch.provisional) {
       _caches[ch.spine].store(
@@ -2051,210 +2181,6 @@ final class BookPaginator {
       _dropFlows(ch);
       _chapters.remove(ch.spine);
     }
-  }
-
-  // ------------------------------------------------------- faixas (rolagem)
-
-  /// Corta a página única de altura infinita [page] do capítulo [ch] em
-  /// faixas da altura da tela (rolagem contínua): a faixa do capítulo vai
-  /// do topo da página (com a margem de cima) ao fim do conteúdo, mais a
-  /// margem de baixo e, exceto no último capítulo, [kScrollChapterGap].
-  /// Cada item vai para todas as faixas que cruza (linhas uma a uma), em
-  /// coordenadas da faixa; o `clip` é a faixa inteira na largura do
-  /// conteúdo. Linear no tamanho da página.
-  List<PageContent> _strips(_Chapter ch, PageContent page) {
-    final h = _config.pageHeight;
-    final clip = page.clip;
-    var bottom = clip.top;
-    if (clip.height.isFinite) {
-      bottom = clip.bottom;
-    } else {
-      for (final s in page.positions) {
-        if (s.rect.bottom.isFinite && s.rect.bottom > bottom) {
-          bottom = s.rect.bottom;
-        }
-      }
-    }
-    final after =
-        math.max(0.0, h - ch.area.bottom) +
-        (ch.spine < chapterCount - 1 ? kScrollChapterGap : 0.0);
-    final extent = bottom + after;
-    ch.extent = extent;
-    final count = math.max(1, ((extent - 0.01) / h).ceil());
-    final strips = [
-      for (var k = 0; k < count; k++)
-        _Strip(k * h, math.max(1.0, math.min(h, extent - k * h))),
-    ];
-    // Faixas cruzadas por [top, bottom) (folga de 0,01 px na de baixo).
-    (int, int) range(double top, double bottom) {
-      if (!top.isFinite) return (0, -1);
-      final a = (top / h).floor().clamp(0, count - 1);
-      var b = bottom.isFinite ? ((bottom - 0.01) / h).floor() : a;
-      b = b.clamp(a, count - 1);
-      return (a, b);
-    }
-
-    // Linhas (topo, fundo), em ordem de topo: o marcador de lista vai para
-    // as faixas da linha que contém a linha de base dele (inteiro na faixa
-    // da primeira linha do item, mesmo cortado na borda).
-    final lines = <(double, double)>[];
-    for (final item in page.items) {
-      if (item is! TextLinesItem) continue;
-      final para = page.paragraphs[item.paragraph];
-      for (var l = item.firstLine; l < item.firstLine + item.lineCount; l++) {
-        final info = para.lineAt(l);
-        final top = item.dy + info.top;
-        lines.add((top, top + info.height));
-      }
-    }
-    lines.sort((a, b) => a.$1.compareTo(b.$1));
-    (double, double) lineAround(double y) {
-      var lo = 0;
-      var hi = lines.length;
-      while (lo < hi) {
-        final mid = (lo + hi) >> 1;
-        if (lines[mid].$1 <= y) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      for (var i = lo - 1; i >= 0 && i >= lo - 8; i--) {
-        if (lines[i].$2 >= y) return lines[i];
-      }
-      return (y, y);
-    }
-
-    for (final item in page.items) {
-      switch (item) {
-        case TextLinesItem():
-          final para = page.paragraphs[item.paragraph];
-          // Por faixa, o trecho de linhas aberto (primeira, quantas).
-          final open = <int, (int, int)>{};
-          void close(int k, (int, int) run) {
-            final s = strips[k];
-            s.items.add(
-              TextLinesItem(
-                s.indexOf(para, page.sourceOf(item.paragraph)),
-                run.$1,
-                run.$2,
-                item.dx,
-                item.dy - s.top,
-              ),
-            );
-          }
-
-          for (
-            var l = item.firstLine;
-            l < item.firstLine + item.lineCount;
-            l++
-          ) {
-            final info = para.lineAt(l);
-            final top = item.dy + info.top;
-            final (a, b) = range(top, top + info.height);
-            for (var k = a; k <= b; k++) {
-              final run = open[k];
-              if (run != null && run.$1 + run.$2 == l) {
-                open[k] = (run.$1, run.$2 + 1);
-              } else {
-                if (run != null) close(k, run);
-                open[k] = (l, 1);
-              }
-            }
-          }
-          final keys = open.keys.toList()..sort();
-          for (final k in keys) {
-            close(k, open[k]!);
-          }
-        case ImageItem(:final rect):
-          final (a, b) = range(rect.top, rect.bottom);
-          for (var k = a; k <= b; k++) {
-            strips[k].items.add(
-              ImageItem(
-                item.path,
-                rect.translate(0, -strips[k].top),
-                item.objectFit,
-                node: item.node,
-                alt: item.alt,
-              ),
-            );
-          }
-        case TableRegionItem(:final rect):
-          // Em cada faixa, só a parte dela.
-          final (a, b) = range(rect.top, rect.bottom);
-          for (var k = a; k <= b; k++) {
-            final s = strips[k];
-            final top = math.max(rect.top, s.top);
-            final bottom = math.min(rect.bottom, s.top + s.height);
-            if (bottom <= top) continue;
-            s.items.add(
-              item.withRect(
-                LayoutRect(rect.left, top - s.top, rect.width, bottom - top),
-              ),
-            );
-          }
-        case BoxDecorationItem(:final rect):
-          final (a, b) = range(rect.top, rect.bottom);
-          for (var k = a; k <= b; k++) {
-            strips[k].items.add(
-              BoxDecorationItem(
-                rect.translate(0, -strips[k].top),
-                item.hasBackground,
-                item.sides,
-                item.radii,
-                node: item.node,
-                styleRef: item.styleRef,
-              ),
-            );
-          }
-        case ListMarkerItem():
-          final line = lineAround(item.baseline);
-          final (a, b) = range(line.$1, line.$2);
-          for (var k = a; k <= b; k++) {
-            strips[k].items.add(
-              ListMarkerItem(
-                item.text,
-                item.style,
-                item.x,
-                item.baseline - strips[k].top,
-                textStyle: item.textStyle,
-                node: item.node,
-              ),
-            );
-          }
-      }
-    }
-    for (final s in page.positions) {
-      final (a, b) = range(s.rect.top, s.rect.bottom);
-      final para = s.paragraph < 0 ? null : page.paragraphs[s.paragraph];
-      for (var k = a; k <= b; k++) {
-        // O parágrafo na faixa, se alguma linha dele caiu nela.
-        final index = para == null ? -1 : strips[k].indexIfPresent(para);
-        strips[k].positions.add(
-          PositionSpan(
-            s.rect.translate(0, -strips[k].top),
-            s.node,
-            s.start,
-            s.end,
-            paragraph: index,
-            textStart: index < 0 ? -1 : s.textStart,
-            subtreeEnd: s.subtreeEnd,
-          ),
-        );
-      }
-    }
-    return [
-      for (final s in strips)
-        PageContent(
-          paragraphs: s.paragraphs,
-          sources: s.sources,
-          items: s.items,
-          positions: s.positions,
-          clip: LayoutRect(clip.left, 0, clip.width, s.height),
-          start: page.start,
-          styleEpoch: page.styleEpoch,
-        ),
-    ];
   }
 
   // ------------------------------------------------------- layout simples
@@ -2270,7 +2196,10 @@ final class BookPaginator {
         final p = _unwrap(raw, ch.input.styleEpoch);
         memory.pin(owner, p);
         if (_scroll) {
-          _addScroll(ch, p);
+          final (raw, paragraphs) = _simpleStrips(ch, p);
+          final strips = [for (final s in raw) _addPage(ch, s)];
+          index.setScrollExtent(ch.spine, ch.extent);
+          _deliverScroll(ch.spine, 0, strips, paragraphs, null);
         } else {
           _addPaged(ch, p);
         }
@@ -2386,13 +2315,16 @@ final class BookPaginator {
     final behind = math.max(kReplayPagesBehindMin, local ~/ 2);
     memory.beginReserve(spine, local, behind);
     var flow = ch.replay;
-    if (flow != null && ch.replayNext > local) {
+    if (flow != null &&
+        (ch.replayNext > local || local < (ch.replayCut?.first ?? 0))) {
       _abandon(flow);
       flow = ch.replay = null;
     }
     if (flow == null) {
       if (!await _ensureResources(ch, quiet: true)) return null;
-      ch.replayNext = 0;
+      ch
+        ..replayNext = 0
+        ..replayCut = null;
       if (_simple[spine]) ch.simple = true;
       flow = _makeFlow(ch, quiet: true);
       if (flow == null) {
@@ -2439,10 +2371,13 @@ final class BookPaginator {
           memory.pin(flow, page);
           _deliverReplayed(ch, page, local, behind);
           (flow.context.measurer as _FlowMeasurer).prune();
-          // Na rolagem a página única é o capítulo inteiro: acabou.
-          if (_scroll) {
+        } else if (_scroll) {
+          final cut = ch.replayCut ??= _ScrollCut();
+          if (_replaySettled(ch, flow, cut, local, r is FlowEnd)) {
             _abandon(flow);
-            ch.replay = null;
+            ch
+              ..replay = null
+              ..replayCut = null;
             break;
           }
         } else if (r is FlowEnd) {
@@ -2456,9 +2391,54 @@ final class BookPaginator {
     } on Object {
       // O primeiro layout já reportou; fica com o que houver.
       _abandon(flow);
-      ch.replay = null;
+      ch
+        ..replay = null
+        ..replayCut = null;
     }
     return memory.lookup(spine, local);
+  }
+
+  /// Rolagem, refazendo [ch] até a faixa [want]: junta as faixas prontas e,
+  /// quando bastam, as entrega à [memory] (`true`: o refazer acabou). Bastam
+  /// todas, no capítulo completo que cabe no teto (fica preso inteiro);
+  /// senão, a pedida e as que cabem à frente dela ([_bandAround]), sem passar
+  /// das que o índice tem do capítulo em montagem.
+  bool _replaySettled(
+    _Chapter ch,
+    FlowLayouter flow,
+    _ScrollCut cut,
+    int want,
+    bool ended,
+  ) {
+    if (!ended && !(_inParts && flow.reachedY >= cut.next)) return false;
+    final parts = cut.parts..addAll(_takeSettled(ch, flow, cut, ended));
+    if (parts.isEmpty) return ended;
+    final paragraphs = cut.paragraphs(flow);
+    final spine = ch.spine;
+    final partial = !index.isComplete(spine);
+    final known = index.pageCountOf(spine);
+    if (!ended) {
+      if (!partial && paragraphs <= kScrollHoldMaxParagraphs) return false;
+      cut.dropBehind(want);
+      if (!cut.reaches(want) && cut.first + parts.length < known) return false;
+    }
+    if (partial && cut.first + parts.length > known) {
+      parts.length = math.max(0, known - cut.first);
+    }
+    final first = cut.first;
+    ch.replayNext = first + parts.length;
+    _deliverScroll(
+      spine,
+      first,
+      [
+        for (var i = 0; i < parts.length; i++)
+          _indexedStart(ch, first + i, parts[i]),
+      ],
+      paragraphs,
+      want,
+      hold: !partial && first == 0 && ended,
+    );
+    return true;
   }
 
   /// Entrega à [memory] a página refeita [page] de [ch] (na rolagem, as
@@ -2477,11 +2457,9 @@ final class BookPaginator {
       );
       return;
     }
-    final first = ch.replayNext;
-    final strips = [
-      for (final s in _strips(ch, page)) _indexedStart(ch, ch.replayNext++, s),
-    ];
-    _deliverScroll(ch.spine, first, page, strips, want);
+    final (raw, paragraphs) = _simpleStrips(ch, page);
+    final strips = [for (final s in raw) _indexedStart(ch, ch.replayNext++, s)];
+    _deliverScroll(ch.spine, 0, strips, paragraphs, want);
   }
 
   /// [page] (local [l] de [ch]) com a posição de leitura do índice.
@@ -2628,6 +2606,10 @@ final class _Chapter {
   /// Layout que refaz páginas já no índice e a próxima página local dele.
   FlowLayouter? replay;
   int replayNext = 0;
+
+  /// Rolagem: o corte de [flow] e o de [replay] em faixas.
+  _ScrollCut? cut;
+  _ScrollCut? replayCut;
 
   /// Refazer pelo layout simples (erro interno).
   bool simple = false;
@@ -2778,34 +2760,97 @@ final class _Run {
   bool didCostly = false;
 }
 
-/// Uma faixa da rolagem contínua em montagem.
-final class _Strip {
-  _Strip(this.top, this.height);
+/// O corte em faixas de um layout em andamento (rolagem).
+final class _ScrollCut {
+  /// Criado na primeira entrega: um capítulo que não chega a ter faixa antes
+  /// do fim não paga nada até lá.
+  late final StripCutter cutter;
+  bool started = false;
 
-  /// Topo da faixa na página do capítulo.
-  final double top;
+  void start(StripCutter value) {
+    cutter = value;
+    started = true;
+  }
 
-  /// Altura da faixa.
-  final double height;
-  final List<MeasuredParagraph> paragraphs = [];
+  /// Altura do conteúdo a partir da qual pode haver faixa nova pronta.
+  double next = 0;
 
-  /// Paralela a [paragraphs].
-  final List<ParagraphSource?> sources = [];
-  final Map<MeasuredParagraph, int> _indices = Map.identity();
-  final List<PaintItem> items = [];
-  final List<PositionSpan> positions = [];
+  /// Refazendo: as faixas prontas, a partir da faixa local [first].
+  final List<PageContent> parts = [];
+  int first = 0;
 
-  /// Índice de [p] em [paragraphs] (acrescentado na primeira vez, com a
-  /// ligação [source] dele).
-  int indexOf(MeasuredParagraph p, ParagraphSource? source) =>
-      _indices[p] ??= () {
-        paragraphs.add(p);
-        sources.add(source);
-        return paragraphs.length - 1;
-      }();
+  /// Parágrafos entregues por faixas já publicadas que ainda são usados.
+  List<MeasuredParagraph> _crossing = const [];
 
-  /// Índice de [p] em [paragraphs], ou −1 se ele não está na faixa.
-  int indexIfPresent(MeasuredParagraph p) => _indices[p] ?? -1;
+  /// Parágrafos que [flow] já pôs.
+  int paragraphs(FlowLayouter flow) => cutter.paragraphs + flow.rootParagraphs;
+
+  /// A primeira posição que falta mostrar ([PageIndex.setOpenLimit]).
+  ({int node, int offset}) openLimit(FlowLayouter flow) {
+    final open = cutter.firstOpen;
+    final pending = flow.pendingStart;
+    if (open == null) return pending ?? (node: 1 << 40, offset: 0);
+    if (pending == null) return open;
+    return pending.node < open.node ||
+            (pending.node == open.node && pending.offset < open.offset)
+        ? pending
+        : open;
+  }
+
+  /// Página (só para prender) com os parágrafos das faixas publicadas
+  /// ([strips] são as novas) que as faixas abertas ainda usam;
+  /// `null` se nenhum.
+  PageContent? crossing(List<PageContent> strips) {
+    final used = Set<MeasuredParagraph>.identity()
+      ..addAll(cutter.openParagraphs);
+    final out = <MeasuredParagraph>[];
+    void keep(Iterable<MeasuredParagraph> from) {
+      for (final p in from) {
+        if (used.remove(p)) out.add(p);
+      }
+    }
+
+    keep(_crossing);
+    for (final s in strips) {
+      keep(s.paragraphs);
+    }
+    _crossing = out;
+    if (out.isEmpty) return null;
+    final like = strips.first;
+    return PageContent(
+      paragraphs: out,
+      items: const [],
+      positions: const [],
+      clip: like.clip,
+      start: like.start,
+      styleEpoch: like.styleEpoch,
+    );
+  }
+
+  /// Larga de [parts] o que não cabe numa faixa em volta de [want], atrás
+  /// dela.
+  void dropBehind(int want) {
+    var paragraphs = 0;
+    var i = math.min(want - first, parts.length) - 1;
+    for (var pages = 0; i >= 0 && pages < kReplayReserveMaxPages; pages++) {
+      paragraphs += parts[i].paragraphs.length;
+      if (paragraphs > kScrollHoldMaxParagraphs) break;
+      i--;
+    }
+    if (i < 0) return;
+    parts.removeRange(0, i + 1);
+    first += i + 1;
+  }
+
+  /// [parts] tem [want] e tudo o que cabe à frente dela.
+  bool reaches(int want) {
+    var paragraphs = 0;
+    for (var i = want - first; i >= 0 && i < parts.length; i++) {
+      paragraphs += parts[i].paragraphs.length;
+      if (paragraphs > kScrollHoldMaxParagraphs) return true;
+    }
+    return first + parts.length - want > kReplayReserveMaxPages;
+  }
 }
 
 /// Montagem das páginas do layout simples.

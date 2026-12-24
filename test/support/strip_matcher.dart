@@ -1,6 +1,5 @@
 // "Idêntico" entre faixas da rolagem (spec da rolagem progressiva, §2).
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 /// Descrição de [strip], um item por linha, na ordem de pintura. O pé (e a
@@ -31,7 +30,7 @@ List<String> describeStrip(PageContent strip) {
           TextLinesItem() => () {
             final p = strip.paragraphs[item.paragraph];
             final source = strip.sourceOf(item.paragraph);
-            final text = fakeParagraphText(p) ?? '';
+            final text = p.spec.text;
             return 'text ${item.firstLine}+${item.lineCount} ${f(item.dx)} '
                 '${f(item.dy)} source ${source?.delta} ${source?.textEnd} '
                 '${[for (var i = 0; i < item.lineCount; i++)
