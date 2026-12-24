@@ -53,15 +53,15 @@ final List<String> _bodies = [
 
 /// Livro com as preferências de cada capítulo e a época de estilo dada.
 final class _Book {
-  _Book(List<ReaderPreferences> prefs, this.epoch)
+  _Book(List<ReaderPreferences> prefs, this.epoch, {String css = ''})
     : chapters = [
         for (var i = 0; i < _bodies.length; i++)
-          chapter(_bodies[i], prefs: prefs[i]),
+          chapter(_bodies[i], css: css, prefs: prefs[i]),
       ];
 
   /// Todos os capítulos com [prefs].
-  factory _Book.all(ReaderPreferences prefs, int epoch) =>
-      _Book(List.filled(_bodies.length, prefs), epoch);
+  factory _Book.all(ReaderPreferences prefs, int epoch, {String css = ''}) =>
+      _Book(List.filled(_bodies.length, prefs), epoch, css: css);
 
   final List<TestChapter> chapters;
   final int epoch;
@@ -188,6 +188,38 @@ void main() {
       expect(p.recolorMismatches, 0);
     });
   }
+
+  test('sem tema → tema, livro com fundo no body: as páginas pedidas depois '
+      'são as do índice', () async {
+    const css = 'body{background:#faebd7} p{margin:0 0 61px}';
+    Future<List<PageContent>> pages(BookPaginator p) async => [
+      for (var n = 0; n < p.index.length; n++) await p.page(n),
+    ];
+    List<List<String>> lines(List<PageContent> pages) => [
+      for (final page in pages)
+        [
+          for (final s in page.positions)
+            '${s.node}:${s.start}-${s.end} ${s.rect}',
+        ],
+    ];
+    final p = _paginator(
+      _Book.all(ReaderPreferences.none, 0, css: css),
+      FakeTextMeasurer(),
+    );
+    await _finish(p);
+    final before = lines(await pages(p));
+
+    final themed = _Book.all(_prefsEscuro, 1, css: css);
+    expect(await p.recolor(provider: themed.provide), isTrue);
+    expect(lines(await pages(p)), before);
+    expect(themed.calls, isNotEmpty, reason: 'capítulos postos de novo');
+
+    // Um livro aberto já com o tema: o mesmo índice.
+    final opened = _paginator(themed, FakeTextMeasurer());
+    await _finish(opened);
+    expect(_starts(opened), _starts(p));
+    expect(lines(await pages(opened)), before);
+  });
 
   test('capítulo fora da memória que muda de hash: contado, zerado no '
       'índice e repaginado com a época nova', () async {

@@ -248,18 +248,14 @@ final class FlowLayouter {
             children: [root],
           );
     // Fundo da página: o do `html`; sem ele, o do `body` (propagado).
-    final body = _own(wrapper);
     final html = root.node > 0 ? document.tree.parentOf(root.node) : -1;
-    final htmlStyle =
-        html >= 0 &&
-            html < styled.elementStyles.length &&
-            styled.elementStyles[html] >= 0
-        ? styled.styles[styled.elementStyles[html]]
-        : null;
+    final htmlStyle = html >= 0 && html < styled.elementStyles.length
+        ? styled.elementStyles[html]
+        : -1;
     // Sem cor nas páginas (N2): a cor é `ChapterColors.pageBackground`;
     // aqui só se decide se o fundo do `body` vai para a página.
     final propagated =
-        _backgroundOf(htmlStyle) == null && _backgroundOf(body) != null;
+        !styled.hasBackground(htmlStyle) && styled.hasBackground(wrapper.style);
     _stack.add(
       _openBlock(
         _rootCtx,
@@ -846,7 +842,7 @@ final class FlowLayouter {
         ctx.unresolved++;
       }
     }
-    if (!plain && _decorated(s)) f.slot = ctx.out.reserve();
+    if (!plain && _decorated(s, box.style)) f.slot = ctx.out.reserve();
     final marker = box.markerText;
     if (kind == BlockKind.listItem && marker != null && marker.isNotEmpty) {
       f
@@ -2025,7 +2021,7 @@ final class FlowLayouter {
   bool _paints(_BlockFrame f) {
     final s = f.style;
     if (s == null) return false;
-    if (!f.suppressBackground && _backgroundOf(s) != null) return true;
+    if (!f.suppressBackground && styled.hasBackground(f.box.style)) return true;
     for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
@@ -6071,7 +6067,7 @@ final class FlowLayouter {
     // Fundo das linhas.
     final rows = table.rows;
     for (var r = 0; r < rows.length && r < g.rowTops.length; r++) {
-      if (_backgroundOf(_own(rows[r])) == null) continue;
+      if (!styled.hasBackground(rows[r].style)) continue;
       out.entries.add(
         BoxDecorationItem(
           LayoutRect(
@@ -6431,7 +6427,7 @@ final class FlowLayouter {
     final rows = table.rows;
     for (final rp in frag.rows) {
       if (rp.row >= rows.length) continue;
-      if (_backgroundOf(_own(rows[rp.row])) == null) continue;
+      if (!styled.hasBackground(rows[rp.row].style)) continue;
       add(
         BoxDecorationItem(
           LayoutRect(
@@ -7443,16 +7439,10 @@ final class FlowLayouter {
     return v is CssKeyword ? v.id : fallback;
   }
 
-  static int? _backgroundOf(ComputedStyle? s) {
-    if (s == null) return null;
-    final v = s[PropertyId.backgroundColor];
-    if (v is CssColor && (v.argb >>> 24) != 0) return v.argb;
-    return null;
-  }
-
-  bool _decorated(ComputedStyle? s) {
+  /// Se [s] (o estilo de índice [style]) tem fundo ou borda.
+  bool _decorated(ComputedStyle? s, int style) {
     if (s == null) return false;
-    if (_backgroundOf(s) != null) return true;
+    if (styled.hasBackground(style)) return true;
     for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
@@ -7473,7 +7463,7 @@ final class FlowLayouter {
   }) {
     if (style < 0 || style >= styled.styles.length) return null;
     final s = styled.styles[style];
-    final bg = background && _backgroundOf(s) != null;
+    final bg = background && styled.hasBackground(style);
     final sides = List<BorderSide>.filled(4, BorderSide.none);
     var any = false;
     if (borders) {

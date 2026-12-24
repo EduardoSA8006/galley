@@ -205,7 +205,11 @@ class _Harness {
   bool get barsVisible => container.read(barsVisibleProvider);
 
   Future<void> showBars() async {
-    if (barsVisible) return;
+    if (barsVisible) {
+      // Já na tela, mas podem sumir antes do próximo toque: recomeça os 3 s.
+      container.read(barsVisibleProvider.notifier).show();
+      return;
+    }
     await tester.tapAt(tester.getCenter(find.byType(GalleyReader)));
     await tester.pump();
     expect(barsVisible, isTrue);
@@ -269,8 +273,15 @@ void main() {
     await h.start();
     await h.openReader();
     await h.until(() => h.state.estimatedTotalPages > 2);
+    // Espera a virada acabar: um toque no meio dela só a assenta. Se abrir o
+    // livro passou dos 3 s das barras, o toque que as mostra se perderia.
+    var settled = false;
+    final events = h.controller.events.listen((e) {
+      if (e is PositionSettled) settled = true;
+    });
+    addTearDown(events.cancel);
     unawaited(h.controller.next());
-    await h.until(() => h.state.page == 2);
+    await h.until(() => settled && h.state.page == 2);
     final before = h.state.position;
     await h.showBars();
     await tester.tap(find.byKey(const Key('reader-preferences')));
