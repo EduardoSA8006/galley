@@ -19,8 +19,6 @@ import 'package:galley/src/features/reader/presentation/fragment/fragment_job.da
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show NoteLayoutKit, readerNoteKitOf, readerPaginatorOf, readerSchedulerOf;
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
-import 'package:galley/src/features/reader/presentation/table/galley_table_view.dart';
-import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
 
 import 'paging.dart';
 import 'render_benches.dart';
