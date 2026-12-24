@@ -2962,8 +2962,13 @@ zero no público dos apps):
   só quando pronto.
 - **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
   fim, não a do começo.
-- **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
-  layout simples. É o PR seguinte (R3 do plano).
+- **Erro interno no meio do capítulo, no modo de páginas:** a página na tela e
+  as vizinhas já montadas ficam com o texto do layout que falhou, e as outras
+  vêm do layout simples: na passagem, texto pode repetir ou faltar. Já era
+  assim antes da 0.3.0. Na rolagem está resolvido (`onPublishedReset`).
+- **Erro interno com o capítulo na tela, na rolagem:** ao entrar o layout
+  simples, a linha de leitura vai ao topo da tela. Se estava cortada nele, o
+  texto anda até uma linha, como numa troca de letra.
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
