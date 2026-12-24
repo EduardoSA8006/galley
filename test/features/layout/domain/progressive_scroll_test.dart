@@ -312,6 +312,14 @@ void main() {
       });
     }
 
+    test('capítulo preso: a contagem de parágrafos visitados inclui guardar '
+        'as faixas', () async {
+      final p = scrollPaginator([_paras(300)]);
+      await finishChapterByUnits(p);
+      expect(p.memory.heldChapters, {0});
+      expect(p.memory.paragraphVisits, inInclusiveRange(300, 4 * 300));
+    });
+
     test('parágrafo que atravessa a última faixa pronta segue vivo', () async {
       // Acima do teto, só a janela segura as faixas; parágrafos de 3 telas.
       final c = chapter(
