@@ -12,6 +12,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import 'layout_fixture.dart';
 import 'strip_matcher.dart';
@@ -29,7 +30,6 @@ const ImageSize _imageSize = ImageSize(120, 80);
 /// Paginador de rolagem de [book].
 BookPaginator scrollPaginator(
   List<TestChapter> book, {
-  bool progressive = true,
   bool cutOnce = false,
   LayoutConfig config = kScrollTestConfig,
   TextMeasurer? measurer,
@@ -45,7 +45,6 @@ BookPaginator scrollPaginator(
   imageSizes: (paths, _) async => {for (final p in paths) p: _imageSize},
   sink: sink,
   clock: clock ?? FakeClock(),
-  progressiveScroll: progressive,
 )..debugCutOnce = cutOnce;
 
 /// Completa o capítulo 0 de [p] uma unidade por vez (a fatia de medição é a
@@ -149,7 +148,6 @@ List<PageContent> _indexed(
 typedef ScrollComparison = ({int strips, int early, int publications});
 
 /// Confere, no capítulo [c]:
-/// - sem a opção, as faixas são as do caminho antigo;
 /// - em partes, são as de uma vez só (com o mesmo limite de subida), nenhuma
 ///   muda depois de publicada, e a altura nunca fica a menos de uma tela
 ///   abaixo delas;
@@ -161,14 +159,6 @@ Future<ScrollComparison> compareScroll(
   LayoutConfig config = kScrollTestConfig,
   String reason = '',
 }) async {
-  final off = scrollPaginator([c], progressive: false, config: config);
-  await finishChapterByUnits(off, budgetMicros: 1 << 40);
-  final old = _indexed(c, off, referenceStripsOf(c, config: config));
-  expectSameStrips(await stripsOf(off), old, reason: '$reason off');
-  off.memory.dropChapter(0);
-  expectSameStrips(await stripsOf(off), old, reason: '$reason off, redone');
-  expect(off.hadInternalError(0), isFalse, reason: reason);
-
   // Medido em pedaços do tamanho dos do refazer, para o resto ter de ser
   // igual. A referência não passa pelo cortador nem pelo refazer.
   final whole = scrollPaginator([c], config: config);
@@ -246,6 +236,112 @@ Future<ScrollComparison> compareScroll(
     );
   }
   return (strips: all.length, early: shown.length, publications: publications);
+}
+
+const ReaderTheme _light = ReaderTheme(
+  background: 0xFFFFFFF0,
+  text: 0xFF101010,
+  link: 0xFF0000AA,
+);
+const ReaderTheme _dark = ReaderTheme(
+  background: 0xFF101010,
+  text: 0xFFEEEEEE,
+  link: 0xFF88AAFF,
+);
+
+/// Nenhum tema, o claro e o escuro.
+const List<ReaderPreferences> kScrollThemes = [
+  ReaderPreferences.none,
+  ReaderPreferences(theme: Preference(_light)),
+  ReaderPreferences(theme: Preference(_dark)),
+];
+
+/// Confere que o tema não muda faixa nenhuma do capítulo de [body] e [css]:
+/// montado em partes com o tema [from] e trocado para [to] (índices de
+/// [kScrollThemes]) na publicação [at], ele tem as faixas de uma vez só sem
+/// tema; as publicadas antes da troca continuam as mesmas; e as refeitas
+/// depois, com as cores novas, também são iguais. Devolve quantas faixas
+/// estavam publicadas na troca (0: o capítulo não publicou antes do fim).
+Future<int> compareThemes(
+  String body, {
+  required String css,
+  required int from,
+  required int to,
+  int at = 0,
+  LayoutConfig config = kScrollTestConfig,
+  String reason = '',
+}) async {
+  TestChapter of(int theme) =>
+      chapter(body, css: css, prefs: kScrollThemes[theme]);
+  // Sem a época, que é das cores.
+  List<List<String>> drawn(List<PageContent> strips) => [
+    for (final s in strips)
+      [
+        for (final (i, l) in describeStrip(s).indexed)
+          i == 0 ? l.substring(0, l.indexOf(' epoch ')) : l,
+      ],
+  ];
+  void same(List<List<String>> got, List<List<String>> want, String what) {
+    for (var k = 0; k < got.length && k < want.length; k++) {
+      final i = firstDifference(got[k], want[k]);
+      if (i < 0) continue;
+      fail(
+        '$reason $what, faixa $k: ${got[k].elementAtOrNull(i)} x '
+        '${want[k].elementAtOrNull(i)}',
+      );
+    }
+  }
+
+  final once = scrollPaginator([of(0)], cutOnce: true, config: config);
+  await finishChapterByUnits(once);
+  final whole = drawn(await stripsOf(once));
+
+  final parts = scrollPaginator([of(from)], config: config);
+  final next = of(to);
+  final before = <PageContent>[];
+  var publications = 0;
+  for (var known = 0, guard = 0; ; guard++) {
+    if (guard > 1000000) fail('a paginação não termina');
+    final step = await parts.stepChapter(0, budgetMicros: 1);
+    if (step == LayoutStep.complete) break;
+    final now = parts.index.pageCountOf(0);
+    if (now == known) continue;
+    known = now;
+    if (publications++ != at) continue;
+    for (var k = 0; k < now; k++) {
+      if (parts.memory.lookup(0, k) case final s?) before.add(s);
+    }
+    expect(
+      await parts.recolor(
+        provider: (_) async => ChapterInput(
+          document: next.document,
+          styled: next.styled,
+          styleEpoch: 1,
+        ),
+      ),
+      isTrue,
+      reason: '$reason: só cor',
+    );
+    expect(parts.index.pageCountOf(0), now, reason: '$reason: nada recomeça');
+    for (var k = 0; k < before.length; k++) {
+      final kept = parts.memory.lookup(0, now - before.length + k);
+      if (kept == null) continue;
+      same(drawn([kept]), drawn([before[k]]), 'na troca (${now - k})');
+    }
+  }
+  expect(parts.recolorMismatches, 0, reason: reason);
+  expect(parts.hadInternalError(0), isFalse, reason: reason);
+  expect(parts.index.pageCountOf(0), whole.length, reason: reason);
+  expect(
+    parts.scrollExtentOf(0),
+    closeTo(once.scrollExtentOf(0)!, 1e-6),
+    reason: reason,
+  );
+  same(drawn(await stripsOf(parts)), whole, 'depois da troca');
+  once.memory.dropChapter(0);
+  parts.memory.dropChapter(0);
+  same(drawn(await stripsOf(parts)), drawn(await stripsOf(once)), 'refeita');
+  return before.length;
 }
 
 /// Corpo de capítulo ao acaso: floats, tabelas, listas, `inline-block`,
