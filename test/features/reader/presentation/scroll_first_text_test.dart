@@ -4,6 +4,7 @@
 // antigo ou o novo. Quadros contados com o relógio de trabalho
 // (`work_clock.dart`): iguais em qualquer máquina.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -407,6 +408,52 @@ void main() {
       await r.close();
     }
   });
+
+  // Cada capítulo visitado começa a montar; o que saiu da tela tem de ser
+  // largado, mesmo com a posição de leitura parada no primeiro.
+  for (final (name, short) in [
+    ('longos', false),
+    ('longos com curtos entre eles', true),
+  ]) {
+    for (final back in [true, false]) {
+      testWidgets('saltos ${back ? 'para trás' : 'para a frente'} por 24 '
+          'capítulos $name, sem esperar o texto: só os da tela ficam na '
+          'memória', (tester) async {
+        final sizes = [
+          5,
+          for (var i = 0; i < 24; i++) ...[1500, if (short) 5],
+          5,
+        ];
+        final r = await _Reader.open(
+          tester,
+          sizes,
+          at: const DocumentPosition(0, 0, 0),
+        );
+        await r.toText(0);
+        final index = r.paginator.index;
+        final memory = r.paginator.memory;
+        if (back) r.scroll.jumpTo(r.scroll.maxScrollExtent);
+        await r.frame();
+        final order = [for (var c = 1; c < sizes.length - 1; c++) c];
+        var most = 0;
+        for (final c in back ? order.reversed : order) {
+          final model = r.sliver!.strips!.model;
+          r.scroll.jumpTo(model.offsetOf(c) + model.extentOf(c) * 0.9);
+          for (var i = 0; i < 6; i++) {
+            await r.frame();
+            final started = [
+              for (var s = 0; s < sizes.length; s++)
+                if (!index.isComplete(s) && index.pageCountOf(s) > 0) s,
+            ];
+            expect(started.length, lessThanOrEqualTo(3), reason: '$started');
+            most = math.max(most, memory.paragraphCount);
+          }
+        }
+        expect(most, inInclusiveRange(50, 600));
+        await r.close();
+      });
+    }
+  }
 
   testWidgets('next e previous 3 vezes, uma por quadro, com o topo num '
       'capítulo sem texto: 3 telas', (tester) async {

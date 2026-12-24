@@ -248,10 +248,16 @@ final class LayoutScheduler {
   /// com o resto urgente até ter a primeira.
   void demandRest(int? spine, {required bool urgent, int? beside}) {
     if (_disposed) return;
+    final gone = spine != null && _rest != spine && _restPending;
     _rest = spine;
     _restUrgent = urgent;
     _beside = beside;
     _keepChapters();
+    // O paginador só larga um capítulo ao mirar de novo.
+    if (gone && _target != null) {
+      _stepReady = false;
+      _driver.urgent(_urgentSlice);
+    }
     if (!_restPending) return;
     if (urgent) _driver.urgent(_urgentSlice);
     _driver.background(_backgroundSlice);
