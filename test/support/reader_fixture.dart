@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/features/container/data/zip/zip_limits.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
@@ -49,6 +50,8 @@ String readerChapter(String body, {String head = ''}) =>
 /// extensão (`.xhtml`, `.css`, `.png`, `.jpg`, `.svg`, `.otf`, `.ttf`,
 /// `.woff`, `.woff2`); os que não são capítulos não entram no spine.
 ///
+/// [source] envolve a fonte dos bytes (ex.: `CountingByteSource`).
+///
 /// [limits] são os da abertura (e da reabertura no worker).
 Future<EpubBook> readerBook({
   int chapters = 3,
@@ -58,6 +61,7 @@ Future<EpubBook> readerBook({
   String Function(int spine)? body,
   String spineAttrs = '',
   ZipLimits limits = const ZipLimits(),
+  ByteSource Function(ByteSource inner)? source,
 }) {
   final files = <String, Object>{
     readerStylePath: css,
@@ -94,7 +98,10 @@ Future<EpubBook> readerBook({
           .join(),
       spineAttrs: spineAttrs,
     );
-  return EpubBook.fromBytes(buildEpub(files), limits: limits);
+  final bytes = buildEpub(files);
+  return source == null
+      ? EpubBook.fromBytes(bytes, limits: limits)
+      : EpubBook.fromSource(source(MemoryByteSource(bytes)), limits: limits);
 }
 
 /// Como [readerBook], com sumário: uma entrada por capítulo, "Capítulo 1"

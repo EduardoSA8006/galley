@@ -132,6 +132,42 @@ class ZoomTransition extends PageTransition {
 }
 ```
 
+## Ampliar imagens e tabelas
+
+No celular, um mapa ou um diagrama costuma ficar pequeno demais na página. O leitor pode avisar do toque duplo numa imagem, e o app a mostra numa tela própria, com zoom e botão de fechar:
+
+<!-- snippet: reading.dart#image-activated -->
+```dart
+Widget readerWithImages(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image},
+  );
+}
+
+StreamSubscription<ReaderEvent> openImages(
+  GalleyController controller,
+  void Function(Future<Uint8List> bytes, String? label) showImage,
+) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case ImageActivated(:final image):
+        showImage(image.load(), image.alt);
+      case _:
+    }
+  });
+}
+```
+
+- `doubleTapTargets` é vazio por padrão, e aí nada muda nos toques. Por enquanto só imagens são alvo; as tabelas vêm depois.
+- `ImageActivated` traz a `image` (o `href` no livro, o texto `alt`, o `naturalSize` e a `position`) e o `anchorRect`, a parte da imagem na tela, nas coordenadas do leitor, para animar a partir dela.
+- Com um alvo ligado, o toque simples numa imagem espera um possível segundo toque, cerca de 300 ms, antes de chegar ao `onTap`. Se a página muda nesse meio-tempo, o toque é descartado. Os toques no resto da página nunca esperam.
+- As faixas de `edgeTaps` vencem: o toque ali vira a página na hora, mesmo sobre uma imagem. Uma imagem dentro de um link continua sendo link. Imagens com menos de 48 px no lado maior e as marcadas como enfeite (`alt=""`) não são alvo.
+- O leitor de tela consegue ativar uma imagem que tem texto `alt`, com o mesmo evento.
+- `load()` lê os bytes originais quando é chamado, e o Galley não guarda cópia. Eles não passam pelo `GalleyImageDecoder` nem por limite de tamanho: decodifique uma imagem grande no tamanho de que precisa (`ResizeImage`). Com o livro fechado, lança `BookClosedException`.
+
+O app de exemplo tem um visualizador completo em `image_viewer_page.dart`.
+
 ## Abertura e falhas
 
 `controller.open` nunca lança. O future completa quando a primeira página fica pronta ou a abertura falha, ou na hora, se o `GalleyReader` ainda não mediu a área: a abertura continua assim que o tamanho chega. Por isso, mantenha o `GalleyReader` na árvore enquanto o livro abre e leia o resultado em `state.status`:

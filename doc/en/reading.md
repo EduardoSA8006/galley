@@ -132,6 +132,42 @@ class ZoomTransition extends PageTransition {
 }
 ```
 
+## Enlarging images and tables
+
+On a phone, a map or a diagram is often too small to read on the page. The reader can report a double tap on an image, and the app shows it in a screen of its own, with zoom and a close button:
+
+<!-- snippet: reading.dart#image-activated -->
+```dart
+Widget readerWithImages(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image},
+  );
+}
+
+StreamSubscription<ReaderEvent> openImages(
+  GalleyController controller,
+  void Function(Future<Uint8List> bytes, String? label) showImage,
+) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case ImageActivated(:final image):
+        showImage(image.load(), image.alt);
+      case _:
+    }
+  });
+}
+```
+
+- `doubleTapTargets` is empty by default, and then nothing changes for taps. For now, images are the only target; tables come later.
+- `ImageActivated` brings the `image` (its `href` in the book, its `alt` text, its `naturalSize` and its `position`) and `anchorRect`, the part of the image on screen, in the coordinates of the reader, to animate from.
+- With a target on, a single tap on an image waits for a possible second tap, about 300 ms, before it reaches `onTap`. If the page changes in the meantime, that tap is dropped. Taps anywhere else never wait.
+- The `edgeTaps` strips win: a tap there turns the page at once, even over an image. An image inside a link stays a link. Images smaller than 48 px on their longest side, and those marked as decoration (`alt=""`), are not targets.
+- Screen readers can activate an image that has an `alt` text, with the same event.
+- `load()` reads the original bytes when you call it, and Galley keeps no copy. They do not go through a `GalleyImageDecoder`, nor through any size limit: decode a large image at the size you need (`ResizeImage`). It throws `BookClosedException` once the book is closed.
+
+The example app has a complete viewer in `image_viewer_page.dart`.
+
 ## Opening and failures
 
 `controller.open` never throws. Its future completes when the first page is ready or the opening has failed, or right away if the `GalleyReader` has not measured its area yet: the opening then continues as soon as the size arrives. So keep the `GalleyReader` in the tree while the book opens, and read the outcome from `state.status`:

@@ -38,6 +38,7 @@ import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/spine_titles.dart';
@@ -626,6 +627,7 @@ class GalleyController extends ChangeNotifier
       onSelectionChanged: (s) => _onSelection(token, s),
       chapters: source,
       releaseEpoch: source is SupervisedChapterSource ? source.release : null,
+      imageOf: readerImagesOf(book),
     );
     session.highlights = _highlights;
     _repaintHighlightColors(session, _preferences);

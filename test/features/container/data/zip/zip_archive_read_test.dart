@@ -87,6 +87,78 @@ Future<ZipArchive> _open(
 final _text = utf8.encode('olá mundo ' * 50);
 
 void main() {
+  group('readDetached', () {
+    test('limites de tamanho e de razão, antes de ler os dados', () async {
+      // A razão só é conferida nas entradas grandes.
+      const size = 4 << 20;
+      final bytes = (ZipBuilder()..addFile('a', Uint8List(size))).build();
+      for (final limits in const [
+        ZipLimits(maxEntrySize: size - 1),
+        ZipLimits(maxCompressionRatio: 2),
+      ]) {
+        final spy = _SpySource(MemoryByteSource(bytes));
+        final zip = await _open(spy, limits: limits);
+        final entry = zip.entry('a')!;
+        final before = spy.reads;
+        await expectLater(
+          zip.readDetached(entry),
+          throwsA(isA<ArchiveLimitExceededException>()),
+        );
+        expect(spy.reads, before);
+      }
+    });
+
+    // Abaixo e acima do tamanho que vai para o isolate.
+    for (final size in [1000, 600 * 1024]) {
+      for (final deflate in [true, false]) {
+        test('$size bytes, ${deflate ? 'deflate' : 'armazenado'}: os mesmos '
+            'de read(), em memória própria', () async {
+          final data = List.generate(size, (i) => (i * 31 + i ~/ 7) & 0xFF);
+          final zip = (ZipBuilder()..addFile('a', data, deflate: deflate))
+              .build();
+          final archive = await ZipArchive.open(MemoryByteSource(zip));
+          final bytes = await archive.readDetached(archive.entry('a')!);
+          expect(bytes, data);
+          expect(bytes.buffer.lengthInBytes, lessThan(size + 64));
+          expect(identical(bytes.buffer, zip.buffer), isFalse);
+          await archive.close();
+          await expectLater(
+            () => archive.readDetached(archive.entry('a')!),
+            throwsA(isA<BookClosedException>()),
+          );
+        });
+
+        test('$size bytes, ${deflate ? 'deflate' : 'armazenado'}: CRC '
+            'errado e dados corrompidos como em read()', () async {
+          final zip =
+              (ZipBuilder()
+                    ..addFile('a', List.filled(size, 7), deflate: deflate))
+                  .build();
+          final wrong = Uint8List.fromList(zip);
+          _patch32(wrong, 0, 16, 1);
+          final sink = CollectingDiagnosticSink();
+          final archive = await ZipArchive.open(
+            MemoryByteSource(wrong),
+            sink: sink,
+          );
+          expect(
+            await archive.readDetached(archive.entry('a')!),
+            hasLength(size),
+          );
+          expect(sink.diagnostics.single.code, DiagnosticCodes.zipCrcMismatch);
+          if (!deflate) return;
+          final short = Uint8List.fromList(zip);
+          _patch32(short, 0, 24, size - 1);
+          final bad = await ZipArchive.open(MemoryByteSource(short));
+          await expectLater(
+            () => bad.readDetached(bad.entry('a')!),
+            throwsA(isA<CorruptArchiveException>()),
+          );
+        });
+      }
+    }
+  });
+
   group('conteúdo', () {
     for (final deflate in [false, true]) {
       test('lê entrada ${deflate ? 'deflate' : 'stored'}', () async {

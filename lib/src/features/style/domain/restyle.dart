@@ -211,6 +211,8 @@ StyledDocument _restyle(
   // inicial; por conjunto, se ele declara alguma das cores (0 = ainda não
   // visto, 1 = não, 2 = sim).
   final publisherRestInitial = <bool>[];
+  // Se algum estilo do livro tem fundo visível (que o tema apaga).
+  var publisherPaints = false;
   final setColors = themed ? Uint8List(setCount) : null;
 
   bool declaresColors(int set) {
@@ -357,6 +359,7 @@ StyledDocument _restyle(
         if (publisher == publisherColors.length) {
           publisherColors.add(colors);
           publisherRestInitial.add(_restInitial(colors.values));
+          publisherPaints |= isVisibleColor(colors.values[_backgroundIndex]);
         }
       }
       // (marca, valores) → índice de saída: com tema, todo estilo de saída
@@ -559,6 +562,9 @@ StyledDocument _restyle(
     fontFaces: matched.fontFaces,
     pageMargins: matched.pageMargins,
     pageBackground: pass.theme?.background,
+    publisherBackgrounds: publisherPaints
+        ? _visibleBackgrounds(stylePublisher, publisherColors)
+        : null,
     internalError: matched.internalError,
   );
 }
@@ -661,6 +667,22 @@ const List<int> _themedColorProperties = [
   PropertyId.textDecorationColor,
   PropertyId.textEmphasisColor,
 ];
+
+/// Por estilo de saída, 1 se as cores da editora dele têm fundo visível.
+Uint8List _visibleBackgrounds(
+  List<int> stylePublisher,
+  List<_PublisherColors> publisherColors,
+) {
+  final out = Uint8List(stylePublisher.length);
+  for (var i = 0; i < out.length; i++) {
+    final colors = publisherColors[stylePublisher[i]].values;
+    if (isVisibleColor(colors[_backgroundIndex])) out[i] = 1;
+  }
+  return out;
+}
+
+/// Posição do `background-color` em [_themedColorProperties].
+const int _backgroundIndex = 1;
 
 /// As cores da editora de um elemento (as de [_themedColorProperties], na
 /// ordem), calculadas como o `ValueComputer` faria sem tema: [computed] são

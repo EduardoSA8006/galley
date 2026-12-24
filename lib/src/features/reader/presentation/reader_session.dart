@@ -20,6 +20,9 @@ import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/container/domain/models/manifest.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/container/domain/spine_content.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart'
+    show NodeKind;
+import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -29,11 +32,14 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
+import 'package:galley/src/features/reader/domain/image_fit.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -237,6 +243,7 @@ final class ReaderSession {
     this.repaginatingDelay = kRepaginatingDelay,
     this._chapters,
     this._releaseEpoch,
+    this._imageOf,
   }) : _readings = readings,
        _scheduler = scheduler,
        _pages = pages,
@@ -269,6 +276,9 @@ final class ReaderSession {
   /// Quem decide se um link interno leva a uma nota (`noteFragment`) e
   /// acha o nó do alvo (`nodeOfId`); sem ela, link interno não é tocável.
   final ChapterSource? _chapters;
+
+  /// Cria o [ReaderImage] dos eventos; sem ela, nenhuma imagem é ativada.
+  final ReaderImageFactory? _imageOf;
 
   /// Libera a época de um fragmento de nota que saiu de uso.
   final void Function(int styleEpoch)? _releaseEpoch;
@@ -1380,36 +1390,273 @@ final class ReaderSession {
   /// segue para a marcação, as bordas e o `onTap`) e o pede para o próximo
   /// toque. `true` se consumiu. Nunca lança.
   bool tapLink(ui.Offset viewportPoint) {
-    final readings = _readings;
-    if (_disposed || readings == null) return false;
     try {
-      for (final (key, rect) in _geometry.reversed) {
-        if (!_inRect(rect, viewportPoint)) continue;
-        final geometry = geometryOf(key);
-        if (geometry == null) return false;
-        final local = viewportPoint - rect.topLeft;
-        final p = geometry.positionAt(local);
-        if (p == null) return false;
-        final reading = readings.peek(key.spine);
-        if (reading == null) {
-          _requestLinks(key.spine);
-          return false;
-        }
-        final entry = reading.links.linkAt(p.node);
-        if (entry == null) return false;
-        // A posição é a do trecho mais próximo: o ponto precisa cair numa
-        // caixa do link.
-        final (start, end) = _linkRange(key.spine, entry);
-        if (!geometry.rectsFor(start, end).any((r) => r.contains(local))) {
-          return false;
-        }
-        return _activateLink(key.spine, entry);
-      }
+      final link = _linkUnder(viewportPoint);
+      return link != null && _activateLink(link.$1, link.$2);
     } on Object {
       return false;
     }
+  }
+
+  /// Um toque em [viewportPoint] seguiria um link: a parte "achar" de
+  /// [tapLink], sem ativar nem emitir nada. Nunca lança.
+  bool hasLinkAt(ui.Offset viewportPoint) {
+    try {
+      final link = _linkUnder(viewportPoint);
+      return link != null && _takesTap(link.$2);
+    } on Object {
+      return false;
+    }
+  }
+
+  /// O link desenhado sob [viewportPoint] na página de cima (o capítulo e a
+  /// entrada), ou `null`. Sem o texto do capítulo, pede-o.
+  (int, LinkEntry)? _linkUnder(ui.Offset viewportPoint) {
+    final readings = _readings;
+    if (_disposed || readings == null) return null;
+    for (final (key, rect) in _geometry.reversed) {
+      if (!_inRect(rect, viewportPoint)) continue;
+      final geometry = geometryOf(key);
+      if (geometry == null) return null;
+      final local = viewportPoint - rect.topLeft;
+      final p = geometry.positionAt(local);
+      if (p == null) return null;
+      final reading = readings.peek(key.spine);
+      if (reading == null) {
+        _requestLinks(key.spine);
+        return null;
+      }
+      final entry = reading.links.linkAt(p.node);
+      if (entry == null) return null;
+      // A posição é a do trecho mais próximo: o ponto precisa cair numa
+      // caixa do link.
+      final (start, end) = _linkRange(key.spine, entry);
+      if (!geometry.rectsFor(start, end).any((r) => r.contains(local))) {
+        return null;
+      }
+      return (key.spine, entry);
+    }
+    return null;
+  }
+
+  /// O link [entry] fica com o toque (ver [_activateLink]).
+  bool _takesTap(LinkEntry entry) => switch (entry.kind) {
+    LinkKind.external => entry.external != null,
+    LinkKind.internal =>
+      _chapters != null && _spineOfPath.containsKey(entry.targetPath),
+  };
+
+  // ------------------------------------------------- alvos de ativação
+
+  /// O alvo de [targets] sob [viewportPoint] (coordenadas da área do
+  /// leitor), ou `null`. Seleção ativa e link vencem o alvo; a borda de
+  /// virar é da vista. Nunca lança.
+  ActivationHit? activationAt(
+    ui.Offset viewportPoint,
+    Set<ActivationTarget> targets,
+  ) {
+    if (_disposed || targets.isEmpty || selection.isActive) return null;
+    try {
+      final hit = _targetUnder(viewportPoint);
+      if (hit == null || !targets.contains(hit.target)) return null;
+      return hasLinkAt(viewportPoint) ? null : hit;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// O alvo sob [viewportPoint] ainda é o de [hit] (a página não mudou
+  /// enquanto o toque esperava). Nunca lança.
+  bool isStillAt(ActivationHit hit, ui.Offset viewportPoint) {
+    if (_disposed) return false;
+    try {
+      return hit.isSameAs(_targetUnder(viewportPoint));
+    } on Object {
+      return false;
+    }
+  }
+
+  /// A ação do leitor de tela para a imagem do elemento [node] na página
+  /// [key], ou `null` se ela não é um alvo (numa com link, a ação é a do
+  /// link). Dispara na hora. Nunca lança.
+  ui.VoidCallback? imageActionOf(PageKey key, int node) {
+    if (_disposed) return null;
+    try {
+      final item = _imageOn(key, node);
+      if (item == null || !_isImageTarget(key.spine, item)) return null;
+    } on Object {
+      return null;
+    }
+    return () {
+      if (_disposed) return;
+      final item = _imageOn(key, node);
+      final hit = item == null ? null : _imageHit(key, item);
+      if (hit != null) activate(hit, via: InteractionKind.accessibility);
+    };
+  }
+
+  /// Ativa [hit] (toque duplo ou leitor de tela, [via]): emite o
+  /// [ReaderInteraction] e o evento do alvo, com o retângulo de agora. Nada
+  /// sai se o alvo é de outro livro ou saiu da tela. Nunca lança.
+  void activate(ActivationHit hit, {required InteractionKind via}) {
+    if (_disposed || !identical(hit.owner, this)) return;
+    try {
+      switch (hit.target) {
+        case ActivationTarget.image:
+          _activateImage(hit, via);
+      }
+    } on Object {
+      // Sem evento.
+    }
+  }
+
+  void _activateImage(ActivationHit hit, InteractionKind via) {
+    final item = _imageOn(hit.page, hit.node);
+    final rect = _visibleImageRect(hit.page, hit.node);
+    final size = item == null ? null : _paginator.imageSizeOf(item.path);
+    final create = _imageOf;
+    if (item == null || rect == null || size == null || create == null) return;
+    final image = create(
+      href: item.path,
+      position: _withHref(DocumentPosition(hit.spine, hit.node, 0)),
+      naturalSize: ui.Size(size.width, size.height),
+      alt: item.alt?.trim(),
+    );
+    reportInteraction(via);
+    _events.add(ImageActivated(image: image, anchorRect: rect));
+  }
+
+  /// A imagem do elemento [node] na página [key], ou `null`.
+  ImageItem? _imageOn(PageKey key, int node) {
+    final content = _pages.snapshotOf(key)?.content;
+    if (content == null) return null;
+    for (final item in content.items) {
+      if (item is ImageItem && item.node == node) return item;
+    }
+    return null;
+  }
+
+  ActivationHit? _targetUnder(ui.Offset viewportPoint) {
+    for (final (key, rect) in _geometry.reversed) {
+      if (!_inRect(rect, viewportPoint)) continue;
+      final content = _pages.snapshotOf(key)?.content;
+      if (content == null) return null;
+      final local = viewportPoint - rect.topLeft;
+      // O pintado por último está por cima.
+      for (final item in content.items.reversed) {
+        if (item is! ImageItem) continue;
+        if (!_drawnRect(content, _paintedRect(item)).contains(local)) continue;
+        return _isImageTarget(key.spine, item) ? _imageHit(key, item) : null;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /// A imagem [item] do capítulo [spine] vale a ampliação: não é enfeite
+  /// (`alt=""`), não é pequena, foi lida e não está num link.
+  bool _isImageTarget(int spine, ImageItem item) {
+    final alt = item.alt;
+    if (alt != null && alt.trim().isEmpty) return false;
+    final painted = _paintedRect(item);
+    if (!(painted.longestSide >= kMinImageTarget)) return false;
+    if (_paginator.imageSizeOf(item.path) == null) return false;
+    return !_isLinked(spine, item.node);
+  }
+
+  /// O elemento [node] de [spine] está num link que fica com o toque. Antes
+  /// de o texto do capítulo chegar, pela árvore: o primeiro toque numa
+  /// imagem com link não pode abri-la.
+  bool _isLinked(int spine, int node) {
+    final reading = _readings?.peek(spine);
+    if (reading != null) {
+      final entry = reading.links.linkAt(node);
+      return entry != null && _takesTap(entry);
+    }
+    final tree = _paginator.treeOf(spine);
+    if (tree == null) return false;
+    for (var n = node; n >= 0; n = tree.parentOf(n)) {
+      if (tree.kindOf(n) == NodeKind.element &&
+          tree.localNameOf(n) == 'a' &&
+          tree.namespaceOf(n) == Namespaces.xhtml &&
+          tree.attribute(n, Namespaces.none, 'href') != null) {
+        return true;
+      }
+    }
     return false;
   }
+
+  ActivationHit? _imageHit(PageKey key, ImageItem item) {
+    final rect = _visibleImageRect(key, item.node);
+    return rect == null
+        ? null
+        : ActivationHit(
+            owner: this,
+            target: ActivationTarget.image,
+            page: key,
+            node: item.node,
+            anchorRect: rect,
+          );
+  }
+
+  /// A parte visível da imagem [node] na página [key], na área do leitor;
+  /// na rolagem, a união das partes de todas as faixas na tela. `null` se
+  /// nada dela está na tela.
+  ui.Rect? _visibleImageRect(PageKey key, int node) {
+    final config = _paginator.config;
+    final scroll = config.mode == ReadingMode.scroll;
+    final area = ui.Rect.fromLTWH(
+      0,
+      0,
+      config.viewportWidth,
+      config.viewportHeight,
+    );
+    ui.Rect? out;
+    for (final (page, rect) in _geometry) {
+      if (scroll ? page.spine != key.spine : page != key) continue;
+      final content = _pages.snapshotOf(page)?.content;
+      if (content == null) continue;
+      for (final item in content.items) {
+        if (item is! ImageItem || item.node != node) continue;
+        final part = _drawnRect(
+          content,
+          _paintedRect(item),
+        ).shift(rect.topLeft).intersect(area);
+        if (part.isEmpty) continue;
+        out = out?.expandToInclude(part) ?? part;
+      }
+    }
+    return out;
+  }
+
+  /// A parte da caixa de [item] que a imagem ocupa, pelo `object-fit`, em
+  /// coordenadas da página (ver o pintor); o resto da caixa é página.
+  ui.Rect _paintedRect(ImageItem item) {
+    final r = item.rect;
+    final box = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+    final size = _paginator.imageSizeOf(item.path);
+    if (size == null || !(size.width > 0 && size.height > 0)) return box;
+    final (width, height) = fittedImageSize(
+      item.objectFit,
+      boxWidth: box.width,
+      boxHeight: box.height,
+      width: size.width,
+      height: size.height,
+    );
+    return ui.Rect.fromCenter(
+      center: box.center,
+      width: width,
+      height: height,
+    ).intersect(box);
+  }
+
+  /// [rect] recortado na área de conteúdo de [page], como a pintura.
+  static ui.Rect _drawnRect(PageContent page, ui.Rect rect) => ui.Rect.fromLTRB(
+    math.max(rect.left, page.clip.left),
+    math.max(rect.top, page.clip.top),
+    math.min(rect.right, page.clip.right),
+    math.min(rect.bottom, page.clip.bottom),
+  );
 
   /// O fragmento da nota [note] guardado na sessão, ou `null` (não pedido,
   /// a chamada não leva a uma nota, ou já liberado). Para o

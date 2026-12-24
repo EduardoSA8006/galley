@@ -68,6 +68,8 @@ import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_taps.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -295,6 +297,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
   final Map<PageKey, List<SemanticsNode>> _linkNodes = {};
   PageLinkSemantics? _links;
+  PageImageAction? _imageAction;
 
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
@@ -425,6 +428,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
     _links = value;
     if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
+  /// A ação de ativar das imagens na semântica (`null`: nenhuma).
+  set imageAction(PageImageAction? value) {
+    if (value == _imageAction) return;
+    _imageAction = value;
     markNeedsSemanticsUpdate();
   }
 
@@ -667,6 +677,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final shown = <PageKey>{};
     if (s != null) {
       final locale = localeOfLanguageTag(_language);
+      final action = _imageAction;
       for (final key in _visible) {
         try {
           final data = _semanticsOf(key);
@@ -678,6 +689,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             locale,
             _imageNodes[key] ?? const [],
             origin: Offset(0, top),
+            actionOf: action == null ? null : (n) => action(key, n),
           );
           _imageNodes[key] = images;
           final links = pageLinkNodes(
@@ -1089,6 +1101,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.takeJump,
     required this.language,
     required this.links,
+    required this.imageAction,
     required this.insets,
     required this.contentOf,
     required this.margins,
@@ -1111,6 +1124,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final double? Function() takeJump;
   final String? language;
   final PageLinkSemantics? links;
+  final PageImageAction? imageAction;
   final ScrollInsets insets;
 
   @override
@@ -1133,6 +1147,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
         )
         ..language = language
         ..links = links
+        ..imageAction = imageAction
         ..showPlaceholders = showPlaceholders;
 
   @override
@@ -1153,6 +1168,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..takeJump = takeJump
       ..language = language
       ..links = links
+      ..imageAction = imageAction
       ..insets = insets
       ..contentOf = contentOf
       ..margins = margins
@@ -1174,6 +1190,7 @@ class GalleyScrollView extends StatefulWidget {
     this.onTap,
     this.selection,
     this.showTextPlaceholders = true,
+    this.doubleTapTargets = const {},
   });
 
   /// O controller do livro.
@@ -1192,6 +1209,9 @@ class GalleyScrollView extends StatefulWidget {
   /// O esqueleto das linhas onde falta tinta
   /// (`GalleyReader.showTextPlaceholders`): trocar só repinta.
   final bool showTextPlaceholders;
+
+  /// O que responde ao toque duplo.
+  final Set<ActivationTarget> doubleTapTargets;
 
   @override
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
@@ -1228,6 +1248,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// O último toque parou uma rolagem em andamento (arremesso ou
   /// animação): o toque dele só para, não chega ao `onTap`.
   bool _stoppedFling = false;
+
+  /// O toque duplo nos alvos. O detector dele fica por fora do `Listener`
+  /// que atualiza [_stoppedFling]: o toque que para a rolagem não é alvo.
+  late final ActivationTaps _activation = ActivationTaps(
+    session: () => _session,
+    targets: () => widget.doubleTapTargets,
+    moving: () => _scrolling,
+    mounted: () => mounted,
+    blockedAt: (_) => _stoppedFling,
+  );
 
   /// Uma rolagem em andamento acabou na entrega do evento de ponteiro em
   /// curso (o `hold` do toque que a parou). Vale só até o fim dessa
@@ -2195,62 +2225,68 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         // Como na vista paginada: o toque na área inteira não é um alvo
         // de acessibilidade (sem rótulo); os links são nós próprios.
         excludeFromSemantics: true,
-        onTapUp: (d) {
-          if (_stoppedFling) {
-            // O toque só parou a rolagem; com seleção ativa, também a limpa
-            // (como o que assenta uma virada, ruling F22).
-            final session = _session;
-            session?.reportInteraction(InteractionKind.scroll);
-            if (session != null) clearActiveSelection(session);
-            return;
-          }
-          final session = _session;
-          session?.reportInteraction(InteractionKind.tap);
-          // Seleção ativa, link/nota e marcação ficam com o toque antes do
-          // app (spec §8.4).
-          if (session != null &&
-              readerContentTaps(session).handle(d.localPosition)) {
-            return;
-          }
-          widget.onTap?.call(d.localPosition);
-        },
+        onTapUp: (d) => _activation.route(
+          d.localPosition,
+          deliver: ({required waited}) => _tap(d.localPosition, waited: waited),
+        ),
         // O `RawGestureDetector` do `Scrollable` (mais fundo) recebe o
         // toque antes deste `Listener`: o `hold` dele já parou a rolagem
         // em andamento, e o fim dela foi notificado nesta mesma entrega
         // ([_endedNow]). Um `Listener` dentro do `viewportBuilder` não
         // serve: durante o arremesso, o `IgnorePointer` do `Scrollable`
         // tira a vista do teste de acerto.
-        child: Listener(
-          onPointerDown: (_) {
-            _stoppedFling = _endedNow;
-            _endedNow = false;
-          },
-          child: Scrollable(
-            // As ações de rolar são as do `_ScrollAccessibility`: as do
-            // `Scrollable` (arraste simulado) não diriam a origem.
-            excludeFromSemantics: true,
-            viewportBuilder: (context, offset) {
-              final viewport = Viewport(
-                offset: offset,
-                slivers: [_sliver(engine)],
-              );
-              if (offset is ScrollPosition) {
-                _position = offset;
-                widget.selection?.scrollPosition = offset;
-              }
-              return offset is ScrollPosition
-                  ? _ScrollAccessibility(
-                      key: _semanticsKey,
-                      position: offset,
-                      onScroll: _semanticScroll,
-                      child: viewport,
-                    )
-                  : viewport;
+        child: _activation.detector(
+          child: Listener(
+            onPointerDown: (_) {
+              _stoppedFling = _endedNow;
+              _endedNow = false;
             },
+            child: Scrollable(
+              // As ações de rolar são as do `_ScrollAccessibility`: as do
+              // `Scrollable` (arraste simulado) não diriam a origem.
+              excludeFromSemantics: true,
+              viewportBuilder: (context, offset) {
+                final viewport = Viewport(
+                  offset: offset,
+                  slivers: [_sliver(engine)],
+                );
+                if (offset is ScrollPosition) {
+                  _position = offset;
+                  widget.selection?.scrollPosition = offset;
+                }
+                return offset is ScrollPosition
+                    ? _ScrollAccessibility(
+                        key: _semanticsKey,
+                        position: offset,
+                        onScroll: _semanticScroll,
+                        child: viewport,
+                      )
+                    : viewport;
+              },
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// O toque simples em [p]. O que esperou pelo segundo ([waited]) não parou
+  /// rolagem nenhuma, e [_stoppedFling] já é de outro ponteiro.
+  void _tap(Offset p, {required bool waited}) {
+    if (_stoppedFling && !waited) {
+      // O toque só parou a rolagem; com seleção ativa, também a limpa
+      // (como o que assenta uma virada, ruling F22).
+      final session = _session;
+      session?.reportInteraction(InteractionKind.scroll);
+      if (session != null) clearActiveSelection(session);
+      return;
+    }
+    final session = _session;
+    session?.reportInteraction(InteractionKind.tap);
+    // Seleção ativa, link/nota e marcação ficam com o toque antes do app
+    // (spec §8.4).
+    if (session != null && readerContentTaps(session).handle(p)) return;
+    widget.onTap?.call(p);
   }
 
   Widget _sliver(ReaderEngine engine) => _GalleyScrollSliver(
@@ -2266,6 +2302,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     takeJump: _takeJump,
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
+    imageAction: _activation.imageAction,
     insets: _insets,
     contentOf: _contentOf,
     margins: engine.paginator?.config.margins ?? const PageInsets(),
