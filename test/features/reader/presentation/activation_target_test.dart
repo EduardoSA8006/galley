@@ -389,4 +389,47 @@ void main() {
     expect(r.hit(rect.topLeft + const Offset(20, 5)), isNotNull);
     await r.close();
   });
+
+  for (final mode in [ReadingMode.singlePage, ReadingMode.scroll]) {
+    testWidgets('${mode.name}: object-fit: só a parte pintada da caixa é alvo, '
+        'e o anchorRect é ela', (tester) async {
+      Future<(ActivationRig, Rect)> open(String fit, int w, int h) async {
+        final r = await _open(
+          tester,
+          '<div><img src="m.png" style="width:400px;height:300px;'
+          'object-fit:$fit"/></div>',
+          layout: GalleyLayout(mode: mode),
+          w: w,
+          h: h,
+        );
+        final box = r.imageRect();
+        expect(box.size, const Size(400, 300));
+        return (r, box);
+      }
+
+      final (r, box) = await open('contain', 60, 300);
+      final hit = r.hit(box.center)!;
+      expect(
+        hit.anchorRect,
+        Rect.fromCenter(center: box.center, width: 60, height: 300),
+      );
+      // O branco ao lado é página: toque comum.
+      expect(r.hit(box.centerLeft + const Offset(10, 0)), isNull);
+      r.h.events.clear();
+      r.session.activate(hit, via: InteractionKind.tap);
+      await r.settle();
+      expect(r.events<ImageActivated>().single.anchorRect, hit.anchorRect);
+      await r.close();
+
+      // `cover` passa da caixa e é cortado nela.
+      final (cover, coverBox) = await open('cover', 60, 300);
+      expect(cover.hit(coverBox.center)!.anchorRect, coverBox);
+      await cover.close();
+
+      // O mínimo de 48 px vale para a parte pintada.
+      final (none, noneBox) = await open('none', 20, 20);
+      expect(none.hit(noneBox.center), isNull);
+      await none.close();
+    });
+  }
 }

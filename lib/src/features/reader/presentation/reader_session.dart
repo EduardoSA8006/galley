@@ -25,8 +25,6 @@ import 'package:galley/src/features/document/domain/document_tree.dart'
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
-import 'package:galley/src/features/layout/domain/geometry.dart'
-    show LayoutRect;
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show rectsForRange, wordRangeAtPoint;
@@ -34,6 +32,7 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
+import 'package:galley/src/features/reader/domain/image_fit.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
@@ -1482,7 +1481,7 @@ final class ReaderSession {
       // O pintado por último está por cima.
       for (final item in content.items.reversed) {
         if (item is! ImageItem) continue;
-        if (!_drawnRect(content, item.rect).contains(local)) continue;
+        if (!_drawnRect(content, _paintedRect(item)).contains(local)) continue;
         return _isImageTarget(key.spine, item) ? _imageHit(key, item) : null;
       }
       return null;
@@ -1495,8 +1494,8 @@ final class ReaderSession {
   bool _isImageTarget(int spine, ImageItem item) {
     final alt = item.alt;
     if (alt != null && alt.trim().isEmpty) return false;
-    final side = math.max(item.rect.width, item.rect.height);
-    if (!(side >= kMinImageTarget)) return false;
+    final painted = _paintedRect(item);
+    if (!(painted.longestSide >= kMinImageTarget)) return false;
     if (_paginator.imageSizeOf(item.path) == null) return false;
     return !_isLinked(spine, item.node);
   }
@@ -1557,7 +1556,7 @@ final class ReaderSession {
         if (item is! ImageItem || item.node != node) continue;
         final part = _drawnRect(
           content,
-          item.rect,
+          _paintedRect(item),
         ).shift(rect.topLeft).intersect(area);
         if (part.isEmpty) continue;
         out = out?.expandToInclude(part) ?? part;
@@ -1566,14 +1565,34 @@ final class ReaderSession {
     return out;
   }
 
+  /// A parte da caixa de [item] que a imagem ocupa, pelo `object-fit`, em
+  /// coordenadas da página (ver o pintor); o resto da caixa é página.
+  ui.Rect _paintedRect(ImageItem item) {
+    final r = item.rect;
+    final box = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+    final size = _paginator.imageSizeOf(item.path);
+    if (size == null || !(size.width > 0 && size.height > 0)) return box;
+    final (width, height) = fittedImageSize(
+      item.objectFit,
+      boxWidth: box.width,
+      boxHeight: box.height,
+      width: size.width,
+      height: size.height,
+    );
+    return ui.Rect.fromCenter(
+      center: box.center,
+      width: width,
+      height: height,
+    ).intersect(box);
+  }
+
   /// [rect] recortado na área de conteúdo de [page], como a pintura.
-  static ui.Rect _drawnRect(PageContent page, LayoutRect rect) =>
-      ui.Rect.fromLTRB(
-        math.max(rect.left, page.clip.left),
-        math.max(rect.top, page.clip.top),
-        math.min(rect.right, page.clip.right),
-        math.min(rect.bottom, page.clip.bottom),
-      );
+  static ui.Rect _drawnRect(PageContent page, ui.Rect rect) => ui.Rect.fromLTRB(
+    math.max(rect.left, page.clip.left),
+    math.max(rect.top, page.clip.top),
+    math.min(rect.right, page.clip.right),
+    math.min(rect.bottom, page.clip.bottom),
+  );
 
   /// O fragmento da nota [note] guardado na sessão, ou `null` (não pedido,
   /// a chamada não leva a uma nota, ou já liberado). Para o
