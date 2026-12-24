@@ -54,8 +54,7 @@ jobs:
           cache: true
       - name: Instalar o Valgrind
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends valgrind
+          "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" valgrind
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get
@@ -153,8 +152,7 @@ jobs:
           cache: true
       - name: Dependências do Linux desktop
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
+          "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" \
             clang cmake ninja-build pkg-config libgtk-3-dev xvfb
       - name: Dependências do benchmark
         working-directory: benchmark
@@ -341,7 +339,7 @@ jobs:
       - name: Licenças do Android SDK
         run: yes | flutter doctor --android-licenses > /dev/null || true
       - name: brotli (medida informativa do download)
-        run: command -v brotli || (sudo apt-get update && sudo apt-get install -y brotli)
+        run: command -v brotli || "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" brotli
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get

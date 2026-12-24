@@ -63,8 +63,7 @@ jobs:
           cache: true
       - name: Instalar o Valgrind
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends valgrind
+          "$GITHUB_WORKSPACE/.github/scripts/apt-install.sh" valgrind
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get
