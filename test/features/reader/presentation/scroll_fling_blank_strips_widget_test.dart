@@ -557,7 +557,8 @@ void main() {
           idle: false,
         );
         final index = readerEngineOf(r.controller).paginator!.index;
-        await r.goTo(const DocumentPosition(0, 70, 0));
+        // A mais de 3 telas da borda: o repouso não pede o seguinte.
+        await r.goTo(const DocumentPosition(0, 62, 0));
         const next = 1;
         // Controle: o repouso do `goTo` não pôs o capítulo sozinho (ele é
         // maior que o dos outros casos por isso); falta trabalho do gesto.

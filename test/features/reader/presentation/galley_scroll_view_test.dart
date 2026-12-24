@@ -3034,7 +3034,7 @@ void main() {
       // Longe das faixas montadas, no meio de uma faixa: duas na tela,
       // nenhuma com snapshot (as fatias ainda não andaram).
       expect(_paginator(h).index.pageCountOf(0), greaterThan(10));
-      final far = PageKey(0, 8, _gen(h));
+      final far = PageKey(0, 5, _gen(h));
       _position(tester).jumpTo(render.strips!.topOf(far) + _h / 2);
       await tester.pump();
       final shown = render.visibleStrips;

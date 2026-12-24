@@ -58,7 +58,7 @@ await controller.goToTocEntry(book.navigation.toc.first);
 
 ## Número da página e progresso
 
-O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O `progress` é o do começo da página e, antes de chegar a estimativa do livro inteiro, só conta o que já foi paginado (veja [Salvar](reading-position.md#salvar)). O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
+O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O `progress` é o do começo da página e, antes de chegar a estimativa do livro inteiro, só conta o que já foi paginado (veja [Salvar](reading-position.md#salvar)). Na rolagem, `pagesLeftInChapter` fica `null` enquanto o capítulo é montado. O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart

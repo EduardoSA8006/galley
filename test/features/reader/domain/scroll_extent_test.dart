@@ -184,4 +184,109 @@ void main() {
       ..setExact(7, 10);
     expect(m.totalExtent, 9000);
   });
+
+  group('capítulo parcial', () {
+    /// Três capítulos de 3.000 px estimados, telas de 600.
+    ScrollExtentModel partial(double published) {
+      final m = threeEstimated()..setPartial(0, published, 3000);
+      m.takeCorrection();
+      return m;
+    }
+
+    test('a altura é a estimativa ou uma tela além do que está pronto', () {
+      final m = threeEstimated();
+      expect(m.publishedOf(0), 0);
+      expect(m.setPartial(0, 1200, 3000), isTrue);
+      expect(m.publishedOf(0), 1200);
+      expect(m.extentOf(0), 3000);
+      expect(m.isExact(0), isFalse);
+      expect(m.setPartial(0, 1200, 3000), isFalse);
+      // Só o pronto cresce: também conta como mudança.
+      expect(m.setPartial(0, 1800, 3000), isTrue);
+      expect(m.setPartial(0, 2700, 3000), isTrue);
+      expect(m.extentOf(0), 3300);
+      // Uma estimativa nova não corta o que está pronto.
+      m.setEstimate(0, 1000);
+      expect(m.extentOf(0), 3300);
+      m.setEstimate(0, 5000);
+      expect(m.extentOf(0), 5000);
+      m.setExact(0, 4000);
+      expect(m.publishedOf(0), 4000);
+      expect(m.setPartial(0, 100, 100), isFalse);
+      expect(m.extentOf(0), 4000);
+    });
+
+    test('solto e pedido de novo: a mesma altura', () {
+      final m = threeEstimated()..setPartial(0, 4200, 3000);
+      expect(m.extentOf(0), 4800);
+      m.takeCorrection();
+      m.setPartial(0, 0, 3000);
+      expect(m.publishedOf(0), 0);
+      expect(m.extentOf(0), 4800);
+      m.setPartial(0, 600, 3000);
+      expect(m.extentOf(0), 4800);
+      expect(m.takeCorrectionAt(5000, viewport: 600), 0);
+    });
+
+    test('topo no texto pronto: nada se move, completando maior ou menor', () {
+      for (final exact in [2000.0, 9000.0]) {
+        final m = partial(1200)..setExact(0, exact);
+        expect(m.takeCorrectionAt(900, viewport: 600), 0);
+      }
+    });
+
+    test('topo no esqueleto: mesma distância do começo', () {
+      final m = partial(1200)..setExact(0, 9000);
+      expect(m.takeCorrectionAt(2000, viewport: 600), 0);
+      expect(m.locate(2000), (spine: 0, y: 2000));
+    });
+
+    test('topo no esqueleto e altura final menor: a mesma proporção do '
+        'trecho que faltava', () {
+      // De 1.200 a 3.000, o topo em 2.100 está na metade; de 1.200 a 1.800,
+      // a metade é 1.500.
+      final m = partial(1200)..setExact(0, 1800);
+      expect(m.takeCorrectionAt(2100, viewport: 600), -600);
+      // Quase no fim: nem no texto já lido, nem no capítulo seguinte.
+      final n = partial(1200)..setExact(0, 1800);
+      final at = 2399 + n.takeCorrectionAt(2399, viewport: 600);
+      expect(at, inExclusiveRange(1200, 1800));
+    });
+
+    test('esqueleto no topo e o capítulo seguinte na tela: o texto dele não '
+        'se move', () {
+      for (final exact in [2500.0, 9000.0]) {
+        final m = threeEstimated()
+          ..setPartial(0, 1200, 3000)
+          ..setPartial(1, 1200, 3000);
+        m.takeCorrection();
+        // O capítulo 1 aparece 200 px abaixo do topo.
+        m.setExact(0, exact);
+        final at = 2800 + m.takeCorrectionAt(2800, viewport: 600);
+        expect(m.offsetOf(1) - at, 200);
+        expect(m.anchor, 1);
+      }
+      // Fora da tela, vale a distância do começo.
+      final m = threeEstimated()
+        ..setPartial(0, 1200, 3000)
+        ..setPartial(1, 1200, 3000);
+      m.takeCorrection();
+      m.setExact(0, 9000);
+      expect(m.takeCorrectionAt(2300, viewport: 600), 0);
+    });
+
+    test('o seguinte na tela só com esqueleto não é âncora', () {
+      final m = partial(1200)..setExact(0, 9000);
+      expect(m.takeCorrectionAt(2800, viewport: 600), 0);
+      expect(m.anchor, 0);
+    });
+
+    test('o texto que chegou desde o último layout ainda não é âncora', () {
+      final m = partial(1200);
+      m
+        ..setPartial(1, 1200, 3000)
+        ..setExact(0, 9000);
+      expect(m.takeCorrectionAt(2800, viewport: 600), 0);
+    });
+  });
 }
