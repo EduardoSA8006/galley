@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,6 +72,9 @@ class _TableViewerPageState extends ConsumerState<TableViewerPage> {
   /// Ampliação do toque duplo.
   static const double _zoom = 2.5;
 
+  /// Folga de cima: o botão de fechar (48 px) não cobre a tabela.
+  static const double _top = 56;
+
   final TransformationController _transform = TransformationController();
   final GlobalKey _content = GlobalKey();
   Offset _tap = Offset.zero;
@@ -96,6 +101,11 @@ class _TableViewerPageState extends ConsumerState<TableViewerPage> {
   @override
   Widget build(BuildContext context) {
     final colors = ref.watch(readerSettingsProvider.select((s) => s.colors));
+    // Folga maior que a margem do leitor faria a tabela que cabe na página
+    // andar de lado.
+    final side = ref.watch(
+      readerSettingsProvider.select((s) => math.min(16.0, s.margin)),
+    );
     return Scaffold(
       key: const Key('table-viewer'),
       backgroundColor: Color(colors.background),
@@ -118,7 +128,7 @@ class _TableViewerPageState extends ConsumerState<TableViewerPage> {
                     child: Center(
                       key: const Key('table-content'),
                       child: Padding(
-                        padding: const EdgeInsets.all(16),
+                        padding: EdgeInsets.fromLTRB(side, _top, side, 16),
                         child: GalleyTableView(
                           controller: widget.controller,
                           table: widget.table,

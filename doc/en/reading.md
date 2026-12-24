@@ -240,7 +240,7 @@ Widget enlargedTable(GalleyController controller, ReaderTable table) {
 - Links work in the view and emit the same events as on the page, with `fromTable: true`. For a link to another place in the book, close your screen before `goTo`. If you handle `onDoubleTap` around the view, to zoom for example, a tap on a link waits about 300 ms, as Flutter does for any tap.
 - Text selection, highlights and search results are not shown in the view.
 - `placeholder` shows while the table is prepared, and `errorBuilder` when it cannot be shown. Without an `errorBuilder`, the placeholder stays.
-- Keep the padding, so the text does not touch the edge of the screen, and the minimum size: an `InteractiveViewer` whose child is smaller than itself jumps to a larger scale at the first pinch.
+- Keep the padding, so the text does not touch the edge of the screen, and the minimum size: an `InteractiveViewer` whose child is smaller than itself jumps to a larger scale at the first pinch. The side padding should not be larger than the side margin of the reader: with a margin of 8 and a padding of 16, a small table that fits on the page moves sideways.
 - Screen readers can activate the table. It is named by its caption, or else by `tableSemanticLabel`, or else by the start of its text. A screen reader cannot move an `InteractiveViewer`, so the snippet uses two scroll views when `accessibleNavigationOf` is true; with them it reaches every link.
 
 A very large table takes a moment to appear: see [Performance](performance.md#enlarged-tables).

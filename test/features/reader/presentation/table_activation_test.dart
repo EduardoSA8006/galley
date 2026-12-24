@@ -503,6 +503,32 @@ void main() {
           handle.dispose();
         });
 
+        testWidgets('a legenda vai no idioma do livro; o nome do app, não', (
+          t,
+        ) async {
+          final handle = t.ensureSemantics();
+          final r = await _open(
+            t,
+            '${_wide('um', head: '<caption>Tabela 1</caption>')}'
+            '${_wide('outra')}',
+            layout: layout,
+            label: 'Tabela do app',
+          );
+          final names = {
+            for (final d in _nodes(t))
+              d.label: d.attributedLabel.attributes
+                  .whereType<LocaleStringAttribute>()
+                  .map((a) => a.locale.languageCode)
+                  .toList(),
+          };
+          expect(names, {
+            'Tabela 1': ['pt'],
+            'Tabela do app': isEmpty,
+          });
+          await r.close();
+          handle.dispose();
+        });
+
         testWidgets('link e imagem de dentro continuam com a ação deles; a '
             'tabela aninhada é da de fora', (t) async {
           final handle = t.ensureSemantics();
@@ -559,6 +585,33 @@ void main() {
       });
     });
   }
+
+  testWidgets('rolagem: a faixa que sai da tela solta os nós da tabela', (
+    t,
+  ) async {
+    final handle = t.ensureSemantics();
+    final r = await _open(
+      t,
+      '${_wide('um')}${'<p>${_words('p', 80)}</p>' * 60}',
+      layout: _scroll,
+      label: 'Tabela',
+    );
+    final found = find.semantics.byLabel('Tabela');
+    int id() => found.evaluate().first.id;
+    final first = id();
+    // Controle: com a faixa na tela, o nó é reaproveitado.
+    r.scroll.jumpTo(20);
+    await r.settle();
+    expect(id(), first);
+    r.scroll.jumpTo(6000);
+    await r.settle();
+    expect(found, findsNothing);
+    r.scroll.jumpTo(0);
+    await r.settle();
+    expect(id(), isNot(first));
+    await r.close();
+    handle.dispose();
+  });
 
   testWidgets('a borda de virar vence a tabela, na hora; o centro abre', (
     t,

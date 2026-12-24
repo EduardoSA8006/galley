@@ -587,6 +587,36 @@ void main() {
       expect(find.byType(GalleyReader), findsOneWidget);
     });
 
+    testWidgets('na tabela mais alta que a tela, o botão de fechar não cobre '
+        'conteúdo', (tester) async {
+      final h = await openTable(tester);
+      await tester.binding.setSurfaceSize(const Size(800, 300));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final close = find.byKey(const Key('table-viewer-close'));
+      final table = find.byType(GalleyTableView);
+      final viewer = find.byKey(const Key('table-viewer'));
+      await h.until(() => tester.getSize(viewer).height == 300);
+      expect(tester.getSize(table).height, greaterThan(300));
+      expect(
+        tester.getRect(table).top,
+        greaterThanOrEqualTo(tester.getRect(close).bottom),
+      );
+      await tester.tap(close);
+      await h.until(() => !_shows('table-viewer'));
+    });
+
+    testWidgets('a folga dos lados não passa da margem do leitor', (
+      tester,
+    ) async {
+      final h = await openTable(tester);
+      double side() => tester.getRect(find.byType(GalleyTableView)).left;
+      expect(side(), 16);
+      h.container
+          .read(readerSettingsProvider.notifier)
+          .update((s) => s.copyWith(margin: 8));
+      await h.until(() => side() == 8);
+    });
+
     testWidgets('com leitor de tela, a tabela rola nos dois sentidos', (
       tester,
     ) async {

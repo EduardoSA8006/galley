@@ -240,7 +240,7 @@ Widget enlargedTable(GalleyController controller, ReaderTable table) {
 - Os links funcionam na vista e emitem os mesmos eventos da página, com `fromTable: true`. Num link para outro ponto do livro, feche a sua tela antes do `goTo`. Se o app tratar `onDoubleTap` em volta da vista, para dar zoom, por exemplo, o toque num link espera cerca de 300 ms, como o Flutter faz com qualquer toque.
 - Seleção de texto, destaques e resultados de busca não aparecem na vista.
 - O `placeholder` aparece enquanto a tabela é preparada, e o `errorBuilder`, quando ela não pode ser mostrada. Sem `errorBuilder`, o placeholder fica.
-- Mantenha a folga em volta, para o texto não encostar na borda da tela, e o tamanho mínimo: um `InteractiveViewer` com um filho menor que ele salta de escala na primeira pinça.
+- Mantenha a folga em volta, para o texto não encostar na borda da tela, e o tamanho mínimo: um `InteractiveViewer` com um filho menor que ele salta de escala na primeira pinça. A folga dos lados não deve passar da margem lateral do leitor: com margem 8 e folga 16, uma tabela pequena, que cabe na página, anda de lado.
 - O leitor de tela consegue ativar a tabela. O nome dela é a legenda; sem legenda, o `tableSemanticLabel`; sem os dois, o começo do texto. O leitor de tela não move um `InteractiveViewer`, por isso o trecho usa duas rolagens quando `accessibleNavigationOf` é verdadeiro; por elas ele chega a todos os links.
 
 Uma tabela muito grande demora um pouco a aparecer: veja [Desempenho](performance.md#tabelas-ampliadas).
