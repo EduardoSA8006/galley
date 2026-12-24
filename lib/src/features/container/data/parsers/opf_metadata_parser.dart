@@ -1,6 +1,7 @@
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/diagnostics/work_counter.dart';
 import '../../../../core/text/white_space.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../domain/metadata/identifier_view.dart';
@@ -57,6 +58,8 @@ EpubVersion parseEpubVersion(XmlElement package, DiagnosticSink sink) {
 ///   primeira vão para [EpubMetadata.meta], na ordem do documento.
 /// - [packageLanguage] é o `xml:lang` do `<package>`, fallback dos idiomas.
 /// - Os diagnósticos dos metadados tipados levam [opfPath] como `location`.
+/// - [debugWork] recebe os elementos visitados, os refinamentos copiados e as
+///   comparações entre séries.
 EpubMetadata parseOpfMetadata(
   XmlElement metadata, {
   required EpubVersion version,
@@ -64,6 +67,7 @@ EpubMetadata parseOpfMetadata(
   String? packageLanguage,
   String? opfPath,
   required DiagnosticSink sink,
+  WorkCounter? debugWork,
 }) {
   void report(DiagnosticSeverity severity, String code, String message) =>
       sink.report(
@@ -76,7 +80,7 @@ EpubMetadata parseOpfMetadata(
       );
 
   final children = metadata.childElements.toList();
-  final raw = _readRaw(metadata, children);
+  final raw = _readRaw(metadata, children, debugWork);
 
   for (final target in raw.orphans) {
     report(
@@ -344,7 +348,11 @@ typedef _Raw = ({
 
 /// Passo cru: monta [EpubMetadata.meta] e o mapa
 /// `id → propriedade → valores` dos refinamentos.
-_Raw _readRaw(XmlElement metadata, List<XmlElement> children) {
+_Raw _readRaw(
+  XmlElement metadata,
+  List<XmlElement> children,
+  WorkCounter? work,
+) {
   final meta = <EpubMetaEntry>[];
   final refinements = <String, Map<String, List<_Refinement>>>{};
   // Alvos de `refines`, na ordem em que aparecem.
@@ -445,7 +453,7 @@ _Raw _readRaw(XmlElement metadata, List<XmlElement> children) {
   return (
     meta: meta,
     refinements: refinements,
-    orphans: _missingIds(metadata, targets),
+    orphans: _missingIds(metadata, targets, work),
     collections: collections,
     collectionIds: collectionIds,
     modified: modified,
@@ -458,11 +466,16 @@ _Raw _readRaw(XmlElement metadata, List<XmlElement> children) {
 ///
 /// Percorre o documento só enquanto falta achar algum alvo; sem `refines`, não
 /// percorre nada. Os alvos costumam estar no próprio `<metadata>`, no começo.
-Set<String> _missingIds(XmlElement metadata, Set<String> targets) {
+Set<String> _missingIds(
+  XmlElement metadata,
+  Set<String> targets,
+  WorkCounter? work,
+) {
   if (targets.isEmpty) return const {};
   final missing = {...targets};
   final root = metadata.document?.rootElement ?? metadata;
   for (final e in [root].followedBy(root.descendantElements)) {
+    assert(work == null || work.add(1));
     final id = e.getAttribute('id')?.trim();
     if (id != null && missing.remove(id) && missing.isEmpty) break;
   }

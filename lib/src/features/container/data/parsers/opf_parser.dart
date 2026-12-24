@@ -1,6 +1,7 @@
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/diagnostics/work_counter.dart';
 import '../../../../core/errors/galley_exception.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../../../core/xml/xml_exception.dart';
@@ -26,6 +27,7 @@ OpfDocument parseOpf(
   String xml, {
   required String opfPath,
   required DiagnosticSink sink,
+  WorkCounter? debugWork,
 }) {
   XmlElement package;
   try {
@@ -52,6 +54,7 @@ OpfDocument parseOpf(
     packageLanguage: xmlLang(package),
     opfPath: opfPath,
     sink: sink,
+    debugWork: debugWork,
   );
 
   void warn(String code, String message) => sink.report(

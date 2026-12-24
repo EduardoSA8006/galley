@@ -26,6 +26,17 @@ int bestMicros(void Function() body, {int runs = 3}) {
   return best;
 }
 
+/// Confere que [run], síncrono, termina em até [limit].
+///
+/// O `timeout` do teste não serve para isso: código síncrono não é
+/// interrompido por ele, e o teste passa mesmo depois do prazo.
+void expectWithin(Duration limit, void Function() run) {
+  final watch = Stopwatch()..start();
+  run();
+  watch.stop();
+  expect(watch.elapsed, lessThan(limit));
+}
+
 /// Confere que [run] escala no máximo linearmente de [small] para [big].
 ///
 /// Mede o melhor de [runs] execuções de cada tamanho, intercaladas (uma

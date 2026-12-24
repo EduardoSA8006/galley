@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/diagnostics/work_counter.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/parsers/opf_parser.dart';
 import 'package:galley/src/features/container/domain/models/epub_metadata.dart';
@@ -548,17 +549,22 @@ void main() {
       expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
     });
 
-    // Só o teto, sem comparar tempos: a razão entre dois tamanhos oscila com
-    // a máquina carregada. Itens e `refines` crescem juntos: percorrer o
-    // documento uma vez por alvo passa muito do teto; linear, fica longe.
-    test('com um refines por item, tempo linear', () {
-      const n = 6000;
-      final xml = opf(n, refines: n);
-      final watch = Stopwatch()..start();
-      final doc = _parse(xml, sink);
-      watch.stop();
-      expect(doc.metadata.meta, hasLength(n + 1));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+    test('com um refines por item, o trabalho cresce como o arquivo', () {
+      int steps(int n) {
+        final work = WorkCounter();
+        parseOpf(
+          opf(n, refines: n),
+          opfPath: 'o.opf',
+          sink: const NullDiagnosticSink(),
+          debugWork: work,
+        );
+        return work.steps;
+      }
+
+      final small = steps(100);
+      expect(small, greaterThanOrEqualTo(200));
+      // Percorrer o documento uma vez por alvo multiplicaria por 64.
+      expect(steps(800), lessThan(10 * small));
     });
   });
 
