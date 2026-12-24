@@ -88,6 +88,26 @@ final _text = utf8.encode('olá mundo ' * 50);
 
 void main() {
   group('readDetached', () {
+    test('limites de tamanho e de razão, antes de ler os dados', () async {
+      // A razão só é conferida nas entradas grandes.
+      const size = 4 << 20;
+      final bytes = (ZipBuilder()..addFile('a', Uint8List(size))).build();
+      for (final limits in const [
+        ZipLimits(maxEntrySize: size - 1),
+        ZipLimits(maxCompressionRatio: 2),
+      ]) {
+        final spy = _SpySource(MemoryByteSource(bytes));
+        final zip = await _open(spy, limits: limits);
+        final entry = zip.entry('a')!;
+        final before = spy.reads;
+        await expectLater(
+          zip.readDetached(entry),
+          throwsA(isA<ArchiveLimitExceededException>()),
+        );
+        expect(spy.reads, before);
+      }
+    });
+
     // Abaixo e acima do tamanho que vai para o isolate.
     for (final size in [1000, 600 * 1024]) {
       for (final deflate in [true, false]) {

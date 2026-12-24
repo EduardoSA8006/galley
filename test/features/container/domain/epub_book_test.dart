@@ -477,6 +477,7 @@ void main() {
         }),
       );
       expect(await book.resource('OEBPS/Fonts/A Fonte.otf'), _font);
+      expect(await book.resourceDetached('OEBPS/Fonts/A Fonte.otf'), _font);
       await book.close();
     });
 
