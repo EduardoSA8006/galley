@@ -239,12 +239,7 @@ final class FlowLayouter {
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
            ? double.infinity
-           : _area(fragmentainerHeight),
-       _tableStyles = TableStyles(
-         styled,
-         viewportWidth: context.viewportWidth,
-         viewportHeight: context.viewportHeight,
-       ) {
+           : _area(fragmentainerHeight) {
     _rootCtx = _Ctx(_Out(), paged: true);
     final root = tree.root;
     final wrapper = root is BlockBox
@@ -335,7 +330,16 @@ final class FlowLayouter {
   /// custo observado). Vale a partir do próximo pedaço.
   int chunkChars;
 
-  final TableStyles _tableStyles;
+  late final TableStyles _tableStyles = TableStyles(
+    styled,
+    viewportWidth: context.viewportWidth,
+    viewportHeight: context.viewportHeight,
+    markerWidth: (item) => _markerWidths[(item.style, item.markerText!)] ??=
+        _markerMetrics(item, item.markerText!).width,
+  );
+
+  /// Largura dos marcadores já medidos, por estilo e texto.
+  final Map<(int, String), double> _markerWidths = {};
   late final _Ctx _rootCtx;
 
   final List<_Frame> _stack = [];
@@ -2356,7 +2360,7 @@ final class FlowLayouter {
     final s = f.style;
     if (s == null) return false;
     if (!f.suppressBackground && _backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -3287,7 +3291,7 @@ final class FlowLayouter {
     f.marker = null;
     f.ctx.pendingMarkers--;
     if (f.markerInside) f.ctx.pendingInside--;
-    final m = _markerMetrics(f, text);
+    final m = _markerMetrics(f.box, text);
     final rtl =
         _keyword(f.style, PropertyId.direction, CssKeywords.ltr) ==
         CssKeywords.rtl;
@@ -3313,13 +3317,13 @@ final class FlowLayouter {
   /// Largura do marcador com o espaço que o separa do texto, largura só do
   /// texto e ascent, medidos com o estilo do item ([style], o do texto).
   ({double width, double textWidth, double ascent, TextStyleSpec style})
-  _markerMetrics(_BlockFrame f, String text) {
+  _markerMetrics(BlockBox item, String text) {
     TextStyleSpec? style;
     (double, double) measure(String s) {
       final p = _build(
         InlineContentBox(
-          node: f.box.node,
-          segments: [GeneratedTextSegment(s, f.box.style, f.box.node)],
+          node: item.node,
+          segments: [GeneratedTextSegment(s, item.style, item.node)],
           startsBlock: false,
         ),
         0,
@@ -7808,7 +7812,7 @@ final class FlowLayouter {
   bool _decorated(ComputedStyle? s) {
     if (s == null) return false;
     if (_backgroundOf(s) != null) return true;
-    for (final (w, _, _) in _borderProps) {
+    for (final (w, _) in _borderProps) {
       if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
     }
     return false;
@@ -7834,7 +7838,7 @@ final class FlowLayouter {
     if (borders) {
       for (var i = 0; i < 4; i++) {
         if ((i == 0 && !top) || (i == 2 && !bottom)) continue;
-        final (w, st, _) = _borderProps[i];
+        final (w, st) = _borderProps[i];
         final width = _nonNegative(_length(s[w], double.nan));
         if (width <= 0) continue;
         sides[i] = BorderSide(
@@ -7891,27 +7895,11 @@ const List<BorderSide> _noSides = [
 
 const List<double> _noRadii = [0, 0, 0, 0];
 
-const List<(int, int, int)> _borderProps = [
-  (
-    PropertyId.borderTopWidth,
-    PropertyId.borderTopStyle,
-    PropertyId.borderTopColor,
-  ),
-  (
-    PropertyId.borderRightWidth,
-    PropertyId.borderRightStyle,
-    PropertyId.borderRightColor,
-  ),
-  (
-    PropertyId.borderBottomWidth,
-    PropertyId.borderBottomStyle,
-    PropertyId.borderBottomColor,
-  ),
-  (
-    PropertyId.borderLeftWidth,
-    PropertyId.borderLeftStyle,
-    PropertyId.borderLeftColor,
-  ),
+const List<(int, int)> _borderProps = [
+  (PropertyId.borderTopWidth, PropertyId.borderTopStyle),
+  (PropertyId.borderRightWidth, PropertyId.borderRightStyle),
+  (PropertyId.borderBottomWidth, PropertyId.borderBottomStyle),
+  (PropertyId.borderLeftWidth, PropertyId.borderLeftStyle),
 ];
 
 const List<int> _radiusProps = [

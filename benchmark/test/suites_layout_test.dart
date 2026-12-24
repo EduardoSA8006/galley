@@ -86,7 +86,8 @@ void main() {
 
   test('o benchmark não importa galley.dart, Flutter, dart:ui nem reader/', () {
     // O `galley.dart` exporta widgets (Flutter); o benchmark, Dart puro,
-    // usa o `lib/src/engine.dart`. Ficam de fora `flutter_layout/` e `size/`.
+    // usa o `lib/src/engine.dart`. Ficam de fora `flutter_layout/`, `size/` e
+    // `device/` (o molde do medidor é um app Flutter, em pacote próprio).
     // Única exceção: `reader/data/chapter_pipeline.dart`, o worker sem
     // isolate (Dart puro), que o `reading/worker-stats-hm` mede de verdade.
     // Segunda exceção, por arquivo (`_readerAllowed`): `tool/anchor_costs.dart`
@@ -94,43 +95,14 @@ void main() {
     // `IsolateChapterSource` e o `anchor_resolver` reais, ambos Dart puro
     // (compila com `dart compile exe`); ele continua proibido de importar
     // `galley.dart`, Flutter e `dart:ui`.
-    final forbidden = RegExp(
-      r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/(?!data/chapter_pipeline\.dart)[^'"]*)['"]''',
-      multiLine: true,
-    );
+    expect(_forbiddenImports(Directory('.')), isEmpty);
+    // A exceção não pode apodrecer: o arquivo liberado ainda precisa usar
+    // `reader/`.
     final readerImport = RegExp(
       r'''^\s*(import|export)\s+['"][^'"]*features/reader/''',
       multiLine: true,
     );
-    const readerAllowed = {'./tool/anchor_costs.dart'};
-    final offenders = <String>[];
-    for (final f in Directory(
-      '.',
-    ).listSync(recursive: true).whereType<File>()) {
-      final p = f.path;
-      if (!p.endsWith('.dart')) continue;
-      if (p.contains('/.dart_tool/') ||
-          p.startsWith('./flutter_layout/') ||
-          p.startsWith('./size/')) {
-        continue;
-      }
-      final text = f.readAsStringSync();
-      if (forbidden.hasMatch(text)) {
-        // Na lista de exceções só o `reader/` é liberado: o resto segue
-        // proibido.
-        final onlyReader =
-            readerAllowed.contains(p) &&
-            !RegExp(
-              r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui)['"]''',
-              multiLine: true,
-            ).hasMatch(text);
-        if (!onlyReader) offenders.add(p);
-      }
-    }
-    expect(offenders, isEmpty);
-    // A exceção não pode apodrecer: o arquivo liberado ainda precisa usar
-    // `reader/`.
-    for (final p in readerAllowed) {
+    for (final p in _readerAllowed) {
       expect(
         readerImport.hasMatch(File(p).readAsStringSync()),
         isTrue,
@@ -138,4 +110,71 @@ void main() {
       );
     }
   });
+
+  test('controle: import proibido fora das pastas de app é acusado', () {
+    final root = Directory.systemTemp.createTempSync('galley-imports');
+    addTearDown(() => root.deleteSync(recursive: true));
+    void write(String path, String uri) => File('${root.path}/$path')
+      ..createSync(recursive: true)
+      ..writeAsStringSync("import '$uri';\n");
+
+    const flutter = 'package:flutter/widgets.dart';
+    for (final app in ['device/hosts/x', 'flutter_layout', 'size/x']) {
+      write('$app/a.dart', flutter);
+    }
+    expect(_forbiddenImports(root), isEmpty);
+
+    // Só a pasta `device/` da raiz sai, não outra que se pareça com ela.
+    write('lib/device/a.dart', flutter);
+    write('device_x/a.dart', 'package:galley/galley.dart');
+    write('lib/a.dart', 'dart:ui');
+    write('tool/a.dart', 'package:galley/src/features/reader/x.dart');
+    // A exceção de `reader/` não libera o Flutter.
+    write('tool/anchor_costs.dart', flutter);
+    expect(
+      _forbiddenImports(root),
+      unorderedEquals([
+        './lib/device/a.dart',
+        './device_x/a.dart',
+        './lib/a.dart',
+        './tool/a.dart',
+        './tool/anchor_costs.dart',
+      ]),
+    );
+  });
+}
+
+const _readerAllowed = {'./tool/anchor_costs.dart'};
+
+/// Arquivos Dart abaixo de [root], como `./caminho`, com import proibido no
+/// benchmark.
+List<String> _forbiddenImports(Directory root) {
+  final forbidden = RegExp(
+    r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/(?!data/chapter_pipeline\.dart)[^'"]*)['"]''',
+    multiLine: true,
+  );
+  final offenders = <String>[];
+  for (final f in root.listSync(recursive: true).whereType<File>()) {
+    final p = './${f.path.substring(root.path.length + 1)}';
+    if (!p.endsWith('.dart')) continue;
+    if (p.contains('/.dart_tool/') ||
+        p.startsWith('./flutter_layout/') ||
+        p.startsWith('./size/') ||
+        p.startsWith('./device/')) {
+      continue;
+    }
+    final text = f.readAsStringSync();
+    if (forbidden.hasMatch(text)) {
+      // Na lista de exceções só o `reader/` é liberado: o resto segue
+      // proibido.
+      final onlyReader =
+          _readerAllowed.contains(p) &&
+          !RegExp(
+            r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui)['"]''',
+            multiLine: true,
+          ).hasMatch(text);
+      if (!onlyReader) offenders.add(p);
+    }
+  }
+  return offenders;
 }

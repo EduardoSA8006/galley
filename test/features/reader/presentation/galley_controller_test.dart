@@ -924,6 +924,74 @@ void main() {
       expect(h.source.restyleEnvironments.length, calls + 3);
     });
 
+    // O tema dá cor à borda transparente: a tabela que não cabe não pode
+    // mudar por isso, senão o índice reaproveitado perde linhas.
+    for (final mode in ReadingMode.values) {
+      for (final collapse in ['separate', 'collapse']) {
+        test('borda transparente em tabela que não cabe, sem tema → escuro → '
+            'sem tema: nenhuma linha perdida, nenhuma página nova '
+            '(${mode.name}, $collapse)', () async {
+          final book = await _book(
+            chapters: 2,
+            css:
+                'body,p{margin:0} table{border-collapse:$collapse} '
+                'td{border:1px solid transparent;padding:4px 12px}',
+            body: (spine) => [
+              for (var t = 0; t < 6; t++)
+                '<table>${[
+                  for (var r = 0; r < 12; r++) '<tr>${[for (var c = 0; c < 4 + t % 3; c++) '<td>casa${'x' * ((r + c) % 7)} de campo</td>'].join()}</tr>',
+                ].join()}</table>',
+            ].join(),
+          );
+          Future<ControllerHarness> open(ReaderPreferences prefs) async {
+            final h = _harness(
+              layout: GalleyLayout(mode: mode),
+              preferences: prefs,
+            );
+            await h.openReady(
+              book,
+              width: mode == ReadingMode.spread ? 896 : 448,
+            );
+            await h.drain();
+            return h;
+          }
+
+          Future<List<List<String>>> read(ControllerHarness h) async {
+            final paginator = readerPaginatorOf(h.controller)!;
+            final pages = <List<String>>[];
+            for (var spine = 0; spine < 2; spine++) {
+              await h.run(() => h.controller.goToSpine(spine));
+              final first = paginator.index.firstPageOfChapter(spine);
+              for (var i = 0; i < paginator.index.pageCountOf(spine); i++) {
+                await h.run(
+                  () => h.controller.goTo(paginator.positionOf(first + i)),
+                );
+                final key = PageKey(spine, i, h.engine.session!.generation);
+                pages.add([
+                  for (final s
+                      in h.engine.pages!.snapshotOf(key)!.content.positions)
+                    '$spine/${s.node}:${s.start}-${s.end} '
+                        'em ${s.rect.top.toStringAsFixed(2)}',
+                ]);
+              }
+            }
+            return pages;
+          }
+
+          const dark = ReaderPreferences(theme: Preference(_dark));
+          final h = await open(ReaderPreferences.none);
+          final before = await read(h);
+          expect(before.length, greaterThan(4));
+          expect(await read(await open(dark)), before);
+          for (final prefs in [dark, ReaderPreferences.none]) {
+            h.controller.preferences = prefs;
+            await h.drain();
+            expect(await read(h), before);
+          }
+        });
+      }
+    }
+
     test('restyle que falha uma vez sem ser fatal: a nova tentativa, '
         'depois do recuo, aplica a mudança', () async {
       final book = await _book();
