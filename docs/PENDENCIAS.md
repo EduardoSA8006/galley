@@ -2671,22 +2671,17 @@ renderizar não pode sentir nada:
 - Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
   (`load()`), nada retido antes.
 
-- **Gesto (usuário, 2026-12-22): toque duplo em imagem e tabela**, no lugar do
-  toque longo descrito abaixo (que vinha do ReadEra). É o gesto que Kindle e
-  Apple Books documentam para tabela, e não disputa com a seleção de texto na
-  célula. O app escolhe o gesto por alvo; desligado por padrão. O toque simples
-  só espera o segundo toque em cima do alvo. Spec a escrever.
-  Pesquisa nos leitores (2026-12-22): em tabela, toque duplo no Kindle e no
-  Apple Books; em imagem não há gesto único (duplo no Kindle Previewer, no Kobo
-  e no Apple Books; longo no Kindle e-reader e no Moon+; simples no Thorium).
-  Para a spec: a vista abre por cima do livro, com zoom, arraste e botão de
-  fechar, e já legível; link na célula vence; conferir se algo no Flutter já usa
-  o toque duplo.
-- **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
-  link): caminho do recurso, `alt`, retângulo na página e um
-  `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
-  de link, o toque simples segue o link e o longo é da imagem; com seleção
-  ativa, a seleção ganha. Semântica: ação "abrir imagem" no nó da imagem.
+- **Toque duplo em imagem: feito** (`doubleTapTargets` e `ImageActivated`;
+  spec 2026-12-23-galley-030-ampliar-imagem-tabela-design.md). Falta:
+  - conferir em aparelho a ativação pelo TalkBack e pelo VoiceOver, antes do
+    release da 0.3.0;
+  - a tabela (PR 6b), que entra como outro valor de `ActivationTarget`.
+  - Limite aceito: um toque numa imagem seguido, em menos de 300 ms, de um
+    arraste ou toque longo começado na mesma imagem não chega ao `onTap` (o
+    gesto seguinte funciona). É o comportamento do toque duplo do Flutter.
+  - `object-fit` com um `GalleyImageDecoder` do app: o gancho recebe o tamanho
+    da caixa, sem saber do `object-fit`; se decodificar nesse tamanho exato, a
+    imagem ainda sai esticada. `object-position` não é aplicado (centrada).
 - **`TableTapped`** (toque longo numa tabela espremida ou larga): o leitor
   de celular não lê bem a tabela reduzida. O evento traz o retângulo e um
   meio de o app mostrá-la na largura natural com rolagem lateral

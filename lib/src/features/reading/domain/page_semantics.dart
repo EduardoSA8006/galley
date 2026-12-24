@@ -103,21 +103,28 @@ final class TextPart extends SemanticsPart {
 
 /// Uma imagem com texto alternativo.
 final class ImagePart extends SemanticsPart {
-  /// Cria a parte; [rect] é a caixa da imagem na página.
-  const ImagePart(this.alt, {this.rect});
+  /// Cria a parte; [rect] é a caixa da imagem na página e [node], o
+  /// elemento dela.
+  const ImagePart(this.alt, {required this.node, this.rect});
 
   /// O `alt` da imagem.
   final String? alt;
+
+  /// O elemento da imagem no documento.
+  final int node;
 
   /// A caixa da imagem, em coordenadas da página.
   final LayoutRect? rect;
 
   @override
   bool operator ==(Object other) =>
-      other is ImagePart && other.alt == alt && other.rect == rect;
+      other is ImagePart &&
+      other.alt == alt &&
+      other.node == node &&
+      other.rect == rect;
 
   @override
-  int get hashCode => Object.hash(alt, rect);
+  int get hashCode => Object.hash(alt, node, rect);
 
   @override
   String toString() => 'ImagePart("$alt", $rect)';
@@ -214,11 +221,11 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
             shifted.appendLine(pending!, owner, line);
           }
         }
-      case ImageItem(:final alt, :final rect):
+      case ImageItem(:final alt, :final rect, :final node):
         if (alt == null || alt.trim().isEmpty) continue;
         if (!_rectShown(page, rect)) continue;
         flush();
-        out.add(ImagePart(alt.trim(), rect: rect));
+        out.add(ImagePart(alt.trim(), node: node, rect: rect));
       case ListMarkerItem():
         if (!markers.contains(item) || matched.contains(item)) continue;
         flush();

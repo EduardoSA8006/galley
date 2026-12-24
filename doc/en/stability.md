@@ -23,7 +23,7 @@ A dependency on `galley: ^0.2.0` accepts only 0.2.x versions, so it never picks 
 
 ## Enums that can grow
 
-`PageChangeOrigin`, `InteractionKind` and `AnchorStatus` can gain values in a minor version, listed in the changelog. A `switch` over them should end with `case _`.
+`PageChangeOrigin`, `InteractionKind`, `AnchorStatus` and `ActivationTarget` can gain values in a minor version, listed in the changelog. A `switch` over them should end with `case _`.
 
 ## Diagnostic codes
 

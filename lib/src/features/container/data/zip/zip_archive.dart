@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -20,6 +21,10 @@ const int _localSig = 0x04034b50;
 const int _localHeaderSize = 30;
 const int _eocdMin = 22;
 const int _maxComment = 65535;
+
+/// [ZipArchive.readDetached]: entradas a partir deste tamanho são abertas
+/// num isolate (12 MiB levam cerca de 90 ms em JIT; estas, menos de 2 ms).
+const int _kOffThreadSize = 256 * 1024;
 
 /// Leitor preguiçoso de zip: lê só o diretório central na abertura.
 final class ZipArchive {
@@ -107,19 +112,63 @@ final class ZipArchive {
       throw _corrupt('failed to read "${entry.name}" ($e)');
     }
 
-    if (crc32(result) != entry.crc32) {
-      _sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.error,
-          code: DiagnosticCodes.zipCrcMismatch,
-          message:
-              'The CRC-32 of the entry does not match the central directory.',
-          location: entry.name,
-        ),
-      );
-    }
+    if (crc32(result) != entry.crc32) _reportCrc(entry);
     return result;
   }
+
+  /// Como [read], para quem recebe os bytes na thread da interface e os
+  /// guarda: a partir de [_kOffThreadSize], inflar e conferir o CRC saem num
+  /// isolate; e o resultado é sempre próprio, nunca uma vista de um arquivo
+  /// inteiro em memória. Mesmas exceções, limites e diagnóstico de [read].
+  Future<Uint8List> readDetached(ZipEntry entry) async {
+    if (entry.uncompressedSize < _kOffThreadSize ||
+        entry.isEncrypted ||
+        entry.method != 0 && entry.method != 8) {
+      return _own(await read(entry));
+    }
+    if (_closed) throw const BookClosedException();
+    _checkLimits(entry);
+    final (Uint8List, int) result;
+    try {
+      final header = await _source.read(_headerStart(entry), _localHeaderSize);
+      final compressed = _own(
+        await _source.read(_dataStart(entry, header), entry.compressedSize),
+      );
+      result = await _unpackOffThread(entry, compressed);
+    } on GalleyException {
+      rethrow;
+    } on Object catch (e) {
+      throw _corrupt('failed to read "${entry.name}" ($e)');
+    }
+    if (result.$2 != entry.crc32) _reportCrc(entry);
+    return result.$1;
+  }
+
+  /// Estático: o isolate só recebe a entrada e os bytes dela.
+  static Future<(Uint8List, int)> _unpackOffThread(
+    ZipEntry entry,
+    Uint8List compressed,
+  ) => Isolate.run(() {
+    final bytes = entry.method == 0
+        ? _storedBytes(entry, compressed)
+        : _inflate(entry, compressed);
+    return (bytes, crc32(bytes));
+  });
+
+  /// [bytes], copiados se são uma vista de um buffer maior.
+  static Uint8List _own(Uint8List bytes) =>
+      bytes.lengthInBytes == bytes.buffer.lengthInBytes
+      ? bytes
+      : Uint8List.fromList(bytes);
+
+  void _reportCrc(ZipEntry entry) => _sink.report(
+    Diagnostic(
+      severity: DiagnosticSeverity.error,
+      code: DiagnosticCodes.zipCrcMismatch,
+      message: 'The CRC-32 of the entry does not match the central directory.',
+      location: entry.name,
+    ),
+  );
 
   /// Os primeiros [maxBytes] bytes descomprimidos de [entry] (a entrada
   /// inteira, se não passa de [maxBytes]), sem ler nem inflar o resto.
@@ -246,14 +295,14 @@ final class ZipArchive {
     return dataStart;
   }
 
-  Uint8List _storedBytes(ZipEntry entry, Uint8List bytes) {
+  static Uint8List _storedBytes(ZipEntry entry, Uint8List bytes) {
     if (entry.compressedSize != entry.uncompressedSize) {
       throw _corrupt('sizes of "${entry.name}" differ in the stored method');
     }
     return bytes;
   }
 
-  Uint8List _inflate(ZipEntry entry, Uint8List compressed) {
+  static Uint8List _inflate(ZipEntry entry, Uint8List compressed) {
     final expected = entry.uncompressedSize;
     final out = _BoundedSink(expected, entry.name);
     final input = ZLibDecoder(raw: true).startChunkedConversion(out);

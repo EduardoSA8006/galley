@@ -4,7 +4,8 @@
 
 * `AnchorResolution.skippedChapters` and `SearchSummary.skippedChapters` list the chapters (spine indices) that could not be read while looking for an anchor or searching the book. An empty list means none of them failed; a damaged file that can still be opened counts as read, even if part of its text is missing. Before, an anchor whose chapter failed came back as `notFound`, or as `relocated` to another copy of the text, with nothing to tell it from a certain answer, and a search just returned fewer results. Do not save a resolution whose list is not empty (#40).
 * `GalleyController.progressOf(position)` and `GalleyController.chapterOf(position)` give the reading progress and the chapter (with its table-of-contents entry) of any position, such as a bookmark, a highlight or a search result, without going there. `progressOf` uses the calculation of `ReaderState.progress` and returns `null`, never a guess, until the page estimate of the book arrives; `chapterOf` answers as soon as the book is open. The `href` of the position wins over its index, and one that is not in the book gives `null` (#39).
-* Added BookEndReached, emitted once per opened book when the reader reaches its end.
+* Added `BookEndReached`, emitted once per opened book when the reader reaches its end. A `switch` that lists every `ReaderEvent` subtype needs the new case.
+* Added `GalleyReader.doubleTapTargets`: a double tap on an image emits `ImageActivated`, with the image path, its alternative text, its rectangle and `load()` for the original bytes. Off by default; when on, only a tap on an image waits for a possible second tap. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 
 ### Changed
 
@@ -16,6 +17,7 @@
 
 ### Fixed
 
+* Fixed images with `object-fit` (`contain`, `cover`, `none`, `scale-down`), or with both `width` and `height` attributes, being stretched to fill their box.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
