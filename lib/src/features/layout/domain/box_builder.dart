@@ -186,7 +186,16 @@ final class _RowFrame extends _Frame {
 }
 
 /// O que fazer ao sair de um elemento visitado.
-enum _ExitKind { none, inline, inlineFlat, block, table, group, row }
+enum _ExitKind {
+  none,
+  inline,
+  inlineSpaced,
+  inlineFlat,
+  block,
+  table,
+  group,
+  row,
+}
 
 final class _Exit {
   _Exit(this.kind, this.pushed, {this.element = -1, this.frame});
@@ -204,7 +213,8 @@ final class _Exit {
 final class _BoxBuilder {
   _BoxBuilder(this.document, this.styled, this.sink, this.fragment)
     : tree = document.tree,
-      styles = styled.styles {
+      styles = styled.styles,
+      _spaces = Uint8List(styled.styles.length) {
     final f = fragment;
     if (f == null) return;
     for (final cut in f.skip) {
@@ -385,15 +395,13 @@ final class _BoxBuilder {
           exit.element,
           PseudoElement.after,
         );
-      case _ExitKind.inline:
+      case _ExitKind.inline || _ExitKind.inlineSpaced:
         final block = _frames.last as _BlockFrame;
         _generated(block, exit.element, PseudoElement.after);
-        _inlineSpace(
-          block,
-          exit.element,
-          styled.elementStyles[exit.element],
-          end: true,
-        );
+        if (exit.kind == _ExitKind.inlineSpaced) {
+          final style = styled.elementStyles[exit.element];
+          _addInline(block, InlineSpace(exit.element, style, end: true));
+        }
         _addInline(block, InlineEnd(exit.element));
         for (var i = block.open.length - 1; i >= 0; i--) {
           if (block.open[i].element == exit.element) {
@@ -632,9 +640,14 @@ final class _BoxBuilder {
         final start = InlineStart(e, s);
         _addInline(block, start);
         block.open.add(start);
-        _inlineSpace(block, e, s, end: false);
+        final spaced = _hasSpace(s);
+        if (spaced) _addInline(block, InlineSpace(e, s, end: false));
         _generated(block, e, PseudoElement.before);
-        return _Exit(_ExitKind.inline, pushed, element: e);
+        return _Exit(
+          spaced ? _ExitKind.inlineSpaced : _ExitKind.inline,
+          pushed,
+          element: e,
+        );
     }
   }
 
@@ -936,7 +949,7 @@ final class _BoxBuilder {
 
   /// Por estilo: 0 = não visto; 1 = sem `padding` nem `margin` lateral; 2 =
   /// com.
-  late final Uint8List _spaces = Uint8List(styles.length);
+  final Uint8List _spaces;
 
   bool _hasSpace(int style) {
     var known = _spaces[style];
@@ -960,17 +973,6 @@ final class _BoxBuilder {
     return known == 2;
   }
 
-  void _inlineSpace(
-    _BlockFrame target,
-    int element,
-    int style, {
-    required bool end,
-    bool pseudo = false,
-  }) {
-    if (!_hasSpace(style)) return;
-    _addInline(target, InlineSpace(element, style, end: end, pseudo: pseudo));
-  }
-
   void _generated(_BlockFrame target, int element, PseudoElement kind) {
     final text = styled.generatedTextOf(element, kind);
     if (text == null) return;
@@ -986,9 +988,20 @@ final class _BoxBuilder {
     final after = kind == PseudoElement.after;
     if (clears && !after) _clearance(target, element, style);
     if (text.isNotEmpty) {
-      _inlineSpace(target, element, style, end: false, pseudo: true);
+      final spaced = _hasSpace(style);
+      if (spaced) {
+        _addInline(
+          target,
+          InlineSpace(element, style, end: false, pseudo: true),
+        );
+      }
       _addInline(target, GeneratedTextSegment(text, style, element));
-      _inlineSpace(target, element, style, end: true, pseudo: true);
+      if (spaced) {
+        _addInline(
+          target,
+          InlineSpace(element, style, end: true, pseudo: true),
+        );
+      }
     }
     if (clears && after) _clearance(target, element, style);
   }
