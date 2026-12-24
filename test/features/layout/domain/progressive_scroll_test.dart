@@ -388,6 +388,60 @@ void main() {
   });
 
   group('refazer uma faixa solta', () {
+    // Refaz com pedaços pequenos (a contagem de faixas novas varia) as
+    // últimas do índice de um capítulo em montagem.
+    for (final (name, c, from) in [
+      ('600 parágrafos', _paras(600), 12),
+      ('6000 parágrafos', _paras(6000), 12),
+      ('parágrafos de 3 telas', chapter(_p(100) * 8), 3),
+      ('um parágrafo só', chapter(_p(400)), 1),
+    ]) {
+      test('$name: as últimas faixas do índice, com o capítulo em '
+          'montagem', () async {
+        final once = scrollPaginator([c], cutOnce: true);
+        await finishChapterByUnits(once);
+        for (var known = from; known <= from + 5; known++) {
+          // Com custo por letra, a montagem publica de uma em uma, e o
+          // refazer, sem orçamento, passa do índice.
+          final clock = FakeClock();
+          final p = scrollPaginator(
+            [c],
+            clock: clock,
+            measurer: FakeTextMeasurer(clock: clock, microsPerChar: 1),
+          );
+          while (p.index.pageCountOf(0) < known) {
+            await p.stepChapter(0, budgetMicros: 1);
+          }
+          final count = p.index.pageCountOf(0);
+          for (final back in [1, if (count > 1) 2]) {
+            p.memory.dropChapter(0);
+            expect(p.memory.lookup(0, count - back), isNull);
+            final page = await p.page(count - back);
+            final got = describeStrip(page, byLine: true);
+            final want = describeStrip(
+              await once.page(count - back),
+              byLine: true,
+            );
+            final at = firstDifference(got, want, tolerance: kStripTolerance);
+            expect(
+              at,
+              -1,
+              reason:
+                  '$count faixas, $back do fim: '
+                  '${at < 0 ? '' : '${got.elementAtOrNull(at)} x '
+                            '${want.elementAtOrNull(at)}'}',
+            );
+            // A vizinha à frente vem junto: não refaz o capítulo por ela.
+            expect(p.memory.lookup(0, count - 1), isNotNull);
+            expect(p.memory.lookup(0, count), isNull);
+          }
+          await finishChapterByUnits(p);
+          expect(p.index.pageCountOf(0), once.index.pageCountOf(0));
+          expect(p.hadInternalError(0), isFalse);
+        }
+      });
+    }
+
     test('com o capítulo em montagem: para depois da vizinhança, nada além '
         'do índice, e a montagem segue igual', () async {
       final c = _paras(6000);
