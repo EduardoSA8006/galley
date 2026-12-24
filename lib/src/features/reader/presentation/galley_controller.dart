@@ -654,6 +654,7 @@ class GalleyController extends ChangeNotifier
       chapters: source,
       releaseEpoch: source is SupervisedChapterSource ? source.release : null,
       imageOf: readerImagesOf(book),
+      bookFingerprint: book.contentFingerprint,
     );
     session.highlights = _highlights;
     _repaintHighlightColors(session, _preferences);

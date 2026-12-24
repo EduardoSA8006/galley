@@ -6,6 +6,8 @@
 * `GalleyController.progressOf(position)` and `GalleyController.chapterOf(position)` give the reading progress and the chapter (with its table-of-contents entry) of any position, such as a bookmark, a highlight or a search result, without going there. `progressOf` uses the calculation of `ReaderState.progress` and returns `null`, never a guess, until the page estimate of the book arrives; `chapterOf` answers as soon as the book is open. The `href` of the position wins over its index, and one that is not in the book gives `null` (#39).
 * Added `BookEndReached`, emitted once per opened book when the reader reaches its end. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 * Added `GalleyReader.doubleTapTargets`: a double tap on an image emits `ImageActivated`, with the image path, its alternative text, its rectangle and `load()` for the original bytes. Off by default; when on, only a tap on an image waits for a possible second tap. A `switch` that lists every `ReaderEvent` subtype needs the new case.
+* Added `TableActivated` and `GalleyTableView`: with `ActivationTarget.table` in `doubleTapTargets`, a double tap on a table that is squeezed or wraps on the page can open it at its natural width, with the book's formatting and links. The app provides the screen around it, zoom and the close button; `errorBuilder` shows its own message when the table cannot be shown. Tables with a link in half of their rows or more, such as a table of contents, are not targets. Screen readers can activate the table, named by its caption or by `GalleyReader.tableSemanticLabel`.
+* Added `fromTable` to `NoteTapped`, `InternalLinkTapped` and `ExternalLinkTapped`: `true` when the tap came from a `GalleyTableView`.
 
 ### Changed
 
