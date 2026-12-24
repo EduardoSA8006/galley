@@ -1272,6 +1272,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 marks: _engine.session?.marks,
                 language: _engine.bookLanguage,
                 links: _engine.session?.linkSemantics,
+                imageAction: _activation.imageAction,
               ),
             ),
           ),

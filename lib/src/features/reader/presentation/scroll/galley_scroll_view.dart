@@ -295,6 +295,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
   final Map<PageKey, List<SemanticsNode>> _linkNodes = {};
   PageLinkSemantics? _links;
+  PageImageAction? _imageAction;
 
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
@@ -425,6 +426,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
     _links = value;
     if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
+  /// A ação de ativar das imagens na semântica (`null`: nenhuma).
+  set imageAction(PageImageAction? value) {
+    if (value == _imageAction) return;
+    _imageAction = value;
     markNeedsSemanticsUpdate();
   }
 
@@ -666,6 +674,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final shown = <PageKey>{};
     if (s != null) {
       final locale = localeOfLanguageTag(_language);
+      final action = _imageAction;
       for (final key in _visible) {
         try {
           final data = _semanticsOf(key);
@@ -677,6 +686,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             locale,
             _imageNodes[key] ?? const [],
             origin: Offset(0, top),
+            actionOf: action == null ? null : (n) => action(key, n),
           );
           _imageNodes[key] = images;
           final links = pageLinkNodes(
@@ -1088,6 +1098,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.takeJump,
     required this.language,
     required this.links,
+    required this.imageAction,
     required this.insets,
     required this.contentOf,
     required this.margins,
@@ -1110,6 +1121,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final double? Function() takeJump;
   final String? language;
   final PageLinkSemantics? links;
+  final PageImageAction? imageAction;
   final ScrollInsets insets;
 
   @override
@@ -1132,6 +1144,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
         )
         ..language = language
         ..links = links
+        ..imageAction = imageAction
         ..showPlaceholders = showPlaceholders;
 
   @override
@@ -1152,6 +1165,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..takeJump = takeJump
       ..language = language
       ..links = links
+      ..imageAction = imageAction
       ..insets = insets
       ..contentOf = contentOf
       ..margins = margins
@@ -2109,6 +2123,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     takeJump: _takeJump,
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
+    imageAction: _activation.imageAction,
     insets: _insets,
     contentOf: _contentOf,
     margins: engine.paginator?.config.margins ?? const PageInsets(),

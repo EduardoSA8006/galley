@@ -1413,6 +1413,25 @@ final class ReaderSession {
     }
   }
 
+  /// A ação do leitor de tela para a imagem do elemento [node] na página
+  /// [key], ou `null` se ela não é um alvo (numa com link, a ação é a do
+  /// link). Dispara na hora. Nunca lança.
+  ui.VoidCallback? imageActionOf(PageKey key, int node) {
+    if (_disposed) return null;
+    try {
+      final item = _imageOn(key, node);
+      if (item == null || !_isImageTarget(key.spine, item)) return null;
+    } on Object {
+      return null;
+    }
+    return () {
+      if (_disposed) return;
+      final item = _imageOn(key, node);
+      final hit = item == null ? null : _imageHit(key, item);
+      if (hit != null) activate(hit, via: InteractionKind.accessibility);
+    };
+  }
+
   /// Ativa [hit] (toque duplo ou leitor de tela, [via]): emite o
   /// [ReaderInteraction] e o evento do alvo, com o retângulo de agora. Nada
   /// sai se o alvo é de outro livro ou saiu da tela. Nunca lança.

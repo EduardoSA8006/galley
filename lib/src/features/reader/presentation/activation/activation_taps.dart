@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/activation/target_double_tap_recognizer.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
+    show PageImageAction;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:meta/meta.dart' show internal;
 
@@ -66,6 +68,11 @@ final class ActivationTaps {
           },
     child: child,
   );
+
+  /// A ação do leitor de tela para as imagens; `null` se elas não são alvo.
+  PageImageAction? get imageAction => targets().contains(ActivationTarget.image)
+      ? session()?.imageActionOf
+      : null;
 
   ActivationHit? _hitAt(ui.Offset p) {
     if (moving() || (blockedAt?.call(p) ?? false)) return null;
