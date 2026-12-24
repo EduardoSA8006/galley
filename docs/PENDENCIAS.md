@@ -634,8 +634,9 @@ Robustez (Task 17):
   parágrafo de um `inline-table`; o próprio `inline-table`; e o que está em
   outro `inline-block`, em float, em tabela com float ou em legenda. O teto
   deles é conferido por pedaço de parágrafo: o que aparece é igual em qualquer
-  pedaço, menos o texto seguinte de um átomo com mais de 64 páginas posto num
-  pedaço só, que se perde, com aviso (já era assim). Correção: teto por linha
+  pedaço, com duas exceções, que já eram assim e dão aviso: dois átomos altos
+  lado a lado em parágrafo com texto; e o texto seguinte de um átomo com mais
+  de 64 páginas posto num pedaço só, que se perde. Correção: teto por linha
   também neles, e abri-los.
 - **`inline-block` mais alto que a página em parágrafo com texto em outra
   linha, no fluxo principal** (revisão da #133, defeito antigo): em
