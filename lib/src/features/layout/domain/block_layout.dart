@@ -4322,7 +4322,8 @@ final class FlowLayouter {
         case AtomicSegment() ||
             LineBreakSegment() ||
             InlineStart() ||
-            InlineEnd():
+            InlineEnd() ||
+            InlineSpace():
           break;
       }
     }
@@ -4470,7 +4471,7 @@ final class FlowLayouter {
             return (node: s.element, offset: 0);
           case GeneratedTextSegment():
             return (node: s.element, offset: 0);
-          case InlineEnd():
+          case InlineEnd() || InlineSpace():
             continue;
         }
       }
@@ -4630,6 +4631,7 @@ final class FlowLayouter {
       styled,
       _tree,
       containingWidth: f.block.contentWidth,
+      columnWidth: contentWidth,
       viewportWidth: context.viewportWidth,
       viewportHeight: context.viewportHeight,
       fonts: context.fonts,
@@ -5433,7 +5435,10 @@ final class FlowLayouter {
         switch (p.spec.placeholders[g].kind) {
           case PlaceholderKind.inlineBlock:
             block = true;
-          case PlaceholderKind.image || PlaceholderKind.indent:
+          case PlaceholderKind.image ||
+              PlaceholderKind.indent ||
+              PlaceholderKind.spaceStart ||
+              PlaceholderKind.spaceEnd:
             break;
           case PlaceholderKind.ruby || PlaceholderKind.verticalAlign:
             return false;
@@ -5455,7 +5460,8 @@ final class FlowLayouter {
       c == 0x0D ||
       c == 0x0C ||
       (c >= 0x200B && c <= 0x200F) ||
-      c == 0x2060 ||
+      c == kInlineSpace ||
+      c == kInlineSpaceStart ||
       c == 0xFEFF;
 
   /// Altura, do topo de [line] (de [f], com os pedaços [pieces]), até o pé
@@ -5747,7 +5753,9 @@ final class FlowLayouter {
     void visit(PlaceholderSpec spec, double at) {
       final ref = spec.ref;
       switch (spec.kind) {
-        case PlaceholderKind.indent:
+        case PlaceholderKind.indent ||
+            PlaceholderKind.spaceStart ||
+            PlaceholderKind.spaceEnd:
           break;
         case PlaceholderKind.image || PlaceholderKind.inlineBlock:
           if (ref < 0 || ref >= p.atomics.length) break;
@@ -5835,7 +5843,9 @@ final class FlowLayouter {
     void paint(PlaceholderSpec spec, LayoutRect rect) {
       final ref = spec.ref;
       switch (spec.kind) {
-        case PlaceholderKind.indent:
+        case PlaceholderKind.indent ||
+            PlaceholderKind.spaceStart ||
+            PlaceholderKind.spaceEnd:
           break;
         case PlaceholderKind.image || PlaceholderKind.inlineBlock:
           if (ref < 0 || ref >= p.atomics.length) break;
@@ -5920,7 +5930,10 @@ final class FlowLayouter {
       if (g >= p.spec.placeholders.length) break;
       final spec = p.spec.placeholders[g];
       var rect = boxes[local].translate(ox, oy);
-      if (stretched && spec.kind != PlaceholderKind.indent) {
+      if (stretched &&
+          spec.kind != PlaceholderKind.indent &&
+          spec.kind != PlaceholderKind.spaceStart &&
+          spec.kind != PlaceholderKind.spaceEnd) {
         // Numa linha que a pintura estica, o placeholder sai do lugar da
         // medida (alinhada ao início): o espaço reservado é o do parágrafo
         // pintado ([MeasuredParagraph.paintedPlaceholderBoxes]). Custo: o
@@ -7691,6 +7704,7 @@ final class FlowLayouter {
     styled,
     _tree,
     containingWidth: containingWidth,
+    columnWidth: contentWidth,
     viewportWidth: context.viewportWidth,
     viewportHeight: context.viewportHeight,
     fonts: context.fonts,
@@ -7702,8 +7716,9 @@ final class FlowLayouter {
     onLimited: _spacingLimited,
   );
 
-  /// `letter-spacing`/`word-spacing` negativo reduzido no parágrafo de
-  /// [node] (Ruling T17b).
+  /// `letter-spacing`/`word-spacing` negativo (Ruling T17b) ou `padding`/
+  /// `margin` lateral em linha reduzido ou descartado no parágrafo de
+  /// [node].
   void _spacingLimited(int node) {
     if (_warmQuiet) {
       _warmLimited = true;
@@ -7711,8 +7726,8 @@ final class FlowLayouter {
     }
     _reportLimited(
       node,
-      'negative letter-spacing/word-spacing: reduced so that no advance '
-      'goes below 0',
+      'negative letter-spacing/word-spacing, or inline padding/margin too '
+      'wide for the column: reduced or ignored',
     );
   }
 

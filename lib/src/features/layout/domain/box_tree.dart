@@ -410,6 +410,35 @@ final class InlineEnd extends InlineSegment {
   String toString() => 'InlineEnd($element)';
 }
 
+/// `padding` e `margin` do começo ou do fim de um elemento em linha, logo
+/// depois do [InlineStart] dele ou logo antes do [InlineEnd] (ou em volta do
+/// texto de um `::before`/`::after`). Só existe se o estilo tem algum: o
+/// elemento partido por um bloco tem um começo e um fim só.
+final class InlineSpace extends InlineSegment {
+  /// Cria o espaço.
+  const InlineSpace(
+    this.element,
+    this.style, {
+    required this.end,
+    this.pseudo = false,
+  });
+
+  /// O elemento (o que gerou o texto, num pseudo-elemento).
+  final int element;
+
+  /// O estilo com o `padding` e a `margin`.
+  final int style;
+
+  /// No fim do elemento.
+  final bool end;
+
+  /// De um `::before`/`::after`, que não tem [InlineStart].
+  final bool pseudo;
+
+  @override
+  String toString() => 'InlineSpace($element, ${end ? 'fim' : 'começo'})';
+}
+
 /// Árvore de caixas de um documento.
 final class BoxTree {
   /// Cria a árvore.
