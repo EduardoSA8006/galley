@@ -16,7 +16,7 @@
 
 ### Fixed
 
-* Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text.
+* Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme, except in books whose own CSS changes the layout with `prefers-color-scheme`. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text, but one saved right after a table may open one page earlier.
 * Fixed text that a book moves far off screen (as in `position: absolute; left: -999em`) being shown on the page. It is hidden, as in a browser, and is also left out of search, speech and screen readers.
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
