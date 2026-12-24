@@ -5097,20 +5097,10 @@ final class FlowLayouter {
       final top = y0 + line.top;
       // Trava vertical comum, antes do corte (onda A2, C1): o conteúdo dos
       // átomos da linha que sobe acima dela ([rise]) não começa acima do
-      // topo da página — se começaria, a linha desce ([shift]). Com ele
+      // topo da página — se começaria, a linha desce (abaixo). Com ele
       // no topo da página, a linha está no topo dela: cortar antes não a
       // faz caber (na página seguinte ela desceria o mesmo tanto).
       final rise = paged || limited ? _lineRise(f, line, pieces) : 0.0;
-      // Sem páginas, o limite de subida conta do topo da linha: não depende
-      // de em quantos pedaços o parágrafo é medido.
-      final ceiling = !limited
-          ? _pageTop
-          : f.ceiling.isNaN
-          ? math.max(_ceiling, top - riseLimit)
-          : f.ceiling;
-      double shift() => rise > 0
-          ? math.max(0.0, (limited ? ceiling : _pageTop) - (top - rise))
-          : 0.0;
       if (paged) {
         final start = DocumentPosition(
           spineIndex,
@@ -5196,12 +5186,21 @@ final class FlowLayouter {
       }
       // A linha desce: medida de novo a partir do topo novo
       // ([_layoutChunk], com [_ParagraphFrame.rise]).
-      if (shift() > _epsilon) {
-        f.rise = rise;
-        if (limited) f.ceiling = ceiling;
-        break;
+      if (rise > 0) {
+        // Sem páginas, o limite de subida conta do topo da linha: não
+        // depende de em quantos pedaços o parágrafo é medido.
+        final ceiling = !limited
+            ? _pageTop
+            : f.ceiling.isNaN
+            ? math.max(_ceiling, top - riseLimit)
+            : f.ceiling;
+        if (ceiling - (top - rise) > _epsilon) {
+          f.rise = rise;
+          if (limited) f.ceiling = ceiling;
+          break;
+        }
       }
-      f.ceiling = double.nan;
+      if (limited) f.ceiling = double.nan;
       if (paged && rise > 0) {
         _risenLines
           ..removeWhere((l) => l.$1 < _pageTop - _epsilon)
