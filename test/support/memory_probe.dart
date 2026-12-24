@@ -28,6 +28,12 @@ final class TrackingMeasurer implements TextMeasurer {
 
   final Set<_Tracked> _live = Set.identity();
 
+  /// Enquanto ligado, ler o texto de um parágrafo medido falha.
+  bool brokenSpec = false;
+
+  /// Quantas vezes [brokenSpec] fez falhar.
+  int specErrors = 0;
+
   /// Parágrafos medidos vivos.
   int get live => _live.length;
 
@@ -56,7 +62,11 @@ final class _Tracked implements MeasuredParagraph {
   final TrackingMeasurer _owner;
 
   @override
-  ParagraphSpec get spec => _inner.spec;
+  ParagraphSpec get spec {
+    if (!_owner.brokenSpec) return _inner.spec;
+    _owner.specErrors++;
+    throw StateError('sem texto');
+  }
 
   @override
   double get width => _inner.width;

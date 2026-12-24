@@ -1,0 +1,317 @@
+/// Uma tabela do livro fora do leitor, na largura de que ela precisa: a
+/// inteira, com a formatação do livro e a letra do leitor. O app dá a tela em
+/// volta, o zoom e o botão de fechar, como no Kindle e no Apple Books.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart'
+    show kDefaultPageBackground;
+import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
+import 'package:galley/src/features/reader/presentation/table/table_waiting.dart';
+import 'package:galley/src/features/reader/presentation/table/table_width.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+
+/// The content of [table] from the book open in [controller], at a readable
+/// width.
+///
+/// It does not zoom, pan or close: put it in an `InteractiveViewer`, inside
+/// your own route:
+///
+/// ```dart
+/// LayoutBuilder(
+///   builder: (context, viewport) => InteractiveViewer(
+///     constrained: false,
+///     maxScale: 8,
+///     child: ConstrainedBox(
+///       constraints: BoxConstraints(
+///         minWidth: viewport.maxWidth,
+///         minHeight: viewport.maxHeight,
+///       ),
+///       child: Center(
+///         child: GalleyTableView(controller: controller, table: table),
+///       ),
+///     ),
+///   ),
+/// )
+/// ```
+///
+/// The minimum size matters: an `InteractiveViewer` whose child is smaller
+/// than itself jumps to a larger scale at the first pinch.
+///
+/// The width comes from the table and from the page of the reader, not from the
+/// space around this widget; a finite maximum width limits it.
+///
+/// Only taps on links are handled here; any other gesture is left to the app.
+class GalleyTableView extends StatefulWidget {
+  /// Shows [table] from the book in [controller].
+  const GalleyTableView({
+    super.key,
+    required this.controller,
+    required this.table,
+    this.placeholder,
+  });
+
+  /// The controller of the book the table is in.
+  final GalleyController controller;
+
+  /// The table to show.
+  final ReaderTable table;
+
+  /// Shown until the table is ready, at the size of the visible area around
+  /// this widget. Without it, a small indicator in the colors of the reader's
+  /// theme appears if the wait is long.
+  ///
+  /// It stays if the table cannot be shown (the book is closed, the table is
+  /// not in it, or preparing it failed); the indicator goes away.
+  final Widget? placeholder;
+
+  @override
+  State<GalleyTableView> createState() => _GalleyTableViewState();
+}
+
+class _GalleyTableViewState extends State<GalleyTableView> {
+  late _TableSource _source = _TableSource(widget.table);
+
+  @override
+  void didUpdateWidget(GalleyTableView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.table != widget.table) _source = _TableSource(widget.table);
+  }
+
+  Widget _waiting(bool loading) {
+    final paint = readerControllerDisposed(widget.controller)
+        ? null
+        : readerEngineOf(widget.controller).paintContext;
+    return TableWaiting(
+      loading: loading && paint != null,
+      color: Color(paint?.fallbackText ?? 0xFF000000),
+      background: Color(paint?.fallbackBackground ?? kDefaultPageBackground),
+      placeholder: widget.placeholder,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FragmentView(
+    controller: widget.controller,
+    source: _source,
+    placeholder: _waiting,
+    what: 'table',
+    consumeTaps: false,
+    onlyVisible: true,
+    bookBackground: true,
+  );
+}
+
+/// O fragmento de [table], que é só desta vista, e o que as células dele
+/// pedem de largura.
+final class _TableSource implements FragmentSource {
+  _TableSource(this.table) : spine = table.position.spineIndex;
+
+  final ReaderTable table;
+
+  @override
+  Object get identity => table;
+
+  @override
+  int spine;
+
+  _Loaded? _loaded;
+
+  /// A medida em andamento.
+  _MeasureJob? _measuring;
+
+  /// Conta os pedidos: o que chega de um superado é devolvido.
+  int _token = 0;
+
+  @override
+  ChapterInput? cached(NoteLayoutKit kit) {
+    final loaded = _loaded;
+    return loaded != null && loaded.isCurrentIn(kit) ? loaded.input : null;
+  }
+
+  @override
+  Future<ChapterInput?> load(NoteLayoutKit kit) async {
+    _drop();
+    final token = _token;
+    final fingerprint = table.bookFingerprint;
+    if (fingerprint != null && fingerprint != kit.bookFingerprint) return null;
+    final spine = kit.spineOf(table.position);
+    if (spine == null) return null;
+    this.spine = spine;
+    // O estilo trocado no meio faz o pedido valer pouco: outra volta. O
+    // conteúdo antigo segue na tela.
+    while (true) {
+      final generation = kit.session.styleGeneration;
+      final page = kit.targetConfig;
+      final ChapterInput? input;
+      try {
+        input = await kit.source.tableFragment(spine, table.position.node);
+      } on Object {
+        return null;
+      }
+      if (input == null) return null;
+      TableMeasures? measures;
+      if (token == _token && generation == kit.session.styleGeneration) {
+        try {
+          final job = _measuring = _MeasureJob(kit, input, spine, page);
+          measures = await job.result;
+          if (identical(_measuring, job)) _measuring = null;
+        } on Object catch (e) {
+          _reportFailure(kit, e);
+        }
+      }
+      if (token != _token) {
+        kit.releaseEpoch(input.styleEpoch);
+        return null;
+      }
+      if (generation != kit.session.styleGeneration) {
+        kit.releaseEpoch(input.styleEpoch);
+        continue;
+      }
+      if (measures == null) {
+        kit.releaseEpoch(input.styleEpoch);
+        return null;
+      }
+      _loaded = _Loaded(kit, generation, input, page, measures);
+      return input;
+    }
+  }
+
+  @override
+  void release(NoteLayoutKit kit) => _drop();
+
+  void _drop() {
+    _token++;
+    _measuring?.cancel();
+    _measuring = null;
+    final loaded = _loaded;
+    _loaded = null;
+    if (loaded != null) loaded.kit.releaseEpoch(loaded.input.styleEpoch);
+  }
+
+  /// Rolagem, margens 0, a altura e as fontes da página do livro no momento
+  /// da medida, e a largura de que a tabela precisa.
+  @override
+  LayoutConfig configFor(
+    NoteLayoutKit kit,
+    BoxConstraints constraints,
+    ChapterInput input,
+  ) {
+    final _Loaded(:page, :measures) = _loaded!;
+    return _tableConfig(
+      page,
+      tableViewWidth(
+        page: page.pageWidth,
+        min: measures.min,
+        max: measures.max,
+        maxConstraint: constraints.maxWidth,
+      ),
+      measures,
+    );
+  }
+
+  @override
+  void onLink(NoteLayoutKit kit, int spine, LinkEntry entry) =>
+      kit.session.tapTableLink(spine, entry);
+}
+
+LayoutConfig _tableConfig(
+  LayoutConfig page,
+  double width, [
+  TableMeasures? measures,
+]) => LayoutConfig(
+  viewportWidth: width,
+  viewportHeight: page.pageHeight,
+  mode: ReadingMode.scroll,
+  margins: const PageInsets.all(0),
+  fonts: page.fonts,
+  enlargedTable: EnlargedTable(pageWidth: page.pageWidth, measures: measures),
+);
+
+void _reportFailure(NoteLayoutKit kit, Object e) {
+  try {
+    kit.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.error,
+        code: DiagnosticCodes.readerLayoutFailed,
+        message: 'Failed to lay out the table: $e',
+      ),
+    );
+  } on Object {
+    // Reportar não derruba a vista.
+  }
+}
+
+/// O fragmento em mãos: vale no livro ([kit]) e no estilo ([generation]) em
+/// que veio.
+final class _Loaded {
+  _Loaded(this.kit, this.generation, this.input, this.page, this.measures);
+
+  final NoteLayoutKit kit;
+  final int generation;
+  final ChapterInput input;
+
+  /// A página do livro com que as células foram medidas.
+  final LayoutConfig page;
+  final TableMeasures measures;
+
+  bool isCurrentIn(NoteLayoutKit kit) =>
+      identical(kit, this.kit) && generation == kit.session.styleGeneration;
+}
+
+/// Mede as células de [input] nas fatias do agendador do livro.
+final class _MeasureJob {
+  _MeasureJob(this.kit, ChapterInput input, int spine, LayoutConfig page)
+    : _generation = kit.session.styleGeneration,
+      _paginator = kit.paginatorFor(
+        input,
+        spine,
+        _tableConfig(page, page.pageWidth),
+      ) {
+    kit.scheduler.addUrgentWork(_slice);
+  }
+
+  final NoteLayoutKit kit;
+  final int _generation;
+  final BookPaginator _paginator;
+  final Completer<TableMeasures?> _result = Completer();
+
+  /// As medidas; `null` se a medida falhou, foi cancelada ou é de um estilo
+  /// que já mudou. Não completa se o livro fechar antes.
+  Future<TableMeasures?> get result => _result.future;
+
+  void cancel() => _finish(null);
+
+  void _finish(TableMeasures? measures) {
+    if (_result.isCompleted) return;
+    _result.complete(measures);
+    _paginator.dispose();
+  }
+
+  Future<bool> _slice(int budget) async {
+    if (_result.isCompleted) return false;
+    if (_generation != kit.session.styleGeneration) {
+      cancel();
+      return false;
+    }
+    try {
+      final measures = await _paginator.measureTable(budgetMicros: budget);
+      if (measures != null) _finish(measures);
+    } on Object catch (e) {
+      // Cancelada no meio, a falha é do cancelamento.
+      if (_result.isCompleted) return false;
+      cancel();
+      _reportFailure(kit, e);
+    }
+    return !_result.isCompleted;
+  }
+}

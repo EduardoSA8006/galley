@@ -309,6 +309,7 @@ final class BookPaginator {
     this._fonts,
     HyphenatorLookup? hyphenators,
     this._summaries,
+    this.holdsWhole = false,
     this.progressiveScroll = false,
   }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
@@ -325,6 +326,17 @@ final class BookPaginator {
 
   /// Quantidade de itens do spine.
   final int chapterCount;
+
+  /// Na rolagem, o capítulo fica inteiro preso mesmo acima de
+  /// [kScrollHoldMaxParagraphs]: para quem vai prender todas as faixas (um
+  /// fragmento). Sem isso, pedi-las uma a uma refaz o capítulo a cada
+  /// [kScrollHoldMaxParagraphs] parágrafos, e o trabalho cresce com o
+  /// quadrado do tamanho.
+  final bool holdsWhole;
+
+  /// Um capítulo de [paragraphs] parágrafos fica preso inteiro na rolagem.
+  bool _holds(int paragraphs) =>
+      holdsWhole || paragraphs <= kScrollHoldMaxParagraphs;
 
   /// Rolagem: as faixas de um capítulo entram no índice e na [memory]
   /// conforme ficam prontas, não todas no fim dele ([partialScrollOf]). O
@@ -1713,6 +1725,39 @@ final class BookPaginator {
     return true;
   }
 
+  /// Mede as células da tabela ampliada (a raiz das caixas do capítulo 0,
+  /// com `LayoutConfig.enlargedTable`), gastando até [budgetMicros] µs: ao
+  /// menos uma caixa de texto por chamada. `null` enquanto falta; depois, as
+  /// medidas. O paginador que mede não pagina.
+  ///
+  /// Lança se o capítulo não veio, se faltam os recursos dele ou se a medida
+  /// falha.
+  Future<TableMeasures?> measureTable({int budgetMicros = 4000}) =>
+      _serial(() async {
+        var ch = _chapters[0];
+        if (ch == null) {
+          ch = (await _prepare(0)).chapter;
+          if (ch == null || !await _ensureResources(ch, quiet: false)) {
+            throw StateError('the table is unavailable');
+          }
+          ch.flow = _makeFlow(ch, quiet: false);
+          _chapters[0] = ch;
+        }
+        if (_disposed) throw StateError('disposed');
+        final flow = ch.flow;
+        if (flow == null) throw StateError('the table has no boxes');
+        final run = _Run(math.max(1, budgetMicros));
+        while (true) {
+          final chars = flow.nextUnitChars;
+          if (_wouldOverrun(run, chars)) return null;
+          final start = _clock.elapsedMicros;
+          final done = flow.measureUnit();
+          (flow.context.measurer as _FlowMeasurer).prune();
+          _account(run, chars, _clock.elapsedMicros - start);
+          if (done) return flow.measures;
+        }
+      });
+
   /// Um `FlowLayouter` novo para [ch] (paginado, ou com altura infinita na
   /// rolagem); `null` com o capítulo no layout simples (erro interno).
   FlowLayouter? _makeFlow(_Chapter ch, {required bool quiet}) {
@@ -1732,7 +1777,7 @@ final class BookPaginator {
           measurer: _FlowMeasurer(_measurer, memory),
           fonts: _config.fonts,
           imageSizes: ch.sizes,
-          viewportWidth: _config.pageWidth,
+          viewportWidth: _config.enlargedTable?.pageWidth ?? _config.pageWidth,
           viewportHeight: _config.pageHeight,
           bookLanguage: bookLanguage,
           sink: quiet
@@ -1751,6 +1796,7 @@ final class BookPaginator {
         unpagedBreakGap: _scroll
             ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
             : 0,
+        enlargedTable: _config.enlargedTable,
         riseLimit: _scroll && progressiveScroll
             ? _config.pageHeight
             : double.infinity,
@@ -2051,7 +2097,7 @@ final class BookPaginator {
     int? want, {
     bool hold = true,
   }) {
-    if (hold && paragraphs <= kScrollHoldMaxParagraphs) {
+    if (hold && _holds(paragraphs)) {
       if (first == 0) {
         memory.hold(spine, strips, requested: want != null);
         return;
@@ -2432,7 +2478,7 @@ final class BookPaginator {
     final partial = !index.isComplete(spine);
     final known = index.pageCountOf(spine);
     if (!ended) {
-      if (!partial && paragraphs <= kScrollHoldMaxParagraphs) return false;
+      if (!partial && _holds(paragraphs)) return false;
       cut.dropBehind(want);
       if (!cut.reaches(want) && cut.first + parts.length < known) return false;
     }
