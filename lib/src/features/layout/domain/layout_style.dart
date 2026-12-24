@@ -40,8 +40,9 @@ double resolveLength(
 }
 
 /// Propriedades que afetam o layout: todas as `PropertyId` exceto as que só
-/// mudam a pintura (cores, fundo, opacidade e visibilidade). Trocar só o
-/// tema não muda o [layoutStyleHash].
+/// mudam a pintura (cores, fundo, opacidade e visibilidade). Do fundo, o
+/// layout lê só se ele existe, e o [layoutStyleHash] o põe à parte. Trocar só
+/// o tema não muda o [layoutStyleHash].
 const List<int> kLayoutProperties = [
   PropertyId.fontFamily,
   PropertyId.fontSize,
@@ -131,7 +132,9 @@ const List<int> kLayoutProperties = [
 /// Hash do que, no estilo de [s], afeta o layout: hash estável ([StableHasher])
 /// sobre o dos valores de [kLayoutProperties] do estilo de cada nó, na ordem
 /// de `elementStyles`, seguido dos pseudo-elementos (estilo e texto
-/// gerado) de cada elemento.
+/// gerado) de cada elemento, e de o livro dar ou não fundo a cada estilo
+/// (`StyledDocument.hasBackground`: uma caixa pintada quebra de outro jeito;
+/// a cor do fundo não entra).
 ///
 /// Igual entre estilos que só diferem na pintura (o tema), mesmo quando o
 /// tema junta ou separa estilos distintos (o hash é por valor, não pelo
@@ -140,7 +143,8 @@ int layoutStyleHash(StyledDocument s) {
   final styles = s.styles;
   final perStyle = List<int>.filled(styles.length, 0);
   for (var i = 0; i < styles.length; i++) {
-    perStyle[i] = styles[i].hashWithout(_paintProperties);
+    final hash = styles[i].hashWithout(_paintProperties);
+    perStyle[i] = s.hasBackground(i) ? hash ^ _backgroundMark : hash;
   }
   final h = StableHasher();
   final elementStyles = s.elementStyles;
@@ -165,6 +169,9 @@ int layoutStyleHash(StyledDocument s) {
   }
   return h.value;
 }
+
+/// Marca, no hash de um estilo, que o livro lhe dá fundo.
+const int _backgroundMark = 0x5BD1E995;
 
 /// As que só mudam a pintura: todas fora de [kLayoutProperties].
 final List<int> _paintProperties = List.unmodifiable([

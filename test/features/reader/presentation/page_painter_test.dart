@@ -618,13 +618,26 @@ void main() {
         ReaderTheme(background: 0xFF1E1E1E, text: 0xFFE0E0E0, link: 0xFF8AB4F8),
       ),
     );
-    final c = chapter('<p>Texto da página.</p>', css: _base, prefs: dark);
-    expect(colorsOf(c).pageBackground, 0xFF1E1E1E);
-    final page = (await realPages(c)).first;
-    final body = page.items.whereType<BoxDecorationItem>().single;
-    final px = await overGreen(c, 0xFF1E1E1E, 0xFFE0E0E0);
-    final r = body.rect;
-    expect(px.at((r.right - 3).floor(), (r.bottom - 3).floor()), 0xFF00FF00);
+    // Sem fundo no livro, o tema não cria caixa; com fundo no `html` e no
+    // `body`, a do `body` existe, na cor da página.
+    for (final (css, boxes) in [
+      (_base, 0),
+      ('$_base html{background:#fff} body{background:#eee}', 1),
+    ]) {
+      final c = chapter('<p>Texto da página.</p>', css: css, prefs: dark);
+      expect(colorsOf(c).pageBackground, 0xFF1E1E1E);
+      final page = (await realPages(c)).first;
+      expect(page.items.whereType<BoxDecorationItem>(), hasLength(boxes));
+      final px = await overGreen(c, 0xFF1E1E1E, 0xFFE0E0E0);
+      expect(px.at(445, 621), 0xFF00FF00);
+      for (final box in page.items.whereType<BoxDecorationItem>()) {
+        final b = box.rect;
+        expect(
+          px.at((b.right - 3).floor(), (b.bottom - 3).floor()),
+          0xFF00FF00,
+        );
+      }
+    }
   });
 
   test('caixa de outra cor continua cobrindo; caixa opaca na cor da página '

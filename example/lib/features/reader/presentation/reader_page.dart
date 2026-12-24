@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/router.dart';
 
+import 'image_viewer_page.dart';
 import 'note_sheet.dart';
 import 'preferences_sheet.dart';
 import 'reader_bars.dart';
@@ -90,6 +91,8 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
       case ExternalLinkTapped(:final uri):
         ScaffoldMessenger.maybeOf(context)
             ?.showSnackBar(SnackBar(content: Text('Link externo: $uri')));
+      case ImageActivated(:final image):
+        unawaited(_openSheet(() => showImageViewer(context, image)));
       default:
         break;
     }
@@ -157,6 +160,7 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                   child: GalleyReader(
                     controller: controller,
                     edgeTaps: const EdgeTapZones(),
+                    doubleTapTargets: const {ActivationTarget.image},
                     onTap: (_) {
                       // O resultado escolhido na busca some no próximo toque.
                       controller.clearSearchHighlight();

@@ -493,6 +493,30 @@ final class EpubBook {
     }
   }
 
+  /// The same as [resource], for a caller on the UI thread that keeps the
+  /// bytes: large entries are inflated in another isolate, and the result
+  /// never shares memory with the book. Closing the book while the read is
+  /// in progress always throws [BookClosedException].
+  @internal
+  Future<Uint8List> resourceDetached(String path) async {
+    if (_closed) throw const BookClosedException();
+    try {
+      final entry =
+          _findEntry(_archive, path, _sink) ??
+          (throw ResourceNotFoundException(path));
+      final bytes = await _archive.readDetached(entry);
+      if (_closed) throw const BookClosedException();
+      final algorithm = _obfuscated[entry.name] ?? _obfuscated[path];
+      return algorithm == null ? bytes : _deobfuscate(bytes, algorithm, path);
+    } on GalleyException {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    } catch (e) {
+      if (_closed) throw const BookClosedException();
+      throw CorruptArchiveException('Failed to read "$path": $e');
+    }
+  }
+
   /// The first [maxBytes] bytes of the resource at [path] (all of it when it
   /// is not larger), without reading or inflating the rest; see
   /// [ZipArchive.readPrefix] (the CRC-32 is only checked when the whole entry
