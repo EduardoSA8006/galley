@@ -158,6 +158,7 @@ final class FragmentJob {
     required this.layout,
     required this.context,
     required this.serial,
+    required this.what,
     required this.onDone,
   });
 
@@ -172,6 +173,9 @@ final class FragmentJob {
 
   /// Distingue as páginas deste trabalho no cache de `Picture`.
   final int serial;
+
+  /// O que o fragmento é, no diagnóstico de falha ('note', 'table').
+  final String what;
 
   /// Recebe as faixas prontas, que passam a ser de quem recebe.
   final void Function(FragmentJob job, List<PageSnapshot> snapshots) onDone;
@@ -211,7 +215,7 @@ final class FragmentJob {
           Diagnostic(
             severity: DiagnosticSeverity.error,
             code: DiagnosticCodes.readerLayoutFailed,
-            message: 'Failed to lay out the note: $e',
+            message: 'Failed to lay out the $what: $e',
           ),
         );
       } on Object {

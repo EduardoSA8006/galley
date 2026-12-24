@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -72,7 +73,7 @@ abstract interface class FragmentSource {
 }
 
 /// Monta, pinta e dá semântica ao fragmento de [source]; o tamanho é o do
-/// conteúdo. O toque é todo da vista: fora de link, não chega ao app.
+/// conteúdo.
 @internal
 class FragmentView extends StatefulWidget {
   /// Mostra o fragmento de [source] do livro aberto em [controller].
@@ -81,6 +82,8 @@ class FragmentView extends StatefulWidget {
     required this.controller,
     required this.source,
     required this.placeholder,
+    this.what = 'note',
+    this.consumeTaps = true,
   });
 
   /// O controller do livro.
@@ -91,6 +94,13 @@ class FragmentView extends StatefulWidget {
 
   /// O que mostrar enquanto o conteúdo não está pronto (`null`: nada).
   final Widget? placeholder;
+
+  /// O que o fragmento é, no diagnóstico de falha.
+  final String what;
+
+  /// A vista fica com todo toque; `false`: só com o que cai num link, e o
+  /// resto é do app.
+  final bool consumeTaps;
 
   @override
   State<FragmentView> createState() => _FragmentViewState();
@@ -334,6 +344,7 @@ class _FragmentViewState extends State<FragmentView> {
       layout: layout,
       context: context,
       serial: ++_serials,
+      what: widget.what,
       onDone: _onJobDone,
     );
     kit.scheduler.addUrgentWork(job.slice);
@@ -543,10 +554,23 @@ class _FragmentViewState extends State<FragmentView> {
         explicitChildNodes: true,
         textDirection: direction,
         attributedLabel: attributedInLocale(text, locale),
-        child: GestureDetector(
+        child: RawGestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
-          onTapUp: _onTapUp,
+          gestures: {
+            _LinkTapRecognizer:
+                GestureRecognizerFactoryWithHandlers<_LinkTapRecognizer>(
+                  () => _LinkTapRecognizer(debugOwner: this),
+                  (recognizer) => recognizer
+                    ..accepts = widget.consumeTaps
+                        ? null
+                        : ((local) => _linkAt(local) != null)
+                    ..onTapUp = _onTapUp
+                    ..gestureSettings = MediaQuery.maybeGestureSettingsOf(
+                      context,
+                    ),
+                ),
+          },
           child: SizedBox(
             width: layout.width,
             height: layout.height,
@@ -586,4 +610,17 @@ class _FragmentViewState extends State<FragmentView> {
       );
     },
   );
+}
+
+/// O toque da vista. Com [accepts], só entra na disputa se o dedo desceu onde
+/// ele vale.
+final class _LinkTapRecognizer extends TapGestureRecognizer {
+  _LinkTapRecognizer({super.debugOwner});
+
+  bool Function(Offset local)? accepts;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      (accepts?.call(event.localPosition) ?? true) &&
+      super.isPointerAllowed(event);
 }

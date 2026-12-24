@@ -302,6 +302,10 @@ final class ReaderSession {
   /// no cache.
   int _noteGeneration = 0;
 
+  /// Muda quando o estilo ou a página do livro muda: um fragmento pedido
+  /// antes não vale mais. [notesChanged] avisa.
+  int get styleGeneration => _noteGeneration;
+
   /// Há um `noteFragment` no worker; o pedido de um toque feito enquanto
   /// isso espera em [_nextNote] (só o último).
   bool _noteInFlight = false;
@@ -313,7 +317,8 @@ final class ReaderSession {
 
   /// Avisa quando um fragmento sai do cache de notas (LRU, troca de
   /// estilo, [releaseNote], `dispose`): quem mostra a nota confere
-  /// [noteFragmentOf] de novo.
+  /// [noteFragmentOf] de novo. Avisa também em toda troca de
+  /// [styleGeneration].
   Listenable get notesChanged => _notesChanged;
 
   /// Os links visíveis de cada página, para a semântica das vistas.
@@ -1655,6 +1660,16 @@ final class ReaderSession {
     }
   }
 
+  /// Toque (ou ação de acessibilidade) no link [entry] do capítulo [spine]
+  /// numa tabela ampliada, como [tapNoteLink].
+  bool tapTableLink(int spine, LinkEntry entry) {
+    try {
+      return _activateLink(spine, entry);
+    } on Object {
+      return false;
+    }
+  }
+
   static (int, int) _noteKey(ReaderNote note) =>
       (note.referenceStart.spineIndex, note.referenceStart.node);
 
@@ -1850,11 +1865,12 @@ final class ReaderSession {
   }
 
   /// Esquece todos os fragmentos (troca de estilo, `dispose`).
-  void _forgetNotes() {
+  /// Avisa se havia algum, ou, com [always], de qualquer jeito.
+  void _forgetNotes({bool always = false}) {
     final fragments = _notes.values.toList();
     _notes.clear();
     fragments.forEach(_releaseFragment);
-    if (fragments.isNotEmpty) _notesChanged.ping();
+    if (always || fragments.isNotEmpty) _notesChanged.ping();
   }
 
   void _releaseFragment(NoteFragment? fragment) {
@@ -2151,7 +2167,7 @@ final class ReaderSession {
     }
     // Os fragmentos são do estilo antigo (e as épocas, descartadas).
     _noteGeneration++;
-    _forgetNotes();
+    _forgetNotes(always: true);
     _pages.layoutGeneration = -1;
     final request = _request;
     if (request == null) {
