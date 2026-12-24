@@ -93,6 +93,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/attached_note.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/float_layout.dart';
@@ -4682,7 +4683,9 @@ final class FlowLayouter {
         );
       }
     }
-    f.p = q;
+    f
+      ..p = q
+      ..unbroken = null;
     final text = p.spec.text;
     final objects = <int>[];
     for (var i = 0; i < text.length; i++) {
@@ -4722,7 +4725,7 @@ final class FlowLayouter {
         final slot = floats.slotAt(y0, hint, width, containerLeft: cl);
         if (!narrowed(slot)) break;
         if (slot.width > 0) {
-          unit ??= _unitWidth(p, f.resume);
+          unit ??= _unitWidth(f, f.resume);
           if (slot.width >= unit - _epsilon) break;
         }
         final next = floats.bandEnd(y0, hint);
@@ -4793,6 +4796,7 @@ final class FlowLayouter {
     var limit = lines.length;
     if (besideFloats) {
       final end = floats.maxBottom;
+      final text = y0 < end ? f.unbroken ??= _unbroken(p).text : '';
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
         final top = y0 + line.top;
@@ -4801,7 +4805,7 @@ final class FlowLayouter {
         if (!narrowed(slot)) continue;
         // Partiu a primeira unidade, ou ela (palavra, átomo em linha) passa
         // da faixa.
-        if (_holdsFirstUnit(p.spec.text, line.sourceStart, line.sourceEnd) &&
+        if (_holdsFirstUnit(text, line.sourceStart, line.sourceEnd) &&
             line.width <= slot.width + _unitTolerance) {
           continue;
         }
@@ -5028,8 +5032,9 @@ final class FlowLayouter {
   /// Largura da unidade inquebrável que começa em [start] (até o primeiro
   /// ponto de quebra: espaço, U+00AD — com o `-` desenhado —, hífen,
   /// ideograma ou objeto), medida sem limite.
-  double _unitWidth(InlineParagraph p, int start) {
-    final text = p.spec.text;
+  double _unitWidth(_ParagraphFrame f, int start) {
+    final p = f.p!;
+    final text = f.unbroken ??= _unbroken(p).text;
     final end = _unitEnd(text, start);
     final shy = end > start && text.codeUnitAt(end - 1) == 0xAD;
     final spec = specFrom(
@@ -7423,7 +7428,7 @@ final class FlowLayouter {
                     return (width: max ? b : a, height: 0, baseline: 0);
                   },
           );
-          final m = context.measurer.layout(p.spec, double.infinity);
+          final m = context.measurer.layout(_unbroken(p), double.infinity);
           try {
             return max ? m.maxIntrinsicWidth : m.minIntrinsicWidth;
           } finally {
@@ -7432,7 +7437,7 @@ final class FlowLayouter {
         }
         if (atomics.isEmpty) {
           final p = _build(r, 0, null);
-          final m = context.measurer.layout(p.spec, double.infinity);
+          final m = context.measurer.layout(_unbroken(p), double.infinity);
           try {
             return (
               _nonNegative(m.minIntrinsicWidth),
@@ -7458,6 +7463,11 @@ final class FlowLayouter {
         return (0, 0);
     }
   }
+
+  /// O parágrafo [p] para medir as larguras intrínsecas: a palavra e a nota
+  /// colada a ela contam juntas, como no layout das linhas.
+  static ParagraphSpec _unbroken(InlineParagraph p) =>
+      p.shifted.isEmpty ? p.spec : joinNotes(p.spec);
 
   /// Contribuição de [box] para a largura intrínseca do pai: caixa de
   /// margem (`%` e `auto` valem 0).
@@ -7589,7 +7599,7 @@ final class FlowLayouter {
         baseline: 0,
       ),
     );
-    final m = context.measurer.layout(p.spec, double.infinity);
+    final m = context.measurer.layout(_unbroken(p), double.infinity);
     try {
       return _nonNegative(m.minIntrinsicWidth);
     } finally {
@@ -9317,6 +9327,10 @@ final class _ParagraphFrame extends _Frame {
   int next = 0;
   final Map<LayoutBox, _Fragment> atomics = Map.identity();
   InlineParagraph? p;
+
+  /// O texto de [p] com cada nota colada trocada por uma letra ([joinNotes]);
+  /// `null` = ainda não pedido.
+  String? unbroken;
   Int32List objects = Int32List(0);
   int resume = 0;
 
