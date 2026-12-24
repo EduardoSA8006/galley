@@ -152,6 +152,19 @@ final Map<String, _Cell> _contents = {
       '<p style="padding:0 2em;text-indent:-2em">${_spaced(r, t)}</p>',
   'espaço em linha em lista': (r, t) =>
       _list('ol', 'margin:0;padding:0', _spaced(r, t)),
+  'espaço em linha em px': (r, t) =>
+      '<span style="padding-left:${r.nextInt(60)}px;'
+      'margin-right:${r.nextInt(120)}px">$t</span> a',
+  'espaço em linha em %': (r, t) =>
+      '<span style="margin-left:${r.nextInt(60)}%;'
+      'padding-right:${r.nextInt(150)}%">$t</span> a',
+  'espaço em linha negativo': (r, t) =>
+      'a <span style="margin:0 -${r.nextInt(50)}px 0 -${r.nextInt(40)}%;'
+      'padding:0 ${r.nextInt(30)}px">$t</span> a',
+  'espaço em linha aninhado': (r, t) =>
+      '<b style="padding:0 ${r.nextInt(40)}px"><i style="margin:0 '
+      '${r.nextInt(30)}%"><span style="padding:0 ${r.nextInt(30)}px 0 '
+      '${r.nextInt(20)}%">$t</span></i></b> a',
 };
 
 /// [text] num `span` com espaço dos dois lados, às vezes dentro de outro.
@@ -295,16 +308,17 @@ void _fuzz(
       continue;
     }
     final mark = RegExp(r'%(\d)%(?=padding-left)');
-    String widths({required bool all}) => '$b'.replaceAllMapped(mark, (m) {
-      final w = _percents[int.parse(m[1]!)];
-      return w.isEmpty || !all && w.endsWith('%') ? '' : 'width:$w;';
-    });
-    final plain = widths(all: false);
-    final body = widths(all: true);
-    // Larguras em px à parte: a regra do padding não as cobre aqui.
-    if (yields && !body.contains(RegExp(r'width:\d+px')) && _check(body)) {
-      yielded++;
-    }
+    String widths({bool percent = true, bool pixels = true}) =>
+        '$b'.replaceAllMapped(mark, (m) {
+          final w = _percents[int.parse(m[1]!)];
+          return w.isEmpty || !(w.endsWith('%') ? percent : pixels)
+              ? ''
+              : 'width:$w;';
+        });
+    final plain = widths(percent: false);
+    final body = widths();
+    // A regra do padding não cobre aqui as larguras em px: só os `%`.
+    if (yields && _check(widths(pixels: false))) yielded++;
     final before = _run(plain, yields: true);
     final after = _run(body, yields: true);
     final x = _faults(before);
