@@ -265,7 +265,8 @@ a largura sem base e o ignora.
 11. **Conteúdo que pode sair da célula** (acrescentada em 2026-12-24; os navegadores não fazem): os `%` da tabela não
     contam se o conteúdo de alguma célula, dela ou das tabelas de dentro, tem largura que não acompanha a da célula:
     marcador, recuo ou margem negativa que passa do padding, ou largura em `%` que, somada à margem, ao padding e à
-    borda, pode passar do espaço. Na dúvida, não contam: não cobrir a coluna vizinha vale mais que a proporção.
+    borda, pode passar do espaço. Também a tabela de dentro com `table-layout: fixed` e largura em `%`: a mínima dela não
+    conta o texto. Na dúvida, não contam: não cobrir a coluna vizinha vale mais que a proporção.
 
 Tabela sem nenhum `%` segue o caminho atual, sem passada a mais.
 

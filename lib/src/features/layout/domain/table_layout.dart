@@ -1151,6 +1151,12 @@ final class TableLayouter {
         : _mostPercent(s[PropertyId.minWidth]);
     if (own == 0) return true;
     if (own > 100) return false;
+    // A mínima dela não conta o texto, que então transborda as colunas.
+    if (box is TableBox &&
+        _keyword(s, PropertyId.tableLayout, CssKeywords.auto) ==
+            CssKeywords.fixed) {
+      return false;
+    }
     bool used(int property) => styles.length(s[property], 100).abs() > 0;
     if (used(PropertyId.marginLeft) || used(PropertyId.marginRight)) {
       return false;

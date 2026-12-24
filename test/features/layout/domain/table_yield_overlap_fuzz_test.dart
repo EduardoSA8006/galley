@@ -181,6 +181,10 @@ final Map<String, _Cell> _percentContents = {
       '<table style="width:100%;margin-left:15px"><tr><td>$t</td></tr></table>',
   'tabela interna acima de 100%': (r, t) =>
       '<table style="width:140%"><tr><td>$t</td><td>$t</td></tr></table>',
+  for (final (columns, width) in [(2, 100), (4, 100), (3, 60)])
+    'tabela fixed de $columns colunas, $width%': (r, t) =>
+        '<table style="table-layout:fixed;width:$width%"><tr>'
+        '${'<td>${t.split(' ').first}</td>' * columns}</tr></table>',
   'float com padding': (r, t) =>
       '<div style="float:left;width:100%;padding:0 9px">$t</div>',
   'imagem': (r, t) =>

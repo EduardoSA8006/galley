@@ -766,6 +766,21 @@ void main() {
       expect(applies(inTable('<td style="padding:0 30px">$list</td>')), isTrue);
     });
 
+    test('tabela fixed com largura em %: a mínima dela não conta o texto', () {
+      String of(String style) =>
+          '<table style="$style"><tr><td>aaaa</td><td>aaaa</td></tr></table>';
+      expect(applies(of('table-layout:fixed;width:100%')), isFalse);
+      expect(applies(of('table-layout:fixed;width:60%')), isFalse);
+      expect(applies(of('width:100%')), isTrue);
+      expect(applies(of('table-layout:fixed;width:80px')), isTrue);
+      expect(applies(of('table-layout:fixed')), isTrue);
+    });
+
+    test('recuo negativo em %', () {
+      expect(applies('<p style="text-indent:-10%">aaaa</p>'), isFalse);
+      expect(applies('<p style="text-indent:10%">aaaa</p>'), isTrue);
+    });
+
     test('margem negativa em %, e o marcador do lado do começo do texto', () {
       expect(applies('<p style="margin-left:-5%">aaaa</p>'), isFalse);
       expect(applies('<p style="margin-left:5%">aaaa</p>'), isTrue);

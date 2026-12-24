@@ -2782,7 +2782,8 @@ Limites:
   célula dela ou das tabelas de dentro, um marcador de lista, recuo ou margem
   negativa passa do padding, ou se um bloco ou imagem tem largura em `%` que
   pode passar da célula (acima de 100%, em `calc`, ou com margem, padding ou
-  borda somados). Na dúvida, não contam. Os navegadores os aplicam, e o texto
+  borda somados), ou se há tabela com `table-layout: fixed` e largura em `%`
+  dentro. Na dúvida, não contam. Os navegadores os aplicam, e o texto
   pode cobrir a coluna vizinha. Decidido em 2026-12-24: não cobrir vale mais que
   a proporção.
 - **Rótulos e valores em duas células, com `<br>`:** se os rótulos quebram, os
