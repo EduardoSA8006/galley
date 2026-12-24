@@ -335,6 +335,51 @@ void main() {
     await r.close();
   });
 
+  testWidgets('a recarga falha: a nota antiga fica, sem laço nem quadro '
+      'pedido; a próxima troca tenta de novo', (tester) async {
+    final r = await _Rig.open(tester);
+    await r.show('r1', 300);
+    await r.settle();
+    final shown = r.strips.first;
+    r.h.source.noteError = StateError('caiu');
+    r.h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.5),
+    );
+    await r.settle();
+    await r.show('r1', 300);
+    await r.settle();
+    expect(r.strips.first, same(shown));
+    expect(r.h.source.noteCalls, hasLength(2), reason: 'sem laço');
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    r.h.source.noteError = null;
+    r.h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.25),
+    );
+    await r.settle();
+    expect(r.h.source.noteCalls, hasLength(3));
+    expect(r.strips.first.content, isNot(same(shown.content)));
+    await r.close();
+  });
+
+  testWidgets('letra trocada com o pedido no worker: a nota aparece', (
+    tester,
+  ) async {
+    final r = await _Rig.open(tester);
+    final gate = r.h.source.holdNote = Completer<void>();
+    await r.show('r1', 300);
+    await r.settle();
+    r.h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.5),
+    );
+    await r.settle();
+    gate.complete();
+    r.h.source.holdNote = null;
+    await r.settle();
+    expect(find.byKey(_placeholder), findsNothing);
+    expect(r.h.source.noteCalls, hasLength(2));
+    await r.close();
+  });
+
   testWidgets('tema trocado duas vezes no meio: só o último aparece', (
     tester,
   ) async {

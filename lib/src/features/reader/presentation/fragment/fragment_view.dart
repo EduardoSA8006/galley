@@ -95,8 +95,9 @@ class FragmentView extends StatefulWidget {
   /// O que mostrar.
   final FragmentSource source;
 
-  /// O que mostrar enquanto o conteúdo não está pronto (`null`: nada).
-  final Widget? placeholder;
+  /// O que mostrar enquanto não há conteúdo. `loading`: ele está vindo;
+  /// `false` se falhou, se não existe ou se não há livro aberto.
+  final Widget Function(bool loading) placeholder;
 
   /// O que o fragmento é, no diagnóstico de falha.
   final String what;
@@ -132,11 +133,16 @@ class _FragmentViewState extends State<FragmentView> {
   int _loadToken = 0;
   bool _loading = false;
 
-  /// O último pedido não trouxe fragmento (não há o que mostrar, ou o worker
-  /// falhou): não pede de novo até a fonte, o controller ou o livro mudar.
-  bool _gaveUp = false;
+  /// O estilo e o tema ([_generationOf]) do último pedido que não trouxe
+  /// fragmento (não há o que mostrar, ou o worker falhou): não pede de novo
+  /// até eles, a fonte, o controller ou o livro mudarem.
+  (int, int)? _gaveUp;
 
+  /// O trabalho do conteúdo novo; o que falhou fica, para não recomeçar.
   FragmentJob? _job;
+
+  /// O trabalho de uma faixa que falta em [_shown].
+  FragmentJob? _stripJob;
   FragmentShown? _shown;
 
   /// O que saiu da tela no último quadro (liberado na próxima troca).
@@ -185,6 +191,9 @@ class _FragmentViewState extends State<FragmentView> {
         _unlisten();
         _listen();
       }
+    } else if (!widget.onlyVisible && (_job?.failed ?? false)) {
+      // A nota tenta de novo quando o app a reconstrói.
+      _cancelJob();
     }
   }
 
@@ -229,11 +238,12 @@ class _FragmentViewState extends State<FragmentView> {
   void _reset() {
     _loadToken++;
     _loading = false;
-    _gaveUp = false;
+    _gaveUp = null;
     _readingAsked = null;
     _visible = null;
     _linkNodesOf = null;
     _stripLinks.clear();
+    _cancelStripJob();
     _job?.cancel();
     final jobLayout = _job?.layout;
     _job = null;
@@ -297,7 +307,7 @@ class _FragmentViewState extends State<FragmentView> {
       if (area == null) return;
       final top = shown.layout.top;
       _visible = (area.top + top, area.bottom + top);
-      if (_job == null && _missingStrip(shown) != null ||
+      if (_stripJob == null && _missingStrip(shown) != null ||
           _farStrips(shown).isNotEmpty) {
         _onChange();
       }
@@ -350,7 +360,9 @@ class _FragmentViewState extends State<FragmentView> {
     for (final screens in const [0.0, 1.0]) {
       final (first, last) = _stripsAround(shown.layout, screens);
       for (var i = first; i <= last; i++) {
-        if (!shown.snapshots.containsKey(i)) return i;
+        if (!shown.snapshots.containsKey(i) && !shown.failed.contains(i)) {
+          return i;
+        }
       }
     }
     return null;
@@ -367,7 +379,8 @@ class _FragmentViewState extends State<FragmentView> {
   }
 
   /// Solta as faixas longe da parte à vista (depois do quadro que as tira da
-  /// tela) e monta a próxima que falta.
+  /// tela) e monta a próxima que falta. Também enquanto o conteúdo novo não
+  /// vem, ou se ele falhou: a tabela pode ser arrastada.
   void _syncStrips(NoteLayoutKit kit, FragmentShown shown) {
     final far = [for (final i in _farStrips(shown)) shown.snapshots.remove(i)!];
     if (far.isNotEmpty) {
@@ -377,18 +390,28 @@ class _FragmentViewState extends State<FragmentView> {
         }
       });
     }
-    if (_job?.extendsShown(shown) ?? false) return;
-    _cancelJob();
+    if (_stripJob != null) return;
     final strip = _missingStrip(shown);
     if (strip == null) return;
-    final job = _job = FragmentJob.strip(
+    final job = _stripJob = FragmentJob.strip(
       kit: kit,
       shown: shown,
       strip: strip,
       what: widget.what,
       onDone: _onJobDone,
+      onFailed: (job) {
+        if (!mounted || !identical(job, _stripJob)) return;
+        _stripJob = null;
+        shown.failed.add(strip);
+        _onChange();
+      },
     );
     kit.scheduler.addUrgentWork(job.slice);
+  }
+
+  void _cancelStripJob() {
+    _stripJob?.cancel();
+    _stripJob = null;
   }
 
   /// Confere o livro, o fragmento, a largura e o tema e começa o trabalho
@@ -409,6 +432,14 @@ class _FragmentViewState extends State<FragmentView> {
       }
     }
     if (kit == null) return;
+    _syncContent(kit, constraints);
+    final shown = _shown;
+    if (shown != null) _syncStrips(kit, shown);
+  }
+
+  /// Pede o fragmento ou começa o trabalho dele, se o que está na tela ou em
+  /// curso não serve.
+  void _syncContent(NoteLayoutKit kit, BoxConstraints constraints) {
     final source = widget.source;
     final input = source.cached(kit);
     if (input == null) {
@@ -423,19 +454,17 @@ class _FragmentViewState extends State<FragmentView> {
     final job = _job;
     final shown = _shown;
     if (job != null &&
-        !job.cancelled &&
-        !(shown != null && job.extendsShown(shown))) {
-      if (_serves(job.layout, input, width) &&
-          identical(job.context, context)) {
-        return;
-      }
+        (!job.cancelled || job.failed) &&
+        _serves(job.layout, input, width) &&
+        identical(job.context, context)) {
+      return;
     }
     if (shown != null &&
         _serves(shown.layout, input, width) &&
         identical(shown.context, context) &&
         (shown.colorGeneration == kit.colorGeneration ||
             kit.colorGeneration == 0)) {
-      _syncStrips(kit, shown);
+      _cancelJob();
       return;
     }
     _start(kit, input, config, context);
@@ -466,7 +495,9 @@ class _FragmentViewState extends State<FragmentView> {
     FragmentLayout? layout;
     if (shown != null && _serves(shown.layout, input, width)) {
       layout = shown.layout;
-    } else if (previous != null && _serves(previous.layout, input, width)) {
+    } else if (previous != null &&
+        !previous.failed &&
+        _serves(previous.layout, input, width)) {
       layout = previous.layout;
     }
     previous?.cancel();
@@ -490,20 +521,36 @@ class _FragmentViewState extends State<FragmentView> {
       range: (layout) => _stripsAround(layout, 0),
       bookBackground: widget.bookBackground,
       onDone: _onJobDone,
+      onFailed: (job) {
+        if (mounted && identical(job, _job)) _onChange();
+      },
     );
     kit.scheduler.addUrgentWork(job.slice);
   }
 
   void _onJobDone(FragmentJob job, FragmentShown shown) {
-    if (!mounted || !identical(job, _job)) {
+    final strip = identical(job, _stripJob);
+    if (!mounted || !strip && !identical(job, _job)) {
       shown.disposeParagraphs();
       return;
     }
-    _job = null;
-    final old = _shown;
-    if (old != null && job.extendsShown(old)) {
-      old.snapshots.addAll(shown.snapshots);
+    if (strip) {
+      _stripJob = null;
+      _shown!.snapshots.addAll(shown.snapshots);
     } else {
+      final old = _shown;
+      if (shown.layout.pages.isEmpty &&
+          (old?.layout.pages.isNotEmpty ?? false)) {
+        // O layout falhou (o paginador deixa o fragmento vazio e relata): fica
+        // o que estava.
+        job
+          ..cancel()
+          ..failed = true;
+        _onChange();
+        return;
+      }
+      _job = null;
+      _cancelStripJob();
       _shown = shown;
       if (old != null) _retire(old);
     }
@@ -513,28 +560,34 @@ class _FragmentViewState extends State<FragmentView> {
   /// Pede o fragmento (ainda não veio, ou deixou de valer: troca de estilo,
   /// LRU das notas); o conteúdo antigo fica até o novo ficar pronto.
   void _load(NoteLayoutKit kit) {
-    if (_loading || _gaveUp) return;
+    final generation = _generationOf(kit);
+    if (_loading || _gaveUp == generation) return;
     _loading = true;
     final token = ++_loadToken;
     final source = widget.source;
+    void done(ChapterInput? input) {
+      if (token != _loadToken) {
+        // Pedido superado (outra fonte, outro livro, vista fora da
+        // árvore): o fragmento que ele guardou não é de ninguém.
+        final current =
+            mounted &&
+            widget.source.identity == source.identity &&
+            identical(_kit, kit);
+        if (input != null && !current) source.release(kit);
+        return;
+      }
+      _loading = false;
+      _gaveUp = input == null ? generation : null;
+      _onChange();
+    }
+
     unawaited(
-      source.load(kit).then<void>((input) {
-        if (token != _loadToken) {
-          // Pedido superado (outra fonte, outro livro, vista fora da
-          // árvore): o fragmento que ele guardou não é de ninguém.
-          final current =
-              mounted &&
-              widget.source.identity == source.identity &&
-              identical(_kit, kit);
-          if (input != null && !current) source.release(kit);
-          return;
-        }
-        _loading = false;
-        if (input == null) _gaveUp = true;
-        _onChange();
-      }, onError: (Object _) {}),
+      source.load(kit).then<void>(done, onError: (Object _) => done(null)),
     );
   }
+
+  static (int, int) _generationOf(NoteLayoutKit kit) =>
+      (kit.session.styleGeneration, kit.colorGeneration);
 
   /// Pede o texto de leitura do capítulo do fragmento (os links dele).
   void _askReading(NoteLayoutKit kit, int spine) {
@@ -688,7 +741,11 @@ class _FragmentViewState extends State<FragmentView> {
       final kit = _kit;
       final pictures = _pictures;
       if (shown == null || kit == null || pictures == null || engine == null) {
-        return widget.placeholder ?? const SizedBox.shrink();
+        final loading =
+            kit != null &&
+            (_loading || _gaveUp == null) &&
+            !(_job?.failed ?? false);
+        return widget.placeholder(loading);
       }
       final locale = localeOfLanguageTag(kit.bookLanguage);
       final layout = shown.layout;

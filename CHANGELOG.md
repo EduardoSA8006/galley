@@ -22,6 +22,7 @@
 * Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 * Fixed the message of the `WorkerFailedException` that ends a search after an unexpected error being in Portuguese. It now starts with `Search failed:`.
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
+* Fixed `GalleyNoteView` staying on its `placeholder` when the text size or the page changed while the note was loading, and keeping the old text size forever after one failed update: it now tries again at the next change.
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
 
 ## 0.2.5

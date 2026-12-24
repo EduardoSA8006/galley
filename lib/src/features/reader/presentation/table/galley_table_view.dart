@@ -13,17 +13,42 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart'
+    show kDefaultPageBackground;
 import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
+import 'package:galley/src/features/reader/presentation/table/table_waiting.dart';
 import 'package:galley/src/features/reader/presentation/table/table_width.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 
 /// The content of [table] from the book open in [controller], at a readable
 /// width.
 ///
-/// It does not zoom, pan or close: put it in an `InteractiveViewer` with
-/// `constrained: false`, inside your own route. The width comes from the table
-/// and from the page of the reader, not from the space around this widget; a
-/// finite maximum width limits it.
+/// It does not zoom, pan or close: put it in an `InteractiveViewer`, inside
+/// your own route:
+///
+/// ```dart
+/// LayoutBuilder(
+///   builder: (context, viewport) => InteractiveViewer(
+///     constrained: false,
+///     maxScale: 8,
+///     child: ConstrainedBox(
+///       constraints: BoxConstraints(
+///         minWidth: viewport.maxWidth,
+///         minHeight: viewport.maxHeight,
+///       ),
+///       child: Center(
+///         child: GalleyTableView(controller: controller, table: table),
+///       ),
+///     ),
+///   ),
+/// )
+/// ```
+///
+/// The minimum size matters: an `InteractiveViewer` whose child is smaller
+/// than itself jumps to a larger scale at the first pinch.
+///
+/// The width comes from the table and from the page of the reader, not from the
+/// space around this widget; a finite maximum width limits it.
 ///
 /// Only taps on links are handled here; any other gesture is left to the app.
 class GalleyTableView extends StatefulWidget {
@@ -41,7 +66,12 @@ class GalleyTableView extends StatefulWidget {
   /// The table to show.
   final ReaderTable table;
 
-  /// Shown until the table is ready.
+  /// Shown until the table is ready, at the size of the visible area around
+  /// this widget. Without it, a small indicator in the colors of the reader's
+  /// theme appears if the wait is long.
+  ///
+  /// It stays if the table cannot be shown (the book is closed, the table is
+  /// not in it, or preparing it failed); the indicator goes away.
   final Widget? placeholder;
 
   @override
@@ -57,11 +87,23 @@ class _GalleyTableViewState extends State<GalleyTableView> {
     if (oldWidget.table != widget.table) _source = _TableSource(widget.table);
   }
 
+  Widget _waiting(bool loading) {
+    final paint = readerControllerDisposed(widget.controller)
+        ? null
+        : readerEngineOf(widget.controller).paintContext;
+    return TableWaiting(
+      loading: loading && paint != null,
+      color: Color(paint?.fallbackText ?? 0xFF000000),
+      background: Color(paint?.fallbackBackground ?? kDefaultPageBackground),
+      placeholder: widget.placeholder,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FragmentView(
     controller: widget.controller,
     source: _source,
-    placeholder: widget.placeholder,
+    placeholder: _waiting,
     what: 'table',
     consumeTaps: false,
     onlyVisible: true,
@@ -119,9 +161,13 @@ final class _TableSource implements FragmentSource {
       if (input == null) return null;
       TableMeasures? measures;
       if (token == _token && generation == kit.session.styleGeneration) {
-        final job = _measuring = _MeasureJob(kit, input, spine, page);
-        measures = await job.result;
-        if (identical(_measuring, job)) _measuring = null;
+        try {
+          final job = _measuring = _MeasureJob(kit, input, spine, page);
+          measures = await job.result;
+          if (identical(_measuring, job)) _measuring = null;
+        } on Object catch (e) {
+          _reportFailure(kit, e);
+        }
       }
       if (token != _token) {
         kit.releaseEpoch(input.styleEpoch);
@@ -191,6 +237,20 @@ LayoutConfig _tableConfig(
   enlargedTable: EnlargedTable(pageWidth: page.pageWidth, measures: measures),
 );
 
+void _reportFailure(NoteLayoutKit kit, Object e) {
+  try {
+    kit.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.error,
+        code: DiagnosticCodes.readerLayoutFailed,
+        message: 'Failed to lay out the table: $e',
+      ),
+    );
+  } on Object {
+    // Reportar não derruba a vista.
+  }
+}
+
 /// O fragmento em mãos: vale no livro ([kit]) e no estilo ([generation]) em
 /// que veio.
 final class _Loaded {
@@ -250,17 +310,7 @@ final class _MeasureJob {
       // Cancelada no meio, a falha é do cancelamento.
       if (_result.isCompleted) return false;
       cancel();
-      try {
-        kit.sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.error,
-            code: DiagnosticCodes.readerLayoutFailed,
-            message: 'Failed to lay out the table: $e',
-          ),
-        );
-      } on Object {
-        // Reportar não derruba a vista.
-      }
+      _reportFailure(kit, e);
     }
     return !_result.isCompleted;
   }

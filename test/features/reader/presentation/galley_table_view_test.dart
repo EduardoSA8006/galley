@@ -13,13 +13,17 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/table/galley_table_view.dart';
 import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
+import 'package:galley/src/features/reader/presentation/table/table_waiting.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -42,12 +46,17 @@ final class _Measurer implements TextMeasurer {
   final double microsPerChar;
   late final FakeTextMeasurer inner;
   bool broken = false;
+
+  /// Falha só no layout, com a largura já escolhida: medir passa.
+  bool brokenLayout = false;
   int calls = 0;
 
   @override
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
     calls++;
-    return broken ? throw StateError('quebrou') : inner.layout(spec, width);
+    return broken || brokenLayout && width.isFinite
+        ? throw StateError('quebrou')
+        : inner.layout(spec, width);
   }
 
   @override
@@ -588,8 +597,8 @@ void main() {
       return (r, at);
     }
 
-    /// As faixas montadas que cruzam a tela, de cima a baixo sem buraco.
-    void covered(WidgetTester tester) {
+    /// As faixas montadas cruzam a tela de cima a baixo sem buraco.
+    bool isCovered(WidgetTester tester) {
       final boxes = [
         for (final e in find.byType(GalleyPage).evaluate())
           tester.getRect(find.byWidget(e.widget)),
@@ -599,8 +608,10 @@ void main() {
       for (final b in boxes) {
         if (b.top <= y + 0.5 && b.bottom > y) y = b.bottom;
       }
-      expect(y, greaterThanOrEqualTo(math.min(600, view.bottom) - 0.5));
+      return y >= math.min(600, view.bottom) - 0.5;
     }
+
+    void covered(WidgetTester tester) => expect(isCovered(tester), isTrue);
 
     testWidgets('a altura e o texto do leitor de tela são os da tabela toda', (
       tester,
@@ -730,6 +741,177 @@ void main() {
       await r.settle();
       covered(tester);
       r.h.controller.engineAttach(700, 340);
+      await r.settle();
+      covered(tester);
+      await r.close();
+    });
+
+    testWidgets('arrastar enquanto a letra nova não vem: sem buraco e sem '
+        'guardar o que ficou longe', (tester) async {
+      final (r, at) = await open(tester);
+      final gate = r.h.source.holdTable = Completer<void>();
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      await r.settle();
+      expect(r.h.source.tableCalls, hasLength(2));
+      for (final y in [900.0, 2500.0, 5000.0]) {
+        at.value = Matrix4.translationValues(0, -y, 0);
+        await r.settle();
+        covered(tester);
+        expect(r.strips().length, lessThan(10));
+      }
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      gate.complete();
+      await r.settle();
+      covered(tester);
+      await r.close();
+    });
+
+    testWidgets('arrastar com o layout novo em curso: poucos quadros com '
+        'buraco', (tester) async {
+      final r = await _Rig.open(tester, body, css: css, microsPerChar: 60);
+      final at = TransformationController();
+      addTearDown(at.dispose);
+      await r.pump(
+        InteractiveViewer(
+          constrained: false,
+          transformationController: at,
+          child: r.view(await r.table('t')),
+        ),
+      );
+      await r.settle();
+      final before = r.strips().first.colorGeneration;
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      var y = 0.0;
+      var holes = 0;
+      var frames = 0;
+      bool old() => r.strips().any((s) => s.colorGeneration == before);
+      while (old()) {
+        if (frames % 40 == 0) {
+          y += 500;
+          at.value = Matrix4.translationValues(0, -y, 0);
+        }
+        await r.frame();
+        frames++;
+        if (old() && !isCovered(tester)) holes++;
+      }
+      expect(frames, greaterThan(100));
+      expect(holes, lessThan(frames / 4));
+      await r.settle();
+      covered(tester);
+      await r.close();
+    });
+
+    for (final fault in ['worker', 'medida', 'paginador']) {
+      testWidgets('a recarga falha ($fault): fica o que havia, sem buraco e '
+          'sem pedir quadro; a próxima troca tenta de novo', (tester) async {
+        final (r, at) = await open(tester);
+        final content = r.strips().first.content;
+        void broken(bool value) {
+          final error = value ? StateError('caiu') : null;
+          switch (fault) {
+            case 'worker':
+              r.h.source.tableError = error;
+            case 'medida':
+              r.measurer.broken = value;
+            case 'paginador':
+              readerNoteKitOf(r.h.controller)!.debugPaginatorError = error;
+          }
+        }
+
+        // O livro não pode falhar junto: só depois de ele se refazer.
+        final gate = r.h.source.holdTable = Completer<void>();
+        r.h.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.5),
+        );
+        if (fault == 'worker') broken(true);
+        await r.settle();
+        broken(true);
+        gate.complete();
+        r.h.source.holdTable = null;
+        await r.settle();
+        expect(r.strips().first.content, same(content));
+        final calls = r.h.source.tableCalls.length;
+        for (final y in [900.0, 5000.0]) {
+          at.value = Matrix4.translationValues(0, -y, 0);
+          await r.settle();
+          covered(tester);
+        }
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(r.h.source.tableCalls, hasLength(calls), reason: 'sem laço');
+        expect(tester.takeException(), isNull);
+        if (fault != 'worker') {
+          expect(
+            r.h.diagnostics(DiagnosticCodes.readerLayoutFailed),
+            hasLength(1),
+          );
+        }
+
+        broken(false);
+        r.h.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.25),
+        );
+        await r.settle();
+        expect(r.h.source.tableCalls, hasLength(calls + 1));
+        final gen = r.strips().first.content;
+        expect(gen, isNot(same(content)));
+        covered(tester);
+        await r.close();
+      });
+    }
+
+    testWidgets('o layout novo falha depois da medida: a tabela '
+        'fica, sem laço', (tester) async {
+      final (r, at) = await open(tester);
+      final content = r.strips().first.content;
+      final gate = r.h.source.holdTable = Completer<void>();
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      await r.settle();
+      r.measurer.brokenLayout = true;
+      gate.complete();
+      await r.settle();
+      expect(r.strips().first.content, same(content));
+      at.value = Matrix4.translationValues(0, -5000, 0);
+      await r.settle();
+      covered(tester);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      // A falha do layout e a do layout simples: uma tentativa.
+      expect(
+        r.h.diagnostics(DiagnosticCodes.layoutInternalError),
+        hasLength(2),
+      );
+      r.measurer.brokenLayout = false;
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.25),
+      );
+      await r.settle();
+      expect(r.strips().map((s) => s.content), isNot(contains(content)));
+      expect(r.h.source.tableCalls, hasLength(3));
+      covered(tester);
+      await r.close();
+    });
+
+    testWidgets('uma faixa que não monta não prende as outras nem pede '
+        'quadro', (tester) async {
+      final (r, at) = await open(tester);
+      final measured = r.h.measurer as TrackingMeasurer..brokenSpec = true;
+      at.value = Matrix4.translationValues(0, -3000, 0);
+      await r.settle();
+      // Cada faixa à vista e vizinha falha uma vez.
+      await r.settle();
+      await r.settle();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      final errors = measured.specErrors;
+      expect(errors, isPositive);
+      await r.settle();
+      expect(measured.specErrors, errors, reason: 'sem laço');
+      measured.brokenSpec = false;
+      at.value = Matrix4.translationValues(0, -6500, 0);
       await r.settle();
       covered(tester);
       await r.close();
@@ -889,6 +1071,358 @@ void main() {
       return !r.waiting;
     });
     await r.close();
+  });
+
+  group('épocas do fragmento:', () {
+    /// Épocas a mais que o livro sozinho, no fim do mesmo caminho.
+    Future<int> epochs(
+      WidgetTester tester,
+      Future<void> Function(_Rig r) path, {
+      required bool view,
+    }) async {
+      final r = await _Rig.open(
+        tester,
+        _wide(300, 300),
+        raw: true,
+        microsPerChar: 60,
+      );
+      if (view) await r.pumpFree(r.view(await r.table('t')));
+      // Parada no meio da medida.
+      r.measurer.calls = 0;
+      if (view) await r.until(() => r.measurer.calls > 0);
+      if (view) expect(r.waiting, isTrue);
+      await path(r);
+      await r.settle();
+      final n = r.h.inners.single.liveEpochs;
+      await r.close();
+      return n;
+    }
+
+    for (final (name, path, held)
+        in <(String, Future<void> Function(_Rig), int)>[
+          ('fechada no meio da medida', (r) => r.pumpFree(const SizedBox()), 0),
+          (
+            // Letra ou tela nova não serve: a fonte larga as épocas sozinha.
+            'margens trocadas no meio da medida',
+            (r) async => r.h.controller.layout = const GalleyLayout(
+              margins: PageInsets.all(40),
+            ),
+            1,
+          ),
+          ('a medida falha', (r) async => r.measurer.broken = true, 0),
+        ]) {
+      testWidgets(name, (tester) async {
+        final alone = await epochs(tester, path, view: false);
+        final open = await epochs(tester, path, view: true);
+        expect(open - alone, held);
+      });
+    }
+  });
+
+  group('links:', () {
+    const css = 'td{padding:0} p{margin:0}';
+    const body =
+        '<p id="alvo">Alvo.</p><table id="t"><tr><td><p>'
+        '<a href="#alvo">elo</a></p><p>texto bem mais comprido que o elo'
+        '</p></td></tr></table>';
+
+    testWidgets('ao lado do link, na mesma linha, o toque é do app', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, body, css: css);
+      final table = await r.table('t');
+      var outer = 0;
+      await r.pump(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => outer++,
+          child: InteractiveViewer(constrained: false, child: r.view(table)),
+        ),
+      );
+      await r.settle();
+      r.h.events.clear();
+      await tester.tapAt(const Offset(200, 10));
+      await r.settle();
+      expect(outer, 1);
+      expect(r.h.events.whereType<InternalLinkTapped>(), isEmpty);
+      await tester.tapAt(const Offset(66, 10));
+      await r.settle();
+      expect(outer, 1);
+      expect(r.h.events.whereType<InternalLinkTapped>(), hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('letra nova: a caixa do link acompanha', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _Rig.open(tester, body, css: css);
+      await r.show(r.view(await r.table('t')));
+      Size box() => find.semantics.byLabel('elo').evaluate().single.rect.size;
+      final before = box();
+      r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(2),
+      );
+      await r.settle();
+      expect(box().width, closeTo(2 * before.width, 1));
+      expect(box().height, greaterThan(before.height));
+      semantics.dispose();
+      await r.close();
+    });
+  });
+
+  group('na receita do dartdoc,', () {
+    /// A receita: igual à do dartdoc de `GalleyTableView`.
+    Widget recipe(Widget view, TransformationController at) => LayoutBuilder(
+      builder: (context, viewport) => InteractiveViewer(
+        constrained: false,
+        maxScale: 8,
+        transformationController: at,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: viewport.maxWidth,
+            minHeight: viewport.maxHeight,
+          ),
+          child: Center(child: view),
+        ),
+      ),
+    );
+
+    Future<void> pinch(WidgetTester tester, double factor) async {
+      const center = Offset(400, 300);
+      final a = await tester.startGesture(
+        center - const Offset(100, 0),
+        pointer: 1,
+      );
+      final b = await tester.startGesture(
+        center + const Offset(100, 0),
+        pointer: 2,
+      );
+      // O começo do gesto gasta a folga do reconhecedor.
+      for (var i = 1; i <= 10; i++) {
+        final d = 100 + 100 * (factor - 1) * i / 10;
+        await a.moveTo(center - Offset(d, 0));
+        await b.moveTo(center + Offset(d, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await a.up();
+      await b.up();
+      await tester.pumpAndSettle();
+    }
+
+    String cells(int n, int rows) =>
+        '<tr>${'<td>palavra</td>' * n}</tr>' * rows;
+    for (final (name, table, css, small) in [
+      ('baixa e larga', '<table id="t">${cells(40, 2)}</table>', '', false),
+      ('estreita', '<table id="t">${cells(1, 80)}</table>', '', false),
+      ('de uma célula', '<table id="t">${cells(1, 1)}</table>', '', true),
+      ('grande', '<table id="t">${cells(40, 80)}</table>', '', false),
+      (
+        'da direita para a esquerda',
+        '<table id="t" dir="rtl">${cells(3, 2)}</table>',
+        '',
+        true,
+      ),
+    ]) {
+      for (final direction in TextDirection.values) {
+        testWidgets('tabela $name (${direction.name}): a pinça de 5% muda 5%', (
+          tester,
+        ) async {
+          final r = await _Rig.open(tester, table, css: css);
+          final at = TransformationController();
+          addTearDown(at.dispose);
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: direction,
+              child: recipe(r.view(await r.table('t')), at),
+            ),
+          );
+          await r.settle();
+          expect(r.waiting, isFalse);
+          final rect = tester.getRect(find.byType(GalleyTableView));
+          const screen = Size(800, 600);
+          expect(
+            rect.left,
+            closeTo(math.max(0, (screen.width - rect.width) / 2), 0.01),
+          );
+          expect(
+            rect.top,
+            closeTo(math.max(0, (screen.height - rect.height) / 2), 0.01),
+          );
+          expect(rect.width < 800 && rect.height < 600, small);
+
+          double scale() => at.value.getMaxScaleOnAxis();
+          await pinch(tester, 1.05);
+          expect(scale(), inInclusiveRange(1.0, 1.06));
+          await pinch(tester, 0.95);
+          expect(scale(), inInclusiveRange(0.89, 1.06));
+          await pinch(tester, 2);
+          expect(scale(), inInclusiveRange(1.5, 2.2));
+          await r.settle();
+          await r.close();
+        });
+      }
+    }
+  });
+
+  group('na espera,', () {
+    Finder inView(Type t) => find.descendant(
+      of: find.byType(GalleyTableView),
+      matching: find.byType(t),
+    );
+
+    for (final (name, wrap) in <(String, Widget Function(Widget))>[
+      (
+        'num InteractiveViewer',
+        (c) => InteractiveViewer(constrained: false, child: c),
+      ),
+      (
+        'na receita do dartdoc',
+        (c) => InteractiveViewer(
+          constrained: false,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 500, minHeight: 400),
+            child: Center(child: c),
+          ),
+        ),
+      ),
+      ('numa rolagem', (c) => SingleChildScrollView(child: c)),
+      ('com o tamanho dado', (c) => c),
+    ]) {
+      testWidgets('o placeholder tem a área visível: $name', (tester) async {
+        final r = await _Rig.open(tester, _wide(5, 5));
+        r.h.source.holdTable = Completer<void>();
+        final table = await r.table('t');
+        const dot = Key('ponto');
+        for (final child in [
+          const Center(child: SizedBox(key: dot, width: 10, height: 10)),
+          const SizedBox.expand(key: dot),
+        ]) {
+          await tester.pumpWidget(
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 500,
+                  height: 400,
+                  child: wrap(
+                    GalleyTableView(
+                      controller: r.h.controller,
+                      table: table,
+                      placeholder: child,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          expect(tester.getCenter(find.byKey(dot)), const Offset(250, 200));
+        }
+        r.h.source.holdTable!.complete();
+        await r.settle();
+        await r.close();
+      });
+    }
+
+    testWidgets('sem placeholder: o indicador, na cor do tema, só depois de '
+        '300 ms; some com a tabela', (tester) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      r.h.controller.preferences = _dark;
+      await r.settle();
+      final gate = r.h.source.holdTable = Completer<void>();
+      final table = await r.table('t');
+      await r.pumpFree(
+        GalleyTableView(controller: r.h.controller, table: table),
+      );
+      await tester.pump(const Duration(milliseconds: 290));
+      expect(inView(TableSpinner), findsNothing);
+      await tester.pump(const Duration(milliseconds: 20));
+      final spinner = tester.widget<TableSpinner>(inView(TableSpinner));
+      expect(spinner.color.toARGB32(), 0xFFEEEEEE);
+      expect(spinner.background.toARGB32(), 0xFF101010);
+      expect(tester.getCenter(inView(TableSpinner)), const Offset(400, 300));
+      gate.complete();
+      await r.settle();
+      expect(inView(TableSpinner), findsNothing);
+      expect(r.strips(), isNotEmpty);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await r.close();
+    });
+
+    testWidgets('sem placeholder: pronta antes de 300 ms, nada pisca', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      await r.pumpFree(
+        GalleyTableView(controller: r.h.controller, table: await r.table('t')),
+      );
+      while (r.strips().isEmpty) {
+        await r.frame();
+        expect(inView(TableSpinner), findsNothing);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(inView(TableSpinner), findsNothing);
+      await r.close();
+    });
+
+    testWidgets('com as animações do sistema desligadas, o indicador fica '
+        'parado', (tester) async {
+      final r = await _Rig.open(tester, _wide(5, 5));
+      r.h.source.holdTable = Completer<void>();
+      final table = await r.table('t');
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: GalleyTableView(controller: r.h.controller, table: table),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 310));
+      await tester.pump();
+      expect(inView(TableSpinner), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      r.h.source.holdTable!.complete();
+      await r.settle();
+      await r.close();
+    });
+
+    for (final fault in ['worker', 'medida', 'paginador', 'livro fechado']) {
+      testWidgets('falhou ($fault): o indicador some e nada mais pede quadro', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, _wide(5, 5));
+        final table = await r.table('t');
+        final gate = r.h.source.holdTable = Completer<void>();
+        if (fault == 'worker') r.h.source.tableError = StateError('caiu');
+        await r.pumpFree(
+          GalleyTableView(controller: r.h.controller, table: table),
+        );
+        await tester.pump(const Duration(milliseconds: 310));
+        await tester.pump();
+        if (fault != 'worker') expect(inView(TableSpinner), findsOneWidget);
+        if (fault == 'medida') r.measurer.broken = true;
+        if (fault == 'paginador') {
+          readerNoteKitOf(r.h.controller)!.debugPaginatorError = StateError(
+            'caiu',
+          );
+        }
+        if (fault == 'livro fechado') r.h.controller.dispose();
+        gate.complete();
+        await r.settle();
+        await tester.pump(const Duration(seconds: 1));
+        expect(inView(TableSpinner), findsNothing);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+        if (fault == 'livro fechado') {
+          await tester.pumpWidget(const SizedBox());
+        } else {
+          await r.close();
+        }
+      });
+    }
   });
 
   group('atrás da tabela, o fundo que ela tinha no livro:', () {

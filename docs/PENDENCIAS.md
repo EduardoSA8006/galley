@@ -2719,8 +2719,17 @@ própria.
   corta em faixas (`_emitPage` e `_strips`), a mesma do leitor na rolagem
   contínua, e cresce na proporção do tamanho. O R2/R3 da rolagem progressiva
   pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
-  espera, a vista mostra o `placeholder` do app (sem ele, nada) e pode ser
-  fechada.
+  espera, a vista mostra o `placeholder` do app (sem ele, um indicador) e pode
+  ser fechada.
+- **Célula com dezenas de milhares de palavras:** a medida é uma caixa de texto
+  por unidade de trabalho, sem dividir, e a tela trava enquanto ela dura. Só o
+  `TextPainter` levou 27 ms para 10 mil palavras e 352 ms para 100 mil (PC,
+  JIT). É do motor, anterior à vista: o parágrafo gigante fora de tabela tem o
+  mesmo custo. A saída seria medir o parágrafo por trechos.
+- **Falha igual à espera para o app:** se a tabela não pode ser mostrada, o
+  `placeholder` do app fica, como na `GalleyNoteView`, e só sai um diagnóstico;
+  o indicador padrão some. Proposta para o PR 6b: `errorBuilder` na vista (e na
+  da nota), chamado quando a tabela não vem.
 - **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
   refeito, e a vista segue com a largura da página antiga até ele voltar.
 

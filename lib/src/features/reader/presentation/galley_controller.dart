@@ -258,7 +258,15 @@ final class NoteLayoutKit {
     ChapterInput input,
     int spine,
     LayoutConfig config,
-  ) => _paginatorFor(input, spine, config);
+  ) {
+    final error = debugPaginatorError;
+    if (error != null) throw error;
+    return _paginatorFor(input, spine, config);
+  }
+
+  /// Se dado, [paginatorFor] lança isto.
+  @visibleForTesting
+  Object? debugPaginatorError;
 }
 
 /// [input] sem as margens do `@page` (a nota não é uma página do livro).

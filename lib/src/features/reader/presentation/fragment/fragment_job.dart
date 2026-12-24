@@ -176,6 +176,9 @@ final class FragmentShown {
   /// As faixas montadas, pela posição no layout.
   final Map<int, PageSnapshot> snapshots;
 
+  /// As faixas que não montaram: não são tentadas de novo neste conteúdo.
+  final Set<int> failed = {};
+
   /// O tema da pintura.
   final PagePaintContext context;
 
@@ -209,8 +212,9 @@ final class FragmentJob {
     required this.what,
     required this.range,
     required this.onDone,
+    required this.onFailed,
     this.bookBackground = false,
-  }) : _shown = null;
+  });
 
   /// Trabalho parado que monta só a faixa [strip] do que já está na tela.
   FragmentJob.strip({
@@ -219,16 +223,14 @@ final class FragmentJob {
     required int strip,
     required this.what,
     required this.onDone,
-  }) : _shown = shown,
-       bookBackground = false,
+    required this.onFailed,
+  }) : bookBackground = false,
        layout = shown.layout,
        context = shown.context,
        serial = shown.serial,
        range = ((_) => (strip, strip)),
        _colors = shown.colors,
        _colorGeneration = shown.colorGeneration;
-
-  final FragmentShown? _shown;
 
   /// O que o trabalho usa do livro.
   final NoteLayoutKit kit;
@@ -257,8 +259,11 @@ final class FragmentJob {
   /// de uma faixa ([FragmentJob.strip]), só com ela.
   final void Function(FragmentJob job, FragmentShown shown) onDone;
 
-  /// Monta uma faixa de [shown], que já está na tela.
-  bool extendsShown(FragmentShown shown) => identical(_shown, shown);
+  /// O trabalho falhou e parou; não é chamado se ele foi cancelado antes.
+  final void Function(FragmentJob job) onFailed;
+
+  /// Parou porque falhou: o mesmo pedido falharia de novo.
+  bool failed = false;
 
   /// O trabalho parou: nada mais é feito nem entregue.
   bool cancelled = false;
@@ -298,8 +303,11 @@ final class FragmentJob {
         if (clock.elapsedMicros - start >= budget) return true;
       }
     } on Object catch (e) {
+      // Cancelado no meio, a falha é do cancelamento.
+      if (cancelled) return false;
       // A vista fica no que estava (ou no `placeholder`); nada lança.
       cancel();
+      failed = true;
       try {
         kit.sink.report(
           Diagnostic(
@@ -311,6 +319,7 @@ final class FragmentJob {
       } on Object {
         // Reportar não derruba a vista.
       }
+      onFailed(this);
     }
     return false;
   }

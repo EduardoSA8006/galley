@@ -364,7 +364,14 @@ contrato.
 ancestrais por cima. Sem isso, a letra clara de um quadro escuro sumia. É só pintura: nenhuma decisão de layout o lê.
 
 **Estados.** `placeholder` até ficar pronta, sem livro aberto ou com o controller descartado. Mudança de tema, estilo
-ou fonte mantém o conteúdo antigo até o novo ficar pronto.
+ou fonte mantém o conteúdo antigo até o novo ficar pronto. **(Coordenador, 2026-12-24)** O `placeholder` recebe o tamanho
+da área visível. Sem ele, um indicador na cor do tema aparece depois de 300 ms e some se a tabela não puder ser mostrada.
+Enquanto o conteúdo novo não vem, ou se ele falhar, o antigo pode ser arrastado sem buraco; a próxima troca de letra,
+página ou tema tenta de novo.
+
+**Contêiner (coordenador, 2026-12-24).** Um `InteractiveViewer` com filho menor que ele salta para uma escala maior na
+primeira pinça. A receita do dartdoc dá ao filho no mínimo o tamanho da área visível e centra a tabela; o exemplo e o guia
+do PR 6b usam a mesma, com uma folga em volta para o texto não encostar na borda.
 
 **Toques.** Links emitem os mesmos eventos, com `fromTable: true`; o Galley não navega. A vista usa um
 reconhecedor que **só aceita o ponteiro sobre um link**; todo o resto fica para o app. Um `GestureDetector` comum, como
