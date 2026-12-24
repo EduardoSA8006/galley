@@ -1,0 +1,359 @@
+// A rolagem com o capítulo ainda em montagem (spec da rolagem progressiva,
+// §§3, 4 e 7): o texto pronto não se move enquanto o resto chega, o topo além
+// dele não é posição de leitura, e o fim provisório não é fim. As fatias são
+// contadas pelo driver falso; nada de tempo de parede.
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+
+import '../../../support/controller_harness.dart';
+import '../../../support/reader_fixture.dart';
+
+const double _h = 600;
+
+GalleyLayout _layout({double side = 24}) => GalleyLayout(
+  mode: ReadingMode.scroll,
+  margins: PageInsets(left: side, right: side, top: 24, bottom: 24),
+);
+
+/// O leitor sobre um livro de capítulos com [sizes] parágrafos de `lines`
+/// linhas (2, se não vier).
+class _Reader {
+  _Reader(this.tester, this.h);
+
+  final WidgetTester tester;
+  final ControllerHarness h;
+
+  static Future<_Reader> open(
+    WidgetTester tester,
+    List<int> sizes, {
+    int at = 0,
+    int lines = 2,
+    double inset = 0,
+  }) async {
+    tester.view
+      ..physicalSize = const Size(400, _h)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final book = (await tester.runAsync(
+      () => readerBook(
+        chapters: sizes.length,
+        css: 'body{margin:0} p{margin:0 0 8px}',
+        body: (s) => '<p>${wordsForLines(lines)}</p>' * sizes[s],
+      ),
+    ))!;
+    final h = ControllerHarness(layout: _layout(), trackMeasurer: true)
+      ..settler = tester.pump;
+    final r = _Reader(tester, h);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: MediaQueryData(
+            size: const Size(400, _h),
+            padding: EdgeInsets.only(top: inset),
+          ),
+          child: GalleyReader(controller: h.controller),
+        ),
+      ),
+    );
+    final opened = h.controller.open(book, at: DocumentPosition(at, 0, 0));
+    for (var i = 0; i < 5000 && h.state.status is! ReaderReady; i++) {
+      await tester.pump();
+      await h.driver.urgentUpTo(1);
+    }
+    await opened;
+    await r.frame();
+    return r;
+  }
+
+  BookPaginator get paginator => h.engine.paginator!;
+
+  RenderGalleyScrollSliver get sliver =>
+      tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+  ScrollPosition get scroll =>
+      tester.state<ScrollableState>(find.byType(Scrollable)).position;
+
+  /// Um quadro e o relatório dele, sem fatia nenhuma.
+  Future<void> frame() => tester.pump(const Duration(milliseconds: 16));
+
+  /// Um quadro com [urgent] fatias urgentes e [background] de fundo.
+  Future<void> tick({int urgent = 1, int background = 0}) async {
+    await h.driver.urgentUpTo(urgent);
+    await h.driver.backgroundOnly(slices: background);
+    await frame();
+  }
+
+  /// Quadros até [done], conferindo [each] em cada um.
+  Future<void> until(
+    bool Function() done, {
+    void Function()? each,
+    int background = 1,
+  }) async {
+    for (var i = 0; !done(); i++) {
+      if (i > 3000) fail('não terminou');
+      await tick(background: background);
+      each?.call();
+    }
+  }
+
+  /// A rolagem do usuário até [pixels] e o repouso dela.
+  Future<void> scrollTo(double pixels) async {
+    scroll.jumpTo(pixels);
+    await frame();
+    await tester.pump(const Duration(milliseconds: 300));
+    await frame();
+  }
+
+  /// Onde a faixa ([spine], [local]) está na tela, ou `null` fora dela.
+  double? topOf(int spine, int local) {
+    for (final (k, rect) in sliver.visibleRects) {
+      if (k.spine == spine && k.local == local) return rect.top;
+    }
+    return null;
+  }
+
+  double get ready => paginator.partialScrollOf(0)!.extent;
+
+  List<T> events<T extends ReaderEvent>() => h.events.whereType<T>().toList();
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+void main() {
+  setUp(() => BookPaginator.debugProgressiveScroll = true);
+  tearDown(() => BookPaginator.debugProgressiveScroll = false);
+
+  group('altura', () {
+    testWidgets('o texto aparece com o capítulo em montagem e não se move até '
+        'ele completar', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      expect(r.paginator.index.isComplete(0), isFalse);
+      expect(r.sliver.visibleStrips, isNotEmpty);
+      await r.scrollTo(250);
+      final top = r.topOf(0, 0);
+      expect(top, -250);
+      await r.until(
+        () => r.paginator.index.isComplete(0),
+        each: () => expect(r.topOf(0, 0), top),
+      );
+      await r.frame();
+      expect(r.topOf(0, 0), top);
+      expect(r.sliver.debugUncoveredPaint, isNull);
+      await r.close();
+    });
+
+    testWidgets('topo no esqueleto: o texto entra no lugar, sem mover a '
+        'rolagem', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final at = r.ready + 1000;
+      await r.scrollTo(at);
+      expect(r.sliver.visibleStrips, isEmpty);
+      expect(r.sliver.debugUncoveredPaint, StripPaint.genericSkeleton);
+      await r.until(
+        () => r.sliver.visibleStrips.isNotEmpty,
+        each: () => expect(r.scroll.pixels, at),
+      );
+      expect(r.paginator.index.isComplete(0), isFalse);
+      await r.close();
+    });
+
+    testWidgets('esqueleto no topo e o capítulo seguinte na tela: o texto '
+        'dele não se move quando o de cima completa', (tester) async {
+      final r = await _Reader.open(tester, [800, 60, 5]);
+      final model = r.sliver.strips!.model;
+      await r.scrollTo(model.offsetOf(1) - 200);
+      expect(r.sliver.visibleStrips, isEmpty);
+      await r.until(() => r.topOf(1, 0) != null);
+      expect(r.paginator.index.isComplete(0), isFalse);
+      final top = r.topOf(1, 0);
+      final before = model.extentOf(0);
+      await r.until(
+        () => r.paginator.index.isComplete(0),
+        each: () => expect(r.topOf(1, 0), closeTo(top!, 1e-6)),
+      );
+      await r.frame();
+      expect(model.extentOf(0), isNot(before), reason: 'controle');
+      expect(r.topOf(1, 0), closeTo(top!, 1e-6));
+      await r.close();
+    });
+
+    testWidgets('último capítulo, topo no fim do que está pronto: completar '
+        'não encolhe a rolagem sob o leitor', (tester) async {
+      final r = await _Reader.open(tester, [90]);
+      expect(r.paginator.index.isComplete(0), isFalse);
+      await r.scrollTo(r.ready - 20);
+      final top = r.topOf(0, r.sliver.visibleStrips.first.local);
+      final key = r.sliver.visibleStrips.first;
+      await r.until(
+        () => r.paginator.index.isComplete(0),
+        each: () => expect(r.topOf(0, key.local), top),
+      );
+      await r.frame();
+      expect(r.topOf(0, key.local), top);
+      await r.close();
+    });
+
+    testWidgets('faixas da vista: nenhuma além das prontas do capítulo do '
+        'topo; as do seguinte, sim', (tester) async {
+      final r = await _Reader.open(tester, [800, 60, 5]);
+      final strips = r.sliver.strips!;
+      final start = strips.model.offsetOf(1);
+      expect(strips.stripsIn(start - 300, start), isEmpty);
+      await r.scrollTo(start - 200);
+      await r.until(() => strips.countOf(1) > 0);
+      expect(
+        strips.stripsIn(start - 300, start + 10).map((k) => (k.spine, k.local)),
+        [(1, 0)],
+      );
+      final near = strips.nearest(0)!;
+      expect((near.spine, near.local), (0, strips.countOf(0) - 1));
+      await r.close();
+    });
+  });
+
+  group('posição', () {
+    testWidgets('topo no esqueleto: a posição fica na última exata; o texto '
+        'chega e sai um PageChanged e um PositionSettled', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final state = r.h.state;
+      r.h.events.clear();
+      await r.scrollTo(r.ready + 30 * _h);
+      for (var i = 0; i < 3; i++) {
+        await r.tick();
+      }
+      expect(r.sliver.visibleStrips, isEmpty);
+      expect(r.h.state.position, state.position);
+      expect(r.h.state.resumePosition, state.resumePosition);
+      expect(r.h.state.page, state.page);
+      expect(r.events<PageChanged>(), isEmpty);
+      expect(r.events<PositionSettled>(), isEmpty);
+      await r.until(() => r.paginator.index.isComplete(0));
+      await r.frame();
+      expect(r.events<PageChanged>(), hasLength(1));
+      expect(r.events<PageChanged>().single.origin, PageChangeOrigin.gesture);
+      expect(r.events<PositionSettled>(), hasLength(1));
+      expect(r.h.state.resumePosition! > state.resumePosition!, isTrue);
+      expect(r.h.state.position, r.h.state.resumePosition);
+      await r.close();
+    });
+
+    // Parágrafos longos: a altura real fica abaixo da estimada, e o fim
+    // provisório vira o fim de verdade. Curtos: ela passa da estimada, e o
+    // leitor fica à mesma distância do começo, antes do fim.
+    for (final (name, size, lines) in [
+      ('menor que a estimada', 80, 20),
+      ('maior que a estimada', 800, 2),
+    ]) {
+      testWidgets('fim provisório do livro não é fim, com a altura real '
+          '$name', (tester) async {
+        final r = await _Reader.open(tester, [size], lines: lines);
+        final shorter = lines > 2;
+        final resume = r.h.state.resumePosition;
+        final model = r.sliver.strips!.model;
+        r.h.events.clear();
+        await r.scrollTo(r.scroll.maxScrollExtent);
+        final at = r.scroll.pixels;
+        for (var i = 0; i < 3; i++) {
+          await r.tick();
+        }
+        expect(r.paginator.index.isComplete(0), isFalse);
+        final before = model.extentOf(0);
+        expect(r.h.state.isLastPage, isFalse);
+        expect(r.h.state.progress, lessThan(1));
+        expect(r.h.state.pagesLeftInChapter, isNull);
+        expect(r.h.state.resumePosition, resume);
+        expect(r.events<PositionSettled>(), isEmpty);
+        expect(r.events<BookEndReached>(), isEmpty);
+        await r.until(() => r.paginator.index.isComplete(0));
+        await r.frame();
+        expect(model.extentOf(0) < before, shorter, reason: 'controle');
+        // Sem gesto novo.
+        expect(r.events<PositionSettled>(), hasLength(1));
+        if (shorter) {
+          expect(r.scroll.pixels, closeTo(r.scroll.maxScrollExtent, 0.5));
+          expect(r.events<BookEndReached>(), hasLength(1));
+          expect(
+            r.h.events.lastIndexWhere((e) => e is PositionSettled),
+            lessThan(r.h.events.indexWhere((e) => e is BookEndReached)),
+          );
+        } else {
+          expect(r.scroll.pixels, at);
+          expect(r.events<BookEndReached>(), isEmpty);
+        }
+        expect(r.h.state.isLastPage, shorter);
+        await r.close();
+      });
+    }
+
+    testWidgets('esqueleto no topo, o capítulo seguinte na tela: ele ganha '
+        'texto e os pedidos saem, sem evento nem posição nova', (tester) async {
+      final r = await _Reader.open(tester, [800, 60, 5]);
+      final state = r.h.state;
+      r.h.events.clear();
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(1) - 200);
+      expect(r.h.engine.session!.debugDemands.map((d) => d.spine), contains(1));
+      await r.until(() => r.topOf(1, 0) != null);
+      await r.until(
+        () =>
+            r.h.engine.pages!.snapshotOf(r.sliver.visibleStrips.first) != null,
+      );
+      expect(r.paginator.index.isComplete(0), isFalse);
+      expect(r.events<PageChanged>(), isEmpty);
+      expect(r.events<PositionSettled>(), isEmpty);
+      expect(r.h.state.position, state.position);
+      expect(r.h.state.page, state.page);
+      expect(r.h.engine.session!.topUnknown, isTrue);
+      await r.until(() => r.paginator.index.isComplete(0));
+      await r.frame();
+      expect(r.events<PageChanged>(), hasLength(1));
+      expect(r.h.state.position!.spineIndex, 0);
+      await r.close();
+    });
+
+    testWidgets('goTo além do que está pronto espera na tela atual e pousa '
+        'na linha certa', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final node = r.paginator.positionOf(2).node;
+      final target = DocumentPosition(0, node * 8, 0);
+      expect(r.paginator.pageOf(target), isNull);
+      final done = r.h.controller.goTo(target);
+      await r.tick();
+      expect(r.scroll.pixels, 0);
+      await r.until(() => r.scroll.pixels > 0);
+      await done;
+      expect(r.paginator.index.isComplete(0), isFalse);
+      final page = r.paginator.pageOf(target)!;
+      expect(r.sliver.visibleStrips.map((k) => k.local), contains(page));
+      await r.close();
+    });
+
+    testWidgets('com o topo no esqueleto, goTo à posição de antes volta a '
+        'ela', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final before = r.h.state.position!;
+      await r.scrollTo(r.ready + 30 * _h);
+      final back = r.h.controller.goTo(before);
+      await r.tick();
+      await r.frame();
+      await back;
+      expect(r.h.engine.session!.topUnknown, isFalse);
+      expect(r.scroll.pixels, 0);
+      expect(r.h.state.position, before);
+      await r.close();
+    });
+  });
+}
