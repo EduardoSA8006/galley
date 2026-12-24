@@ -23,6 +23,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:galley/src/features/layout/domain/attached_note.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/overflow_word.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -189,6 +190,11 @@ final class ParagraphLayout {
 /// devolve `null`, fica o corte do medidor. A escolha só depende do começo
 /// da linha e do slot, então não muda com o pedaço medido. Um grafema nunca
 /// é partido.
+///
+/// Ao lado de uma nota (`vertical-align`) o medidor sempre permite quebra; a
+/// linha que a separaria do texto a que está colada termina na quebra
+/// anterior, e a palavra desce com ela. Se as duas não cabem numa linha, a
+/// palavra é partida por [overflow].
 ///
 /// [InlineParagraph.noWrap]: mede sem limite de largura (só as quebras
 /// forçadas valem); a linha pode passar do slot. O alinhamento das linhas
@@ -564,6 +570,10 @@ _Strong _strongClass(int cp) {
   return _Strong.ltr;
 }
 
+/// Fim escolhido para uma linha: a medida dela até ali e, se termina numa
+/// sílaba, a largura do hífen.
+typedef _Cut = ({int at, LineInfo info, double? hyphen});
+
 /// Largura (ou altura) utilizável: NaN e negativos valem 0.
 double _sanitize(double width) => width.isNaN || width < 0 ? 0 : width;
 
@@ -595,6 +605,9 @@ final class _LineLayouter {
   final _SpecSource src;
   final String text;
   final int n;
+
+  /// Há texto com `vertical-align`, que o medidor separa do que o cerca.
+  bool get _noted => p.shifted.isNotEmpty;
 
   final List<MeasuredParagraph> pieces = [];
   final List<LaidLine> lines = [];
@@ -842,6 +855,13 @@ final class _LineLayouter {
         _cut();
         return next;
       }
+      if (_noted && !unbounded) {
+        final end = _keepNote(piece, i, lineStart, lineEnd, left, width, map);
+        if (end != null) {
+          _cut();
+          return end;
+        }
+      }
       if (!unbounded && _holdsOnlySpace(lineStart, lineEnd)) {
         final end = _fillBlank(piece, i, lineStart, lineEnd, left, width, map);
         if (end != null) {
@@ -1077,6 +1097,26 @@ final class _LineLayouter {
         return at;
       }
     }
+    var cut = _chooseCut(start, end, width, map, opening: opening);
+    if (cut != null && _noted && _tearsNote(cut.at)) {
+      cut = _cutBeforeNote(start, cut.at, width, map) ?? cut;
+    }
+    if (cut == null) return null;
+    push(cut.at, cut.info, hyphen: cut.hyphen);
+    return cut.at;
+  }
+
+  /// Onde a linha `[start, end)`, cortada no meio de uma palavra, deve
+  /// terminar; `null` se em [end] mesmo. Com [attached], [end] é onde começa
+  /// a nota colada à palavra, que desce com o fim dela.
+  _Cut? _chooseCut(
+    int start,
+    int end,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map, {
+    bool opening = false,
+    bool attached = false,
+  }) {
     var cut = opening ? _lastFit(start, end, width, map) : end;
     if (opening && !cutsWord(text, cut)) return null;
     while (splitsGrapheme(text, cut)) {
@@ -1084,8 +1124,12 @@ final class _LineLayouter {
     }
     // O primeiro grafema da linha fica inteiro, mesmo passando dela.
     if (cut <= start) cut = graphemeEnd(text, start);
-    final rule = cutsWord(text, cut) ? overflow?.call(cut) : null;
-    if (opening && rule == null) return null;
+    final rule = attached
+        ? overflow?.call(cut - 1)
+        : cutsWord(text, cut)
+        ? overflow?.call(cut)
+        : null;
+    if ((opening || attached) && rule == null) return null;
     if (rule != null) {
       final h = rule.hyphenator;
       final word = h == null ? null : syllablesAt(text, cut, h);
@@ -1096,30 +1140,215 @@ final class _LineLayouter {
           final info = _measureLine(start, point, map);
           final hyphen = _hyphenWidth(_styleFor(point - 1, map));
           if (info.width + hyphen > width + _epsilon) continue;
-          push(point, info, hyphen: hyphen);
-          return point;
+          return (at: point, info: info, hyphen: hyphen);
         }
         if (opening) return null;
         // Só a notação colada ao fim (`[1]`) não cabe: a palavra fica inteira.
         final notation = word.notation;
-        if (notation > start && notation <= cut) {
-          push(notation, _measureLine(start, notation, map));
-          return notation;
+        if (!attached && notation > start && notation <= cut) {
+          return _cutAt(start, notation, map);
         }
         // Nenhuma cabe no que sobra da linha: a palavra começa na seguinte,
         // com a pontuação que a abre, se há mais do que ela na linha.
         for (final at in [beforeOpening(text, word.start), word.start]) {
-          if (!hasTextBefore(text, start, at)) continue;
-          push(at, _measureLine(start, at, map));
-          return at;
+          if (hasTextBefore(text, start, at)) return _cutAt(start, at, map);
         }
       }
       cut = characterCut(text, start, cut);
       if (opening && cut < end + 2) return null;
     }
     if (cut == end) return null;
-    push(cut, _measureLine(start, cut, map));
-    return cut;
+    return _cutWithin(start, cut, width, map, attached: attached);
+  }
+
+  /// O corte em [at], no meio de uma palavra, recuado até a linha caber em
+  /// [width]: numa escrita cursiva (árabe), a última letra antes do corte toma
+  /// a forma final, mais larga que a que o medidor viu na palavra inteira.
+  _Cut _cutWithin(
+    int start,
+    int at,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map, {
+    bool attached = false,
+  }) {
+    final first = _cutAt(start, at, map);
+    var cut = first;
+    for (var i = 0; i < _maxFitSteps; i++) {
+      if (cut.info.width <= width + _epsilon) return cut;
+      final to = graphemeStart(text, cut.at);
+      if (to <= start || !hasTextBefore(text, start, to)) break;
+      if (_noted && _tearsNote(to)) {
+        return (attached ? null : _cutBeforeNote(start, to, width, map)) ??
+            first;
+      }
+      cut = _cutAt(start, to, map);
+    }
+    return first;
+  }
+
+  static const int _maxFitSteps = 8;
+
+  _Cut _cutAt(int start, int at, TextStyleSpec Function(TextStyleSpec)? map) =>
+      (at: at, info: _measureLine(start, at, map), hyphen: null);
+
+  // -------------------------------------------------------------- notas
+
+  /// As notas ao lado das quais a linha termina em [end], sem espaço antes; no
+  /// caso comum o último caractere, um espaço, decide.
+  NoteCluster? _notesAt(int end) {
+    if (end <= 0 || end >= n) return null;
+    final before = text.codeUnitAt(end - 1);
+    if (before == _space) return null;
+    if (!_besideMark(before) && !_besideMark(text.codeUnitAt(end))) {
+      return null;
+    }
+    return notesAt(text, end, src.kindAt);
+  }
+
+  /// A linha terminar em [end] separa uma nota do texto a que está colada.
+  bool _tearsNote(int end) {
+    final notes = _notesAt(end);
+    return notes != null && tearsNotes(text, end, notes);
+  }
+
+  static bool _besideMark(int unit) =>
+      unit == _objectReplacement ||
+      unit == kInlineSpace ||
+      unit == kInlineSpaceStart;
+
+  /// Há algo que se vê em `[start, end)`: a linha pode terminar em [end].
+  bool _showsSomething(int start, int end) {
+    for (var i = start; i < end; i++) {
+      final c = text.codeUnitAt(i);
+      if (!isBreakingSpace(c) && c != _softHyphen && !_isMark(i)) return true;
+    }
+    return false;
+  }
+
+  /// Se a linha `[start, end)` separa uma nota da palavra dela, refaz a linha até a quebra anterior; devolve o fim dela,
+  /// ou `null` se fica a do medidor.
+  int? _keepNote(
+    int piece,
+    int index,
+    int start,
+    int end,
+    double left,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final notes = _notesAt(end);
+    if (notes == null || !mayTearNotes(text, end, notes)) return null;
+    final cut = _cutKeepingNote(start, end, width, map);
+    if (cut == null || cut.at == end) return null;
+    _remount(
+      piece,
+      index,
+      cut.info,
+      start,
+      cut.at,
+      left,
+      width,
+      map,
+      natural: cut.info.width + (cut.hyphen ?? 0),
+      hyphenated: cut.hyphen != null,
+    );
+    return cut.at;
+  }
+
+  _Cut? _cutKeepingNote(
+    int start,
+    int end,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    // O medidor diz onde quebraria se a nota fosse texto. Basta medir até o
+    // fim da palavra.
+    var to = end;
+    while (to < n && to - end < _maxSpacedWord) {
+      final c = text.codeUnitAt(to);
+      if (c == 0x0A) break;
+      to++;
+      if (c == _space) break;
+    }
+    if (splitsGrapheme(text, to)) to = graphemeEnd(text, to);
+    final joined = joinNotes(
+      src.sub(start, to, map: map, align: TextAlignSpec.left),
+    );
+    // No máximo uma nova medida, com o espaço do hífen descontado.
+    var limit = width;
+    var retried = false;
+    int at;
+    while (true) {
+      final m = measurer.layout(joined, limit);
+      try {
+        at = m.lineAt(0).end;
+      } finally {
+        m.dispose();
+      }
+      if (at >= joined.text.length) return null;
+      final cutsHere =
+          cutsWord(joined.text, at) || splitsGrapheme(joined.text, at);
+      at += start;
+      if (!_showsSomething(start, at) || _holdsOnlyOpening(start, at)) {
+        // Só o recuo ou a pontuação que abre a palavra: ela fica na linha e é
+        // partida antes da nota.
+        at = math.max(at, end);
+        break;
+      }
+      if (cutsHere || _tearsNote(at) || _cutsInlineSpace(at)) break;
+      final cut = _cutAt(start, at, map);
+      if (!_endsWithShy(at)) return cut;
+      final hyphen = _hyphenWidth(_styleFor(at - 1, map));
+      if (cut.info.width + hyphen <= width + _epsilon || retried) {
+        return (at: at, info: cut.info, hyphen: hyphen);
+      }
+      retried = true;
+      limit = _sanitize(width - hyphen);
+    }
+    // A palavra e a nota não cabem juntas numa linha: a palavra é partida.
+    if (at < n && cutsWord(text, at) && overflow?.call(at) != null) {
+      final cut = _chooseCut(start, at, width, map);
+      if (cut != null) {
+        if (!_tearsNote(cut.at)) return cut;
+      } else if (!strandsLetter(text, start, at)) {
+        return _cutWithin(start, at, width, map);
+      }
+    }
+    return _cutBeforeNote(start, at, width, map);
+  }
+
+  /// Fim para a linha que começa em [start] e chega até a nota em [at], ou à
+  /// palavra depois dela, sem separar as duas: o último espaço, ou uma sílaba
+  /// da palavra antes da nota.
+  _Cut? _cutBeforeNote(
+    int start,
+    int at,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final stop = math.max(start, at - _maxSpacedWord);
+    for (var i = at; i > stop; i--) {
+      if (text.codeUnitAt(i - 1) != _space) continue;
+      if (_showsSomething(start, i)) return _cutAt(start, i, map);
+      break;
+    }
+    for (var i = at; i > stop; i--) {
+      if (text.codeUnitAt(i - 1) == _space) break;
+      final notes = notesAt(text, i, src.kindAt);
+      if (notes == null) continue;
+      final from = notes.start;
+      if (from <= start) break;
+      final cut = _chooseCut(start, from, width, map, attached: true);
+      // Uma linha só com U+00A0 ficaria vazia.
+      if (cut != null &&
+          cut.at < from &&
+          !_tearsNote(cut.at) &&
+          text.substring(start, cut.at).trim().isNotEmpty) {
+        return cut;
+      }
+      i = from;
+    }
+    return null;
   }
 
   /// A linha `[start, end)` medida sozinha, sem limite de largura.
@@ -1306,6 +1535,10 @@ final class _LineLayouter {
     final info = m.lineAt(0);
     final end = lineStart + info.end;
     if (_onlyShy(lineStart, end)) return _forceOne(lineStart);
+    if (_noted) {
+      final other = _keepNote(piece, 0, lineStart, end, left, width, map);
+      if (other != null) return other;
+    }
     if (_breaksInside(end)) {
       final other = _rebreak(piece, 0, lineStart, end, left, width, map);
       if (other != null) return other;
