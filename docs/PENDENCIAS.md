@@ -762,13 +762,13 @@ aqui se explica sozinho).
   (`StyledDocument.hasBackground`): o tema não cria nem tira caixa. Esse fundo
   entra no `layoutStyleHash`: num livro que o muda por `prefers-color-scheme`,
   trocar entre tema claro e escuro repagina.
-- Posição salva com tema até a 0.2.5, numa página que começava com a sobra
-  (só fundo ou borda) de uma linha de tabela: ela é a do começo da linha, cujo
-  texto está na página anterior, então o livro pode abrir uma página antes. Não
-  se perde texto. Medido: 7 de 85 páginas num livro sintético feito para isso,
-  0 de 294 em 2 livros reais. Sem conserto porque a posição salva não diz se a
-  pessoa via o texto da linha ou só a sobra dela: avançar uma página erraria
-  para quem parou no começo da linha.
+- Posição salva com tema até a 0.2.5, numa página que começava com a sobra de
+  uma linha de tabela (só fundo, borda ou espaço vazio): ela é a do começo da
+  linha, cujo texto está na página anterior, então o livro pode abrir uma
+  página antes. Não se perde texto. Medido: 7 de 85 páginas num livro sintético
+  feito para isso, 0 de 294 em 2 livros reais. Sem conserto porque a posição
+  salva não diz se a pessoa via o texto da linha ou só a sobra dela: avançar
+  uma página erraria para quem parou no começo da linha.
 - Bordas `groove`/`ridge`/`inset`/`outset` pintam como `solid`; o padrão de
   traço e ponto recomeça em cada lado e, nas bordas colapsadas, em cada
   célula.

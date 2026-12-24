@@ -324,6 +324,10 @@ void main() {
               '<ul><li>a <u>b</u></li></ul>'
               '<table class="${i.isEven ? 'c' : ''}"><tr><td>a</td><td>b</td>'
               '</tr><tr><td>c</td><td>d</td></tr></table>',
+        // Largas demais para a página: o recuo das células cede.
+        for (final kind in ['w', 'w c'])
+          '<table class="$kind"><tr>'
+              '${'<td>palavra</td>' * 7}</tr></table>',
       ].join();
 
       test('toda propriedade de fora tem um caso aqui', () {
@@ -333,7 +337,11 @@ void main() {
         });
       });
 
-      for (final (name, one, other) in values.values) {
+      for (final (name, one, other) in [
+        ...values.values,
+        // Os quatro lados: com um só, a célula vizinha ainda mostra a linha.
+        ('border-color', 'red', 'transparent'),
+      ]) {
         test('$name: ou muda o hash, ou não muda as páginas', () {
           for (final target in [
             'html',
@@ -350,7 +358,8 @@ void main() {
               body,
               css:
                   'body{margin:0} p{margin:0 0 61px} td{border:1px solid} '
-                  '.c{border-collapse:collapse} p::before{content:"x"} '
+                  '.c{border-collapse:collapse} .w td{padding:0 20px} '
+                  'p::before{content:"x"} '
                   '$target{$name:$value}',
             );
             final ca = styled(one);
@@ -406,14 +415,7 @@ void main() {
         }
         expect(
           properties.difference(hashed),
-          // Citadas só para dizer de que lado é a borda; quem as lê é a
-          // `ChapterColors`.
-          {
-            'borderTopColor',
-            'borderRightColor',
-            'borderBottomColor',
-            'borderLeftColor',
-          },
+          isEmpty,
           reason:
               'propriedade lida pelo layout fora do layoutStyleHash: ponha-a '
               'em kLayoutProperties',
