@@ -540,6 +540,47 @@ void main() {
     });
   });
 
+  test('uma publicação por fatia, com tudo o que ficou pronto nela; só quem '
+      'espera uma faixa a recebe no meio da fatia', () async {
+    (BookPaginator, FakeTextMeasurer) open() {
+      final clock = FakeClock();
+      final m = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      return (scrollPaginator([_paras(2000)], measurer: m, clock: clock), m);
+    }
+
+    // As faixas prontas com os mesmos parágrafos medidos, uma a uma.
+    final reference = <int, int>{};
+    final (single, measured) = open();
+    while (await single.stepChapter(0, budgetMicros: 1) !=
+        LayoutStep.complete) {
+      reference[measured.layoutCalls] = single.index.pageCountOf(0);
+    }
+
+    final (p, m) = open();
+    var cuts = 0;
+    p.debugOnCut = () => cuts++;
+    var slices = 0;
+    for (var before = 0; ; slices++) {
+      cuts = 0;
+      final r = await p.stepChapter(0, budgetMicros: 4000);
+      expect(cuts, lessThanOrEqualTo(1), reason: 'fatia $slices');
+      if (r == LayoutStep.complete) break;
+      final now = p.index.pageCountOf(0);
+      // A primeira fatia ainda não enche as duas telas que a 1ª faixa pede.
+      if (slices > 0) expect(now, greaterThan(before + 1), reason: 'controle');
+      expect(now, reference[m.layoutCalls], reason: '$slices');
+      before = now;
+    }
+    expect(slices, greaterThan(5), reason: 'controle');
+
+    // Esperando a janela do começo: para assim que ela fica pronta.
+    final (q, _) = open();
+    const start = DocumentPosition(0, 0, 0);
+    while (await q.step(target: start, budgetMicros: 1 << 40) ==
+        LayoutStep.progressed) {}
+    expect(q.index.pageCountOf(0), inInclusiveRange(2, 5));
+  });
+
   for (final failAt in [1, 4]) {
     test('erro no corte $failAt: layout simples, um diagnóstico e no máximo '
         'um recomeço', () async {
