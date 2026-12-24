@@ -2720,6 +2720,11 @@ própria.
 - **Tabela enorme demora a aparecer:** 1.800 células levam de 1,8 s a 2,9 s num
   PC, em AOT, quase tudo espera entre quadros (medir e montar soma 0,2 a 0,4 s,
   em fatias de 4 ms). O app mostra o `placeholder`. Falta medir em celular.
+- **Tabela de mais de umas 3.000 células:** uma unidade do layout passa de um
+  quadro, uma vez, ao abrir (12.000 células: 63 a 70 ms em AOT). É a que junta
+  o capítulo na página única da rolagem e a corta em faixas (`_emitPage` e
+  `_strips`), a mesma do leitor na rolagem contínua. Cresce na proporção do
+  tamanho. Fatiá-la mexe no layout de todos os livros.
 - **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
   refeito, e a vista segue com a largura da página antiga até ele voltar.
 
