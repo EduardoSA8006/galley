@@ -2734,7 +2734,7 @@ final class ReaderSession {
     final request = _request;
     if (_disposed || request == null || request.origin != null) return;
     final anchor = _withHref(top);
-    if (anchor == _anchor) return;
+    if (anchor == _anchor && _alignment == 0) return;
     _followed = strip;
     _userMoves++;
     _endOrigin = _moveOrigin = origin;
