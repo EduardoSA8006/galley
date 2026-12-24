@@ -2909,8 +2909,9 @@ zero no público dos apps):
 
 ### Rolagem progressiva (#134, #115)
 
-- **Começar a montar o capítulo na posição de leitura:** issue própria (texto em
-  `.superpowers/release-0.3.0/issue-abrir-no-meio.md`; pôr o número).
+- **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
+  sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
+  vem antes. Issue própria, aberta na entrega da 0.3.0.
 - **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
   troca volta à posição de antes. Se ela sai das faixas já pintadas, o
   esqueleto lê o índice novo (`_pageOf` ignora a geração).
@@ -2924,6 +2925,15 @@ zero no público dos apps):
   fim, não a do começo.
 - **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
   layout simples. É o PR seguinte (R3 do plano).
+- **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
+  acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
+  Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são
+  31 quadros de esqueleto contra 29 antes da publicação em partes. Nas outras 19
+  combinações de letra e profundidade medidas, igual ou menos (de 9 a 29).
+- **Arremesso para cima no instante em que o livro abre**, por capítulos curtos
+  (20 e 60 parágrafos): 2 quadros a mais com esqueleto a 4.000 px/s, e de 11 a
+  16 a 40.000 px/s. Com o leitor parado por 10 quadros antes, a diferença é de
+  no máximo 1 quadro. Para baixo, igual ou menos.
 - **Fatia longa em capítulo enorme:** o que um float ou uma caixa de borda
   esquerda tracejada ou pontilhada segura sai de uma vez só, quando fecha. Na
   lista sem float a pior fatia cai no meio do capítulo, e a causa não foi
