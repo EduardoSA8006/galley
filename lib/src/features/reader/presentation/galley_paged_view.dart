@@ -28,6 +28,8 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_taps.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -103,6 +105,7 @@ class GalleyPagedView extends StatefulWidget {
     this.overlays = const [],
     this.turnDuration = const Duration(milliseconds: 280),
     this.selection,
+    this.doubleTapTargets = const {},
   });
 
   /// O controller do leitor.
@@ -129,6 +132,9 @@ class GalleyPagedView extends StatefulWidget {
 
   /// Duração da virada por toque ou pelo app.
   final Duration turnDuration;
+
+  /// O que responde ao toque duplo.
+  final Set<ActivationTarget> doubleTapTargets;
 
   @override
   State<GalleyPagedView> createState() => _GalleyPagedViewState();
@@ -166,6 +172,15 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// O toque que vai terminar agora é de um ponteiro de [_settlePointers]
   /// (o `onPointerUp` vem antes do `onTapUp`).
   bool _swallowTap = false;
+
+  /// O toque duplo nos alvos. A borda de virar vence o alvo.
+  late final ActivationTaps _activation = ActivationTaps(
+    session: () => _session,
+    targets: () => widget.doubleTapTargets,
+    moving: () => _turn != null || _dragging,
+    mounted: () => mounted,
+    blockedAt: (p) => _edgeStep(p) != 0,
+  );
 
   /// Onde está a vista arrastada em relação à da sessão (−1, 0 ou 1, em
   /// ordem de leitura): fora de 0, só no arraste que pegou uma virada no
@@ -713,8 +728,15 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     unawaited(session.turn(step, PageChangeOrigin.gesture));
   }
 
-  void _onTapUp(TapUpDetails details) {
-    if (_swallowTap) {
+  void _onTapUp(TapUpDetails details) => _activation.route(
+    details.localPosition,
+    deliver: ({required waited}) => _tap(details.localPosition, waited: waited),
+  );
+
+  /// O toque simples em [p]. O que esperou pelo segundo ([waited]) não pegou
+  /// virada nenhuma, e [_swallowTap] já é de outro ponteiro.
+  void _tap(Offset p, {required bool waited}) {
+    if (_swallowTap && !waited) {
       // O toque pegou uma virada (assentou ou andou a partir dela): não
       // vira outra nem vai ao app; com seleção ativa, também a limpa
       // (ruling F22, spec §8.4).
@@ -724,7 +746,6 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       return;
     }
     final session = _interact(InteractionKind.tap);
-    final p = details.localPosition;
     // Seleção ativa, link/nota e marcação ficam com o toque antes das
     // bordas e do app (spec §8.4).
     if (session != null && readerContentTaps(session).handle(p)) return;
@@ -1125,10 +1146,12 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
       onHorizontalDragCancel: _onDragCancel,
-      child: ClipRect(
-        child: ColoredBox(
-          color: _backgroundOf(shown),
-          child: SizedBox.fromSize(size: size, child: content),
+      child: _activation.detector(
+        child: ClipRect(
+          child: ColoredBox(
+            color: _backgroundOf(shown),
+            child: SizedBox.fromSize(size: size, child: content),
+          ),
         ),
       ),
     );

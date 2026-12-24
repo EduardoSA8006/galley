@@ -57,7 +57,7 @@ const _required = <String>{
   'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
   'ExternalLinkTapped', 'GalleyNoteView',
   // Ampliar (0.3.0)
-  'ImageActivated', 'ReaderImage',
+  'ImageActivated', 'ReaderImage', 'ActivationTarget',
   // Busca e fala (7b)
   'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
   'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',

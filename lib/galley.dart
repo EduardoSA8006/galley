@@ -67,6 +67,8 @@ export 'src/features/reader/domain/reader_state.dart'
         ReaderReady,
         ReaderState,
         ReaderStatus;
+export 'src/features/reader/presentation/activation/activation_target.dart'
+    show ActivationTarget;
 export 'src/features/reader/presentation/activation/reader_image.dart'
     show ReaderImage;
 export 'src/features/reader/presentation/reader_events.dart'

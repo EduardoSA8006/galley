@@ -8,12 +8,15 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart'
+    show ImageActivated;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
@@ -69,6 +72,7 @@ class GalleyReader extends StatefulWidget {
     this.selectionColor,
     this.enableSelection = true,
     this.showTextPlaceholders = true,
+    this.doubleTapTargets = const {},
   });
 
   /// The controller that owns the book and the reading state.
@@ -102,6 +106,17 @@ class GalleyReader extends StatefulWidget {
   ///
   /// Paged modes ignore it.
   final bool showTextPlaceholders;
+
+  /// Content that answers a double tap with [ImageActivated]. Empty by
+  /// default.
+  ///
+  /// A single tap on such content waits for a possible second tap (about
+  /// 300 ms) before it reaches [onTap]. Taps elsewhere never wait. If the
+  /// page changes during the wait, the tap is dropped. A link inside the
+  /// content and the [edgeTaps] zones win over the double tap, at once.
+  ///
+  /// The targets can also be activated by a screen reader.
+  final Set<ActivationTarget> doubleTapTargets;
 
   @override
   State<GalleyReader> createState() => _GalleyReaderState();
@@ -318,6 +333,7 @@ class _GalleyReaderState extends State<GalleyReader>
               onTap: widget.onTap,
               selection: _selection,
               showTextPlaceholders: widget.showTextPlaceholders,
+              doubleTapTargets: widget.doubleTapTargets,
             ),
           ),
         );
@@ -331,6 +347,7 @@ class _GalleyReaderState extends State<GalleyReader>
         overlays: widget.overlays,
         turnDuration: widget.turnDuration,
         selection: _selection,
+        doubleTapTargets: widget.doubleTapTargets,
       );
     },
   );
