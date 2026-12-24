@@ -20,7 +20,8 @@
 ///   as vizinhas, e as pede ao agendador; o capítulo seguinte entra na
 ///   janela do paginador perto do fim do atual. Uma troca pedida (abertura,
 ///   `goTo`, repaginação) rola até a linha da âncora e informa o topo com
-///   origem `program`; a rolagem do usuário, com `gesture`.
+///   origem `program`; a rolagem do usuário, com `gesture`. O lugar salvo é o
+///   alvo do salto até o usuário mudar o deslocamento (`scrolled`).
 /// - **Área segura** (#88): o `MediaQuery.paddingOf` que chega à vista (a
 ///   barra de status e a de navegação de um app edge-to-edge sem
 ///   `SafeArea`) é a parte coberta da área: o texto rola por baixo dela,
