@@ -67,4 +67,28 @@ void main() {
     expect(r.single.path, 'OEBPS/fonts/Café.otf');
     expect(sink.diagnostics, isEmpty);
   });
+
+  test('EncryptedData aninhado e CipherReference fora de CipherData', () {
+    final sink = CollectingDiagnosticSink();
+    final r = parseEncryptionXml('''
+<encryption $_ns>
+  <enc:EncryptedData>
+    <enc:EncryptedData>
+      <enc:EncryptionMethod Algorithm="dentro"/><enc:CipherReference URI="a"/>
+    </enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="fora"/><enc:CipherReference URI="b"/>
+  </enc:EncryptedData>
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="x"/>
+    <enc:EncryptedData><enc:CipherReference URI="c"/></enc:EncryptedData>
+  </enc:EncryptedData>
+</encryption>''', sink);
+    // O primeiro descendente na ordem do documento, também o de um aninhado.
+    expect(r, const [
+      EncryptedResource(path: 'a', algorithm: 'dentro'),
+      EncryptedResource(path: 'a', algorithm: 'dentro'),
+      EncryptedResource(path: 'c', algorithm: 'x'),
+    ]);
+    expect(sink.diagnostics.map((d) => d.code), ['encryption.invalid']);
+  });
 }

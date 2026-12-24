@@ -162,4 +162,22 @@ void main() {
     )!;
     expect(nav.toc.single.label, 'A &foo; B');
   });
+
+  test('NCX todo com prefixo', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      '<n:ncx xmlns:n="http://www.daisy.org/z3986/2005/ncx/"><n:navMap>'
+      '<n:navPoint playOrder="2"><n:navLabel><n:text>B</n:text></n:navLabel>'
+      '<n:content src="b.xhtml"/></n:navPoint>'
+      '<n:navPoint playOrder="1"><n:navLabel><n:text>A</n:text></n:navLabel>'
+      '<n:content src="a.xhtml"/></n:navPoint></n:navMap></n:ncx>',
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    expect(nav.toc.map((p) => (p.label, p.path)), [
+      ('A', 'a.xhtml'),
+      ('B', 'b.xhtml'),
+    ]);
+    expect(sink.diagnostics, isEmpty);
+  });
 }

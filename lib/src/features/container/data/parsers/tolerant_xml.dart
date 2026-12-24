@@ -23,7 +23,7 @@ const Set<String> htmlVoidElements = {
 };
 
 /// Lê pelo modo tolerante um documento do pacote (container.xml, OPF, NCX
-/// ou nav) que o [parseXml] estrito recusou.
+/// ou nav) que o `parseXml` estrito recusou.
 ///
 /// Só roda depois da falha do estrito: o caminho de um XML válido não muda.
 /// A árvore é do mesmo tipo, montada a partir do [XmlTokenizer], com estes
