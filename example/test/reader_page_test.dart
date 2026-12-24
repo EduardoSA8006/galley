@@ -51,6 +51,30 @@ class FakeSpeechEngine implements SpeechEngine {
   Stream<void> get completed => _completed.stream;
 }
 
+/// Relógio das barras que só anda quando o teste manda.
+class _ManualTimer implements Timer {
+  _ManualTimer(this.delay, this._callback);
+
+  final Duration delay;
+  final void Function() _callback;
+
+  @override
+  bool isActive = true;
+
+  @override
+  int get tick => isActive ? 0 : 1;
+
+  @override
+  void cancel() => isActive = false;
+
+  /// O prazo venceu.
+  void fire() {
+    expect(isActive, isTrue);
+    isActive = false;
+    _callback();
+  }
+}
+
 /// Repositório cujo livro não é EPUB: `openSample` falha com
 /// `NotAnEpubException` antes de existir controller.
 class _NotAnEpubRepository implements BookRepository {
@@ -111,7 +135,10 @@ class _Harness {
   final WidgetTester tester;
   late final EpubBook book;
 
-  Future<void> start({SpeechEngine? engine}) async {
+  Future<void> start({
+    SpeechEngine? engine,
+    Timer Function(Duration, void Function())? barsTimer,
+  }) async {
     book = (await tester.runAsync(
       () => EpubBook.fromBytes(File('assets/sample.epub').readAsBytesSync()),
     ))!;
@@ -125,6 +152,7 @@ class _Harness {
         overrides: [
           bookProvider.overrideWith((ref) => book),
           if (engine != null) speechEngineProvider.overrideWithValue(engine),
+          if (barsTimer != null) barsTimerProvider.overrideWithValue(barsTimer),
         ],
         child: const GalleyExampleApp(),
       ),
@@ -240,17 +268,34 @@ void main() {
     tester,
   ) async {
     final h = _Harness(tester);
-    await h.start();
+    // O relógio é do teste: abrir o livro pode passar dos 3 s reais.
+    late _ManualTimer timer;
+    await h.start(
+      barsTimer: (delay, hide) => timer = _ManualTimer(delay, hide),
+    );
     await h.openReader();
     expect(h.barsVisible, isTrue);
-    await tester.pump(const Duration(seconds: 4));
+    expect(timer.delay, const Duration(seconds: 3));
+    timer.fire();
+    await tester.pump();
     expect(h.barsVisible, isFalse);
-    await tester.tapAt(tester.getCenter(find.byType(GalleyReader)));
+    final center = tester.getCenter(find.byType(GalleyReader));
+    await tester.tapAt(center);
     await tester.pump();
     expect(h.barsVisible, isTrue);
     expect(find.byKey(const Key('page-indicator')), findsOneWidget);
-    await tester.pump(const Duration(seconds: 4));
+    expect(timer.delay, const Duration(seconds: 3));
+    timer.fire();
+    await tester.pump();
     expect(h.barsVisible, isFalse);
+    // O segundo toque esconde, e o relógio para.
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(h.barsVisible, isTrue);
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(h.barsVisible, isFalse);
+    expect(timer.isActive, isFalse);
   });
 
   testWidgets('item do sumário muda o capítulo', (tester) async {
