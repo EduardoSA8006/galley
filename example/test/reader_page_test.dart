@@ -205,7 +205,11 @@ class _Harness {
   bool get barsVisible => container.read(barsVisibleProvider);
 
   Future<void> showBars() async {
-    if (barsVisible) return;
+    if (barsVisible) {
+      // Já na tela, mas podem sumir antes do próximo toque: recomeça os 3 s.
+      container.read(barsVisibleProvider.notifier).show();
+      return;
+    }
     await tester.tapAt(tester.getCenter(find.byType(GalleyReader)));
     await tester.pump();
     expect(barsVisible, isTrue);
