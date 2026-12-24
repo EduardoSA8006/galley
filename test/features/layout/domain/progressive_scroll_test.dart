@@ -442,7 +442,7 @@ void main() {
     // do fim. Refazer usa pedaços maiores e pode passar dali para o fim do
     // capítulo sem outra tentativa.
     test('caixa que segura as faixas fecha perto do fim: a refeita é a mesma, '
-        'e o capítulo em montagem não fica preso como inteiro', () async {
+        'e nada além do índice', () async {
       var redone = 0;
       for (var n = 1; n <= 6; n++) {
         final c = chapter(
@@ -469,6 +469,17 @@ void main() {
           redone++;
         }
         expect(p.index.pageCountOf(0), once.index.pageCountOf(0));
+        for (final (k, strip) in (await stripsOf(p)).indexed) {
+          expect(
+            firstDifference(
+              describeStrip(strip, byLine: true),
+              describeStrip(await once.page(k), byLine: true),
+              tolerance: kStripTolerance,
+            ),
+            -1,
+            reason: '$n parágrafos, faixa $k do capítulo completo',
+          );
+        }
         expect(p.hadInternalError(0), isFalse);
       }
       expect(redone, greaterThan(3), reason: 'controle');
