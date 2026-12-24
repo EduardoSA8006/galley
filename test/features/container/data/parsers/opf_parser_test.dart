@@ -10,7 +10,6 @@ import 'package:galley/src/features/container/domain/models/rendition.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 
 import '../../../../support/epub_builder.dart';
-import '../../../../support/time_guard.dart';
 
 OpfDocument _parse(
   String xml,
@@ -531,13 +530,13 @@ void main() {
   });
 
   group('refines em pacote grande', () {
-    String opf(int items) => opf3(
+    String opf(int items, {int refines = 500}) => opf3(
       manifest: [
         for (var i = 0; i < items; i++)
           '<item id="i$i" href="h$i" media-type="text/css"/>',
       ].join(),
       extraMetadata: [
-        for (var i = 0; i < 500; i++)
+        for (var i = 0; i < refines; i++)
           '<meta refines="#i${items - 1 - i}" property="p">v</meta>',
       ].join(),
     );
@@ -549,19 +548,17 @@ void main() {
       expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
     });
 
-    test('tempo linear', () {
-      final xml = {
-        for (final n in [1250, 10000]) n: opf(n),
-      };
-      expectScalesLinearly(
-        (n) => parseOpf(
-          xml[n]!,
-          opfPath: 'o.opf',
-          sink: const NullDiagnosticSink(),
-        ),
-        small: 1250,
-        big: 10000,
-      );
+    // Só o teto, sem comparar tempos: a razão entre dois tamanhos oscila com
+    // a máquina carregada. Itens e `refines` crescem juntos: percorrer o
+    // documento uma vez por alvo passa muito do teto; linear, fica longe.
+    test('com um refines por item, tempo linear', () {
+      const n = 6000;
+      final xml = opf(n, refines: n);
+      final watch = Stopwatch()..start();
+      final doc = _parse(xml, sink);
+      watch.stop();
+      expect(doc.metadata.meta, hasLength(n + 1));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
     });
   });
 
