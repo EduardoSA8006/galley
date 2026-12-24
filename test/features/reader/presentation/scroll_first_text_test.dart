@@ -363,6 +363,83 @@ void main() {
   });
 
   // Pintura cara: a tela ganha tinta antes de a fronteira andar.
+  // A tela fica nas faixas do capítulo 0, e a memória também: as prontas do
+  // capítulo distante já saíram do layout em andamento, que não as refaz.
+  testWidgets('salto para o fundo de um capítulo distante: monta uma vez só', (
+    tester,
+  ) async {
+    // A letra muda se ele já tinha faixas publicadas antes do salto.
+    for (final (font, started) in [(1.0, false), (0.8, true)]) {
+      final r = await _Reader.open(tester, [
+        8,
+        5,
+        5,
+        700,
+        5,
+      ], at: const DocumentPosition(0, 0, 0));
+      r.controller.preferences = ReaderPreferences(fontSize: Preference(font));
+      await r.until(() => r.controller.value.status is ReaderReady);
+      for (var i = 0; i < 4; i++) {
+        await r.frame();
+      }
+      final index = r.paginator.index;
+      expect(index.isComplete(3), isFalse, reason: 'controle');
+      expect(index.pageCountOf(3) > 0, started, reason: 'controle: $font');
+      final model = r.sliver!.strips!.model;
+      r.scroll.jumpTo(model.offsetOf(3) + model.extentOf(3) * 0.98);
+      await r.frame();
+      var published = -1;
+      final frames = await r.until(
+        () => r.inked,
+        each: (_) {
+          // Sem recomeço: as prontas continuam todas na memória.
+          if (index.isComplete(3)) return;
+          final now = index.pageCountOf(3);
+          expect(now, greaterThanOrEqualTo(published));
+          published = now;
+          for (var i = 0; i < now; i++) {
+            expect(r.paginator.memory.lookup(3, i), isNotNull);
+          }
+        },
+      );
+      // Montar o capítulo inteiro uma vez leva 27 quadros.
+      expect(frames, lessThanOrEqualTo(29), reason: 'letra $font');
+      await r.close();
+    }
+  });
+
+  testWidgets('next e previous 3 vezes, uma por quadro, com o topo num '
+      'capítulo sem texto: 3 telas', (tester) async {
+    for (final step in [1, -1]) {
+      final r = await _Reader.open(tester, [
+        5,
+        5,
+        5,
+        800,
+        5,
+      ], at: const DocumentPosition(0, 0, 0));
+      await r.toText(0);
+      r.scroll.jumpTo(r.sliver!.strips!.model.offsetOf(3) + 700 * 5.3);
+      await r.frame();
+      expect(r.session.topUnknown, isTrue, reason: 'controle');
+      var done = 0;
+      for (var i = 0; i < 3; i++) {
+        final turn = step > 0 ? r.controller.next() : r.controller.previous();
+        unawaited(turn.then((_) => done++));
+        await r.frame();
+      }
+      await r.until(() => done == 3 && r.inked);
+      // O último pouso só aparece no quadro seguinte ao pedido.
+      for (var i = 0; i < 5; i++) {
+        await r.frame();
+      }
+      final (key, rect) = r.session.viewGeometry.first;
+      expect((key.spine, key.local), (3, 5 + 3 * step));
+      expect(rect.top, inInclusiveRange(-30, 0));
+      await r.close();
+    }
+  });
+
   testWidgets('segurar e arrastar para o esqueleto: a seleção para no fim do '
       'texto pronto e não muda quando o resto chega', (tester) async {
     final r = await _Reader.open(tester, [5, 800, 5], paintFactor: 30);

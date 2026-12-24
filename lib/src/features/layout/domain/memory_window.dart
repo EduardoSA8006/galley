@@ -293,8 +293,13 @@ final class MemoryWindow {
     return _index.spineOf(c);
   }
 
-  /// O capítulo [spine] pode ficar inteiro preso: `atual ± 1`.
-  bool _holds(int spine) => (spine - _currentChapter).abs() <= 1;
+  /// O capítulo [spine] pode ficar inteiro preso: `atual ± 1`, ou ainda em
+  /// montagem, onde quer que esteja. As faixas prontas dele saíram do layout em
+  /// andamento, que não as refaz: soltá-las obrigava a montar o capítulo de
+  /// novo desde o começo quando a tela chegava a ele (um salto para longe). O
+  /// paginador larga o que não interessa mais, e aí elas saem ([dropChapter]).
+  bool _holds(int spine) =>
+      (spine - _currentChapter).abs() <= 1 || !_index.isComplete(spine);
 
   /// Prende o capítulo [spine] (rolagem): [strips] são as faixas dele, todas
   /// ou as prontas até agora ([holdMore]), com as posições de leitura do
