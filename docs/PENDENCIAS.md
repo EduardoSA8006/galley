@@ -2134,6 +2134,15 @@ Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
 `isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
 que ficou de fora:
 
+- **Lugar ao repaginar na rolagem (#113), limites:**
+  - uma linha de texto cortada pelo topo sobe inteira: a leitura volta até uma
+    linha, uma vez só (mudar de novo não soma);
+  - no fim do livro, com letra menor ou tela mais alta, falta texto embaixo e a
+    tela mostra mais do que vem antes; desfazer volta ao lugar;
+  - uma imagem ao lado de texto pode andar mais ao girar: quem fica no lugar é
+    a linha, que quebra de outro jeito;
+  - se a barra do sistema some ou aparece sem gesto, a linha guardada conta do
+    recuo antigo: a próxima troca anda a diferença entre os dois.
 - **Guia de migração 0.2 → 0.3 (no lançamento):** o guia ainda não existe;
   ao escrevê-lo, citar o `alignment` novo de `goTo` e `showSearchHit`: quem
   implementa ou estende o `GalleyController` (um falso de teste) precisa

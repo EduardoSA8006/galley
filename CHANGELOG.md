@@ -42,6 +42,7 @@
 * Fixed the reading position moving, in scroll mode, to the start of a chapter that was not laid out yet when a book was opened near its end or the font changed there. The last known position is kept, and is the one to save.
 * Fixed, in scroll mode over a chapter that was not laid out yet, a jump to the start of that chapter doing nothing and `next()` going back.
 * Fixed, in scroll mode, `resumePosition` moving away from the requested position after a jump near the end of the book, and two `PageChanged` events for one jump. It also no longer moves when the screen is rotated there. A second `PageChanged` can still follow when the jump lands in a short last chapter, or next to a chapter not laid out yet, and the top of the screen changes once that chapter is ready (#88).
+* Fixed, in scroll mode, the text moving back after a change of font, margins, line spacing or screen size, by up to a whole image when the top of the screen was inside one, or by a few lines between two chapters. What was at the top stays there, and undoing the change brings the screen back to the same place, within one line (#113).
 * Fixed a jump asked by the app (`goTo`, a search hit, the table of contents, `next()`) being lost, or drifting away, when the text was still moving from a fling. The jump now stops it; a finger dragging still wins.
 
 ## 0.2.5
