@@ -931,8 +931,9 @@ dart run tool/open_dump.dart --out /tmp/head.jsonl --hm [<dir|epub>...]
   artefato e relatório no resumo do job), conferem que **todas** as fatias
   produziram BMF e concordam no total (senão reprovam: parte do catálogo não
   foi medida) e reprovam se alguma fatia reprovou: são eles os checks
-  obrigatórios. Regressão (código 1) ou checksum divergente (2) passam com
-  aviso se o PR tiver o rótulo `perf-regression-accepted` (ver
+  obrigatórios. Checksum divergente (código 2) passa com aviso se o PR tiver
+  o rótulo `output-change-accepted`; regressão (1) ou checksum, com
+  `perf-regression-accepted` (ver
   [Aceitar uma regressão intencional](#aceitar-uma-regressão-intencional));
   falha de medição (69, 70) reprova sempre. O catálogo usa só livros
   escritos à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
@@ -942,8 +943,8 @@ dart run tool/open_dump.dart --out /tmp/head.jsonl --hm [<dir|epub>...]
   ninja-build pkg-config libgtk-3-dev xvfb`, mede base (`merge-base`) × head
   com o modo `flutter-layout` e publica o relatório no resumo e o BMF no
   artefato `bench-flutter-layout`. Fica fora do `bench-pr.yml` para não
-  rodar de novo (duas compilações) quando o rótulo
-  `perf-regression-accepted` entra ou sai, nem ser cancelado por isso.
+  rodar de novo (duas compilações) quando um rótulo entra ou sai, nem ser
+  cancelado por isso.
 - **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr` e do
   `bench-flutter-layout`; cada tipo da matriz só envia o do seu workflow): baixa os
   artefatos, sem checkout nem execução de código do PR, identifica o PR pela
@@ -1029,9 +1030,11 @@ Nada disto é feito pelo código; exige a sua conta.
 3. Criar os testbeds (o primeiro `bencher run` também os cria sozinho):
    `github-ubuntu-valgrind`, `github-ubuntu-ab`, `github-ubuntu-flutter`,
    `github-ubuntu-nightly` e `local-dev`.
-4. Criar o rótulo **`perf-regression-accepted`** no repositório (Issues >
-   Labels), com uma descrição como "Regressão de desempenho ou checksum de
-   benchmark aceitos de propósito".
+4. Criar os rótulos no repositório (Issues > Labels):
+   **`perf-regression-accepted`**, com uma descrição como "Regressão de
+   desempenho ou checksum de benchmark aceitos de propósito", e
+   **`output-change-accepted`**, como "Checksum de benchmark mudou de
+   propósito; regressão continua reprovando".
 5. Marcar como **checks obrigatórios** da `main` (Settings > Branches ou
    rulesets): **`bench-pr / instructions`** e **`bench-pr / ab`**. Antes,
    abra um PR inócuo (ex.: um comentário em `lib/`) para exercitar no CI a
@@ -1051,18 +1054,32 @@ regressão ou a mudança de checksum é **de propósito**, há dois caminhos:
   que media errado): dê a ele um **id novo** (ex.:
   `container/deobfuscate-idpf-v2`) e remova o antigo. Ele aparece como
   `added`/`removed`, não como regressão, e o histórico do Bencher não mistura
-  duas séries diferentes sob o mesmo nome. Esta é a regra; o rótulo abaixo
-  não a substitui.
-- **O código do Galley ficou mais caro de propósito** (ex.: a abertura passa
-  a fazer mais trabalho, como no SP3), ou o checksum mudou porque o
-  resultado mudou de propósito (ex.: um diagnóstico novo entra em
-  `book.diagnostics`): quem tem **acesso de escrita** aplica ao PR o rótulo
-  **`perf-regression-accepted`**. Aplicar ou tirar o rótulo roda o
-  `bench-pr` de novo; os agregadores `instructions` e `ab` leem o rótulo do
-  evento `pull_request` (metadado, nunca do código do PR), medem e relatam
-  tudo, e aprovam com um aviso e uma nota no resumo listando as regressões
-  e os checksums aceitos. Falhas de medição (69, 70) continuam reprovando.
-  Justifique no PR o que foi aceito e por quê.
+  duas séries diferentes sob o mesmo nome. Esta é a regra; os rótulos abaixo
+  não a substituem.
+- **O código do Galley mudou de propósito**: quem tem **acesso de escrita**
+  aplica ao PR o rótulo do caso.
+
+  | Rótulo | Checksum divergente | Regressão |
+  |---|---|---|
+  | **`output-change-accepted`** | aceita | reprova |
+  | **`perf-regression-accepted`** | aceita | aceita |
+
+  Use `output-change-accepted` quando só o resultado mudou (ex.: um
+  diagnóstico novo entra em `book.diagnostics`), e
+  `perf-regression-accepted` quando o código ficou mais caro (ex.: a abertura
+  passa a fazer mais trabalho, como no SP3).
+
+Aplicar ou tirar um rótulo roda o `bench-pr` de novo. Os agregadores
+`instructions` e `ab` leem os rótulos do evento `pull_request` (metadado,
+nunca do código do PR), relatam tudo e aprovam com um aviso; o resumo lista o
+que foi aceito e por qual rótulo. Falhas de medição (69, 70) continuam
+reprovando. Justifique no PR o que foi aceito e por quê.
+
+O custo é comparado também nos casos com checksum divergente, mas o código de
+saída 2 encobre uma regressão na mesma fatia. Por isso o agregador lê as duas
+coisas do relatório e as confere com a última linha dele
+(`<!-- galley-gate regressed=N checksum=M -->`). Se o relatório falta ou não
+bate, `output-change-accepted` não aprova.
 
 Uma regressão aceita no PR também conta na regressão gradual do noturno
 (10% desde `bench-baseline`): se ela for grande, mova a tag depois do merge
