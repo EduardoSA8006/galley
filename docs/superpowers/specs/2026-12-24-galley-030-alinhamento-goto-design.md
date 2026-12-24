@@ -14,7 +14,8 @@ linha antes. O leitor precisa rolar para se situar. O app passa a dizer a que al
 
 - O app escolhe a altura do alvo em cada salto; o padrão continua no topo.
 - O lugar salvo depois de um salto é o trecho pedido, até o leitor se mexer.
-- Um salto continua sem quadro em branco e emite um só `PageChanged`.
+- Um salto continua sem quadro em branco e emite um só `PageChanged`. Exceção: com o alvo num último capítulo mais
+  curto que a tela, ou ao lado de um ainda estimado, pode sair um segundo quando o vizinho fica pronto e o topo muda.
 
 ## Não objetivos
 

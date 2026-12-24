@@ -300,6 +300,32 @@ void main() {
       await r.close();
     });
 
+    testWidgets('arraste preso no fim durante a troca de letra: nada muda', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = await r.goToLast();
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(1.3));
+      final waiting = r.h.engine.session!;
+      final g = await tester.startGesture(const Offset(200, 300));
+      await g.moveBy(const Offset(0, -20));
+      await g.moveBy(const Offset(0, -40));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        r.h.currentPage!.generation,
+        lessThan(waiting.generation),
+        reason: 'o cenário: as faixas antigas ainda na tela',
+      );
+      expect(r.state.resumePosition, target);
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.moveBy(Offset.zero);
+      await g.up();
+      await r.settle();
+      expect(r.state.resumePosition, target);
+      expect(r.h.settles, hasLength(1));
+      await r.close();
+    });
+
     testWidgets('esticar o fim do livro (iOS) e soltar: nada muda', (
       tester,
     ) async {
@@ -699,6 +725,34 @@ void main() {
       await r.close();
     });
 
+    // A 1ª linha do livro fica à vista abaixo da barra, com a margem de cima:
+    // o topo é o alvo, e não a linha que a barra corta.
+    for (final (name, target) in [
+      ('começo da seção', const DocumentPosition(0, 0, 0)),
+      ('1ª letra', null),
+    ]) {
+      testWidgets('com a barra de status, ao começo do livro ($name): um, já '
+          'com o alvo', (tester) async {
+        final r = await _Rig.open(tester);
+        tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+        await r.settle();
+        final to = target ?? r.paginator.positionOf(0);
+        await r.goTo(r.paginator.positionOf(5));
+        final seen = r.h.states.length;
+        final changes = await during(r, () => r.goTo(to));
+        expectOne(r, changes);
+        expect(changes.single.position, to);
+        expect(
+          {
+            for (final s in r.h.states.skip(seen))
+              if (s.resumePosition == to) s.position,
+          },
+          {to},
+        );
+        await r.close();
+      });
+    }
+
     testWidgets('sair do alvo no fim do livro para o meio do capítulo: um, e '
         'nenhuma faixa em branco nos dois sentidos', (tester) async {
       final r = await _Rig.open(tester);
@@ -761,6 +815,69 @@ void main() {
       expect(r.h.settles.last.position, target);
       await r.close();
     });
+
+    for (final held in [false, true]) {
+      testWidgets(
+        'showSearchHit à vista: ${held ? 'o dedo arrastando '
+                  'continua' : 'a inércia para, e ele fica na tela'}',
+        (tester) async {
+          final r = await _Rig.open(tester);
+          await r.goTo(r.paginator.positionOf(1));
+          TestGesture? g;
+          if (held) {
+            g = await tester.startGesture(const Offset(200, 500));
+            await g.moveBy(const Offset(0, -20));
+            await g.moveBy(const Offset(0, -20));
+            await r.frames(1);
+          } else {
+            await r.fling();
+          }
+          final at = r.state.position!;
+          final start = DocumentPosition(
+            at.spineIndex,
+            at.node,
+            at.offset + 300,
+          );
+          expect(
+            r.h.engine.session!.isInView(start),
+            isTrue,
+            reason: 'cenário',
+          );
+          unawaited(
+            r.c.showSearchHit(
+              SearchHit(
+                start: start,
+                end: DocumentPosition(
+                  start.spineIndex,
+                  start.node,
+                  start.offset + 10,
+                ),
+                spineIndex: start.spineIndex,
+                excerpt: 'x',
+                matchStart: 0,
+                matchEnd: 1,
+                chapter: r.c.chapterOf(start)!,
+              ),
+            ),
+          );
+          final pixels = r.scroll.pixels;
+          if (g != null) {
+            await g.moveBy(const Offset(0, -60));
+            await r.frames(1);
+            expect(r.scroll.pixels, closeTo(pixels + 60, 0.5));
+            await tester.pump(const Duration(milliseconds: 300));
+            await g.up();
+            await r.settle();
+          } else {
+            await r.settle();
+            expect(r.scroll.pixels, pixels);
+            expect(r.h.engine.session!.isInView(start), isTrue);
+          }
+          expect(r.state.resumePosition, r.state.position);
+          await r.close();
+        },
+      );
+    }
 
     // O capítulo 2 ainda sem texto: o pedido espera, e a inércia não o larga.
     for (final (name, jump) in [
