@@ -1,5 +1,5 @@
 // `%` no `width` de célula, `<col>` e `<colgroup>` no layout automático: as
-// nove regras da spec 2026-12-23-galley-030-sp8-recorte-design.md, §4.
+// onze regras da spec 2026-12-23-galley-030-sp8-recorte-design.md, §4.
 //
 // As larguras esperadas foram conferidas no Chromium 158 e no Firefox 161, com
 // uma fonte de 8 px por caractere; onde os dois diferem, o teste diz.
@@ -713,25 +713,143 @@ void main() {
     }
   });
 
-  test('o que sai de duas tabelas aninhadas conta na de fora', () {
+  group('o que sai da célula, em qualquer lugar dentro dela', () {
     const list = '<ul style="margin:0;padding:0"><li>aaaa</li></ul>';
+
+    /// Os % da tabela valem com [inside] na segunda célula.
     bool applies(String inside, {String padding = '0'}) {
       final c = chapter(
         '<table class="x"><tr><td width="20%">aaaa</td>'
-        '<td style="padding:0 $padding"><table><tr><td><table><tr>'
-        '$inside</tr></table></td></tr></table></td></tr></table>',
+        '<td style="padding:0 $padding">$inside</td></tr></table>',
         css: '$_css table.x{background-color:#ccc}',
       );
       final page = paginate(c.document, c.styled, width: 400).pages.first;
       final width = page.items.whereType<BoxDecorationItem>().first.rect.width;
+      // Sem os %, 32 px e o conteúdo; com eles, 32 px são 20%.
       return width > 159;
     }
 
-    expect(applies('<td>aaaa</td>'), isTrue);
-    expect(applies('<td>$list</td><td>aaaa</td>'), isFalse);
-    // Com padding na de fora, ou na coluna do meio, não sai dela.
-    expect(applies('<td>$list</td><td>aaaa</td>', padding: '40px'), isTrue);
-    expect(applies('<td>aaaa</td><td>$list</td><td>aaaa</td>'), isTrue);
+    String inTable(String row) => '<table><tr>$row</tr></table>';
+
+    test('tabela de dentro: qualquer célula, a legenda e o float', () {
+      for (final cells in [
+        '<td>$list</td><td>aaaa</td>',
+        '<td>aaaa</td><td>$list</td>',
+        '<td>aaaa</td><td>$list</td><td>aaaa</td>',
+      ]) {
+        expect(applies(inTable(cells)), isFalse, reason: cells);
+        expect(
+          applies(inTable('<td>${inTable(cells)}</td>')),
+          isFalse,
+          reason: cells,
+        );
+      }
+      expect(applies(inTable('<td>aaaa</td><td>aaaa</td>')), isTrue);
+      // A de dentro, com % e px, é olhada antes da de fora.
+      expect(
+        applies(inTable('<td width="20%">aaaa</td><td width="60">$list</td>')),
+        isFalse,
+      );
+      expect(
+        applies('<table><caption>$list</caption><tr><td>a</td></tr></table>'),
+        isFalse,
+      );
+      expect(
+        applies('<table><caption>aaaa</caption><tr><td>a</td></tr></table>'),
+        isTrue,
+      );
+      final floating = '<div style="float:left">';
+      expect(applies('$floating$list</div>'), isFalse);
+      expect(applies('$floating${inTable('<td>$list</td>')}</div>'), isFalse);
+      expect(applies('${floating}aaaa</div>'), isTrue);
+      // O padding da célula de dentro também é espaço.
+      expect(applies(inTable('<td style="padding:0 30px">$list</td>')), isTrue);
+    });
+
+    test('margem negativa em %, e o marcador do lado do começo do texto', () {
+      expect(applies('<p style="margin-left:-5%">aaaa</p>'), isFalse);
+      expect(applies('<p style="margin-left:5%">aaaa</p>'), isTrue);
+      String of(String side) =>
+          '<div style="direction:rtl;padding-$side:40px">$list</div>';
+      expect(applies(of('right')), isTrue);
+      expect(applies(of('left')), isFalse);
+    });
+
+    test('a legenda da própria tabela', () {
+      double width(String caption) => _layouter(
+        '<table><caption>$caption</caption><tr>${_td('20%', 'aaaa')}'
+        '${_td('', 'aaaa')}</tr></table>',
+      ).width;
+      expect(width('aaaa'), closeTo(160, 1e-6));
+      expect(width('<p style="margin-left:-9px">aaaa</p>'), 64);
+    });
+
+    test('caixa em linha', () {
+      String box(String style, [String text = 'aaaa']) =>
+          '<span style="display:inline-block;$style">$text</span>';
+      expect(applies(box('')), isTrue);
+      expect(applies(box('margin-left:-9px')), isFalse);
+      expect(applies(box('text-indent:-9px')), isFalse);
+      expect(applies(box('width:100%;padding:0 9px')), isFalse);
+      expect(applies(box('', list)), isFalse);
+      // Num ruby, só a imagem continua caixa.
+      String ruby(String style) =>
+          '<ruby><img src="a.png" alt="" style="width:40px;$style"/>'
+          '<rt>a</rt></ruby>';
+      expect(applies(ruby('')), isTrue);
+      expect(applies(ruby('margin-left:-9px')), isFalse);
+    });
+
+    test('largura em % que, com o resto da caixa, passa da célula', () {
+      bool block(String style) => applies('<div style="$style">aaaa</div>');
+      for (final fits in [
+        'width:100%',
+        'width:60%',
+        'width:100%;margin:0 auto',
+        'width:100%;padding:0 9px;box-sizing:border-box',
+        'width:100%;border:0 solid',
+        'width:100%;border:9px none',
+        'max-width:100%;padding:0 9px',
+        'width:32px;padding:0 9px',
+        'padding:0 9px;margin:0 9px',
+      ]) {
+        expect(block(fits), isTrue, reason: fits);
+      }
+      for (final spills in [
+        'width:101%',
+        'min-width:101%',
+        'width:100%;padding-left:9px',
+        'width:100%;padding-right:9px',
+        'width:60%;padding-left:9px',
+        'width:100%;padding-left:9%',
+        'width:100%;margin-left:9px',
+        'width:100%;margin-right:9px',
+        'width:100%;margin-right:9px;box-sizing:border-box',
+        'width:100%;border-left:9px solid',
+        'width:100%;border-right:9px solid',
+        'min-width:100%;padding-left:9px',
+        'width:calc(50% + 9px)',
+      ]) {
+        expect(block(spills), isFalse, reason: spills);
+        // O padding da célula não decide: a sobra depende da largura.
+        expect(
+          applies('<div style="$spills">aaaa</div>', padding: '1px'),
+          isFalse,
+          reason: spills,
+        );
+      }
+    });
+
+    test('quem contém a tabela vê os px como mínimos, como sem o %', () {
+      String of(String percent, String text) =>
+          _table([_td(percent, 'aaaa') + _td('300px', text)], style: '');
+      const out = '<p style="margin-left:-9px">aaaa</p>';
+      expect(
+        _measured(of('50%', out)).intrinsicWidths,
+        _measured(of('', out)).intrinsicWidths,
+      );
+      expect(_measured(of('50%', 'aaaa')).intrinsicWidths.min, 64);
+    });
   });
 
   test('conservação: nada some nem espreme com o % de um livro comum', () {

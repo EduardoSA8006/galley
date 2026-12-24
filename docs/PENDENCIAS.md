@@ -2774,10 +2774,26 @@ O resto está em "Fora da 0.3.0".
 Feito, pelas regras da §4 da spec `2026-12-23-galley-030-sp8-recorte-design.md`.
 Limites:
 
-- **Conteúdo que sai da célula:** se um marcador de lista, recuo ou margem
-  negativa passa do padding de alguma célula, os `%` da tabela não contam. Os
-  navegadores os aplicam, e o texto pode cobrir a coluna vizinha. Decidido em
-  2026-12-24: não cobrir vale mais que a proporção.
+- **Conteúdo que sai da célula:** os `%` da tabela não contam se, em alguma
+  célula dela ou das tabelas de dentro, um marcador de lista, recuo ou margem
+  negativa passa do padding, ou se um bloco ou imagem tem largura em `%` que
+  pode passar da célula (acima de 100%, em `calc`, ou com margem, padding ou
+  borda somados). Na dúvida, não contam. Os navegadores os aplicam, e o texto
+  pode cobrir a coluna vizinha. Decidido em 2026-12-24: não cobrir vale mais que
+  a proporção.
+- **Rótulos e valores em duas células, com `<br>`:** se os rótulos quebram, os
+  valores desalinham. No `7a633fee`:2 (PG), o "Total" fica linhas abaixo do valor
+  dele. O Chromium faz o mesmo de 340 a 600 px: é a forma do livro.
+- **`<colgroup width="10%">` por atributo** não vale; por CSS, vale.
+- **`<colgroup>` com `width` e `<col>` dentro:** a `<col>` sem largura herda a do
+  grupo; no Chromium, não.
+- **`min-width` em px da célula é ignorado:** `width: 10%; min-width: 200px` dá
+  40 px em 400; no Chromium, 200.
+- **`min-width` e `max-width` da tabela são ignorados.**
+- **Página contra rolagem, defeito anterior e sem relação com `%`:** numa tabela
+  aninhada que não cabe, o layout pode diferir entre a página, a rolagem e a
+  montagem em pedaços. Causa não investigada. Exemplo, em 200 px:
+  `<table style="font-size:1.17em"><tr><td>a aaaaaaaaa</td><td>aaaaaaaaa</td><td><table><tr><td><table><tr><td colspan="2">aa aaaaaa</td><td>aa</td><td>aaaaaaaaa</td></tr></table></td></tr></table></td></tr></table>`
 - **Células de `colspan` com `%` e px:** o que falta a elas é repartido por igual
   entre as colunas, como já era sem `%`; os navegadores repartem por tipo de
   coluna. Em 449 tabelas sorteadas, 17 saem diferentes do Chromium, todas com

@@ -37,7 +37,7 @@
 /// de outra coluna cede até o conteúdo. A tabela sem largura própria
 /// cresce até as colunas terem o seu `%`, no máximo a área, mas
 /// [TableLayouter.intrinsicWidths] não conta esse crescimento. Se o conteúdo de
-/// uma célula passa do padding dela, os `%` da tabela não contam.
+/// uma célula pode sair dela, os `%` da tabela não contam.
 ///
 /// Simplificações: `%` em `padding` e bordas de tabela e célula valem 0;
 /// `vertical-align: baseline` alinha pelo topo; bordas de grupos de
@@ -117,9 +117,9 @@ final class TableStyles {
   /// O estilo do capítulo.
   final StyledDocument styled;
 
-  /// Quanto o conteúdo de cada tabela passa dela, à esquerda e à direita: as
-  /// de dentro das que têm `%` ([TableLayouter]).
-  final Map<TableBox, (double, double)> _tableOverhangs = Map.identity();
+  /// As tabelas já olhadas: se o conteúdo de alguma célula delas, ou das de
+  /// dentro, pode sair da célula ([TableLayouter._spillsOver]).
+  final Map<TableBox, bool> _spilling = Map.identity();
 
   /// Largura da página, base de `vw`.
   final double viewportWidth;
@@ -1015,82 +1015,167 @@ final class TableLayouter {
     _limitInsets();
   }
 
-  /// O conteúdo de uma célula passa do padding dela para fora
-  /// ([_overhang]): marcador de lista, recuo ou margem negativa. Ele só não
-  /// cobre o texto vizinho nem sai da página conforme a largura das colunas, e
-  /// os `%` não contam nessa tabela. Não depende da largura dela.
+  /// O conteúdo de alguma célula, desta tabela ou das de dentro, pode sair do
+  /// padding dela: a largura dele não acompanha a da célula. Ele só não cobre
+  /// o texto vizinho nem sai da página conforme a largura das colunas, e os
+  /// `%` não contam nessa tabela. Na dúvida, `true`. Não depende da largura
+  /// dela.
+  ///
+  /// Cada caixa do capítulo é olhada uma vez, em qualquer profundidade: o que
+  /// se sabe de cada tabela fica em [TableStyles._spilling].
   bool _spillsOver() {
-    _measureInnerTables();
-    final padding = _cellSides.padding;
-    for (var i = 0; i < _cells.length; i++) {
-      final (left, right) = _knownOverhang(_cells[i]);
-      if (left > padding[i * 4 + _left] + 1e-6 ||
-          right > padding[i * 4 + _right] + 1e-6) {
-        return true;
+    final known = styles._spilling;
+    if (known[table] case final spills?) return spills;
+    final found = [table];
+    final outer = [0];
+    final spilling = [false];
+    // Cada caixa com o espaço que tem à esquerda e à direita até sair da
+    // célula, e com a tabela dela (índice em [found]).
+    final stack = <(LayoutBox, double, double, int)>[];
+
+    void push(LayoutBox box, double left, double right, int at) {
+      final inner = box is FloatBox ? box.content : box;
+      final s = styles.own(inner);
+      var l = left;
+      var r = right;
+      if (s != null) {
+        if (!_followsWidth(inner, s)) spilling[at] = true;
+        // O `%` conta só se negativo, sobre a maior largura possível.
+        double margin(int property) {
+          final v = styles.length(s[property], double.nan);
+          if (v.isFinite) return v;
+          final most = styles.length(s[property], styles.viewportWidth);
+          return most < 0 ? most : 0;
+        }
+
+        l += margin(PropertyId.marginLeft);
+        r += margin(PropertyId.marginRight);
+        if (inner is BlockBox) {
+          l += _nonNegative(
+            styles.length(s[PropertyId.paddingLeft], double.nan),
+          );
+          r += _nonNegative(
+            styles.length(s[PropertyId.paddingRight], double.nan),
+          );
+        }
+      }
+      stack.add((inner, l, r, at));
+    }
+
+    void pushCells(TableBox box, int at) {
+      for (final row in box.rows) {
+        for (final cell in row.cells) {
+          final s = styles.own(cell);
+          double padding(int property) => s == null
+              ? 0
+              : _nonNegative(styles.length(s[property], double.nan));
+          stack.add((
+            cell,
+            padding(PropertyId.paddingLeft),
+            padding(PropertyId.paddingRight),
+            at,
+          ));
+        }
+      }
+      if (box.caption case final caption?) push(caption, 0, 0, at);
+    }
+
+    void pushInline(List<InlineSegment> segments, int at) {
+      final rest = [segments];
+      while (rest.isNotEmpty) {
+        for (final segment in rest.removeLast()) {
+          // O texto antes e depois dela na linha não deixa espaço certo.
+          if (segment is AtomicSegment) push(segment.box, 0, 0, at);
+          if (segment is RubySegment) rest.add(segment.base);
+        }
       }
     }
-    return false;
+
+    pushCells(table, 0);
+    while (stack.isNotEmpty) {
+      final (box, l, r, at) = stack.removeLast();
+      debugOverhangVisits++;
+      if (l < -1e-6 || r < -1e-6) spilling[at] = true;
+      switch (box) {
+        case TableBox():
+          if (known[box] case final spills?) {
+            if (spills) spilling[at] = true;
+            continue;
+          }
+          found.add(box);
+          outer.add(at);
+          spilling.add(false);
+          pushCells(box, found.length - 1);
+        case BlockBox():
+          if (styles.inherited(box) case final s?) {
+            final indent = styles.length(
+              s[PropertyId.textIndent],
+              styles.viewportWidth,
+            );
+            final marker = _outsideMarker(box, s);
+            final out = indent < -marker ? -indent : marker;
+            final rtl =
+                _keyword(s, PropertyId.direction, CssKeywords.ltr) ==
+                CssKeywords.rtl;
+            if (out > (rtl ? r : l) + 1e-6) spilling[at] = true;
+          }
+          for (final child in box.children) {
+            if (child is InlineContentBox) {
+              pushInline(child.segments, at);
+            } else {
+              push(child, l, r, at);
+            }
+          }
+        default:
+          break;
+      }
+    }
+    // As de dentro vêm depois das de fora.
+    for (var i = found.length - 1; i >= 0; i--) {
+      if (spilling[i]) spilling[outer[i]] = true;
+      known[found[i]] = spilling[i];
+    }
+    return spilling[0];
   }
 
   /// [_spillsOver], depois da primeira vez.
   bool? _spills;
 
-  /// [_overhang] de [box] com as tabelas de dentro já medidas
-  /// ([_measureInnerTables]); o `%` negativo, sobre a página.
-  (double, double) _knownOverhang(BlockBox box) => _overhang(
-    box,
-    styles.viewportWidth,
-    squeezed: false,
-    known: styles._tableOverhangs,
-  )!;
-
-  /// Mede o que avança das tabelas dentro desta que ainda não estão em
-  /// [TableStyles._tableOverhangs], das mais fundas para fora: cada uma é
-  /// medida uma vez no capítulo, e o trabalho é linear em qualquer
-  /// profundidade.
-  void _measureInnerTables() {
-    final known = styles._tableOverhangs;
-    final found = <TableBox>[];
-    final stack = <LayoutBox>[..._cells];
-    while (stack.isNotEmpty) {
-      final box = stack.removeLast();
-      debugOverhangVisits++;
-      switch (box) {
-        case TableBox():
-          if (known.containsKey(box)) continue;
-          found.add(box);
-          for (final row in box.rows) {
-            stack.addAll(row.cells);
-          }
-          if (box.caption case final caption?) stack.add(caption);
-        case BlockBox():
-          for (final child in box.children) {
-            if (child is! InlineContentBox) stack.add(child);
-          }
-        case FloatBox():
-          stack.add(box.content);
-        default:
-          break;
-      }
+  /// A largura de [box] (estilo [s]) acompanha a do espaço dela: nada em `%`
+  /// que, com as margens, o padding e as bordas, possa passar dele. Em px não
+  /// passa: a coluna nunca fica menor.
+  bool _followsWidth(LayoutBox box, ComputedStyle s) {
+    final own =
+        _mostPercent(s[PropertyId.width]) > _mostPercent(s[PropertyId.minWidth])
+        ? _mostPercent(s[PropertyId.width])
+        : _mostPercent(s[PropertyId.minWidth]);
+    if (own == 0) return true;
+    if (own > 100) return false;
+    bool used(int property) => styles.length(s[property], 100).abs() > 0;
+    if (used(PropertyId.marginLeft) || used(PropertyId.marginRight)) {
+      return false;
     }
-    for (final table in found.reversed) {
-      var left = 0.0;
-      var right = 0.0;
-      void add(BlockBox box, {bool first = true, bool last = true}) {
-        final (l, r) = _knownOverhang(box);
-        if (first && l > left) left = l;
-        if (last && r > right) right = r;
-      }
-
-      for (final row in table.rows) {
-        final cells = row.cells;
-        if (cells.isEmpty) continue;
-        add(cells.first, last: cells.length == 1);
-        if (cells.length > 1) add(cells.last, first: false);
-      }
-      if (table.caption case final caption?) add(caption);
-      known[table] = (left, right);
+    if (_keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox) {
+      return true;
     }
+    bool border(int width, int style) {
+      final kind = _keyword(s, style, CssKeywords.none);
+      return kind != CssKeywords.none &&
+          kind != CssKeywords.hidden &&
+          used(width);
+    }
+
+    return !used(PropertyId.paddingLeft) &&
+        !used(PropertyId.paddingRight) &&
+        !border(PropertyId.borderLeftWidth, PropertyId.borderLeftStyle) &&
+        !border(PropertyId.borderRightWidth, PropertyId.borderRightStyle);
+  }
+
+  /// O `%` de [v]; infinito se ele se soma a outra medida (`calc`), 0 sem `%`.
+  static double _mostPercent(CssValue v) {
+    if (v is! CssLength || v.percent == 0) return 0;
+    return v.px == 0 && v.vw == 0 && v.vh == 0 ? v.percent : double.infinity;
   }
 
   /// A soma das colunas que uma tabela sem largura própria quer: a que dá a
@@ -1337,15 +1422,11 @@ final class TableLayouter {
   /// [squeezed]: as palavras não vão caber, e o layout da célula reduz as
   /// margens e o padding dos blocos dela; o espaço que eles dão não conta. O
   /// `%` negativo é sobre [width], a maior largura que a célula pode ter.
-  ///
-  /// Com [known], o que cada tabela de dentro avança sai dali. Sem ele, elas
-  /// são percorridas: `null` se há demais uma dentro da outra
-  /// ([_kMaxNestedTables]).
+  /// `null` se há tabelas demais uma dentro da outra ([_kMaxNestedTables]).
   (double, double)? _overhang(
-    BlockBox cell,
+    TableCellBox cell,
     double width, {
     required bool squeezed,
-    Map<TableBox, (double, double)>? known,
   }) {
     var left = 0.0;
     var right = 0.0;
@@ -1370,12 +1451,6 @@ final class TableLayouter {
       if (l < -left) left = -l;
       if (r < -right) right = -r;
       if (box is TableBox) {
-        if (known != null) {
-          final (outL, outR) = known[box]!;
-          if (l - outL < -left) left = outL - l;
-          if (r - outR < -right) right = outR - r;
-          continue;
-        }
         // O padding das células de dentro cede por conta própria.
         if (tables == _kMaxNestedTables) return null;
         for (final row in box.rows) {
