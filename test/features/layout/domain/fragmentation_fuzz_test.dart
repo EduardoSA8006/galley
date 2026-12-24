@@ -166,6 +166,54 @@ String _tallCell(math.Random rnd) {
       '<td>aaaa</td></tr></table>';
 }
 
+/// Tabela com `%` em células e colunas, com outra dentro ou não. Gerador à
+/// parte, como [_tallCell]. A tabela em float fica de fora: mais alta
+/// que a página, é recortada no meio de uma linha, com `%` ou sem.
+String _percentTable(math.Random rnd, {int depth = 0}) {
+  String width() {
+    final w = const [
+      '',
+      '5%',
+      '20%',
+      '33.3%',
+      '50%',
+      '80%',
+      '120%',
+      '90px',
+      '300px',
+    ][rnd.nextInt(9)];
+    return w.isEmpty ? '' : 'width:$w;';
+  }
+
+  final cols = 2 + rnd.nextInt(3);
+  final b = StringBuffer(
+    '<table style="${rnd.nextBool() ? 'width:100%;' : ''}'
+    '${rnd.nextInt(3) == 0 ? 'direction:rtl;' : ''}'
+    '${rnd.nextBool() ? 'border-collapse:collapse;' : ''}">',
+  );
+  if (rnd.nextBool()) b.write('<col style="${width()}"/>');
+  for (var r = 1 + rnd.nextInt(6); r > 0; r--) {
+    b.write('<tr>');
+    for (var c = 0; c < cols; c++) {
+      final span = rnd.nextInt(6) == 0 ? ' colspan="2"' : '';
+      final inside = depth == 0 && rnd.nextInt(8) == 0
+          ? _percentTable(rnd, depth: 1)
+          : _words(
+              rnd,
+              rnd.nextInt(rnd.nextInt(5) == 0 ? 90 : 8),
+              atoms: false,
+            );
+      b.write(
+        '<td$span style="${width()}padding:0 ${rnd.nextInt(9)}px;'
+        'border:1px solid">$inside</td>',
+      );
+    }
+    b.write('</tr>');
+  }
+  b.write('</table>');
+  return '$b';
+}
+
 bool _space(int c) => c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0D;
 
 bool _overlap(LayoutRect a, LayoutRect b) =>
@@ -289,7 +337,8 @@ void main() {
       for (var round = 0; round < 120; round++) {
         final src =
             '${_generate(rnd, 0)}'
-            '${_tallCell(math.Random(seed * 1000 + round))}';
+            '${_tallCell(math.Random(seed * 1000 + round))}'
+            '${_percentTable(math.Random(seed * 2000 + round))}<p>fim</p>';
         final width = rnd.nextInt(4) == 0 ? 340.0 : 400.0;
         final problems = _check(src, width);
         if (problems.isNotEmpty) {

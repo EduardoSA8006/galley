@@ -290,7 +290,7 @@ void main() {
       }
 
       for (var step = 0; step < 300; step++) {
-        final op = rnd.nextInt(11);
+        final op = rnd.nextInt(13);
         switch (op) {
           case 0 || 1:
             w.pin(rnd.nextInt(3), rnd.nextBool() ? fresh() : null);
@@ -303,7 +303,7 @@ void main() {
             // As faixas são fatias da página única (mesmos parágrafos).
             final whole = fresh();
             final ps = whole.paragraphs;
-            w.hold(0, whole, [
+            w.hold(0, [
               _page(ps.take(1).toList()),
               _page(ps.skip(1).toList()),
             ], requested: rnd.nextBool());
@@ -319,6 +319,17 @@ void main() {
             w.beginBand(0, lo, lo + rnd.nextInt(3));
           case 9:
             w.offer(0, rnd.nextInt(5), fresh(), band: true);
+          case 10:
+            // Faixas em partes: seguem as presas ou, soltas, vão para a
+            // janela.
+            final strips = [fresh(), fresh()];
+            final first = rnd.nextInt(3);
+            if (!w.holdMore(0, first, strips)) {
+              w.offer(0, first, strips[0]);
+              w.offer(0, first + 1, strips[1]);
+            }
+          case 11:
+            w.releaseHold(0);
           default:
             w.focusPosition(const DocumentPosition(0, 0, 0));
         }
