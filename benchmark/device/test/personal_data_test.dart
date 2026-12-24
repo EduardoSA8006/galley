@@ -254,8 +254,16 @@ void main() {
       addTearDown(() => tmp.deleteSync(recursive: true));
       final called = File('${tmp.path}/chamado');
       final adb = File('${tmp.path}/adb')
-        ..writeAsStringSync('#!/bin/sh\ntouch "${called.path}"\n');
+        ..writeAsStringSync('#!/bin/sh\n: > "${called.path}"\n');
       Process.runSync('chmod', ['+x', adb.path]);
+      // O PATH só tem o `adb` falso e o `git`: onde a pasta temporária não deixa
+      // executar, o teste falha, em vez de chegar ao `adb` de verdade.
+      Link('${tmp.path}/git').createSync(
+        Platform.environment['PATH']!
+            .split(':')
+            .map((dir) => '$dir/git')
+            .firstWhere((path) => File(path).existsSync()),
+      );
       for (final (args, calls) in [
         (['--sem-adb'], false),
         (<String>[], true),
@@ -263,7 +271,7 @@ void main() {
         final r = await Process.run(
           Platform.resolvedExecutable,
           ['tool/scan_personal.dart', ...args],
-          environment: {'PATH': '${tmp.path}:${Platform.environment['PATH']}'},
+          environment: {'PATH': tmp.path},
         );
         expect(called.existsSync(), calls, reason: '$args ${r.stderr}');
       }
