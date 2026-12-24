@@ -173,7 +173,9 @@ const String _neverStarts = ')]}!?.,:;/\u2019\u201D';
 bool cutsWord(String text, int end) {
   if (end <= 0 || end >= text.length) return false;
   final before = text.codeUnitAt(end - 1);
-  if (before == _space) return false;
+  // Depois de uma quebra forçada, a palavra começa a linha dela, mesmo com
+  // um caractere que nunca começa linha (`<br/>’Tis`).
+  if (before == _space || before == 0x0A) return false;
   final next = _codePointAt(text, end);
   if (_isSpace(next) || next == _objectReplacement || _breaksAnywhere(next)) {
     return false;

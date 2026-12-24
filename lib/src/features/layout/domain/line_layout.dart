@@ -881,10 +881,12 @@ final class _LineLayouter {
   }
 
   /// O medidor partiu em [end] uma palavra, um grafema ou o espaço de um
-  /// elemento em linha. No caso comum o último caractere, um espaço, decide.
+  /// elemento em linha. No caso comum o último caractere, um espaço ou uma
+  /// quebra forçada, decide.
   bool _breaksInside(int end) =>
       end < n &&
       text.codeUnitAt(end - 1) != _space &&
+      text.codeUnitAt(end - 1) != 0x0A &&
       (cutsWord(text, end) ||
           splitsGrapheme(text, end) ||
           _cutsInlineSpace(end));
