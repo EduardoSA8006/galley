@@ -5,6 +5,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:galley_device_meter/src/core/git_environment.dart';
+
 /// Seriais que os testes podem usar.
 const List<String> fakeSerials = ['APARELHO-FALSO-1', 'APARELHO-FALSO-2'];
 
@@ -71,6 +73,7 @@ List<int> _git(Directory dir, List<String> args) {
     'git',
     args,
     workingDirectory: dir.path,
+    environment: gitEnvironment,
     stdoutEncoding: null,
   );
   if (r.exitCode != 0) {

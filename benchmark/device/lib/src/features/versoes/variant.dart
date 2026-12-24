@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:galley_device_meter/src/core/git_environment.dart';
 import 'package:path/path.dart' as p;
 
 export 'package:galley_device_meter/src/core/app_id.dart';
@@ -94,6 +95,7 @@ String? _git(Directory root, List<String> args) {
       'git',
       args,
       workingDirectory: root.path,
+      environment: gitEnvironment,
       stdoutEncoding: utf8,
     );
     return r.exitCode == 0 ? r.stdout as String : null;

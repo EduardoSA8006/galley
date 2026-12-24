@@ -4,23 +4,12 @@ import 'package:galley_device_meter/src/features/versoes/variant.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../support/git.dart';
+
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('medidor-origem'));
   tearDown(() => tmp.deleteSync(recursive: true));
-
-  void git(List<String> args) {
-    final r = Process.runSync('git', [
-      '-c',
-      'user.name=teste',
-      '-c',
-      'user.email=teste',
-      '-c',
-      'commit.gpgsign=false',
-      ...args,
-    ], workingDirectory: tmp.path);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-  }
 
   void galleyPackage() =>
       File(p.join(tmp.path, 'pubspec.yaml'))
@@ -40,9 +29,9 @@ void main() {
 
   test('pasta local: commit e mudança não commitada', () {
     galleyPackage();
-    git(['init', '-q']);
-    git(['add', '.']);
-    git(['commit', '-q', '-m', 'x']);
+    git(tmp, ['init', '-q']);
+    git(tmp, ['add', '.']);
+    git(tmp, ['commit', '-q', '-m', 'x']);
     final clean = GalleySource.parse(tmp.path) as LocalGalley;
     expect(clean.commit, matches(RegExp(r'^[0-9a-f]{40}$')));
     expect(clean.dirty, isFalse);
