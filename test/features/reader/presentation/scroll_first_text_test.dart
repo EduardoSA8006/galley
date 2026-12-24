@@ -58,7 +58,7 @@ class _Reader {
               size: View.of(context).physicalSize,
               padding: EdgeInsets.only(top: inset),
             ),
-            child: GalleyReader(controller: c),
+            child: GalleyReader(controller: c, enableSelection: true),
           ),
         ),
       ),
@@ -360,5 +360,88 @@ void main() {
         await r.close();
       }
     });
+  });
+
+  // Pintura cara: a tela ganha tinta antes de a fronteira andar.
+  testWidgets('segurar e arrastar para o esqueleto: a seleção para no fim do '
+      'texto pronto e não muda quando o resto chega', (tester) async {
+    final r = await _Reader.open(tester, [5, 800, 5], paintFactor: 30);
+    await r.toText(1);
+    // O texto de leitura do capítulo, que chega do worker.
+    r.controller.select(
+      const DocumentPosition(1, 2, 0),
+      const DocumentPosition(1, 2, 5),
+    );
+    await r.until(() => r.controller.selection.value != null);
+    r.controller.clearSelection();
+    // A fronteira no meio da tela, com tinta em cima e esqueleto embaixo.
+    bool split() =>
+        r.sliver!.debugStripPaint.values.contains(StripPaint.ink) &&
+        r.sliver!.debugUncoveredPaint == StripPaint.genericSkeleton;
+    for (var i = 0; !split(); i++) {
+      if (i > 40) fail('não parou na fronteira');
+      final ready = r.paginator.partialScrollOf(1)!.extent;
+      r.scroll.jumpTo(r.sliver!.strips!.model.offsetOf(1) + ready - 300);
+      await r.frame();
+      for (var k = 0; k < 4 && !split(); k++) {
+        await r.frame();
+      }
+    }
+    final finger = await tester.startGesture(const Offset(100, 100));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(r.controller.selection.value, isNotNull, reason: 'controle');
+    await finger.moveTo(const Offset(150, 200));
+    await tester.pump();
+    final ready = r.paginator.partialScrollOf(1)!.strips;
+    await finger.moveTo(const Offset(200, 600));
+    await tester.pump();
+    final selected = r.controller.selection.value!;
+    final last = r.paginator.pageOf(selected.end);
+    final first = r.paginator.index.firstPageOfChapter(1);
+    expect(last, isNotNull);
+    expect(last! - first, lessThanOrEqualTo(ready));
+    await finger.up();
+    await r.frame();
+    final kept = r.controller.selection.value!;
+    await r.until(() => r.paginator.index.isComplete(1));
+    final now = r.controller.selection.value!;
+    expect((now.start, now.end, now.text), (kept.start, kept.end, kept.text));
+    await r.close();
+  });
+
+  testWidgets('app em segundo plano com o capítulo em montagem: na volta a '
+      'tela é a mesma e a montagem termina', (tester) async {
+    final binding = tester.binding;
+    addTearDown(
+      () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    final r = await _Reader.open(tester, [5, 800, 5]);
+    await r.toText(1);
+    await r.scrollTo(r.scroll.pixels + 300);
+    await r.until(() => r.full(1));
+    final position = r.controller.value.position;
+    final geometry = r.session.viewGeometry.toString();
+    expect(r.paginator.index.isComplete(1), isFalse, reason: 'controle');
+    binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.binding.delayed(const Duration(milliseconds: 1));
+    }
+    binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (var i = 0; i < 3; i++) {
+      await r.frame();
+      expect(r.inked, isTrue);
+      expect(r.session.viewGeometry.toString(), geometry);
+    }
+    await r.until(
+      () => r.paginator.index.isComplete(1),
+      each: (_) => expect(r.session.viewGeometry.toString(), geometry),
+    );
+    expect(r.controller.value.position, position);
+    await r.close();
   });
 }

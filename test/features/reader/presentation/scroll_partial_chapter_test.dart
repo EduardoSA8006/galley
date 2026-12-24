@@ -2,6 +2,8 @@
 // §§3, 4 e 7): o texto pronto não se move enquanto o resto chega, o topo além
 // dele não é posição de leitura, e o fim provisório não é fim. As fatias são
 // contadas pelo driver falso; nada de tempo de parede.
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -10,15 +12,20 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/memory_probe.dart';
 import '../../../support/reader_fixture.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const double _h = 600;
 
@@ -43,6 +50,8 @@ class _Reader {
     int at = 0,
     int lines = 2,
     double inset = 0,
+    DocumentPosition? position,
+    FaultPlan? faults,
   }) async {
     tester.view
       ..physicalSize = const Size(400, _h)
@@ -62,6 +71,10 @@ class _Reader {
       layout: _layout(),
       trackMeasurer: true,
       paintFactory: factory,
+      sourceFactory: faults == null
+          ? null
+          : (b, _, _) =>
+                FaultChapterSource.open(b, faults, ManualSupervisorClock()),
     )..settler = tester.pump;
     final r = _Reader(tester, h, factory, tracker);
     await tester.pumpWidget(
@@ -76,7 +89,10 @@ class _Reader {
         ),
       ),
     );
-    final opened = h.controller.open(book, at: DocumentPosition(at, 0, 0));
+    final opened = h.controller.open(
+      book,
+      at: position ?? DocumentPosition(at, 0, 0),
+    );
     for (var i = 0; i < 5000 && h.state.status is! ReaderReady; i++) {
       await tester.pump();
       await h.driver.urgentUpTo(1);
@@ -666,6 +682,229 @@ void main() {
       expect(r.h.engine.session!.topUnknown, isFalse);
       expect(r.scroll.pixels, 0);
       expect(r.h.state.position, before);
+      await r.close();
+    });
+  });
+
+  // Um capítulo sem faixa nenhuma vale como o trecho sem texto do parcial: o
+  // começo dele não é onde o leitor está.
+  group('topo num capítulo ainda sem texto', () {
+    /// O fim do livro na tela, com o último capítulo mais curto que ela.
+    Future<_Reader> atEnd(WidgetTester tester, {DocumentPosition? position}) =>
+        _Reader.open(tester, [5, 800, 3], at: 2, position: position);
+
+    void place(_Reader r, ReaderState before) {
+      final now = r.h.state;
+      expect(now.resumePosition, before.resumePosition);
+      expect(now.position, before.position);
+      expect(now.progress, before.progress);
+      expect(now.isLastPage, isFalse);
+      expect(r.events<BookEndReached>(), isEmpty);
+    }
+
+    testWidgets('no fim do livro, abrir e trocar a letra duas vezes não perde '
+        'o lugar; fechar ali e reabrir volta a ele', (tester) async {
+      var r = await atEnd(tester);
+      expect(r.paginator.index.pageCountOf(1), 0, reason: 'controle');
+      expect(r.h.engine.session!.topUnknown, isTrue);
+      const at = DocumentPosition(2, 0, 0);
+      expect(r.h.state.resumePosition, at);
+      expect(r.h.state.page, isNotNull);
+      for (final size in [0.9, 0.8]) {
+        r.h.controller.preferences = ReaderPreferences(
+          fontSize: Preference(size),
+        );
+        for (var i = 0; i < 6; i++) {
+          await r.tick();
+          expect(r.h.state.resumePosition, at, reason: 'letra $size');
+          expect(r.events<BookEndReached>(), isEmpty);
+        }
+      }
+      expect(r.paginator.index.isComplete(1), isFalse, reason: 'controle');
+      final before = r.h.state;
+      final saved = before.resumePosition!;
+      await r.close();
+
+      r = await atEnd(tester, position: saved);
+      expect(r.h.state.resumePosition, saved);
+      expect(r.topOf(2, 0), isNotNull);
+      expect(r.h.state.progress, closeTo(before.progress, 0.02));
+      await r.close();
+    });
+
+    testWidgets('subir até ele: posição, página e progresso ficam nos da '
+        'última posição exata até o texto chegar', (tester) async {
+      final r = await _Reader.open(tester, [5, 800, 60], at: 2);
+      final before = r.h.state;
+      r.h.events.clear();
+      final start = r.sliver.strips!.model.offsetOf(2);
+      await r.scrollTo(start - 300);
+      await r.until(
+        () => !r.h.engine.session!.topUnknown,
+        each: () {
+          if (r.h.engine.session!.topUnknown) {
+            place(r, before);
+            expect(r.h.state.page, before.page);
+          }
+        },
+      );
+      expect(r.h.state.position!.spineIndex, 1);
+      expect(r.h.state.position!.node, greaterThan(1000), reason: 'o fim dele');
+      await r.until(() => r.events<PositionSettled>().isNotEmpty);
+      expect(r.h.state.resumePosition, r.h.state.position);
+      await r.close();
+    });
+
+    testWidgets('capítulo que falha: o bloco de aviso dá a posição', (
+      tester,
+    ) async {
+      final r = await _Reader.open(
+        tester,
+        [5, 800, 60],
+        at: 2,
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(2) - 300);
+      await r.until(() => r.paginator.index.isComplete(1));
+      for (var i = 0; i < 2; i++) {
+        await r.tick(background: 1);
+      }
+      expect(r.h.engine.session!.topUnknown, isFalse);
+      expect(r.h.state.position!.spineIndex, 1);
+      await r.until(() => r.events<PositionSettled>().isNotEmpty);
+      expect(r.h.state.resumePosition!.spineIndex, 1);
+      await r.close();
+    });
+
+    testWidgets('capítulo vazio de verdade: a posição é a do que aparece', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [60, 0, 60], at: 2);
+      await r.scrollTo(r.sliver.strips!.model.offsetOf(2) - 100);
+      await r.until(
+        () =>
+            r.paginator.index.isComplete(0) && r.paginator.index.isComplete(1),
+      );
+      await r.frame();
+      expect(r.paginator.index.pageCountOf(1), 0, reason: 'controle');
+      expect(r.h.engine.session!.topUnknown, isFalse);
+      expect(r.sliver.visibleStrips, isNotEmpty);
+      expect(
+        r.h.state.position!.spineIndex,
+        r.sliver.visibleStrips.first.spine,
+      );
+      await r.close();
+    });
+  });
+
+  // O texto vem do livro, e só o desenho depende do que está montado.
+  group('na fronteira do que está pronto', () {
+    /// O começo da última faixa pronta do capítulo 0 e uma posição umas 20
+    /// faixas adiante.
+    (DocumentPosition, DocumentPosition) around(_Reader r) {
+      final last = r.paginator.partialScrollOf(0)!.strips - 1;
+      final start = DocumentPosition(0, r.paginator.positionOf(last).node, 0);
+      final end = DocumentPosition(0, start.node * 20 ~/ last, 3);
+      expect(r.paginator.pageOf(end), isNull, reason: 'controle');
+      return (start, end);
+    }
+
+    Finder handle({required bool start}) => find.byWidgetPredicate(
+      (w) => w is SelectionHandle && w.isStart == start,
+    );
+
+    testWidgets('seleção que passa dali: o texto inteiro já; a alça do fim '
+        'quando a faixa dela chega', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final (start, end) = around(r);
+      await r.scrollTo(r.ready - 400);
+      r.h.controller.select(start, end);
+      await r.frame();
+      final selected = r.h.controller.selection.value!;
+      expect((selected.start, selected.end), (start, end));
+      expect(selected.text.length, greaterThan(1000));
+      expect(handle(start: false), findsNothing);
+      await r.until(
+        () => r.paginator.pageOf(end) != null,
+        each: () {
+          final now = r.h.controller.selection.value!;
+          expect((now.start, now.end), (start, end));
+          expect(now.text, selected.text);
+        },
+      );
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      await r.scrollTo(r.paginator.pageOf(end)! * _h);
+      await r.until(() => handle(start: false).evaluate().isNotEmpty);
+      expect(handle(start: true), findsNothing);
+      expect(r.h.controller.selection.value!.text, selected.text);
+      await r.close();
+    });
+
+    testWidgets('fala que passa dali: a tela fica no texto e acompanha a '
+        'frase de agora quando ela chega', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final (start, end) = around(r);
+      r.h.events.clear();
+      DocumentPosition plus(DocumentPosition p, int nodes) =>
+          DocumentPosition(0, p.node + nodes, 0);
+      final first = r.h.controller.showSpoken(end, plus(end, 1));
+      await r.tick();
+      expect(r.scroll.pixels, 0);
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      // A voz não espera a tela: já vai na frase seguinte.
+      final now = plus(end, 60);
+      final second = r.h.controller.showSpoken(now, plus(now, 1));
+      expect(r.h.engine.session!.marks.spoken!.start, now);
+      await r.until(
+        () => !r.h.engine.session!.hasPendingRequest,
+        each: () => expect(
+          r.sliver.debugStripPaint.values,
+          allOf(isNotEmpty, everyElement(StripPaint.ink)),
+        ),
+      );
+      await first;
+      await second;
+      await r.frame();
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      expect(r.h.engine.session!.isInView(now), isTrue);
+      expect(r.events<PageChanged>(), hasLength(1));
+      expect(r.events<PageChanged>().single.origin, PageChangeOrigin.speech);
+      expect(start < now, isTrue);
+      await r.close();
+    });
+
+    testWidgets('busca: acha também o que ainda não foi montado, e ir a um '
+        'resultado de lá pousa nele', (tester) async {
+      final r = await _Reader.open(tester, [800, 5]);
+      final total = r.paginator.treeOf(0)!;
+      final search = r.h.controller.search(
+        'aaaa',
+        options: const SearchOptions(maxResults: 100000),
+      );
+      final hits = <SearchHit>[];
+      search.results.listen(hits.add);
+      var over = false;
+      unawaited(search.done.then((_) => over = true));
+      for (var i = 0; !over && i < 100; i++) {
+        await r.frame();
+      }
+      expect(over, isTrue);
+      expect(r.paginator.index.isComplete(0), isFalse, reason: 'controle');
+      expect(hits, isNotEmpty);
+      final inChapter = hits.where((h) => h.start.spineIndex == 0).toList();
+      expect(
+        inChapter.last.start.node,
+        greaterThan(total.nodeCount * 0.9),
+        reason: 'até o fim do capítulo',
+      );
+      final (_, end) = around(r);
+      final hit = inChapter.firstWhere((h) => h.start > end);
+      final done = r.h.controller.showSearchHit(hit);
+      await r.until(() => !r.h.engine.session!.hasPendingRequest);
+      await done;
+      await r.frame();
+      expect(r.h.engine.session!.isInView(hit.start), isTrue);
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
       await r.close();
     });
   });

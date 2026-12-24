@@ -2071,9 +2071,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
   /// o topo da faixa no topo; no começo do livro, também uma linha acima
   /// do topo, sob o recuo: a rolagem não a desce mais), ou se a faixa do
-  /// topo é o bloco de aviso da página dele; num capítulo ainda
-  /// estimado, o início dele; `null` além das faixas prontas de um capítulo
-  /// parcial (nunca a última delas). `exact` é falso quando o topo é só o
+  /// topo é o bloco de aviso da página dele; `null` num trecho ainda sem
+  /// faixa: além das prontas do capítulo (nunca a última delas), ou num
+  /// capítulo sem nenhuma (nunca o começo dele). `exact` é falso quando o topo é só o
   /// início do capítulo ou da faixa (sem o conteúdo dela), ou `null`.
   (DocumentPosition?, bool exact) _topAt(
     ScrollStrips strips,
@@ -2084,10 +2084,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final inset = _insets.within(strips.stripHeight).top;
     final loc = model.locate(offset + inset + _kEdgeSlack);
     final count = strips.countOf(loc.spine);
-    if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     if (!model.isExact(loc.spine) && loc.y >= model.publishedOf(loc.spine)) {
       return (null, false);
     }
+    // Completo e vazio: não tem altura, mas o topo pode cair nele.
+    if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
     final local = (loc.y / h).floor().clamp(0, count - 1);
     final key = PageKey(loc.spine, local, strips.generation);
