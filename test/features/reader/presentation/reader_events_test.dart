@@ -26,6 +26,7 @@ String _describe(ReaderEvent e) => switch (e) {
   PositionSettled() => 'settled',
   BookEndReached() => 'end',
   ImageActivated() => 'image',
+  TableActivated() => 'table',
 };
 
 ReaderImage _image({
@@ -140,6 +141,43 @@ void main() {
       ExternalLinkTapped(uri: Uri.parse('https://a.c')),
     );
     expect(NoteTapped(note: _note()).fromNote, isFalse);
+  });
+
+  test('fromTable: falso por padrão, e conta na igualdade', () {
+    final uri = Uri.parse('https://a.b');
+    final note = NoteTapped(note: _note());
+    final internal = InternalLinkTapped(target: _pos(1));
+    final external = ExternalLinkTapped(uri: uri);
+    expect([
+      note.fromTable,
+      internal.fromTable,
+      external.fromTable,
+    ], everyElement(isFalse));
+    expect(NoteTapped(note: _note(), fromTable: true), isNot(note));
+    expect(
+      InternalLinkTapped(target: _pos(1), fromTable: true),
+      isNot(internal),
+    );
+    expect(ExternalLinkTapped(uri: uri, fromTable: true), isNot(external));
+    expect(
+      '${ExternalLinkTapped(uri: uri, fromTable: true)}',
+      contains('fromTable: true'),
+    );
+  });
+
+  test('TableActivated: igual pela tabela e pelo retângulo', () {
+    TableActivated event(int node, {double width = 10, double left = 0}) =>
+        TableActivated(
+          table: ReaderTable(
+            position: DocumentPosition(0, node, 0, href: 'c0.xhtml'),
+            naturalWidth: width,
+            isSqueezed: false,
+            bookFingerprint: 'aa',
+          ),
+          anchorRect: Rect.fromLTWH(left, 0, 1, 1),
+        );
+    _equalPair(event(3), event(3, width: 20), event(4));
+    expect(event(3), isNot(event(3, left: 1)));
   });
 
   test('PositionSettled: igualdade por valor e toString', () {

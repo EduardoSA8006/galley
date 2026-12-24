@@ -106,6 +106,7 @@ class GalleyPagedView extends StatefulWidget {
     this.turnDuration = const Duration(milliseconds: 280),
     this.selection,
     this.doubleTapTargets = const {},
+    this.tableSemanticLabel,
   });
 
   /// O controller do leitor.
@@ -135,6 +136,9 @@ class GalleyPagedView extends StatefulWidget {
 
   /// O que responde ao toque duplo.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// O nome de uma tabela-alvo sem legenda, para o leitor de tela.
+  final String? tableSemanticLabel;
 
   @override
   State<GalleyPagedView> createState() => _GalleyPagedViewState();
@@ -1272,7 +1276,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 marks: _engine.session?.marks,
                 language: _engine.bookLanguage,
                 links: _engine.session?.linkSemantics,
-                imageAction: _activation.imageAction,
+                activation: _activation.semantics(
+                  label: widget.tableSemanticLabel,
+                ),
               ),
             ),
           ),

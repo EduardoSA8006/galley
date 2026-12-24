@@ -293,9 +293,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, (PageContent, PageSemanticsData?)> _semantics = {};
   final Map<PageKey, SemanticsNode> _stripNodes = {};
   final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
+  final Map<PageKey, List<SemanticsNode>> _tableNodes = {};
   final Map<PageKey, List<SemanticsNode>> _linkNodes = {};
   PageLinkSemantics? _links;
-  PageImageAction? _imageAction;
+  PageActivationSemantics? _activation;
 
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
@@ -429,10 +430,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     markNeedsSemanticsUpdate();
   }
 
-  /// A ação de ativar das imagens na semântica (`null`: nenhuma).
-  set imageAction(PageImageAction? value) {
-    if (value == _imageAction) return;
-    _imageAction = value;
+  /// O que o leitor de tela pode ativar (`null`: nada).
+  set activation(PageActivationSemantics? value) {
+    if (value == _activation) return;
+    _activation = value;
     markNeedsSemanticsUpdate();
   }
 
@@ -674,7 +675,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final shown = <PageKey>{};
     if (s != null) {
       final locale = localeOfLanguageTag(_language);
-      final action = _imageAction;
+      final activation = _activation;
       for (final key in _visible) {
         try {
           final data = _semanticsOf(key);
@@ -686,9 +687,19 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             locale,
             _imageNodes[key] ?? const [],
             origin: Offset(0, top),
-            actionOf: action == null ? null : (n) => action(key, n),
+            actionOf: activation == null
+                ? null
+                : (n) => activation.imageActionOf(key, n),
           );
           _imageNodes[key] = images;
+          final tables = pageTableNodes(
+            activation?.tablesOf(key) ?? const [],
+            locale,
+            data.textDirection,
+            _tableNodes[key] ?? const [],
+            origin: Offset(0, top),
+          );
+          _tableNodes[key] = tables;
           final links = pageLinkNodes(
             _linksOf(key),
             locale,
@@ -703,7 +714,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             ..rect = Rect.fromLTWH(0, top, s.stripWidth, s.heightOf(key))
             ..updateWith(
               config: stripConfig,
-              childrenInInversePaintOrder: [...images, ...links],
+              childrenInInversePaintOrder: [...tables, ...images, ...links],
             );
           strips.add(strip);
           shown.add(key);
@@ -715,6 +726,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     // As faixas que saíram soltam os nós e a semântica guardada.
     _stripNodes.removeWhere((k, _) => !shown.contains(k));
     _imageNodes.removeWhere((k, _) => !shown.contains(k));
+    _tableNodes.removeWhere((k, _) => !shown.contains(k));
     _linkNodes.removeWhere((k, _) => !shown.contains(k));
     _semantics.removeWhere((k, _) => !shown.contains(k));
     node.updateWith(
@@ -728,6 +740,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     super.clearSemantics();
     _stripNodes.clear();
     _imageNodes.clear();
+    _tableNodes.clear();
     _linkNodes.clear();
   }
 
@@ -1098,7 +1111,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.takeJump,
     required this.language,
     required this.links,
-    required this.imageAction,
+    required this.activation,
     required this.insets,
     required this.contentOf,
     required this.margins,
@@ -1121,7 +1134,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final double? Function() takeJump;
   final String? language;
   final PageLinkSemantics? links;
-  final PageImageAction? imageAction;
+  final PageActivationSemantics? activation;
   final ScrollInsets insets;
 
   @override
@@ -1144,7 +1157,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
         )
         ..language = language
         ..links = links
-        ..imageAction = imageAction
+        ..activation = activation
         ..showPlaceholders = showPlaceholders;
 
   @override
@@ -1165,7 +1178,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..takeJump = takeJump
       ..language = language
       ..links = links
-      ..imageAction = imageAction
+      ..activation = activation
       ..insets = insets
       ..contentOf = contentOf
       ..margins = margins
@@ -1188,6 +1201,7 @@ class GalleyScrollView extends StatefulWidget {
     this.selection,
     this.showTextPlaceholders = true,
     this.doubleTapTargets = const {},
+    this.tableSemanticLabel,
   });
 
   /// O controller do livro.
@@ -1209,6 +1223,9 @@ class GalleyScrollView extends StatefulWidget {
 
   /// O que responde ao toque duplo.
   final Set<ActivationTarget> doubleTapTargets;
+
+  /// O nome de uma tabela-alvo sem legenda, para o leitor de tela.
+  final String? tableSemanticLabel;
 
   @override
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
@@ -2123,7 +2140,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     takeJump: _takeJump,
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
-    imageAction: _activation.imageAction,
+    activation: _activation.semantics(label: widget.tableSemanticLabel),
     insets: _insets,
     contentOf: _contentOf,
     margins: engine.paginator?.config.margins ?? const PageInsets(),

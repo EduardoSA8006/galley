@@ -58,6 +58,7 @@ const _required = <String>{
   'ExternalLinkTapped', 'GalleyNoteView',
   // Ampliar (0.3.0)
   'ImageActivated', 'ReaderImage', 'ActivationTarget',
+  'TableActivated', 'ReaderTable', 'GalleyTableView',
   // Busca e fala (7b)
   'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
   'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',

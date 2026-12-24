@@ -10,7 +10,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/activation/target_double_tap_recognizer.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
-    show PageImageAction;
+    show PageActivationSemantics, PageKey, PageTableNode;
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:meta/meta.dart' show internal;
 
@@ -69,10 +69,19 @@ final class ActivationTaps {
     child: child,
   );
 
-  /// A ação do leitor de tela para as imagens; `null` se elas não são alvo.
-  PageImageAction? get imageAction => targets().contains(ActivationTarget.image)
-      ? session()?.imageActionOf
-      : null;
+  /// O que o leitor de tela pode ativar, com [label] como nome da tabela sem
+  /// legenda; `null` sem alvos ou sem livro.
+  PageActivationSemantics? semantics({required String? label}) {
+    final s = session();
+    final asked = targets();
+    if (s == null || asked.isEmpty) return null;
+    return _ActivationSemantics(
+      s,
+      images: asked.contains(ActivationTarget.image),
+      tables: asked.contains(ActivationTarget.table),
+      label: label,
+    );
+  }
 
   ActivationHit? _hitAt(ui.Offset p) {
     if (moving() || (blockedAt?.call(p) ?? false)) return null;
@@ -114,4 +123,39 @@ final class ActivationTaps {
       finish();
     }
   }
+}
+
+@immutable
+final class _ActivationSemantics implements PageActivationSemantics {
+  const _ActivationSemantics(
+    this.session, {
+    required this.images,
+    required this.tables,
+    required this.label,
+  });
+
+  final ReaderSession session;
+  final bool images;
+  final bool tables;
+  final String? label;
+
+  @override
+  VoidCallback? imageActionOf(PageKey key, int node) =>
+      images ? session.imageActionOf(key, node) : null;
+
+  @override
+  List<PageTableNode> tablesOf(PageKey key) =>
+      tables ? session.tableNodesOf(key, label: label) : const [];
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ActivationSemantics &&
+      identical(other.session, session) &&
+      other.images == images &&
+      other.tables == tables &&
+      other.label == label;
+
+  @override
+  int get hashCode =>
+      Object.hash(identityHashCode(session), images, tables, label);
 }

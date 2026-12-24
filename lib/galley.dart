@@ -82,7 +82,8 @@ export 'src/features/reader/presentation/reader_events.dart'
         PageChanged,
         PositionSettled,
         ReaderEvent,
-        ReaderInteraction;
+        ReaderInteraction,
+        TableActivated;
 // `ChapterSourceFactory` (typedef interno do mesmo arquivo) fica de fora.
 export 'src/features/reader/presentation/galley_controller.dart'
     show GalleyController;
@@ -95,6 +96,10 @@ export 'src/features/reader/presentation/speech/sentence_reader.dart'
     show SentenceReader;
 export 'src/features/reader/presentation/search/galley_search.dart'
     show GalleySearch;
+export 'src/features/reader/presentation/table/galley_table_view.dart'
+    show GalleyTableView;
+export 'src/features/reader/presentation/table/reader_table.dart'
+    show ReaderTable;
 export 'src/features/reader/presentation/page_transition.dart'
     show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
 export 'src/features/reading/domain/highlight.dart'
