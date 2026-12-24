@@ -152,12 +152,12 @@ jobs:
   # Testes pesados (tag `heavy`), isolados dos jobs comuns: livro sintético
   # de 300 MiB, fuzz de estilos extremos (1.000 documentos, ~13 min numa
   # máquina local livre) e fuzz da revisão da Task 11 (4 sementes × 150,
-  # ~24 min), mais a guarda de tempo da montagem do hifenizador de-1996
-  # (< 2 s; pega custo que o contador de passos não vê). Os fuzz têm 4
-  # testes por arquivo (um quarto dos documentos cada) e o
-  # `--total-shards` reparte os testes de cada arquivo: a fatia k
-  # roda o k-ésimo quarto de cada um. O índice vem da matriz (valor fixo),
-  # passado por `env`.
+  # ~24 min), rolagem em partes (20 mil capítulos, 10 testes, ~65 min num
+  # processador só), mais a guarda de tempo da montagem do hifenizador
+  # de-1996 (< 2 s; pega custo que o contador de passos não vê). O
+  # `--total-shards` reparte os testes de cada arquivo entre as fatias. São
+  # 8: com 4, o sorteio da rolagem deixava cada uma perto dos 30 min. O
+  # índice vem da matriz (valor fixo), passado por `env`.
   heavy:
     name: heavy (fatia ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,7 +178,7 @@ jobs:
       - name: Testes heavy da fatia
         env:
           SHARD: ${{ matrix.shard }}
-        run: flutter test --tags heavy --total-shards 4 --shard-index "$SHARD"
+        run: flutter test --tags heavy --total-shards 8 --shard-index "$SHARD"
 
   # Testes sensíveis a tempo e à carga da máquina (tag `timing`): fora do
   # `analyze-test`, num job próprio, sem matriz.

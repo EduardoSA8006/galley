@@ -504,6 +504,16 @@ final class InlineParagraph {
   final bool noWrap;
 }
 
+/// O `vertical-align` de [style] desloca o trecho em linha (`super`, `sub`
+/// ou comprimento): ele vira um [PlaceholderKind.verticalAlign].
+bool shiftsInline(ComputedStyle style) {
+  final v = style[PropertyId.verticalAlign];
+  if (v is CssKeyword) {
+    return v.id == CssKeywords.superKeyword || v.id == CssKeywords.sub;
+  }
+  return v is CssLength;
+}
+
 /// Monta o parágrafo de layout de [box] com os estilos de [styled] sobre
 /// [tree].
 ///
@@ -1508,13 +1518,7 @@ final class _Flow {
     return to;
   }
 
-  bool _isShifted(int style) {
-    final v = ctx.styleAt(style)[PropertyId.verticalAlign];
-    if (v is CssKeyword) {
-      return v.id == CssKeywords.superKeyword || v.id == CssKeywords.sub;
-    }
-    return v is CssLength;
-  }
+  bool _isShifted(int style) => shiftsInline(ctx.styleAt(style));
 
   void _flushPending() {
     final p = _pending;

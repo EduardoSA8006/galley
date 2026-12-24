@@ -27,6 +27,7 @@
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 * Fixed `GalleyNoteView` staying on its `placeholder` when the text size or the page changed while the note was loading, and keeping the old text size forever after one failed update: it now tries again at the next change.
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
+* Fixed a table cell losing text when it contains an `inline-block` taller than the page (#133).
 * Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme, except in books whose own CSS changes the layout with `prefers-color-scheme`. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text, but one saved right after a table may open one page earlier.
 
 ## 0.2.5
