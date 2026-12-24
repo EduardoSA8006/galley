@@ -1486,7 +1486,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           changed =
               model.setPartial(c, ready, estimate) &&
                   (model.extentOf(c) != extent ||
-                      _onScreen(model, c, math.min(before, ready))) ||
+                      _onScreen(
+                        model,
+                        c,
+                        math.min(before, ready),
+                        math.max(before, ready),
+                      )) ||
               changed;
         } else if (estimate > 0) {
           changed = model.setEstimate(c, estimate) || changed;
@@ -1520,15 +1525,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     }
   }
 
-  /// O que muda no capítulo [spine] a partir de [from] px do começo dele
-  /// alcança a tela do último layout.
-  bool _onScreen(ScrollExtentModel model, int spine, double from) {
+  /// O trecho de [from] a [to] px do começo do capítulo [spine] cruza a tela
+  /// do último layout.
+  bool _onScreen(ScrollExtentModel model, int spine, double from, double to) {
     final render = _render;
     if (render == null) return true;
     final start = model.offsetOf(spine);
     final top = render.layoutScrollOffset;
-    return start + from < top + render.viewportExtent &&
-        start + model.extentOf(spine) > top;
+    return start + from < top + render.viewportExtent && start + to > top;
   }
 
   /// O deslocamento do salto pedido (a linha da âncora no topo da área
@@ -1753,7 +1757,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   /// Pede o resto do primeiro capítulo da tela ainda em montagem. Urgente
   /// quando o fim do que está pronto fica a até uma tela do pé da vista ou
-  /// a [kChapterUrgentHorizonSeconds] de movimento.
+  /// a [kChapterUrgentHorizonSeconds] de movimento. O capítulo de baixo que
+  /// está na tela sem texto nenhum divide as fatias com ele.
   void _demandRest(
     ReaderSession session,
     ScrollStrips strips,
@@ -1767,8 +1772,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     for (var c = first; c <= last && c < paginator.chapterCount; c++) {
       if (paginator.index.isComplete(c)) continue;
       final ready = model.offsetOf(c) + model.publishedOf(c) - bottom;
+      int? beside;
+      for (var d = c + 1; d <= last && d < paginator.chapterCount; d++) {
+        if (paginator.index.isComplete(d) || strips.countOf(d) > 0) continue;
+        beside = d;
+        break;
+      }
       session.demandRest(
         c,
+        beside: beside,
         urgent:
             ready <= strips.stripHeight ||
             (velocity > 0 && ready <= velocity * kChapterUrgentHorizonSeconds),
@@ -1865,7 +1877,18 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
             .spine,
       );
       if (near == null) return;
-      keys = [near];
+      // Enquanto nada chega à tela, a mesma: seguir a última a sair refocaria
+      // a cada publicação, e as fatias iriam para faixas que ninguém vê em
+      // vez de para o texto que falta.
+      final held = _topUnknown ? _reportedKeys.firstOrNull : null;
+      keys = [
+        if (held != null &&
+            held.generation == near.generation &&
+            held.spine == near.spine)
+          held
+        else
+          near,
+      ];
     }
     final interaction = _program || _userMoved || _scrolling;
     // Com um pedido do app esperando, só a rolagem do usuário informa o

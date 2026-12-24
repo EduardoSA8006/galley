@@ -1266,6 +1266,28 @@ void main() {
       }
     });
 
+    test('resto urgente com outro capítulo na tela sem faixa: alternam até '
+        'ele ter a primeira; depois, só o resto', () async {
+      await open([800, 800, 5]);
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.untilTargetReady();
+      await rig.driver.urgentOnly();
+      final index = rig.paginator.index;
+      rig.scheduler.demandRest(0, urgent: true, beside: 1);
+      var slices = 0;
+      while (index.pageCountOf(1) == 0) {
+        final before = index.pageCountOf(0);
+        await rig.driver.urgentUpTo(2);
+        slices += 2;
+        expect(index.pageCountOf(0), greaterThan(before));
+      }
+      expect(slices, lessThanOrEqualTo(4));
+      final first = index.pageCountOf(1);
+      await rig.driver.urgentOnly();
+      expect(index.isComplete(0), isTrue);
+      expect(index.pageCountOf(1), first);
+    });
+
     test('com a janela pronta, a fase urgente não adianta o livro; a ociosa '
         'o termina, a partir do capítulo do alvo', () async {
       await open([300, 300, 300]);

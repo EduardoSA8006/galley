@@ -255,4 +255,83 @@ void main() {
     expect(r.controller.value.position, before);
     await r.close();
   });
+
+  group('leitor à frente do que está pronto', () {
+    /// Quadros até a tela ter texto e trabalho (µs) até o capítulo 1
+    /// completar, com o leitor no começo dele ou em [at] da altura estimada.
+    /// Trabalho, não quadros: parado, sem quadro pedido, cabem várias fatias
+    /// entre dois `frame`.
+    Future<({int text, int work})> mount(
+      WidgetTester tester,
+      int size, {
+      double? at,
+    }) async {
+      final r = await _Reader.open(tester, [5, size, 5]);
+      await r.toText(1);
+      final model = r.sliver!.strips!.model;
+      final jumped = model.offsetOf(1) + model.extentOf(1) * (at ?? 0);
+      if (at != null) r.scroll.jumpTo(jumped);
+      final scheduler = readerEngineOf(r.controller).scheduler!;
+      final before = scheduler.totalSliceMicros;
+      int? text;
+      await r.until(
+        () => r.paginator.index.isComplete(1),
+        each: (f) {
+          if (at != null) expect(r.scroll.pixels, jumped);
+          if (text == null && r.inked) text = f + 1;
+        },
+      );
+      if (at != null) expect(text, greaterThan(1), reason: 'controle');
+      final work = scheduler.totalSliceMicros - before;
+      expect(scheduler.sliceOverruns, 0);
+      await r.close();
+      return (text: text!, work: work);
+    }
+
+    testWidgets('a montagem não anda mais devagar do que com ele parado', (
+      tester,
+    ) async {
+      for (final (n, frames) in [(300, 8), (800, 14), (3000, 46)]) {
+        final still = await mount(tester, n);
+        final ahead = await mount(tester, n, at: 0.8);
+        final why = '$n parágrafos: $still parado, $ahead à frente';
+        expect(ahead.text, lessThanOrEqualTo(frames), reason: why);
+        // A tela nova é o que se prepara a mais.
+        expect(ahead.work, lessThanOrEqualTo(still.work + 5000), reason: why);
+      }
+    });
+
+    testWidgets('o capítulo seguinte, já na tela, ganha texto logo e não sai '
+        'do lugar até o de cima completar', (tester) async {
+      for (final n in [300, 800, 3000]) {
+        final r = await _Reader.open(tester, [5, n, 300, 5]);
+        await r.toText(1);
+        final model = r.sliver!.strips!.model;
+        r.scroll.jumpTo(model.offsetOf(2) - 200);
+        double? top() {
+          for (final (key, rect) in r.session.viewGeometry) {
+            if (key.spine == 2 && key.local == 0) return rect.top;
+          }
+          return null;
+        }
+
+        final frames = await r.until(
+          () => r.sliver!.debugStripPaint.entries.any(
+            (e) => e.key.spine == 2 && e.value == StripPaint.ink,
+          ),
+        );
+        expect(frames, lessThanOrEqualTo(5), reason: '$n parágrafos');
+        expect(r.paginator.index.isComplete(1), isFalse, reason: 'controle');
+        final whole = await r.until(
+          () => r.paginator.index.isComplete(1),
+          each: (_) => expect(top(), closeTo(200, 1e-6)),
+        );
+        await r.frame();
+        expect(top(), closeTo(200, 1e-6));
+        // O de cima divide as fatias só até o seguinte ter texto.
+        expect(whole, lessThanOrEqualTo(n ~/ 25 + 5), reason: '$n parágrafos');
+        await r.close();
+      }
+    });
+  });
 }

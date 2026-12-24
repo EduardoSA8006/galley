@@ -244,10 +244,13 @@ final class LayoutScheduler {
   /// resto dele alterna com os capítulos de fundo, fatia a fatia, e não
   /// depende da fatia ociosa. [urgent]: o leitor chega logo ao fim do que
   /// está pronto; vai nas fatias urgentes, antes dos capítulos pedidos.
-  void demandRest(int? spine, {required bool urgent}) {
+  /// [beside]: um capítulo também na tela, ainda sem faixa nenhuma; alterna
+  /// com o resto urgente até ter a primeira.
+  void demandRest(int? spine, {required bool urgent, int? beside}) {
     if (_disposed) return;
     _rest = spine;
     _restUrgent = urgent;
+    _beside = beside;
     _keepChapters();
     if (!_restPending) return;
     if (urgent) _driver.urgent(_urgentSlice);
@@ -256,6 +259,26 @@ final class LayoutScheduler {
 
   int? _rest;
   bool _restUrgent = false;
+  int? _beside;
+
+  /// A próxima fatia urgente do resto é de [_beside].
+  bool _besideTurn = true;
+
+  /// O capítulo da próxima fatia urgente do resto.
+  int _restStep() {
+    final c = _beside;
+    final index = _paginator.index;
+    if (c == null ||
+        c < 0 ||
+        c >= _paginator.chapterCount ||
+        index.isComplete(c) ||
+        index.pageCountOf(c) > 0) {
+      return _rest!;
+    }
+    final turn = _besideTurn;
+    _besideTurn = !turn;
+    return turn ? c : _rest!;
+  }
 
   /// A próxima fatia de fundo é do resto (senão, dos capítulos pedidos).
   bool _restTurn = true;
@@ -295,6 +318,7 @@ final class LayoutScheduler {
     _paginator.keepChapters({
       ..._demandSpines(),
       ?_rest,
+      ?_beside,
       if (parts)
         for (final c in {..._wantSpines(), ..._shown})
           if (c != target && !_paginator.index.isComplete(c)) c,
@@ -421,7 +445,7 @@ final class LayoutScheduler {
     _backgroundWork.clear();
     _idleWork.clear();
     _demands = const [];
-    _rest = null;
+    _rest = _beside = null;
     _shown = const {};
     _paginator.keepChapters(const {});
     unawaited(_changes.close());
@@ -591,7 +615,7 @@ final class LayoutScheduler {
         if (_disposed) return false;
         await _runWork(_aheadWork, remaining, budget);
         if (_disposed) return false;
-        if (await _stepChapters([_rest!], now, budget, remaining)) {
+        if (await _stepChapters([_restStep()], now, budget, remaining)) {
           return !_disposed;
         }
         if (_disposed) return false;

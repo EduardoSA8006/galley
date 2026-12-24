@@ -818,20 +818,20 @@ final class ReaderSession {
   /// Rolagem: o capítulo na tela ainda em montagem ([spine]), ou `null`, e
   /// se o leitor chega logo ao fim do que está pronto
   /// ([LayoutScheduler.demandRest]). Ignorado como [demandChapters].
-  void demandRest(int? spine, {required bool urgent}) {
+  void demandRest(int? spine, {required bool urgent, int? beside}) {
     if (_disposed ||
         _paused ||
         _status is! ReaderReady ||
         _request != null ||
         _paginator.config.mode != ReadingMode.scroll ||
-        (spine, urgent) == _rest) {
+        (spine, urgent, beside) == _rest) {
       return;
     }
-    _rest = (spine, urgent);
-    _scheduler.demandRest(spine, urgent: urgent);
+    _rest = (spine, urgent, beside);
+    _scheduler.demandRest(spine, urgent: urgent, beside: beside);
   }
 
-  (int?, bool) _rest = (null, false);
+  (int?, bool, int?) _rest = (null, false, null);
 
   /// Os capítulos pedidos de agora (testes).
   @visibleForTesting
@@ -840,7 +840,7 @@ final class ReaderSession {
   /// Zera as demandas de capítulo (o agendador solta os capítulos).
   void _dropDemands() {
     if (_rest.$1 != null) {
-      _rest = (null, false);
+      _rest = (null, false, null);
       _scheduler.demandRest(null, urgent: false);
     }
     if (_demands.isEmpty) return;
