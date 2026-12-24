@@ -101,6 +101,14 @@ void main() {
         'Entrada 119,',
       ),
       ('colunas lado a lado (71280)', _columns(50), 'dir 0 ', 'dir 49 '),
+      (
+        'dentro de um elemento em linha com espaço lateral',
+        '<p>antes</p><div><span style="padding:0 20px"><div '
+            'style="display:inline-block">${_verses(80)}</div></span></div>'
+            '<p>depois</p>',
+        'verso 0 ',
+        'verso 79 ',
+      ),
     ]) {
       test(name, () {
         final x = _run(body);

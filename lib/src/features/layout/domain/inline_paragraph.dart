@@ -358,7 +358,7 @@ typedef AtomicSize = ({double width, double height, double baseline}) Function(
 ///
 /// Cada U+FFFC de [spec] tem um placeholder; o `ref` dele aponta para:
 /// [atomics] (`image`/`inlineBlock`), [rubies] e [rubyTexts] (`ruby`) ou
-/// [shifted] (`verticalAlign`); o do recuo e o de `space` são −1.
+/// [shifted] (`verticalAlign`); os do recuo e do espaço em linha são −1.
 final class InlineParagraph {
   /// Cria o parágrafo; use [buildInlineParagraph].
   InlineParagraph({
@@ -1141,8 +1141,9 @@ final class _TextSink {
     _closeRun();
   }
 
-  /// O mesmo espaço num placeholder ([PlaceholderKind.space]).
-  void spaceBox(double width, TextStyleSpec style) {
+  /// O mesmo espaço num placeholder ([PlaceholderKind.spaceStart] ou, com
+  /// [opens] falso, [PlaceholderKind.spaceEnd]).
+  void spaceBox(double width, TextStyleSpec style, {required bool opens}) {
     unit(_objectReplacement, style);
     ignore();
     placeholders.add(
@@ -1150,7 +1151,7 @@ final class _TextSink {
         width: width,
         height: 0,
         baselineOffset: 0,
-        kind: PlaceholderKind.space,
+        kind: opens ? PlaceholderKind.spaceStart : PlaceholderKind.spaceEnd,
       ),
     );
   }
@@ -1380,7 +1381,7 @@ final class _Flow {
           _ruby(s);
         case LineBreakSegment(:final node):
           _pending = null;
-          if (_edges != null) _flushSpace();
+          if (_edges != null) _flushSpace(closes: true);
           out.unit(_lf, _currentSpec());
           // Como os outros elementos (spec SP7 §8.2a): posição dentro do
           // `br` é `(br, 0)` e o fim dele é o nó seguinte.
@@ -1432,7 +1433,7 @@ final class _Flow {
     if (left <= 0) return;
     final spec = ctx.specOf(s.style, 0, ctx.languageOf(s.element));
     if (ctx.rtl || _rtlBefore()) {
-      out.spaceBox(left, spec);
+      out.spaceBox(left, spec, opens: false);
     } else {
       out.space(left, spec, decoration, opens: false);
     }
@@ -1442,7 +1443,9 @@ final class _Flow {
   }
 
   /// Emite o espaço de começo guardado em [_edges], antes do texto [next].
-  void _flushSpace([List<int> next = const []]) {
+  /// Com [closes], a linha acaba aqui: o espaço, de elementos vazios, é como
+  /// o do fim do texto antes dele.
+  void _flushSpace({List<int> next = const [], bool closes = false}) {
     final edges = _edges!;
     if (edges.start == 0) return;
     final width = edges.start;
@@ -1452,10 +1455,11 @@ final class _Flow {
       return;
     }
     ctx._marks |= _Context._keptStart;
+    final opens = !closes || out.length == 0 || out.units.last == _lf;
     if (ctx.rtl || next.take(_strongReach).any(_isRtl)) {
-      out.spaceBox(width, _currentSpec());
+      out.spaceBox(width, _currentSpec(), opens: opens);
     } else {
-      out.space(width, _currentSpec(), edges.decoration, opens: true);
+      out.space(width, _currentSpec(), edges.decoration, opens: opens);
     }
   }
 
@@ -1481,7 +1485,7 @@ final class _Flow {
   /// Fim do conteúdo: o espaço de elementos vazios no fim da linha.
   void finish() {
     if (_edges != null && out.length > 0 && out.units.last != _lf) {
-      _flushSpace();
+      _flushSpace(closes: true);
     }
   }
 
@@ -1810,7 +1814,7 @@ final class _Flow {
 
     if (units.isNotEmpty) {
       _flushPending();
-      if (_edges != null) _flushSpace(units);
+      if (_edges != null) _flushSpace(next: units);
       final base = out.length;
       out.unitsOf(units, spec);
       for (var u = 0; u < units.length; u++) {

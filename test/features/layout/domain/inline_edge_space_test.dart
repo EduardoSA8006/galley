@@ -11,8 +11,10 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
+import '../../../support/blank_lines.dart';
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
@@ -139,6 +141,40 @@ void main() {
         _widthOf('<p>aa<span style="padding-left:-9px">bb</span></p>'),
         32,
       );
+    });
+
+    test('padding negativo por calc vale 0, e a margin fica', () {
+      expect(
+        _widthOf(
+          '<p>a<i style="padding-left:calc(10% - 90px);margin-left:20px">b'
+          '</i></p>',
+        ),
+        16 + 20,
+      );
+    });
+
+    test('a decoração do espaço é a de fora do elemento', () {
+      List<int> lines(String body) {
+        final p = paragraphOf(body, css: _css);
+        return [
+          for (var i = 0; i < p.spec.text.length; i++)
+            if (p.spec.text.codeUnitAt(i) == kInlineSpace)
+              p.spec.runs
+                  .singleWhere((r) => r.start <= i && i < r.end)
+                  .style
+                  .decorationLines,
+        ];
+      }
+
+      const pad = 'padding:0 10px';
+      expect(
+        lines('<p>a<a style="text-decoration:underline;$pad">b</a>c</p>'),
+        [0, 0],
+      );
+      final outer = lines(
+        '<p style="text-decoration:underline">a<i style="$pad">b</i>c</p>',
+      );
+      expect(outer, [isNonZero, isNonZero]);
     });
 
     test('aninhados somam; vazio ocupa o próprio espaço', () {
@@ -370,22 +406,8 @@ void main() {
   // Sem espaço em branco entre os elementos, a palavra que não cabe na linha
   // é partida pelo motor onde ela acaba: nunca dentro do espaço.
   group('palavra maior que a linha', () {
-    List<String> lines(String body, double width) {
-      final p = paragraphOf(body, css: _css);
-      final laid = layoutParagraph(
-        p,
-        measurer: FakeTextMeasurer(),
-        slots: (_, _) => LineSlot(0, width),
-        overflow: (_) => (hyphenator: null),
-      );
-      return [
-        for (final l in laid.lines)
-          [
-            for (var i = l.sourceStart; i < l.sourceEnd; i++)
-              if (p.source.fromDocument(i)) p.spec.text[i],
-          ].join(),
-      ];
-    }
+    List<String> lines(String body, double width) =>
+        laidTexts(paragraphOf(body, css: _css), FakeTextMeasurer(), width);
 
     test('parte antes do espaço do começo, onde quer que a linha acabe', () {
       const body = '<p>aaaa<i style="padding-left:40px">bbbbbb</i></p>';
@@ -411,6 +433,73 @@ void main() {
         ['aaaa\n', 'bb'],
       );
     });
+  });
+
+  group('linha vazia', () {
+    List<String> lines(String body, double width) => laidTexts(
+      paragraphOf(body, css: _css, containingWidth: width),
+      FakeTextMeasurer(),
+      width,
+    );
+    const end = 'style="padding-right:60px"';
+
+    test('os espaços de fim aninhados ficam todos pendurados', () {
+      const nested = '<b $end><i $end><a $end>aaaa</a></i></b>';
+      for (final width in [40.0, 64.0, 90.0, 100.0, 150.0]) {
+        expect(lines('<p>$nested</p>', width), ['aaaa'], reason: '$width');
+        expect(lines('<p>$nested bb cc</p>', width), [
+          'aaaa ',
+          'bb cc',
+        ], reason: '$width');
+        expect(lines('<p>$nested<br/>bb</p>', width), ['aaaa\n', 'bb']);
+        // Um elemento vazio depois dele, no fim da linha.
+        expect(lines('<p>$nested<i $end></i></p>', width), ['aaaa']);
+        expect(lines('<p>$nested<i $end></i><br/>bb</p>', width).length, 2);
+      }
+    });
+
+    test('a primeira linha não fica só com o recuo', () {
+      for (final (dir, side, word) in [
+        ('ltr', 'right', 'aaaa'),
+        ('rtl', 'left', 'אבגד'),
+      ]) {
+        final body =
+            '<p style="direction:$dir;text-indent:20px">'
+            '<i style="padding-$side:85%">$word</i> <b>cc</b></p>';
+        for (final width in [60.0, 100.0, 276.0]) {
+          expect(lines(body, width), ['$word ', 'cc'], reason: '$dir $width');
+        }
+      }
+      // Recuo, espaço do começo e palavra: juntos não cabem.
+      expect(
+        blankLines(
+          lines(
+            '<p style="text-indent:20px"><i style="padding-left:30px">'
+            'aaaa</i> bb</p>',
+            70,
+          ),
+        ),
+        0,
+      );
+    });
+
+    for (final rtl in [false, true]) {
+      test('sorteados, ${rtl ? 'rtl' : 'ltr'}: nenhuma a mais', () {
+        for (var seed = 0; seed < 3000; seed++) {
+          final width = 60 + 20 * (seed % 12);
+          String body(bool spaced) =>
+              spacedBody(seed, spaced: spaced, rtl: rtl, width: width);
+          final spaced = lines(body(true), width.toDouble());
+          final plain = lines(body(false), width.toDouble());
+          expect(spaced.join().trim(), plain.join().trim());
+          expect(
+            blankLines(spaced),
+            lessThanOrEqualTo(blankLines(plain)),
+            reason: '$seed $width\n${body(true)}\n$spaced',
+          );
+        }
+      });
+    }
   });
 
   // Pensado para página larga: vale 0, e não uma parte dele.
@@ -627,6 +716,16 @@ void main() {
       expect(word.start, DocumentPosition(0, bbb, 0));
       expect(word.end.node, bbb);
       expect(word.end.offset, 3);
+    });
+
+    test('o U+2060 e o U+2061 do próprio livro continuam na leitura', () {
+      final read = semanticsText(
+        pageSemanticsParts(
+          _pages('<p>f\u2061x <i style="padding-left:20px">a\u2060b</i></p>')
+              .single,
+        ),
+      );
+      expect(read, contains('f\u2061x a\u2060b'));
     });
 
     test('a leitura não ganha caractere nem espaço', () {

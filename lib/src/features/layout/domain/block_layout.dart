@@ -5055,7 +5055,8 @@ final class FlowLayouter {
             block = true;
           case PlaceholderKind.image ||
               PlaceholderKind.indent ||
-              PlaceholderKind.space:
+              PlaceholderKind.spaceStart ||
+              PlaceholderKind.spaceEnd:
             break;
           case PlaceholderKind.ruby || PlaceholderKind.verticalAlign:
             return false;
@@ -5370,7 +5371,9 @@ final class FlowLayouter {
     void visit(PlaceholderSpec spec, double at) {
       final ref = spec.ref;
       switch (spec.kind) {
-        case PlaceholderKind.indent || PlaceholderKind.space:
+        case PlaceholderKind.indent ||
+            PlaceholderKind.spaceStart ||
+            PlaceholderKind.spaceEnd:
           break;
         case PlaceholderKind.image || PlaceholderKind.inlineBlock:
           if (ref < 0 || ref >= p.atomics.length) break;
@@ -5457,7 +5460,9 @@ final class FlowLayouter {
     void paint(PlaceholderSpec spec, LayoutRect rect) {
       final ref = spec.ref;
       switch (spec.kind) {
-        case PlaceholderKind.indent || PlaceholderKind.space:
+        case PlaceholderKind.indent ||
+            PlaceholderKind.spaceStart ||
+            PlaceholderKind.spaceEnd:
           break;
         case PlaceholderKind.image || PlaceholderKind.inlineBlock:
           if (ref < 0 || ref >= p.atomics.length) break;
@@ -5544,7 +5549,8 @@ final class FlowLayouter {
       var rect = boxes[local].translate(ox, oy);
       if (stretched &&
           spec.kind != PlaceholderKind.indent &&
-          spec.kind != PlaceholderKind.space) {
+          spec.kind != PlaceholderKind.spaceStart &&
+          spec.kind != PlaceholderKind.spaceEnd) {
         // Numa linha que a pintura estica, o placeholder sai do lugar da
         // medida (alinhada ao início): o espaço reservado é o do parágrafo
         // pintado ([MeasuredParagraph.paintedPlaceholderBoxes]). Custo: o

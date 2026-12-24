@@ -2802,13 +2802,25 @@ públicos. Fora:
 - **`margin` e `padding` de `::first-letter` que não flutua** (5 livros, 53
   capítulos): ignorados.
 - **Limites:** o espaço do começo (somados os elementos aninhados) que passa
-  de metade da coluna da página foi pensado para uma página mais larga e é
-  descartado inteiro, com os outros de começo do mesmo parágrafo e
-  `layout.contentLimited`; o do fim vai até a largura do bloco. O Chromium aplica os dois e deixa o texto passar da página
+  de metade da coluna da página, ou não cabe no bloco ou na célula, foi
+  pensado para uma página mais larga e é descartado inteiro, com os outros de
+  começo do mesmo parágrafo e `layout.contentLimited`; o do fim vai até a
+  largura do bloco. O Chromium aplica os dois e deixa o texto passar da página
   (`margin-left: 21em` numa tela de telefone).
+- **Célula cujo texto quebra:** o espaço do fim só vale na última linha do
+  elemento, como no Chromium; uma linha do meio pode encostar na coluna ao
+  lado (dois nomes do 46711 em 340 px).
 - **Palavras coladas que não cabem na linha** (`<span>a</span><span
   style="padding-left:12em">b</span>`): a linha quebra antes do espaço; o
   Chromium passa da borda.
+- **Recuo, espaço do começo e palavra que não cabem juntos na primeira
+  linha:** a palavra é partida, para a linha não ficar só com o recuo; o
+  Chromium a deixa passar da borda.
+- **Custo de `span` colados** (milhares seguidos com espaço lateral, sem
+  nenhum espaço em branco): linear, mas o texto é medido de 8 a 30 vezes. Cada
+  linha cortada recomeça numa janela curta, que dobra até haver uma linha
+  inteira depois dela. Em texto comum a quebra cai num espaço em branco e isso
+  não ocorre.
 - **Direita para a esquerda:** ali o espaço é um placeholder (o motor ignora o
   `letterSpacing` na escrita cursiva), e a linha pode quebrar entre ele e o
   texto. Escrita mongol e outras cursivas fora dos blocos hebraico e árabe

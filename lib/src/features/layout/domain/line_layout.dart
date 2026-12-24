@@ -318,6 +318,16 @@ final class _SpecSource {
     return lo;
   }
 
+  /// Tipo do placeholder em [offset]; `null` se não há um ali.
+  PlaceholderKind? kindAt(int offset) {
+    final k = _lowerBound(offset);
+    return k < _objects.length &&
+            _objects[k] == offset &&
+            k < spec.placeholders.length
+        ? spec.placeholders[k].kind
+        : null;
+  }
+
   ParagraphSpec sub(
     int start,
     int end, {
@@ -832,6 +842,13 @@ final class _LineLayouter {
         _cut();
         return next;
       }
+      if (!unbounded && _holdsOnlySpace(lineStart, lineEnd)) {
+        final end = _fillBlank(piece, i, lineStart, lineEnd, left, width, map);
+        if (end != null) {
+          _cut();
+          return end;
+        }
+      }
       final opening = !unbounded && _holdsOnlyOpening(lineStart, lineEnd);
       if (!unbounded && (opening || _breaksInside(lineEnd))) {
         final end = _rebreak(
@@ -864,14 +881,124 @@ final class _LineLayouter {
   }
 
   /// O medidor partiu em [end] uma palavra, um grafema ou o espaço de um
-  /// elemento em linha. No caso comum o
-  /// último caractere, um espaço, decide.
+  /// elemento em linha. No caso comum o último caractere, um espaço, decide.
   bool _breaksInside(int end) =>
       end < n &&
       text.codeUnitAt(end - 1) != _space &&
       (cutsWord(text, end) ||
           splitsGrapheme(text, end) ||
-          cutsInlineSpace(text, end));
+          _cutsInlineSpace(end));
+
+  /// A linha acaba antes ou no meio do espaço de um elemento em linha, onde
+  /// não há quebra possível.
+  bool _cutsInlineSpace(int end) =>
+      text.codeUnitAt(end - 1) == kInlineSpace ||
+      text.codeUnitAt(end) == kInlineSpace ||
+      _endsElement(end);
+
+  /// Espaço do fim de um elemento em linha.
+  bool _endsElement(int offset) => switch (text.codeUnitAt(offset)) {
+    kInlineSpace =>
+      offset == 0 || text.codeUnitAt(offset - 1) != kInlineSpaceStart,
+    _objectReplacement => src.kindAt(offset) == PlaceholderKind.spaceEnd,
+    _ => false,
+  };
+
+  /// Espaço de elemento em linha, do começo ou do fim.
+  bool _isInlineSpace(int offset) => switch (text.codeUnitAt(offset)) {
+    kInlineSpace || kInlineSpaceStart => true,
+    _objectReplacement => switch (src.kindAt(offset)) {
+      PlaceholderKind.spaceStart || PlaceholderKind.spaceEnd => true,
+      _ => false,
+    },
+    _ => false,
+  };
+
+  /// O mesmo, ou o recuo do parágrafo: nada disso se vê.
+  bool _isMark(int offset) =>
+      _isInlineSpace(offset) ||
+      (offset == 0 && src.kindAt(0) == PlaceholderKind.indent);
+
+  /// A linha `[start, end)` só tem o recuo do parágrafo e espaço de elemento
+  /// em linha, e a palavra que não coube tem um: sem ele, caberia.
+  bool _holdsOnlySpace(int start, int end) {
+    if (end >= n || !_isMark(start)) return false;
+    var spaced = false;
+    for (var i = start; i < end; i++) {
+      if (!_isMark(i)) return false;
+      spaced = spaced || _isInlineSpace(i);
+    }
+    final reach = math.min(n, end + _maxSpacedWord);
+    for (var i = end; !spaced && i < reach; i++) {
+      if (text.codeUnitAt(i) == _space) return false;
+      spaced = _isInlineSpace(i);
+    }
+    return spaced;
+  }
+
+  static const int _maxSpacedWord = 128;
+
+  /// Refaz a linha `[start, end)`, que ficou sem nada visível
+  /// ([_holdsOnlySpace]): o motor quebra depois do recuo. Leva para ela o que
+  /// cabe no resto da largura; devolve o fim dela, ou `null` se nada cabe.
+  int? _fillBlank(
+    int piece,
+    int index,
+    int start,
+    int end,
+    double left,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final rest = width - _measureLine(start, end, map).width;
+    if (rest <= 0) return null;
+    var chars = _windowOf(_cutWindowLines);
+    int to;
+    do {
+      final limit = math.min(n, end + chars);
+      final m = measurer.layout(src.sub(end, limit, map: map), rest);
+      try {
+        to = end + m.lineAt(0).end;
+      } finally {
+        m.dispose();
+      }
+      chars *= 2;
+      if (to < limit || limit == n) break;
+    } while (true);
+    var shown = to;
+    while (shown > end &&
+        (text.codeUnitAt(shown - 1) == _space || _isMark(shown - 1))) {
+      shown--;
+    }
+    if (shown == end) return null;
+    if (_breaksInside(to)) {
+      final other = _rebreak(piece, index, start, to, left, width, map);
+      if (other != null) return other;
+    }
+    var info = _measureLine(start, to, map);
+    if (info.width <= width + _epsilon) {
+      shown = text.codeUnitAt(to - 1) == 0x0A ? to - 1 : to;
+    } else {
+      // Os espaços do fim que não cabem ficam pendurados.
+      info = _measureLine(start, shown, map);
+      // No resto da linha não cabe nem uma letra: o motor força uma.
+      if (info.width > width + _epsilon) return null;
+    }
+    _remount(
+      piece,
+      index,
+      info,
+      start,
+      to,
+      left,
+      width,
+      map,
+      natural: info.width,
+      hyphenated: false,
+      shownEnd: shown,
+    );
+    return to;
+  }
 
   bool _holdsOnlyOpening(int start, int end) =>
       end < n &&
@@ -925,14 +1052,19 @@ final class _LineLayouter {
       left,
       width,
       map,
-      // Com um espaço pendurado, não sobra largura para justificar.
-      natural: shown != null && shown < to ? width : info.width + (hyphen ?? 0),
+      natural: info.width + (hyphen ?? 0),
       hyphenated: hyphen != null,
       shownEnd: shown,
     );
 
     if (!opening) {
-      final at = inlineSpaceCut(text, start, end);
+      final at = inlineSpaceCut(
+        text,
+        start,
+        end,
+        endsElement: _endsElement,
+        isMark: _isMark,
+      );
       if (at != null) {
         // O espaço pendurado não é desenhado: a linha acaba no texto.
         final shown = math.min(at, end);

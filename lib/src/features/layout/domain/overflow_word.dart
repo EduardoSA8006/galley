@@ -252,17 +252,19 @@ bool hasTextBefore(String text, int from, int to) {
   return false;
 }
 
-/// O motor cortou em [end] no meio ou no fim do espaço de um elemento em
-/// linha ([kInlineSpace]), onde não há quebra possível.
-bool cutsInlineSpace(String text, int end) =>
-    text.codeUnitAt(end) == kInlineSpace ||
-    text.codeUnitAt(end - 1) == kInlineSpace;
-
 /// Fim melhor para a linha `[start, end)`, cortada pelo motor numa palavra
 /// com espaço de elemento em linha; `null` se não há. O espaço do começo vai
-/// com o texto dele para a linha seguinte; o que não cabe fica pendurado no
-/// fim da linha, com os espaços em branco e a quebra que o seguem.
-int? inlineSpaceCut(String text, int start, int end) {
+/// com o texto dele para a linha seguinte. Os do fim ([endsElement]) que não
+/// cabem ficam pendurados no fim da linha, todos os seguidos, com os espaços
+/// em branco e a quebra que os seguem; também os de elementos vazios, se
+/// nada mais vem na linha ([isMark]: recuo ou espaço de elemento).
+int? inlineSpaceCut(
+  String text,
+  int start,
+  int end, {
+  required bool Function(int) endsElement,
+  required bool Function(int) isMark,
+}) {
   for (var i = end - 1; i > start && end - i < _maxReach; i--) {
     if (text.codeUnitAt(i) == kInlineSpaceStart &&
         hasTextBefore(text, start, i)) {
@@ -270,12 +272,18 @@ int? inlineSpaceCut(String text, int start, int end) {
     }
     if (_opportunity(text, i)) break;
   }
-  if (text.codeUnitAt(end) != kInlineSpace) return null;
+  if (!endsElement(end)) return null;
+  final n = text.length;
   var to = end + 1;
-  while (to < text.length && text.codeUnitAt(to) == _space) {
+  while (to < n && (text.codeUnitAt(to) == _space || endsElement(to))) {
     to++;
   }
-  return to < text.length && text.codeUnitAt(to) == 0x0A ? to + 1 : to;
+  var rest = to;
+  while (rest < n && (text.codeUnitAt(rest) == _space || isMark(rest))) {
+    rest++;
+  }
+  if (rest == n) return n;
+  return text.codeUnitAt(rest) == 0x0A ? rest + 1 : to;
 }
 
 /// [i], o começo de uma palavra, recuado para antes da pontuação que a abre

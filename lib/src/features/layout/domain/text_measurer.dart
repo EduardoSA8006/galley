@@ -117,7 +117,7 @@ final class TextStyleSpec {
 /// Não abre quebra de linha de nenhum lado nem parte a palavra, o que um
 /// U+FFFC faria no motor. Inserido pelo layout: o `SourceMap` o ignora e ele
 /// não entra em texto exposto. Ao lado de texto da direita para a esquerda o
-/// espaço é um placeholder ([PlaceholderKind.space]).
+/// espaço é um placeholder ([PlaceholderKind.spaceStart]).
 const int kInlineSpace = 0x2060;
 
 /// Vem antes do [kInlineSpace] no começo de um elemento (U+2061, sem largura):
@@ -144,10 +144,13 @@ enum PlaceholderKind {
   /// Trecho deslocado por `vertical-align`.
   verticalAlign,
 
-  /// Espaço lateral de um elemento em linha ao lado de texto da direita para
-  /// a esquerda: ali o motor ignora o `letterSpacing` (escrita cursiva) e o
-  /// [kInlineSpace] iria para o lado errado. Não pinta nada.
-  space,
+  /// Espaço no começo de um elemento em linha ao lado de texto da direita
+  /// para a esquerda: ali o motor ignora o `letterSpacing` (escrita cursiva)
+  /// e o [kInlineSpace] iria para o lado errado. Não pinta nada.
+  spaceStart,
+
+  /// O mesmo espaço, no fim do elemento.
+  spaceEnd,
 }
 
 /// Caixa reservada no texto por um U+FFFC. Cada U+FFFC do texto consome o

@@ -8,6 +8,7 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
+import '../../../support/blank_lines.dart';
 import '../../../support/layout_fixture.dart';
 import '../../../support/real_fonts.dart';
 
@@ -156,6 +157,75 @@ void main() {
           );
         }
       }
+    }
+  });
+
+  test('com um espaço pendurado a linha não é esticada', () {
+    // O motor não quebra antes do `;`: a linha tem um espaço em branco.
+    double width(String style) {
+      final laid = layoutParagraph(
+        _paragraph(
+          '<p style="text-align:justify"><i style="$style">mot ;</i> '
+          'dddddddddd ee</p>',
+        ),
+        measurer: const FlutterTextMeasurer(),
+        slots: (_, _) => const LineSlot(0, 100),
+        overflow: (_) => (hyphenator: null),
+      );
+      addTearDown(laid.dispose);
+      expect(laid.lines.first.remountedPiece, isNotNull);
+      return laid.lines.first.width;
+    }
+
+    final p = _paragraph('<p><i>mot ;</i></p>');
+    expect(
+      width('padding-right:80px'),
+      closeTo(_measure(p).maxIntrinsicWidth, 0.1),
+    );
+  });
+
+  group('linha vazia', () {
+    List<String> lines(String body, double width) => laidTexts(
+      paragraphOf(body, css: _css, containingWidth: width),
+      const FlutterTextMeasurer(),
+      width,
+    );
+
+    test('fins aninhados e recuo com espaço, como no navegador', () {
+      expect(
+        lines(
+          '<p><a style="padding-right:1em"><span style="padding-right:90%">'
+          'Chapter</span></a></p>',
+          276,
+        ),
+        ['Chapter'],
+      );
+      expect(
+        lines(
+          '<p style="text-indent:1.5em"><span style="padding-right:85%">'
+          'VIII.</span> <a>CASSEL</a></p>',
+          276,
+        ),
+        ['VIII. ', 'CASSEL'],
+      );
+    });
+
+    for (final rtl in [false, true]) {
+      test('sorteados, ${rtl ? 'rtl' : 'ltr'}: nenhuma a mais', () {
+        for (var seed = 0; seed < 600; seed++) {
+          final width = 80 + 20 * (seed % 12);
+          String body(bool spaced) =>
+              spacedBody(seed, spaced: spaced, rtl: rtl, width: width);
+          final spaced = lines(body(true), width.toDouble());
+          final plain = lines(body(false), width.toDouble());
+          expect(spaced.join().trim(), plain.join().trim());
+          expect(
+            blankLines(spaced),
+            lessThanOrEqualTo(blankLines(plain)),
+            reason: '$seed $width\n${body(true)}\n$spaced',
+          );
+        }
+      });
     }
   });
 }
