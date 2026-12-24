@@ -1612,7 +1612,8 @@ class GalleyController extends ChangeNotifier
       final fragment = entry.fragment;
       if (fragment != null && fragment.isNotEmpty) {
         // Um gesto do usuário durante a busca vence o salto, como outro
-        // pedido da API.
+        // pedido da API. A inércia de antes, não: para já.
+        b.session.stopMotion();
         final moves = b.session.userMoves;
         try {
           node = await b.source.nodeOfId(spine, fragment) ?? 0;

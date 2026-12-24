@@ -590,11 +590,25 @@ final class ReaderSession {
     _evaluate();
   }
 
+  /// Rolagem: a vista para a inércia (ou a animação de uma tecla) em curso.
+  /// Chamado por [stopMotion].
+  void Function()? onProgramRequest;
+
+  /// O app pediu um salto: a rolagem que ainda anda sozinha para, já no pedido
+  /// e não no pouso — a inércia cancelaria um pedido que espera texto e levaria
+  /// a leitura para longe do alvo. Um dedo arrastando continua a vencer.
+  /// [turn] e [request] o chamam com origem `program`.
+  @internal
+  void stopMotion() {
+    if (!_disposed) onProgramRequest?.call();
+  }
+
   /// Anda [deltaViews] vistas (negativo: para trás). Completa com `true`
   /// se a página na tela mudou por este pedido; `false` na borda do livro,
   /// se outro pedido o superou, ou se a sessão acabou.
   Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    if (origin == PageChangeOrigin.program) stopMotion();
     // Virada por gesto ou acessibilidade: a resposta de link pendente não
     // sai sobre a página nova. A virada por teclado cancela pelo relato do
     // app (`reportInteraction(key)` antes de `next()`), não pela origem.
@@ -659,6 +673,7 @@ final class ReaderSession {
   /// [turn].
   Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    if (origin == PageChangeOrigin.program) stopMotion();
     _urged = null;
     _window = kRestingWindow;
     _dropDemands();

@@ -10,10 +10,12 @@ import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
@@ -40,6 +42,19 @@ GalleyLayout _layout({
   margins: PageInsets(left: side, top: 8, right: side, bottom: 8),
 );
 
+/// Uma fonte que só acha o nó de um `id` depois de [ready].
+final class _SlowIds extends ProbeChapterSource {
+  _SlowIds(super.inner, this.ready);
+
+  final Future<void> ready;
+
+  @override
+  Future<int?> nodeOfId(int spine, String id) async {
+    await ready;
+    return super.nodeOfId(spine, id);
+  }
+}
+
 final class _Rig {
   _Rig(this.tester, this.h);
 
@@ -49,26 +64,32 @@ final class _Rig {
   static Future<_Rig> open(
     WidgetTester tester, {
     DocumentPosition? at,
-    int lines = 100,
+    bool urgentOnly = false,
+    ProbeChapterSource Function(ChapterSource inner)? wrap,
   }) async {
     tester.view
       ..physicalSize = const Size(800, 1200)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final EpubBook book = (await tester.runAsync(
-      () => readerBook(chapters: 3, linesPerChapter: lines, css: kRigCss),
+      () => readerBook(
+        chapters: 3,
+        css: kRigCss,
+        body: (_) => '<p id="inicio">${wordsForLines(100)}</p>',
+      ),
     ))!;
-    final h = ControllerHarness(layout: _layout())..settler = tester.pump;
+    final h = ControllerHarness(layout: _layout(), wrap: wrap)
+      ..settler = tester.pump;
     final r = _Rig(tester, h);
     await r.resize(_short, settle: false);
     var done = false;
     final opened = h.controller.open(book, at: at).then((_) => done = true);
     for (var i = 0; i < 5000 && !done; i++) {
       await tester.pump();
-      await h.driver.pump();
+      await (urgentOnly ? h.driver.urgentUpTo(1) : h.driver.pump());
     }
     await opened;
-    await r.settle();
+    await (urgentOnly ? r.frames(5) : r.settle());
     expect(h.state.status, isA<ReaderReady>());
     return r;
   }
@@ -664,6 +685,206 @@ void main() {
       await r.settle();
       expect(session.debugViewChanges, settled);
       expect(session.landings, greaterThan(landings));
+      await r.close();
+    });
+  });
+
+  group('salto pedido durante um arremesso', () {
+    testWidgets('goTo na mesma faixa: pousa no alvo e fica', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.goTo(r.paginator.positionOf(1));
+      await r.fling();
+      final at = r.state.position!;
+      final target = DocumentPosition(at.spineIndex, at.node, at.offset + 200);
+      unawaited(r.c.goTo(target));
+      await r.frames(2);
+      expect(r.state.position, target);
+      final pixels = r.scroll.pixels;
+      for (var i = 0; i < 20; i++) {
+        await r.frames(1);
+        expect(r.scroll.pixels, pixels);
+      }
+      await r.settle();
+      expect(r.state.resumePosition, target);
+      expect(r.h.settles.last.position, target);
+      await r.close();
+    });
+
+    // O capítulo 2 ainda sem texto: o pedido espera, e a inércia não o larga.
+    for (final (name, jump) in [
+      ('goTo', (_Rig r) => r.c.goTo(DocumentPosition(2, 0, 0))),
+      (
+        'goToTocEntry com fragmento',
+        (_Rig r) => r.c.goToTocEntry(
+          NavPoint(label: 'x', path: readerChapterPath(2), fragment: 'inicio'),
+        ),
+      ),
+    ]) {
+      testWidgets('$name para um capítulo sem texto: chega', (tester) async {
+        final r = await _Rig.open(tester, urgentOnly: true);
+        expect(r.paginator.index.pageCountOf(2), 0, reason: 'o cenário');
+        await r.fling();
+        var done = false;
+        unawaited(jump(r).whenComplete(() => done = true));
+        for (var i = 0; i < 400 && !done; i++) {
+          await r.frames(1);
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+        expect(done, isTrue);
+        await r.frames(5);
+        expect(r.state.position!.spineIndex, 2);
+        expect(r.state.position!.offset, 0);
+        expect(r.state.resumePosition, r.state.position);
+        final top = r.h.engine.session!.viewGeometry
+            .firstWhere((e) => e.$1.spine == 2)
+            .$2;
+        expect(top.top, closeTo(0, 0.5));
+        await r.close();
+      });
+    }
+
+    testWidgets('next(): a faixa seguinte no topo, e fica', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.goTo(r.paginator.positionOf(1));
+      await r.fling();
+      final from = r.h.globalPage!;
+      unawaited(r.c.next());
+      await r.settle();
+      expect(r.h.globalPage, from + 1);
+      expect(r.state.resumePosition, r.paginator.positionOf(from + 1));
+      await r.close();
+    });
+
+    testWidgets('na borda, next() só para: o lugar salvo é o de agora', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.goTo(r.paginator.positionOf(2));
+      await tester.flingFrom(const Offset(200, 200), const Offset(0, 200), 900);
+      await r.frames(4);
+      expect(r.scroll.isScrollingNotifier.value, isTrue, reason: 'o cenário');
+      while (r.h.globalPage! > 0 && r.scroll.isScrollingNotifier.value) {
+        await r.frames(1);
+      }
+      if (!r.scroll.isScrollingNotifier.value) {
+        await tester.flingFrom(
+          const Offset(200, 200),
+          const Offset(0, 100),
+          900,
+        );
+        await r.frames(2);
+      }
+      unawaited(r.c.previous());
+      await r.settle();
+      expect(r.state.resumePosition, r.state.position);
+      await r.close();
+    });
+
+    testWidgets('esticado antes do começo (iOS): previous() volta à borda', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await tester.flingFrom(
+        const Offset(200, 200),
+        const Offset(0, 200),
+        3000,
+      );
+      await r.frames(3);
+      expect(r.scroll.outOfRange, isTrue, reason: 'o cenário');
+      unawaited(r.c.previous());
+      await r.settle();
+      expect(r.scroll.pixels, 0);
+      await r.close();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('arraste e salto no mesmo quadro: vale o salto', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = await r.goToLast();
+      final g = await tester.startGesture(const Offset(200, 300));
+      await g.moveBy(const Offset(0, 20));
+      await g.moveBy(const Offset(0, 40));
+      await r.frames(1);
+      expect(r.state.resumePosition, r.state.position, reason: 'o cenário');
+      await g.moveBy(const Offset(0, 5));
+      unawaited(r.c.goTo(target));
+      await r.frames(3);
+      await g.up();
+      await r.settle();
+      expect(r.scroll.pixels, closeTo(r.scroll.maxScrollExtent, 0.5));
+      expect(r.state.resumePosition, target);
+      await r.close();
+    });
+
+    testWidgets('goToTocEntry enquanto o worker procura o fragmento: a inércia '
+        'não o larga', (tester) async {
+      final hold = Completer<void>();
+      final r = await _Rig.open(
+        tester,
+        wrap: (inner) => _SlowIds(inner, hold.future),
+      );
+      await r.fling();
+      unawaited(
+        r.c.goToTocEntry(
+          NavPoint(label: 'x', path: readerChapterPath(2), fragment: 'inicio'),
+        ),
+      );
+      await r.frames(10);
+      expect(r.state.position!.spineIndex, 0, reason: 'ainda procura');
+      hold.complete();
+      await r.settle();
+      expect(r.state.position!.spineIndex, 2);
+      expect(r.state.resumePosition, r.state.position);
+      await r.close();
+    });
+
+    testWidgets('o dedo na tela vence', (tester) async {
+      final r = await _Rig.open(tester);
+      final g = await tester.startGesture(const Offset(200, 300));
+      await g.moveBy(const Offset(0, -20));
+      await g.moveBy(const Offset(0, -20));
+      await r.frames(1);
+      final target = r.paginator.positionOf(2);
+      unawaited(r.c.goTo(target));
+      await r.frames(5);
+      expect(r.state.resumePosition, target, reason: 'o salto pousou');
+      await g.moveBy(const Offset(0, -60));
+      await r.frames(2);
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.up();
+      await r.settle();
+      expect(r.state.position! > target, isTrue);
+      expect(r.state.resumePosition, r.state.position);
+      await r.close();
+    });
+
+    testWidgets('arremesso depois do pedido: o pedido cai', (tester) async {
+      final r = await _Rig.open(tester, urgentOnly: true);
+      unawaited(r.c.goTo(DocumentPosition(2, 0, 0)));
+      await tester.flingFrom(
+        const Offset(200, 500),
+        const Offset(0, -200),
+        3000,
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await r.settle();
+      expect(r.state.position!.spineIndex, lessThan(2));
+      expect(r.state.resumePosition, r.state.position);
+      await r.close();
+    });
+
+    testWidgets('a fala fora da vista não para a inércia', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.fling();
+      final p = r.paginator.positionOf(6);
+      unawaited(
+        r.c.showSpoken(p, DocumentPosition(p.spineIndex, p.node, p.offset + 9)),
+      );
+      expect(r.scroll.isScrollingNotifier.value, isTrue);
+      await r.settle();
       await r.close();
     });
   });

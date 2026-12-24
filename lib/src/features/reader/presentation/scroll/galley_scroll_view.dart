@@ -1411,6 +1411,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     unawaited(_pagesSub?.cancel());
     unawaited(_layoutSub?.cancel());
     _pagesSub = _layoutSub = null;
+    final session = _session;
+    if (session != null && session.onProgramRequest == _stopMotion) {
+      session.onProgramRequest = null;
+    }
     _session = null;
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
@@ -1431,6 +1435,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _unbind();
     _session = session;
     session?.scrollInsets = _insets;
+    session?.onProgramRequest = _stopMotion;
     final pages = _engine.pages;
     if (session != null && pages != null) {
       _pagesSub = pages.changes.listen((_) => _onPages());
@@ -1687,6 +1692,34 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (position == null || !position.hasPixels) return null;
     // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
     return position.activity;
+  }
+
+  /// O app pediu um salto ([ReaderSession.stopMotion]): para a inércia ou a
+  /// animação em curso, sem mexer num arraste.
+  void _stopMotion() {
+    final position = _position;
+    final activity = _activity;
+    if (!mounted ||
+        position is! ScrollActivityDelegate ||
+        activity is! BallisticScrollActivity &&
+            activity is! DrivenScrollActivity) {
+      return;
+    }
+    (position as ScrollActivityDelegate).goIdle();
+    // A mola de uma borda esticada (iOS) parou no meio: volta já à borda.
+    if (position!.outOfRange) {
+      position.correctPixels(
+        position.pixels.clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        ),
+      );
+      _render?.markNeedsLayout();
+    }
+    // O que ela andou já foi contado: um relatório daqui em diante não é o
+    // usuário a vencer o pedido. O lugar salvo ainda acompanha o último trecho
+    // andado ([_scrolled]), se o pedido não mudar nada.
+    _userMoved = false;
   }
 
   /// A janela pela velocidade da rolagem agora (positiva para baixo): a
