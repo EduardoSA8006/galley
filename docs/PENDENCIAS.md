@@ -2851,6 +2851,14 @@ zero no público dos apps):
   só quando pronto.
 - **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
   fim, não a do começo.
+- **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
+  layout simples. É o PR seguinte (R3 do plano).
+- **Fatia longa quando algo enorme fecha:** o que um float ou uma caixa
+  tracejada segura sai de uma vez só. Em AOT no PC, com orçamento de 4 ms, a
+  pior fatia foi de 175 a 182 ms com uma lista de 24 mil itens num float, e de
+  196 a 290 ms com uma caixa tracejada em volta de 24 mil parágrafos. Um
+  capítulo comum de 100 mil parágrafos teve pior fatia de 14 a 22 ms (antes,
+  com o corte no fim, de 608 a 730 ms).
 
 ## Tamanho do pedaço muda a quebra de linhas (achado em 2026-12-23)
 
