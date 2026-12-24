@@ -2951,9 +2951,10 @@ zero no público dos apps):
 - **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
   sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
   vem antes. Issue própria, aberta na entrega da 0.3.0.
-- **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
-  troca volta à posição de antes. Se ela sai das faixas já pintadas, o
-  esqueleto lê o índice novo (`_pageOf` ignora a geração).
+- **Rolar além do texto antigo enquanto uma troca espera** (letra, margem, giro
+  ou erro interno): a troca volta ao último texto mostrado no topo. Fora das
+  faixas antigas montadas (a da tela e as vizinhas), o esqueleto lê o índice
+  novo (`_pageOf` ignora a geração).
 - **Fatia de 12 ms na abertura** (opção c): só depois de medir em aparelho. Na
   sonda, o meio cai de 17 para 7 quadros.
 - **#66** (texto em duas etapas): some desde a 0.2.3 nas sondas; falta conferir
@@ -2968,11 +2969,9 @@ zero no público dos apps):
   assim antes da 0.3.0. Na rolagem está resolvido (`onPublishedReset`).
 - **Erro interno com o capítulo na tela, na rolagem:** ao entrar o layout
   simples, a linha de leitura do quadro anterior vai ao topo da tela. Se estava
-  cortada nele, o texto anda até uma linha, como numa troca de letra. Em
-  movimento, a troca segue a rolagem enquanto há texto antigo montado no topo
-  (a faixa da tela e as vizinhas); num arremesso que passe delas antes da
-  troca, ela volta ao último texto mostrado. O pé da tela pode mostrar
-  esqueleto antes disso (visto a 6.000 px/s com 4 quadros de espera).
+  cortada nele, o texto anda até uma linha, como numa troca de letra. Num
+  arremesso, o pé da tela pode mostrar esqueleto antes da troca (visto a
+  6.000 px/s com 4 quadros de espera).
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são

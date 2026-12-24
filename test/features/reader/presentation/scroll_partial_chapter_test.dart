@@ -193,6 +193,24 @@ class _Reader {
   }
 }
 
+/// A posição no topo da tela, pelo que está desenhado.
+DocumentPosition _topLine(_Reader r) {
+  final (key, rect) = r.sliver.visibleRects.first;
+  final page = r.h.engine.pages!.snapshotOf(key)!.content;
+  return positionAtPoint(page, page.clip.left + 1, 1 - rect.top)!;
+}
+
+/// Onde a linha de [p] está na tela, pelo que está desenhado.
+double _drawnTop(_Reader r, DocumentPosition p) => [
+  for (final (key, rect) in r.sliver.visibleRects)
+    for (final box in rectsForRange(
+      r.h.engine.pages!.snapshotOf(key)!.content,
+      p,
+      DocumentPosition(p.spineIndex, p.node, p.offset + 1),
+    ))
+      rect.top + box.top,
+].reduce(math.min);
+
 void main() {
   group('altura', () {
     testWidgets('o texto aparece com o capítulo em montagem e não se move até '
@@ -1305,24 +1323,6 @@ void main() {
       expect(r.h.engine.session!.hasPendingRequest, isTrue, reason: 'controle');
     }
 
-    /// A posição no topo da tela, pelo que está desenhado.
-    DocumentPosition topLine(_Reader r) {
-      final (key, rect) = r.sliver.visibleRects.first;
-      final page = r.h.engine.pages!.snapshotOf(key)!.content;
-      return positionAtPoint(page, page.clip.left + 1, 1 - rect.top)!;
-    }
-
-    /// Onde a linha de [p] está na tela, pelo que está desenhado.
-    double drawnTop(_Reader r, DocumentPosition p) => [
-      for (final (key, rect) in r.sliver.visibleRects)
-        for (final box in rectsForRange(
-          r.h.engine.pages!.snapshotOf(key)!.content,
-          p,
-          DocumentPosition(p.spineIndex, p.node, p.offset + 1),
-        ))
-          rect.top + box.top,
-    ].reduce(math.min);
-
     for (final (velocity, wait) in [(1500.0, 3), (3000.0, 0), (3000.0, 8)]) {
       testWidgets('arremesso a $velocity px/s e $wait quadros de espera: a '
           'troca não desfaz o que foi rolado', (tester) async {
@@ -1335,19 +1335,19 @@ void main() {
         }
         if (wait > 0) {
           expect(r.scroll.pixels, greaterThan(from + 50), reason: 'controle');
-          expect(r.h.state.resumePosition, topLine(r));
+          expect(r.h.state.resumePosition, _topLine(r));
         }
-        var line = topLine(r);
-        var top = drawnTop(r, line);
+        var line = _topLine(r);
+        var top = _drawnTop(r, line);
         for (var i = 0; r.sliver.visibleStrips.first.generation == 0; i++) {
           if (i > 20) fail('a troca não vem');
-          line = topLine(r);
-          top = drawnTop(r, line);
+          line = _topLine(r);
+          top = _drawnTop(r, line);
           await r.tick();
           inkOnly(r);
         }
         // A linha que estava no topo no quadro anterior continua nele.
-        expect(drawnTop(r, line), closeTo(top, 28.8));
+        expect(_drawnTop(r, line), closeTo(top, 28.8));
         await tester.pump(const Duration(seconds: 3));
         await finish(r);
         inkOnly(r);
@@ -1504,6 +1504,212 @@ void main() {
       await finish(r);
       expect(session.marks.searchHit!.start, hit.start);
       expect(session.isInView(hit.start), isTrue);
+      await r.close();
+    });
+  });
+
+  // Letra, margem e giro: a troca espera com o texto antigo na tela.
+  group('rolagem durante a espera de uma troca', () {
+    final changes = <String, void Function(_Reader r)>{
+      'letra': (r) => r.h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      ),
+      'margem': (r) => r.h.controller.layout = _layout(side: 60),
+      'giro': (r) => r.tester.view.physicalSize = const Size(700, 380),
+    };
+
+    bool waiting(_Reader r) => r.h.engine.session!.hasPendingRequest;
+
+    /// A troca [change] à espera, com o texto novo segurado.
+    Future<_Reader> held(
+      WidgetTester tester,
+      void Function(_Reader r) change,
+    ) async {
+      final r = await _Reader.open(tester, [400, 60]);
+      await r.until(() => r.ready > 8 * _h);
+      await r.scrollTo(_h + 107);
+      await r.until(
+        () =>
+            r.h.engine.pages!.snapshotOf(const PageKey(0, 3, 0)) != null &&
+            r.sliver.debugStripPaint.values.every((p) => p == StripPaint.ink),
+      );
+      r.h.engine.pages!.debugHoldBuilds = true;
+      change(r);
+      for (var i = 0; r.h.engine.session!.generation == 0; i++) {
+        if (i > 50) fail('a troca não começa');
+        await r.tick();
+      }
+      expect(waiting(r), isTrue, reason: 'controle');
+      r.h.events.clear();
+      return r;
+    }
+
+    /// Rola 300 px na espera; devolve a linha que ficou no topo.
+    Future<DocumentPosition> roll(_Reader r, [double by = 300]) async {
+      final before = _topLine(r);
+      await r.scrollTo(r.scroll.pixels + by);
+      final line = _topLine(r);
+      expect(line, isNot(before), reason: 'controle');
+      expect(r.sliver.visibleStrips.first.generation, 0, reason: 'controle');
+      return line;
+    }
+
+    Future<void> release(_Reader r) async {
+      r.h.engine.pages!.debugHoldBuilds = false;
+      await r.until(() => !waiting(r));
+      await r.frame();
+    }
+
+    changes.forEach((name, change) {
+      testWidgets('$name, sem rolar: a linha de leitura fica', (tester) async {
+        final r = await held(tester, change);
+        final anchor = r.h.engine.session!.anchor;
+        await release(r);
+        expect(r.h.state.resumePosition, anchor);
+        expect(_drawnTop(r, anchor), closeTo(0, 1));
+        expect(r.events<PageChanged>(), isEmpty);
+        expect(r.events<PositionSettled>(), isEmpty);
+        await r.close();
+      });
+
+      testWidgets('$name, rolar: a troca vai à linha rolada, e o lugar salvo é '
+          'ela', (tester) async {
+        final r = await held(tester, change);
+        final line = await roll(r);
+        expect(r.h.state.resumePosition, line, reason: 'já na espera');
+        await release(r);
+        await tester.pump(const Duration(milliseconds: 300));
+        await r.frame();
+        expect(r.h.state.resumePosition, line);
+        expect(_drawnTop(r, line), closeTo(0, 1));
+        expect(r.events<PositionSettled>().single.position, line);
+        // Na mesma faixa: nada mudou de página.
+        expect(r.events<PageChanged>(), isEmpty);
+        await r.close();
+      });
+
+      testWidgets(
+        '$name, cruzar de faixa rolando: um PageChanged do gesto, com '
+        'a troca',
+        (tester) async {
+          final r = await held(tester, change);
+          final line = await roll(r, _h);
+          expect(r.events<PageChanged>(), isEmpty);
+          await release(r);
+          final event = r.events<PageChanged>().single;
+          expect(event.origin, PageChangeOrigin.gesture);
+          expect(event.position, line);
+          expect(event.page, r.h.state.page);
+          await r.close();
+        },
+      );
+
+      testWidgets('$name, arremessar: a linha do topo continua nele', (
+        tester,
+      ) async {
+        final r = await held(tester, change);
+        final from = r.scroll.pixels;
+        await tester.fling(
+          find.byType(Scrollable),
+          const Offset(0, -100),
+          2000,
+        );
+        for (var i = 0; i < 5; i++) {
+          await r.frame();
+        }
+        expect(r.scroll.pixels, greaterThan(from + 100), reason: 'controle');
+        r.h.engine.pages!.debugHoldBuilds = false;
+        late DocumentPosition line;
+        for (var i = 0; r.sliver.visibleStrips.first.generation == 0; i++) {
+          if (i > 30) fail('a troca não vem');
+          line = _topLine(r);
+          await r.tick();
+        }
+        // Até uma linha da letra maior, para cima ou para baixo.
+        expect(_drawnTop(r, line), closeTo(0, 28.8 * 1.2));
+        await tester.pump(const Duration(seconds: 3));
+        await r.close();
+      });
+
+      testWidgets('$name, rolar e goTo: chega ao destino', (tester) async {
+        final r = await held(tester, change);
+        await roll(r);
+        final done = r.h.controller.goTo(const DocumentPosition(1, 0, 0));
+        // A rolagem depois do pedido não o desfaz.
+        await roll(r, 60);
+        await release(r);
+        await done;
+        expect(r.h.state.resumePosition, const DocumentPosition(1, 0, 0));
+        await r.close();
+      });
+
+      for (final step in [1, -1]) {
+        testWidgets('$name, rolar e ${step > 0 ? 'next' : 'previous'}: anda a '
+            'partir da linha rolada', (tester) async {
+          final r = await held(tester, change);
+          final line = await roll(r, _h);
+          final done = step > 0
+              ? r.h.controller.next()
+              : r.h.controller.previous();
+          await release(r);
+          await done;
+          expect(
+            r.h.engine.session!.currentPage!.local,
+            r.paginator.index.localPageOf(0, line) + step,
+          );
+          expect(
+            r.events<PageChanged>().single.origin,
+            PageChangeOrigin.program,
+          );
+          await r.close();
+        });
+      }
+
+      testWidgets(
+        '$name, rolar e trocar a letra de novo: a linha rolada fica',
+        (tester) async {
+          final r = await held(tester, change);
+          final line = await roll(r);
+          r.h.controller.preferences = const ReaderPreferences(
+            fontSize: Preference(0.8),
+          );
+          for (var i = 0; r.h.engine.session!.generation == 1; i++) {
+            if (i > 50) fail('a segunda troca não começa');
+            await r.tick();
+          }
+          final last = await roll(r, 60);
+          await release(r);
+          expect(line < last, isTrue, reason: 'controle');
+          expect(r.h.state.resumePosition, last);
+          expect(_drawnTop(r, last), closeTo(0, 1));
+          await r.close();
+        },
+      );
+    });
+
+    testWidgets('rolar antes de o paginador ser reconfigurado: também vale', (
+      tester,
+    ) async {
+      final r = await _Reader.open(tester, [120, 60, 60]);
+      await r.until(() => r.ready > 3 * _h);
+      await r.scrollTo(100);
+      // Um capítulo que não chega do worker segura a fila do paginador.
+      final gate = r.h.source.holdChapter[2] = Completer<void>();
+      final step = r.paginator.stepChapter(2);
+      r.h.controller.layout = _layout(side: 60);
+      await r.frame();
+      final session = r.h.engine.session!;
+      expect(session.paused, isTrue, reason: 'controle');
+      await r.scrollTo(400);
+      expect(session.paused, isTrue, reason: 'controle');
+      final line = _topLine(r);
+      expect(r.h.state.resumePosition, line);
+      gate.complete();
+      await step;
+      await r.until(() => !session.paused && !waiting(r));
+      await r.frame();
+      expect(r.h.state.resumePosition, line);
+      expect(_drawnTop(r, line), closeTo(0, 1));
       await r.close();
     });
   });

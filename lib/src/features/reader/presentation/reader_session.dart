@@ -2220,7 +2220,6 @@ final class ReaderSession {
   void beginReconfigure({bool restyled = true}) {
     if (_disposed) return;
     _paused = true;
-    _followsScroll = !restyled;
     _urged = null;
     // Os capítulos pedidos são da configuração velha: soltos já.
     _dropDemands();
@@ -2267,25 +2266,25 @@ final class ReaderSession {
   /// Entre [beginReconfigure] e [reconfigured].
   bool get paused => _paused;
 
-  /// A troca à espera não foi pedida pelo leitor (o layout do capítulo
-  /// falhou): a rolagem dele durante a espera vale ([followScroll]).
-  bool _followsScroll = false;
+  /// A faixa antiga até onde o leitor rolou na espera de uma repaginação
+  /// ([followScroll]); `null` se ele não rolou.
+  PageKey? _followed;
 
-  /// Rolagem: com as faixas antigas ainda na tela, o leitor rolou até [top]. A
-  /// troca passa a mirar ali, em vez de desfazer o que ele rolou. Só na troca
-  /// de um layout que falhou, e só se ela mantém a posição: um pedido (`goTo`,
-  /// virar) tem o destino dele.
-  void followScroll(DocumentPosition top, PageChangeOrigin origin) {
+  /// Rolagem: com as faixas antigas ainda na tela, o leitor rolou até [top], na
+  /// faixa [strip]. A troca passa a mirar ali, em vez de desfazer o que ele
+  /// rolou. Só se ela mantém a posição: um pedido (`goTo`, virar) tem o destino
+  /// dele. Vale também antes de o paginador ser reconfigurado: a sessão só
+  /// procura a posição depois.
+  void followScroll(
+    DocumentPosition top,
+    PageKey strip,
+    PageChangeOrigin origin,
+  ) {
     final request = _request;
-    if (_disposed ||
-        _paused ||
-        !_followsScroll ||
-        request == null ||
-        request.origin != null) {
-      return;
-    }
+    if (_disposed || request == null || request.origin != null) return;
     final anchor = _withHref(top);
     if (anchor == _anchor) return;
+    _followed = strip;
     _userMoves++;
     _endOrigin = _moveOrigin = origin;
     request.base = _scrollTop = _anchor = anchor;
@@ -2502,6 +2501,8 @@ final class ReaderSession {
   ) {
     final previous = _current;
     final wasReady = _status is ReaderReady;
+    final followed = _followed;
+    _followed = null;
     _request = null;
     _topUnknown = false;
     topPlace = null;
@@ -2533,6 +2534,12 @@ final class ReaderSession {
       _moveOrigin = request.origin;
       _endOrigin = request.origin;
       _emitPageChanged(request.origin!);
+    } else if (request.origin == null &&
+        followed != null &&
+        previous != null &&
+        !_samePage(previous, followed)) {
+      // Cruzou de faixa rolando na espera: só agora a página dela existe.
+      _emitPageChanged(_moveOrigin!);
     }
     request.complete(changed);
   }
