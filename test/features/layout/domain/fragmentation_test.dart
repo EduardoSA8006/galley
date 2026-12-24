@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -773,21 +774,18 @@ void main() {
           'só com bordas', () {
         final r = _layout(body, css: '$_css td{border:1px solid;padding:3px}');
         noBlankPages(r);
-        // A tabela aninhada continua nas páginas seguintes (#127); o
-        // `inline-block` é recortado numa só (#133).
-        if (name == 'tabela aninhada') {
-          final words = [
-            for (final page in r.pages)
-              for (final p in page.positions)
-                if (p.end > p.start) ...r.textOf(p).trim().split(' '),
-          ];
-          expect(words.where((w) => w == 'cccc'), hasLength(1000));
-          expect(r.pages.length, greaterThan(3));
-          expect(r.pages.last.positions.map(r.textOf), contains('depois'));
-          return;
-        }
-        expect(r.pages.length, lessThanOrEqualTo(3));
-        expect(r.textOf(r.pages.last.positions.last), 'depois');
+        // A tabela aninhada (#127) e o `inline-block` (#133) continuam nas
+        // páginas seguintes.
+        final words = [
+          for (final page in r.pages)
+            for (final p in page.positions)
+              if (p.end > p.start &&
+                  r.chapter.document.tree.kindOf(p.node) == NodeKind.text)
+                ...r.textOf(p).trim().split(' '),
+        ];
+        expect(words.where((w) => w == 'cccc'), hasLength(1000));
+        expect(r.pages.length, greaterThan(3));
+        expect(r.pages.last.positions.map(r.textOf), contains('depois'));
       });
     }
 
