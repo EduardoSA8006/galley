@@ -64,6 +64,7 @@ jobs:
           dart pub get
           dart analyze --fatal-infos
           dart test -x slow
+          bash ../.github/scripts/bench-aggregate-test.sh
       # App Linux do modo flutter-layout (importa dart:ui): fora da análise
       # do pacote de benchmark, com a sua própria.
       - name: Analisar e testar o app flutter_layout do benchmark
