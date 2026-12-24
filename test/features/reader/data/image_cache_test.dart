@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
 
 // ---- PNG montado no teste (RGBA 8 bits, sem filtro) ----
 
@@ -108,6 +109,40 @@ class _Hook implements GalleyImageDecoder {
 }
 
 void main() {
+  group('object-fit: a decodificação não estica a imagem', () {
+    Future<(int, int)> decoded(
+      int fit,
+      int w,
+      int h, {
+      int max = 1 << 26,
+    }) async {
+      final cache = DecodedImageCache(
+        read: (_) async => _png(60, 300),
+        maxBytes: max,
+      );
+      addTearDown(cache.dispose);
+      final image = (await cache.request('a.png', w, h, fit: fit))!;
+      expect(cache.lookup('a.png', w, h, fit: fit), same(image));
+      return (image.width, image.height);
+    }
+
+    test('na proporção do arquivo, sem ampliar', () async {
+      expect(await decoded(CssKeywords.fill, 400, 300), (400, 300));
+      expect(await decoded(CssKeywords.contain, 400, 300), (60, 300));
+      expect(await decoded(CssKeywords.contain, 400, 100), (20, 100));
+      expect(await decoded(CssKeywords.contain, 800, 900), (60, 300));
+      expect(await decoded(CssKeywords.scaleDown, 400, 100), (20, 100));
+      expect(await decoded(CssKeywords.cover, 30, 100), (30, 150));
+      expect(await decoded(CssKeywords.none, 30, 30), (60, 300));
+    });
+
+    test('cabe no teto do cache', () async {
+      final (w, h) = await decoded(CssKeywords.none, 30, 30, max: 40000);
+      expect(w * h * 4, lessThanOrEqualTo(40000));
+      expect(h / w, closeTo(5, 0.3));
+    });
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late CollectingDiagnosticSink sink;

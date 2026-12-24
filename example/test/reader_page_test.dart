@@ -464,6 +464,47 @@ void main() {
     expect(find.byType(GalleyNoteView), findsOneWidget);
   });
 
+  testWidgets('toque duplo numa imagem a abre em tela cheia; fechar volta ao '
+      'livro', (tester) async {
+    final h = _Harness(tester);
+    await h.start();
+    await h.openReader();
+    // O mapa abre o segundo capítulo.
+    unawaited(h.controller.goToSpine(1));
+    await h.until(() => h.state.chapter?.spineIndex == 1);
+    // A animação da virada termina.
+    await h.settleSheet();
+    final place = h.state.resumePosition;
+    // O meio dele: entre o título e a legenda, longe das bordas de virar.
+    final reader = h.readerRect;
+    final at = Offset(reader.center.dx, reader.top + reader.height * 0.4);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(at);
+    await tester.pump();
+    await h.until(() => _shows('image-viewer'));
+    await h.settleSheet();
+    await h.until(() => find.byType(RawImage).evaluate().isNotEmpty);
+    await h.until(
+      () => tester.widget<RawImage>(find.byType(RawImage)).image != null,
+    );
+    expect(find.bySemanticsLabel(RegExp('^Mapa da Ilha')), findsOneWidget);
+    // O toque duplo da página amplia.
+    final viewer = tester.widget<InteractiveViewer>(
+      find.byType(InteractiveViewer),
+    );
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 2.5);
+    await tester.tap(find.byKey(const Key('image-viewer-close')));
+    await h.until(() => !_shows('image-viewer'));
+    expect(h.state.status, isA<ReaderReady>());
+    expect(h.state.resumePosition, place);
+  });
+
   testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (
     tester,
   ) async {
