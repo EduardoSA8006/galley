@@ -103,7 +103,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
   processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
   `epub_plus` 3,7 M. Em 2026-12-24, sem o parser do `package:xml` e com os
-  regex do primeiro uso lidos à mão: Galley 2,62 e 2,64 M, `epub_plus`
+  regex do primeiro uso lidos à mão: Galley 2,61 M nos dois livros, `epub_plus`
   3,88 M. **Falta o tempo de parede**, que é o critério de aceite (abaixo do
   `epub_plus` nos dois livros, duas vezes, com a máquina quieta):
   `cd benchmark && dart run tool/cold_open.dart --metric time --runs 200
