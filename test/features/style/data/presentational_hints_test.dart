@@ -508,7 +508,7 @@ void main() {
       );
     });
 
-    test('width ou height do livro descarta os dois', () {
+    test('tamanho do livro num lado descarta os dois', () {
       const both = 'class="c" width="300" height="400"';
       for (final css in [
         'img{width:100%}',
@@ -526,7 +526,6 @@ void main() {
         auto,
         'fill',
       ));
-      expect(of(both, css: 'img{height:auto}'), none);
       // Também quando o atributo é só o outro lado.
       expect(of('width="300"', css: 'img{height:10px}'), (
         auto,
@@ -536,6 +535,32 @@ void main() {
       // O mesmo valor do atributo ainda é o do livro.
       expect(of(both, css: 'img{width:300px}'), (
         const CssLength(px: 300),
+        auto,
+        'fill',
+      ));
+    });
+
+    test('auto do livro anula só o atributo do mesmo lado', () {
+      const both = 'width="300" height="400"';
+      const wide = (CssLength(px: 300), auto, 'fill');
+      const high = (auto, CssLength(px: 400), 'fill');
+      for (final value in ['auto', 'auto!important', 'initial', 'unset']) {
+        expect(of(both, css: 'img{height:$value}'), wide, reason: value);
+        expect(of(both, css: 'img{width:$value}'), high, reason: value);
+      }
+      expect(of('$both style="height:auto"'), wide);
+      expect(of('width="300"', css: 'img{height:auto}'), wide);
+      expect(of('height="400"', css: 'img{height:auto}'), none);
+      expect(of(both, css: 'img{width:auto;height:auto}'), none);
+      // Só vale o que venceu: o `auto` cedeu a um tamanho de verdade.
+      expect(of(both, css: 'img{height:auto} p img{height:10px}'), (
+        auto,
+        const CssLength(px: 10),
+        'fill',
+      ));
+      // `auto` num lado e tamanho no outro.
+      expect(of(both, css: 'img{width:50%;height:auto}'), (
+        const CssLength(percent: 50),
         auto,
         'fill',
       ));

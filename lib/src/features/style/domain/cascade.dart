@@ -475,8 +475,9 @@ final class _Cascade {
     }
   }
 
-  /// Descarta [hints] (os de um `<img>`) se o livro declara `width` ou
-  /// `height`: vale só o que ele diz, e a proporção da imagem.
+  /// Acerta [hints], os de um `<img>`, com o que o livro declara: um tamanho
+  /// de verdade num lado descarta o atributo do outro, para valer a proporção
+  /// da imagem; `auto` anula só o do mesmo lado, que ele já venceu.
   void _dropImageSize(List<Declaration> hints) {
     Declaration? width;
     Declaration? height;
@@ -484,16 +485,30 @@ final class _Cascade {
       if (d.property == PropertyId.width) width = d;
       if (d.property == PropertyId.height) height = d;
     }
-    if (identical(_slots[PropertyId.width], width) &&
-        identical(_slots[PropertyId.height], height)) {
-      return;
-    }
+    final winnerW = _slots[PropertyId.width];
+    final winnerH = _slots[PropertyId.height];
+    final bookW = !identical(winnerW, width);
+    final bookH = !identical(winnerH, height);
+    if (!bookW && !bookH) return;
+    final sized = bookW && !_isAuto(winnerW) || bookH && !_isAuto(winnerH);
     for (final d in hints) {
+      // O `object-fit` só serve aos dois atributos juntos.
+      if (!sized && d.property != PropertyId.objectFit) continue;
       if (!identical(_slots[d.property], d)) continue;
       _slots[d.property] = null;
       _touched.remove(d.property);
     }
   }
+
+  /// `width` ou `height` que dá em `auto`.
+  static bool _isAuto(Declaration? d) => switch (d?.value) {
+    null => true,
+    CssKeyword(:final id) =>
+      id == CssKeywords.auto ||
+          id == CssKeywords.initial ||
+          id == CssKeywords.unset,
+    _ => false,
+  };
 
   /// Cascata das regras [sorted] (já em ordem crescente de prioridade) que
   /// têm o pseudo-elemento [pseudo], mais [hints] e [inline]; devolve o

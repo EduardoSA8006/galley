@@ -2182,6 +2182,10 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
   comparativo for mergeado (hoje pausado na Task 19). Ao publicar, conferir o
   tempo do job `docs` do `ci.yml` com o vídeo real e dar ao `results.json` (ou
   ao `<video>`) as dimensões reais: o partial fixa 1280×720.
+- **Comparativo → sem nada fixo do A13:** vai pelo medidor em aparelho
+  (`benchmark/device/`), spec
+  `docs/superpowers/specs/2026-12-23-galley-medidor-aparelho-design.md`. O PR 1
+  traz o app de teste e a marca; falta provar em Android (sessão B do plano).
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.

@@ -1137,19 +1137,18 @@ void main() {
         (3.2, 2.0),
         (1.0, 2.0),
       ]);
-      // Horizontal, sem estilo, de 0 px e transparente não separam colunas.
+      // Horizontal, sem estilo e de 0 px não separam colunas.
       near(
         of('td{border-top:1px solid;border-bottom:1px solid}'),
         List.filled(4, (3.2, 3.2)),
       );
       near(of('td{border-left:5px none}'), List.filled(4, (3.2, 3.2)));
       near(of('td{border-left:0 solid}'), List.filled(4, (3.2, 3.2)));
-      near(of('td{border-left:1px solid transparent}'), [
-        (4.2, 3.2),
-        (4.2, 3.2),
-        (4.2, 3.2),
-        (4.2, 3.2),
-      ]);
+      // Só a estrutura conta: a cor da borda muda com o tema.
+      near(
+        of('td{border-left:1px solid transparent}'),
+        of('td{border-left:1px solid}'),
+      );
     });
 
     test('a moldura da tabela separa só as pontas', () {
@@ -1233,23 +1232,18 @@ void main() {
           23.2,
           3.2,
         ),
-        // O parágrafo tem o próprio espaço: a célula pode ceder tudo.
+        // As palavras não cabem: o espaço do parágrafo também encolhe, e
+        // não conta.
         (
           'td{padding:0 30px} p{padding-left:20px;text-indent:-20px}',
           '$word<p>b</p>',
-          3.2,
-          3.2,
-        ),
-        (
-          'td{padding:0 30px} p{margin-left:12px;text-indent:-20px}',
-          '$word<p>b</p>',
-          11.2,
+          23.2,
           3.2,
         ),
+        // `%` negativo, sobre a maior largura da célula (60 px).
+        ('td{padding:0 30px} p{margin-left:-20%}', '$word<p>b</p>', 15.2, 3.2),
         ('td{padding:0 30px} p{margin:0 -7px}', '$word<p>b</p>', 10.2, 10.2),
         ('td{padding:0 30px;text-indent:-20px;direction:rtl}', word, 3.2, 23.2),
-        // Padding menor que o recuo pendurado: já invadia, e não piora.
-        ('td{padding:0 30px 0 12px;text-indent:-20px}', word, 12.0, 3.2),
         ('td{padding:0 30px;text-indent:20px}', word, 3.2, 3.2),
       ]) {
         final t = _layouter(
@@ -1258,6 +1252,56 @@ void main() {
           width: 60,
         );
         near(insets(t), List.filled(2, (left, right)));
+      }
+    });
+
+    test('recuo que já passa do padding para a vizinha: a tabela não cede', () {
+      final t = _layouter(
+        two(),
+        css: '$_css td{padding:0 30px 0 12px;text-indent:-20px}',
+        width: 150,
+      );
+      expect(t.paddingYielded, isFalse);
+      near(insets(t), List.filled(4, (12.0, 30.0)));
+    });
+
+    test('recuo pendurado com espaço próprio: a célula cede tudo', () {
+      // As palavras cabem, e o parágrafo guarda os 20 px dele.
+      final t = _layouter(
+        '<table><tr><td>$word<p>b</p></td><td>$word</td></tr></table>',
+        css:
+            '$_css td{padding:0 30px} '
+            'p{padding-left:20px;text-indent:-20px}',
+        width: 175,
+      );
+      expect(t.squeezed, isFalse);
+      final (l, r) = insets(t).first;
+      expect(l, lessThan(20));
+      expect(l, closeTo(r, 0.01));
+    });
+
+    test('resolver outra vez, noutra largura: parte do padding do livro', () {
+      for (final css in [
+        'td{padding:0 20px;width:100px}',
+        'td{padding:0 20px}',
+        'table{table-layout:fixed;width:300px} td{padding:0 20px;width:100px}',
+      ]) {
+        TableLayouter at(double width) =>
+            _layouter(two(), css: '$_css $css', width: width);
+        final again = at(180);
+        for (final width in [180.0, 260.0, 120.0, 400.0]) {
+          again.resolveWidths(width);
+          final fresh = at(width);
+          expect(insets(again), insets(fresh), reason: '$css $width');
+          expect(again.width, fresh.width, reason: '$css $width');
+          expect(again.squeezed, fresh.squeezed, reason: '$css $width');
+          expect(again.minContentWidth, fresh.minContentWidth);
+          expect(
+            again.paddingYielded,
+            fresh.paddingYielded,
+            reason: '$css $width',
+          );
+        }
       }
     });
 
