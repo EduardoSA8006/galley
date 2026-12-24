@@ -10,10 +10,12 @@ import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/table_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/presentation/table/table_width.dart';
 
 import '../../../support/layout_fixture.dart';
 import '../../../support/memory_probe.dart' show TrackingMeasurer;
@@ -23,6 +25,11 @@ const String _css =
     'td{padding:0;border:1px solid black}';
 
 String _words(int n) => List.filled(n, 'aaaa').join(' ');
+
+const Map<String, ImageSize?> _sizes = {
+  'OEBPS/text/larga.png': ImageSize(1800, 900),
+  'OEBPS/text/foto.png': ImageSize(220, 150),
+};
 
 /// Conta os parágrafos medidos (não os refeitos em outra largura).
 final class _CountingMeasurer implements TextMeasurer {
@@ -75,7 +82,7 @@ final class _View {
       enlargedTable: table,
     ),
     resources: (_) async => null,
-    imageSizes: (_, _) async => const {},
+    imageSizes: (paths, _) async => {for (final p in paths) p: _sizes[p]},
   );
 
   /// Mede as células com fatias de [budget] µs; conta em [slices].
@@ -214,6 +221,43 @@ void main() {
     test('vw é da página do livro, não da vista', () async {
       final view = _View(_table(1, 1), css: 'td{padding-left:10vw}');
       expect(await view.widths(900), [32 + 2 + 34, 32 + 2 + 34]);
+    });
+  });
+
+  group('imagem na célula pede no máximo a largura da página;', () {
+    String row(String cell) =>
+        '<table id="t"><tr><td>$cell</td><td>${_words(25)}</td></tr></table>';
+
+    for (final (name, cell) in [
+      ('em linha', '<img src="larga.png" alt=""/>'),
+      ('em bloco', '<img src="larga.png" alt="" style="display:block"/>'),
+      ('com texto', 'aa <img src="larga.png" alt=""/> bb'),
+      ('float', '<img src="larga.png" alt="" style="float:left"/>'),
+      ('com width', '<img src="foto.png" alt="" style="width:1800px"/>'),
+      (
+        'em tabela de dentro',
+        '<table><tr><td><img src="larga.png" alt=""/></td></tr></table>',
+      ),
+    ]) {
+      test('mais larga que ela: $name', () async {
+        final m = await _View(row(cell)).measure();
+        // A imagem, a palavra e as bordas das células (e da de dentro).
+        expect(m.min, inInclusiveRange(340 + 32 + 4, 340 + 32 + 6));
+        final view = tableViewWidth(page: 340, min: m.min, max: m.max);
+        expect(view, 850);
+        final [image, text] = [
+          for (final w in await _View(row(cell)).widths(view))
+            if (w != 340 + 2) w,
+        ].sublist(0, 2);
+        expect(image + text, closeTo(850, 1));
+        // Bem mais que uma palavra (32 px) por linha.
+        expect(text, greaterThan(200));
+      });
+    }
+
+    test('menor que ela: a largura toda', () async {
+      final m = await _View(row('<img src="foto.png" alt=""/>')).measure();
+      expect(m.min, 220 + 32 + 4);
     });
   });
 

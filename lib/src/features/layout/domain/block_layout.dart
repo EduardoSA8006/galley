@@ -7109,7 +7109,10 @@ final class FlowLayouter {
         final e = _edges(s, double.nan);
         final (w, _) = _imageContentSize(s, e, size, double.infinity);
         final total = w + e.h + e.ml + e.mr;
-        return (total, total);
+        // Na tabela ampliada, a imagem não alarga a coluna além da página: o
+        // texto ao lado ficaria com uma palavra por linha.
+        final page = enlargedTable?.pageWidth ?? double.infinity;
+        return (math.min(total, page), total);
       case TableBox():
         final (mn, mx) = _contentIntrinsic(box);
         final e = _edges(_own(box), double.nan);

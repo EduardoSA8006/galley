@@ -344,6 +344,9 @@ contrato.
 - `mínimo` e `máximo` são as larguras do conteúdo da tabela, sem as declaradas (`_bounds(declared: false)`), mais as
   bordas e os espaços. Nenhuma palavra parte, e um parágrafo longo quebra em linhas em vez de pedir milhares de pixels
   (na sonda, 8.010).
+- **Ajuste à fórmula (coordenador, 2026-12-24):** no `mínimo`, uma imagem conta no máximo `tela`. Sem isso, uma imagem
+  de 1.800 px levava `L` a 1.864 e deixava o texto ao lado com uma palavra por linha. O `máximo` não muda, nem a tabela
+  sem imagem. Quem quer ver a imagem grande amplia ou dá toque duplo nela.
 - `tela` é sempre a largura da área da página do leitor. O `InteractiveViewer(constrained: false)` não informa largura
   nenhuma: impõe mínimo zero.
 - Contêiner com largura máxima finita limita `L`.
@@ -356,6 +359,9 @@ contrato.
 - **Da própria tabela** nada disso conta: `width`, `min-width` e `max-width` (px e `%`) e margens são ignorados, senão
   `width: 50%` a espremeria de novo. `table-layout: fixed` (só chega por um `ReaderTable` criado pelo app) vale como `auto`.
 - A letra tem o tamanho escolhido no leitor: a vista abre legível.
+
+**Fundo (coordenador, 2026-12-24).** A vista pinta atrás da tabela o fundo que ela tinha no livro: o da página com os dos
+ancestrais por cima. Sem isso, a letra clara de um quadro escuro sumia. É só pintura: nenhuma decisão de layout o lê.
 
 **Estados.** `placeholder` até ficar pronta, sem livro aberto ou com o controller descartado. Mudança de tema, estilo
 ou fonte mantém o conteúdo antigo até o novo ficar pronto.
