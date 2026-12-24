@@ -1679,6 +1679,39 @@ final class BookPaginator {
     return true;
   }
 
+  /// Mede as células da tabela ampliada (a raiz das caixas do capítulo 0,
+  /// com `LayoutConfig.enlargedTable`), gastando até [budgetMicros] µs: ao
+  /// menos uma caixa de texto por chamada. `null` enquanto falta; depois, as
+  /// medidas. O paginador que mede não pagina.
+  ///
+  /// Lança se o capítulo não veio, se faltam os recursos dele ou se a medida
+  /// falha.
+  Future<TableMeasures?> measureTable({int budgetMicros = 4000}) =>
+      _serial(() async {
+        var ch = _chapters[0];
+        if (ch == null) {
+          ch = (await _prepare(0)).chapter;
+          if (ch == null || !await _ensureResources(ch, quiet: false)) {
+            throw StateError('the table is unavailable');
+          }
+          ch.flow = _makeFlow(ch, quiet: false);
+          _chapters[0] = ch;
+        }
+        if (_disposed) throw StateError('disposed');
+        final flow = ch.flow;
+        if (flow == null) throw StateError('the table has no boxes');
+        final run = _Run(math.max(1, budgetMicros));
+        while (true) {
+          final chars = flow.nextUnitChars;
+          if (_wouldOverrun(run, chars)) return null;
+          final start = _clock.elapsedMicros;
+          final done = flow.measureUnit();
+          (flow.context.measurer as _FlowMeasurer).prune();
+          _account(run, chars, _clock.elapsedMicros - start);
+          if (done) return flow.measures;
+        }
+      });
+
   /// Um `FlowLayouter` novo para [ch] (paginado, ou com altura infinita na
   /// rolagem); `null` com o capítulo no layout simples (erro interno).
   FlowLayouter? _makeFlow(_Chapter ch, {required bool quiet}) {
@@ -1698,7 +1731,7 @@ final class BookPaginator {
           measurer: _FlowMeasurer(_measurer, memory),
           fonts: _config.fonts,
           imageSizes: ch.sizes,
-          viewportWidth: _config.pageWidth,
+          viewportWidth: _config.enlargedTable?.pageWidth ?? _config.pageWidth,
           viewportHeight: _config.pageHeight,
           bookLanguage: bookLanguage,
           sink: quiet
@@ -1717,6 +1750,7 @@ final class BookPaginator {
         unpagedBreakGap: _scroll
             ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
             : 0,
+        enlargedTable: _config.enlargedTable,
       );
     } on GalleyException {
       rethrow;

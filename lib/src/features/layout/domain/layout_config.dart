@@ -4,6 +4,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
@@ -58,6 +59,51 @@ final class Spread {
 /// pode impor (12,5%, decisão do plano).
 const double kMaxPublisherMarginFraction = 0.125;
 
+/// O que as células de uma tabela pedem, medido antes do layout dela
+/// ampliada (`BookPaginator.measureTable`).
+final class TableMeasures {
+  /// Cria as medidas.
+  const TableMeasures({
+    required this.min,
+    required this.max,
+    required this.text,
+  });
+
+  /// A menor largura da caixa da tabela em que nenhuma palavra parte.
+  final double min;
+
+  /// A largura em que nenhuma célula quebra linha.
+  final double max;
+
+  /// As larguras mínima e máxima de cada caixa de texto da tabela: o layout
+  /// da mesma árvore de caixas não as mede de novo.
+  final Map<LayoutBox, (double, double)> text;
+}
+
+/// O fragmento é uma tabela mostrada na largura de que ela precisa
+/// (`GalleyTableView`): na tabela da raiz não valem as larguras em px do
+/// livro, as margens nem o `table-layout: fixed`.
+final class EnlargedTable {
+  /// Cria o modo; sem [measures], o layout mede as células.
+  const EnlargedTable({required this.pageWidth, this.measures});
+
+  /// Largura da página do livro, base de `vw`: não a da vista, que sai das
+  /// medidas.
+  final double pageWidth;
+
+  /// As medidas das células.
+  final TableMeasures? measures;
+
+  @override
+  bool operator ==(Object other) =>
+      other is EnlargedTable &&
+      other.pageWidth == pageWidth &&
+      identical(other.measures, measures);
+
+  @override
+  int get hashCode => Object.hash(pageWidth, identityHashCode(measures));
+}
+
 /// Configuração de layout de um livro.
 ///
 /// Página degenerada (Revisão 3): dimensões não finitas ou menores que 1
@@ -72,6 +118,7 @@ final class LayoutConfig {
     this.margins = const PageInsets.all(24),
     this.spreadGap = 0,
     this.fonts = const FontContext(),
+    this.enlargedTable,
   });
 
   /// Largura da tela (as duas páginas, em [ReadingMode.spread]).
@@ -91,6 +138,9 @@ final class LayoutConfig {
 
   /// Fontes de reserva do leitor.
   final FontContext fonts;
+
+  /// O fragmento é uma tabela ampliada; `null` no livro e na nota.
+  final EnlargedTable? enlargedTable;
 
   /// Largura de uma página: a tela, ou `(tela − spreadGap) / 2` lado a
   /// lado; ≥ 1.
@@ -174,6 +224,7 @@ final class LayoutConfig {
     for (final f in fonts.fallbackFamilies) {
       h.addString(f);
     }
+    if (enlargedTable case final table?) h.addDouble(table.pageWidth);
     return h.value;
   }
 
@@ -185,7 +236,8 @@ final class LayoutConfig {
       other.mode == mode &&
       other.margins == margins &&
       other.spreadGap == spreadGap &&
-      other.fonts == fonts;
+      other.fonts == fonts &&
+      other.enlargedTable == enlargedTable;
 
   @override
   int get hashCode => Object.hash(
@@ -195,6 +247,7 @@ final class LayoutConfig {
     margins,
     spreadGap,
     fonts,
+    enlargedTable,
   );
 }
 

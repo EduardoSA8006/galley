@@ -101,6 +101,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
@@ -232,11 +233,15 @@ final class FlowLayouter {
     this.originTop = 0,
     this.unpagedBreakGap = 0,
     this.warmIntrinsics = true,
+    this.enlargedTable,
   }) : chunkChars = context.chunkChars,
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
            ? double.infinity
            : _area(fragmentainerHeight) {
+    if (enlargedTable?.measures case final measures?) {
+      _intrinsic.addAll(measures.text);
+    }
     _rootCtx = _Ctx(_Out(), paged: true);
     final root = tree.root;
     final wrapper = root is BlockBox
@@ -311,6 +316,16 @@ final class FlowLayouter {
   /// caminho antigo (medidas no lugar), para comparar.
   @visibleForTesting
   final bool warmIntrinsics;
+
+  /// A raiz de [tree] é uma tabela mostrada ampliada, centralizada se for mais
+  /// estreita que a área.
+  final EnlargedTable? enlargedTable;
+
+  bool _isEnlarged(LayoutBox box) =>
+      enlargedTable != null && identical(box, tree.root);
+
+  TableLayouter _newTableLayouter(TableBox table) =>
+      TableLayouter(table, _tableStyles, enlarged: _isEnlarged(table));
 
   /// Tamanho dos pedaços de parágrafo, em unidades UTF-16 (começa no de
   /// [LayoutContext.chunkChars]; o paginador recalibra entre passos pelo
@@ -614,13 +629,17 @@ final class FlowLayouter {
           _TableFrame(
             ctx,
             child,
-            _keptEdges(
-              child,
-              parent.contentWidth,
-              outerMin: ctx.absMin + parent.contentLeft,
-              outerMax: ctx.absMax + parent.contentLeft,
-              overhang: identical(ctx, _rootCtx),
-            ),
+            _isEnlarged(child)
+                ? (_Edges()
+                    ..mlAuto = true
+                    ..mrAuto = true)
+                : _keptEdges(
+                    child,
+                    parent.contentWidth,
+                    outerMin: ctx.absMin + parent.contentLeft,
+                    outerMax: ctx.absMax + parent.contentLeft,
+                    overhang: identical(ctx, _rootCtx),
+                  ),
             parent.contentLeft,
             parent.contentWidth,
             floats: parent.floats,
@@ -5782,7 +5801,7 @@ final class FlowLayouter {
       case 0:
         var t = _tableLayouters.remove(f.table);
         final fresh = t == null;
-        t ??= TableLayouter(f.table, _tableStyles);
+        t ??= _newTableLayouter(f.table);
         f.t = t;
         if (fresh && t.needsIntrinsicWidths && t.cellCount > 0) {
           // Larguras intrínsecas uma célula por unidade (Task 12: uma
@@ -6722,6 +6741,42 @@ final class FlowLayouter {
     }
   }
 
+  /// Mede só as células da tabela da raiz ([enlargedTable]), uma caixa de
+  /// texto por chamada; `true` quando não falta nenhuma ([measures]). É outro
+  /// uso do layout: não se mistura com [unit].
+  bool measureUnit() {
+    workUnits++;
+    final w = _warm;
+    if (w == null) {
+      final root = tree.root;
+      if (!_warmed.add(root)) return true;
+      final started = _Warmup(root);
+      _settleWarm(started);
+      if (started.done) return true;
+      _warm = started;
+      return false;
+    }
+    _warmStep(w);
+    if (!w.done) return false;
+    _warm = null;
+    return true;
+  }
+
+  /// O que as células pedem, depois de [measureUnit].
+  TableMeasures get measures {
+    final root = tree.root as TableBox;
+    _contentIntrinsic(root);
+    final t = _tableLayouters[root]!;
+    return TableMeasures(
+      min: t.minContentWidth,
+      max: t.naturalWidth,
+      text: Map<LayoutBox, (double, double)>.identity()
+        ..addEntries(
+          _intrinsic.entries.where((e) => e.key is InlineContentBox),
+        ),
+    );
+  }
+
   /// Começa a medir em unidades as larguras intrínsecas de [child] (num
   /// contêiner de [cw] px cuja área de conteúdo começa [offset] px depois da
   /// borda esquerda da página), se montá-lo as pede: a tabela; o float
@@ -6762,7 +6817,8 @@ final class FlowLayouter {
         // A de colunas fixas só mede as células se há margens a ceder.
         final s = _own(box);
         final e = _edges(s, cw);
-        if (_keyword(s, PropertyId.tableLayout, CssKeywords.auto) ==
+        if (!_isEnlarged(box) &&
+            _keyword(s, PropertyId.tableLayout, CssKeywords.auto) ==
                 CssKeywords.fixed &&
             offset <= _epsilon &&
             contentWidth - offset - cw <= _epsilon &&
@@ -7023,7 +7079,7 @@ final class FlowLayouter {
         }
         return (_nonNegative(measure(false)), _nonNegative(measure(true)));
       case TableBox():
-        final t = TableLayouter(box, _tableStyles);
+        final t = _newTableLayouter(box);
         if (t.needsIntrinsicWidths) {
           for (var i = 0; i < t.cellCount; i++) {
             final (mn, mx) = _intrinsic[t.cellAt(i)] ?? (0.0, 0.0);
