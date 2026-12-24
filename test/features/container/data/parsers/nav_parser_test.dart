@@ -332,4 +332,19 @@ void main() {
     expect(nav.toc.single.path, 'a');
     expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
   });
+
+  test('espaço é o do HTML: nem NBSP, nem tabulação vertical', () {
+    expect(collapseNavText('a\u00A0 \fb'), 'a\u00A0 b');
+    expect(collapseNavText('a\v\vb \u2003 c'), 'a\v\vb \u2003 c');
+    expect(collapseNavText('\uFEFF \t'), '');
+    EpubNavigation read(String type) => parseNavDocument(
+      '<nav xmlns:epub="e" epub:type="$type"><ol><li><a href="a">A</a></li>'
+      '</ol></nav>',
+      navPath: 'n.xhtml',
+      sink: CollectingDiagnosticSink(),
+    )!;
+    expect(read('x\f\ttoc').toc, hasLength(1));
+    expect(read('toc\vx').toc, isEmpty);
+    expect(read('toc\u00A0x').toc, isEmpty);
+  });
 }

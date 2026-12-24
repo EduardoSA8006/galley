@@ -5,6 +5,7 @@ import 'package:galley/galley.dart';
 import 'package:galley/src/core/xml/xml_dom.dart';
 import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/opf_metadata_parser.dart';
+import 'package:galley/src/features/container/data/parsers/opf_xml.dart';
 
 import '../../../../support/epub_builder.dart';
 import '../../../../support/metadata_fixtures.dart';
@@ -844,6 +845,36 @@ void main() {
         EpubMetadata.fromJson(m.toJson()).releaseIdentifier,
         m.releaseIdentifier,
       );
+    });
+  });
+
+  group('espaço Unicode', () {
+    test('no título, o U+0085 não é colapsado', () {
+      expect(_meta('').titles.single.text, 'T');
+      final m = _parse(
+        _opfWith(
+          '<dc:title>a\u0085 \u2003b\uFEFF\u00A0c</dc:title>',
+          includeBaseTitle: false,
+        ),
+        CollectingDiagnosticSink(),
+      );
+      expect(m.titles.single.text, 'a\u0085 b c');
+    });
+
+    test('em properties, separa como o \\s do RegExp', () {
+      expect(splitProperties(' nav\u00A0svg\n nav '), {'nav', 'svg'});
+      expect(splitProperties('a\u0085b'), {'a\u0085b'});
+      expect(splitProperties(null), isEmpty);
+      expect(splitProperties(' \uFEFF'), isEmpty);
+    });
+
+    test('sem version, o item nav é achado entre espaços Unicode', () {
+      final sink = CollectingDiagnosticSink();
+      final package = _package(
+        '<package><manifest><item properties="svg\u2003nav"/></manifest>'
+        '</package>',
+      );
+      expect(parseEpubVersion(package, sink), EpubVersion.epub3);
     });
   });
 }
