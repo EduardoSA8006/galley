@@ -161,6 +161,16 @@ abstract interface class ChapterSource {
     ChapterPriority priority = ChapterPriority.target,
   });
 
+  /// A tabela do elemento [tableElement] do capítulo [spine], sozinha: o
+  /// documento, o estilo e a paleta do capítulo, a árvore de caixas só dela
+  /// (a raiz é a `TableBox`) e uma `styleEpoch` própria (aceita por
+  /// [colors]). `null` se o nó não é uma tabela.
+  Future<ChapterInput?> tableFragment(
+    int spine,
+    int tableElement, {
+    ChapterPriority priority = ChapterPriority.target,
+  });
+
   /// O leitor está nos capítulos [spines]: os pedidos de capítulo `target`
   /// ainda na fila para outros capítulos são **rebaixados** a `background`
   /// (não cancelados: o paginador continua esperando por eles).

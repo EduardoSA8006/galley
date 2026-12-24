@@ -56,6 +56,16 @@ BoxTree buildBoxTree(
   BoxFragment? fragment,
 }) => _BoxBuilder(document, styled, sink, fragment).build();
 
+/// A árvore de caixas só da tabela do elemento [table]: a raiz é a
+/// `TableBox` dela, com o estilo do livro, também se é um float ou está em
+/// linha. `null` se o nó não é um elemento que o estilo mostra como tabela.
+BoxTree? buildTableBoxTree(
+  ParsedDocument document,
+  StyledDocument styled, {
+  required int table,
+  required DiagnosticSink sink,
+}) => _BoxBuilder(document, styled, sink, null).buildTable(table);
+
 /// O que [buildBoxTree] monta no modo fragmento.
 final class BoxFragment {
   /// O fragmento de [root] sem os trechos de [skip].
@@ -235,6 +245,29 @@ final class _BoxBuilder {
 
   BoxTree build() {
     final root = fragment == null ? _buildRoot() : _buildFragment();
+    return BoxTree(
+      root: root,
+      boxCount: _boxCount,
+      imagePaths: _imagePaths.toList(),
+    );
+  }
+
+  BoxTree? buildTable(int table) {
+    if (table < 0 ||
+        table >= tree.nodeCount ||
+        tree.kindOf(table) != NodeKind.element) {
+      return null;
+    }
+    final style = styled.elementStyles[table];
+    if (style < 0) return null;
+    final display = _display(style);
+    if (display != CssKeywords.table && display != CssKeywords.inlineTable) {
+      return null;
+    }
+    final frame = _TableFrame(table, style);
+    _frames.add(frame);
+    _walk(table, _enter, _exit);
+    final root = _tableBox(frame);
     return BoxTree(
       root: root,
       boxCount: _boxCount,

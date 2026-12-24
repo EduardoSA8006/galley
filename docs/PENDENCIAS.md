@@ -2706,6 +2706,38 @@ renderizar não pode sentir nada:
 mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
 própria.
 
+## Vista da tabela ampliada (0.3.0, PR 6a)
+
+`GalleyTableView`, ainda fora da API (o PR 6b publica). Limites conhecidos:
+
+- **Leitor de tela:** o texto é o da tabela inteira, mas um link só existe
+  quando a linha dele está à vista: o Flutter tira da semântica o que o
+  `InteractiveViewer` recorta, e ele não anda pelo leitor de tela. Requisito
+  do PR 6b.
+- **`toImage` da vista inteira** sai com buracos fora da parte à vista: só ela
+  e a vizinhança ficam montadas.
+- **Tabela de mais de umas 3.000 células (aceito nesta versão, 2026-12-24):** a
+  tela trava uma vez, na abertura. Com 12.000 células (6.000×2), em AOT num PC,
+  uma unidade do layout leva 63 a 70 ms e a vista demora cerca de 10 s; com
+  1.800, menos de 16 ms e cerca de 2 s, quase tudo espera entre quadros (fatias
+  de 4 ms). A unidade é a que passa o capítulo inteiro ao cortador de faixas
+  (`drainTo` e `StripCutter`; medido antes dele, com `_emitPage` e `_strips`),
+  a mesma do leitor na rolagem contínua, e cresce na proporção do tamanho. O
+  R2/R3 da rolagem progressiva pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
+  espera, a vista mostra o `placeholder` do app (sem ele, um indicador) e pode
+  ser fechada.
+- **Célula com dezenas de milhares de palavras:** a medida é uma caixa de texto
+  por unidade de trabalho, sem dividir, e a tela trava enquanto ela dura. Só o
+  `TextPainter` levou 27 ms para 10 mil palavras e 352 ms para 100 mil (PC,
+  JIT). É do motor, anterior à vista: o parágrafo gigante fora de tabela tem o
+  mesmo custo. A saída seria medir o parágrafo por trechos.
+- **Falha igual à espera para o app:** se a tabela não pode ser mostrada, o
+  `placeholder` do app fica, como na `GalleyNoteView`, e só sai um diagnóstico;
+  o indicador padrão some. Proposta para o PR 6b: `errorBuilder` na vista (e na
+  da nota), chamado quando a tabela não vem.
+- **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
+  refeito, e a vista segue com a largura da página antiga até ele voltar.
+
 ## Ideias do ReadEra 26.11 (0.3.0)
 
 Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada

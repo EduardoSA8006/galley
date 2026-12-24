@@ -31,6 +31,7 @@ import 'benches.dart';
 import 'fluidez_benches.dart';
 import 'paging.dart' show kBenchSerif;
 import 'render_benches.dart';
+import 'table_view_benches.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,6 +77,7 @@ Future<int> _run(List<String> args) async {
   final renders = [
     ...renderBenches,
     ...fluidezBenches,
+    ...tableViewBenches,
   ].where((b) => b.id == id);
   if ((matches.isEmpty && renders.isEmpty) ||
       iterations == null ||
