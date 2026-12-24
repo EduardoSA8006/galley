@@ -383,8 +383,12 @@ void main() {
         // Vazio no meio: o começo do capítulo seguinte.
         expect(h.controller.progressOf(_start(1)), 4 / 8);
         await h.run(() => h.controller.goTo(_start(3)));
-        expect(h.state.progress, 7 / 8);
+        // Na rolagem, o progresso é o do topo visível: a última faixa não
+        // chega a ele, porque o livro acaba.
+        final scroll = mode == ReadingMode.scroll;
+        expect(h.state.progress, (scroll ? 6 : 7) / 8);
         expect(h.controller.progressOf(h.state.position!), h.state.progress);
+        expect(h.controller.progressOf(h.state.resumePosition!), 7 / 8);
       });
     }
 

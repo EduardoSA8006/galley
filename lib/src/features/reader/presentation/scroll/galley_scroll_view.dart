@@ -1336,6 +1336,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// novas).
   int _landings = -1;
 
+  /// A altura da tela no primeiro relatório das faixas atuais.
+  double? _extent;
+
   /// A origem da rolagem que levou o topo além do que está pronto: o
   /// movimento só conta quando o texto chega a ele.
   PageChangeOrigin? _heldMove;
@@ -1518,6 +1521,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         stripWidth: config.pageWidth,
       );
       _landings = -1;
+      _extent = null;
       changed = true;
       fresh = true;
       _render?.strips = strips;
@@ -1884,13 +1888,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     }
     session.setViewGeometry(render.visibleRects);
     if (render.viewportExtent <= 0) return;
+    final extent = _extent ??= render.viewportExtent;
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
     final (:window, :velocity) = _windowNow(render, strips);
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
-    final (top, exact) = _topAt(strips, offset, keep: session.anchor);
+    var (top, exact) = _topAt(strips, offset, keep: session.anchor);
     // Com um pedido esperando, o texto pode chegar aqui sem que a posição seja
     // informada: o lugar vale até lá.
     final place = _placeOf(strips, offset);
@@ -1957,6 +1962,22 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _accessibility = false;
       _userMoved = false;
     }
+    // A tela mudou de altura e as faixas ainda são da antiga: a repaginação
+    // está para começar. No fim do livro a rolagem já se ajustou, e o topo de
+    // agora não é um lugar em que o leitor esteve.
+    var current = _currentStrip(render, strips);
+    final shown = session.currentPage;
+    if (!interaction &&
+        !_scrolled &&
+        !_topInexact &&
+        !_topUnknown &&
+        _reported != null &&
+        keys.contains(shown) &&
+        (render.viewportExtent - extent).abs() > 0.5) {
+      top = _reported;
+      exact = true;
+      current = shown;
+    }
     final refine = _topInexact;
     _topInexact = top != null && !exact;
     if (top == null) {
@@ -1994,7 +2015,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         moved: moved,
         scrolled: scrolled,
         refine: refine,
-        current: _currentStrip(render, strips),
+        current: current,
         window: window,
       );
     } else {

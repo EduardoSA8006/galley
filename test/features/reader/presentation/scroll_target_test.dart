@@ -19,6 +19,8 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -79,6 +81,12 @@ final class _Rig {
 
   /// O começo da última faixa do livro: não chega ao topo da tela.
   DocumentPosition get last => paginator.positionOf(paginator.index.length - 1);
+
+  /// As faixas na tela sem texto pronto.
+  List<PageKey> get blankStrips => [
+    for (final (k, _) in h.engine.session!.viewGeometry)
+      if (h.engine.pages!.snapshotOf(k) == null) k,
+  ];
 
   /// Quadros e fatias até assentar, com a pausa do repouso cumprida.
   Future<void> settle() async {
@@ -444,5 +452,219 @@ void main() {
     }
     expect(r.h.settles, hasLength(1));
     await r.close();
+  });
+
+  group('um PageChanged por salto', () {
+    /// Os `PageChanged` de [action], conferidos com o estado assentado.
+    Future<List<PageChanged>> during(
+      _Rig r,
+      Future<void> Function() action,
+    ) async {
+      final before = r.h.pageChanges.length;
+      await action();
+      return r.h.pageChanges.sublist(before);
+    }
+
+    void expectOne(
+      _Rig r,
+      List<PageChanged> changes, {
+      PageChangeOrigin origin = PageChangeOrigin.program,
+    }) {
+      expect(changes, hasLength(1));
+      expect(changes.single.origin, origin);
+      expect(changes.single.position, r.state.position);
+      expect(changes.single.page, r.state.page);
+    }
+
+    testWidgets('goTo no fim do livro, e de novo: um, com o topo visível', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = r.last;
+      expectOne(r, await during(r, () => r.goTo(target)));
+      expect(r.state.position! < target, isTrue, reason: 'o cenário');
+      expect(await during(r, () => r.goTo(target)), isEmpty);
+      expect(r.state.resumePosition, target);
+      expect(r.h.settles, hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('no quadro da troca, position e page já são as do pouso', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = r.last;
+      final seen = r.h.states.length;
+      await r.goTo(target);
+      final landed = [
+        for (final s in r.h.states.skip(seen))
+          if (s.resumePosition == target) (s.position, s.page),
+      ];
+      expect(landed.toSet(), {(r.state.position, r.state.page)});
+      await r.close();
+    });
+
+    testWidgets('goTo entre dois trechos da mesma tela no fim: nenhum, e '
+        'assenta no novo', (tester) async {
+      final r = await _Rig.open(tester);
+      final target = await r.goToLast();
+      final near = DocumentPosition(
+        target.spineIndex,
+        target.node,
+        target.offset + 60,
+      );
+      expect(await during(r, () => r.goTo(near)), isEmpty);
+      expect(r.state.resumePosition, near);
+      expect(r.h.settles, hasLength(2));
+      expect(r.h.settles.last.position, near);
+      // A fala no mesmo lugar não assenta: sairia um evento por frase.
+      final spoken = DocumentPosition(
+        near.spineIndex,
+        near.node,
+        near.offset + 60,
+      );
+      await during(r, () async {
+        unawaited(r.h.engine.session!.request(spoken, PageChangeOrigin.speech));
+        await r.settle();
+      });
+      expect(r.state.resumePosition, spoken);
+      expect(r.h.settles, hasLength(2));
+      await r.close();
+    });
+
+    testWidgets('next() até o fim e mais duas: um por vista, nenhum depois', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      var turns = 0;
+      while (r.scroll.pixels < r.scroll.maxScrollExtent - 0.5) {
+        expect(++turns, lessThan(50));
+        final page = r.state.page;
+        final changes = await during(r, () async {
+          unawaited(r.c.next());
+          await r.settle();
+        });
+        if (r.state.page == page) {
+          expect(changes, isEmpty);
+        } else {
+          expectOne(r, changes);
+        }
+      }
+      expect(turns, greaterThan(5), reason: 'o cenário');
+      final settles = r.h.settles.length;
+      final at = r.state.resumePosition;
+      for (var i = 0; i < 2; i++) {
+        final changes = await during(r, () async {
+          unawaited(r.c.next());
+          await r.settle();
+        });
+        expect(changes, isEmpty);
+      }
+      expect(r.state.resumePosition, at);
+      expect(r.h.settles, hasLength(settles));
+      await r.close();
+    });
+
+    testWidgets('previous() logo depois do salto: sobe, com um evento', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final target = await r.goToLast();
+      final pixels = r.scroll.pixels;
+      final changes = await during(r, () async {
+        unawaited(r.c.previous());
+        await r.settle();
+      });
+      expect(r.scroll.pixels, lessThan(pixels));
+      expect(r.state.position! < target, isTrue);
+      expectOne(r, changes);
+      expect(r.state.resumePosition, r.state.position);
+      await r.close();
+    });
+
+    testWidgets('abrir no fim do livro: um, com origem restore', (
+      tester,
+    ) async {
+      final probe = await _Rig.open(tester);
+      final target = probe.last;
+      await probe.close();
+      final r = await _Rig.open(tester, at: target);
+      expectOne(r, r.h.pageChanges, origin: PageChangeOrigin.restore);
+      await r.close();
+    });
+
+    testWidgets('mudar a altura no fim do livro: nenhum; arrastar: um', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      r.scroll.jumpTo(r.scroll.maxScrollExtent - 20);
+      await r.settle();
+      for (final height in [_tall, _short]) {
+        expect(await during(r, () => r.resize(height)), isEmpty);
+      }
+      final changes = await during(r, () => r.drag(700));
+      expect(changes, isNotEmpty);
+      expect(changes.first.origin, PageChangeOrigin.gesture);
+      await r.close();
+    });
+
+    testWidgets('com a barra de status e alvos em cada faixa do fim: um, com '
+        'o topo visível', (tester) async {
+      final r = await _Rig.open(tester);
+      tester.view.padding = const FakeViewPadding(top: 48, bottom: 24);
+      await r.settle();
+      final n = r.paginator.index.length;
+      for (var i = 0; i < 3; i++) {
+        await r.goTo(r.paginator.positionOf(1));
+        final p = r.paginator.positionOf(n - 3 + i);
+        final changes = await during(
+          r,
+          () => r.goTo(DocumentPosition(p.spineIndex, p.node, p.offset + 130)),
+        );
+        expectOne(r, changes);
+      }
+      await r.close();
+    });
+
+    testWidgets('sair do alvo no fim do livro para o meio do capítulo: um, e '
+        'nenhuma faixa em branco nos dois sentidos', (tester) async {
+      final r = await _Rig.open(tester);
+      final target = r.last;
+      for (final p in [target, r.paginator.positionOf(5), target]) {
+        final before = r.h.pageChanges.length;
+        var done = false;
+        unawaited(r.c.goTo(p).whenComplete(() => done = true));
+        for (var i = 0; i < 200 && !done; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(r.blankStrips, isEmpty);
+          await r.h.driver.urgentUpTo(1);
+        }
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(r.blankStrips, isEmpty);
+        }
+        await r.settle();
+        expectOne(r, r.h.pageChanges.sublist(before));
+      }
+      await r.close();
+    });
+
+    testWidgets('a resposta de um toque longo cai com o salto, e não com um '
+        'next() que não sai do lugar', (tester) async {
+      final r = await _Rig.open(tester);
+      final session = r.h.engine.session!;
+      final before = session.debugViewChanges;
+      await r.goToLast();
+      expect(session.debugViewChanges, before + 1);
+      final landings = session.landings;
+      unawaited(r.c.next());
+      await r.settle();
+      final settled = session.debugViewChanges;
+      unawaited(r.c.next());
+      await r.settle();
+      expect(session.debugViewChanges, settled);
+      expect(session.landings, greaterThan(landings));
+      await r.close();
+    });
   });
 }
