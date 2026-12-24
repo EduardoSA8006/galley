@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
@@ -157,3 +158,25 @@ Future<void> onNextKey(GalleyController controller) async {
   await controller.next();
   // #enddocregion key-turn
 }
+
+// #docregion image-activated
+Widget readerWithImages(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    doubleTapTargets: const {ActivationTarget.image},
+  );
+}
+
+StreamSubscription<ReaderEvent> openImages(
+  GalleyController controller,
+  void Function(Future<Uint8List> bytes, String? label) showImage,
+) {
+  return controller.events.listen((event) {
+    switch (event) {
+      case ImageActivated(:final image):
+        showImage(image.load(), image.alt);
+      case _:
+    }
+  });
+}
+// #enddocregion image-activated
