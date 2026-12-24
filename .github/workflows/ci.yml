@@ -396,50 +396,12 @@ jobs:
 
       - name: Testes de integração (ios)
         if: matrix.platform == 'ios'
-        shell: bash
-        run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          devs = json.load(sys.stdin)['devices']
-          for key in sorted((k for k in devs if 'iOS' in k), key=lambda k: [int(x) for x in k.rsplit('iOS-', 1)[1].split('-')], reverse=True):
-              for d in devs[key]:
-                  if 'iPhone' in d['name']:
-                      print(d['udid']); sys.exit(0)
-          sys.exit(1)
-          ")
-          # O boot do simulador falha de forma intermitente (bootstatus termina
-          # com Status=4294967295). Tenta até 3 vezes, limpando o aparelho entre
-          # as tentativas; sem boot, o passo falha em vez de deixar o teste pendurado.
-          booted=0
-          for attempt in 1 2 3; do
-            echo "Boot do simulador, tentativa $attempt"
-            xcrun simctl shutdown "$UDID" 2>/dev/null || true
-            if [ "$attempt" -gt 1 ]; then xcrun simctl erase "$UDID"; fi
-            xcrun simctl boot "$UDID" || true
-            if perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl bootstatus "$UDID" -b; then
-              booted=1
-              break
-            fi
-          done
-          if [ "$booted" -ne 1 ]; then
-            echo "::error::simulador não iniciou após 3 tentativas"
-            exit 1
-          fi
-          # Aquecimento: logo após o boot o SpringBoard ainda pode estar
-          # subindo ("Waiting on System App") e a primeira abertura de app
-          # trava. Abrir e fechar um app do sistema garante a interface pronta.
-          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl launch "$UDID" com.apple.Preferences || true
-          sleep 5
-          xcrun simctl terminate "$UDID" com.apple.Preferences 2>/dev/null || true
-          # Cada arquivo tem 900 s. Abrir o app no simulador ainda falha de
-          # forma intermitente, então um arquivo que falha roda mais uma vez;
-          # uma falha real reprova nas duas tentativas.
-          rc=0
-          for f in integration_test/*_test.dart; do
-            if ! perl -e 'alarm shift; exec @ARGV' 900 flutter test "$f" -d "$UDID"; then
-              echo "::warning::$f falhou ou excedeu 900s; nova tentativa"
-              perl -e 'alarm shift; exec @ARGV' 900 flutter test "$f" -d "$UDID" \
-                || { echo "::error::$f falhou duas vezes (ou excedeu 900s)"; rc=1; }
-            fi
-          done
-          exit $rc
+        run: bash ../.github/scripts/integration-ios.sh
+      - name: Enviar diagnóstico do iOS (tela do simulador)
+        if: failure() && matrix.platform == 'ios'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-diag
+          path: ${{ runner.temp }}/ios-diag
+          if-no-files-found: ignore
+          retention-days: 14
