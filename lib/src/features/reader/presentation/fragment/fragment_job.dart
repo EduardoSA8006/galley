@@ -5,6 +5,7 @@ library;
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'dart:ui' show TextDirection;
 
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -43,6 +44,40 @@ final class FragmentLayout {
   /// A altura de cada faixa de [pages].
   final List<double> heights = [];
 
+  final List<String> _texts = [];
+  TextDirection? _direction;
+
+  /// O texto de leitura das faixas, na ordem, e a direção dominante.
+  late final (String, TextDirection) semantics = (
+    _texts.join('\n'),
+    _direction ?? TextDirection.ltr,
+  );
+
+  /// Onde cada faixa começa, a partir da primeira.
+  late final List<double> tops = () {
+    final tops = <double>[];
+    var top = 0.0;
+    for (final h in heights) {
+      tops.add(top);
+      top += h;
+    }
+    return tops;
+  }();
+
+  /// A primeira e a última faixa entre [from] e [to] px do topo da primeira;
+  /// fora do conteúdo, a mais próxima. Só depois de [complete].
+  (int, int) stripsBetween(double from, double to) {
+    var first = 0;
+    while (first < pages.length - 1 && tops[first + 1] <= from) {
+      first++;
+    }
+    var last = first;
+    while (last < pages.length - 1 && tops[last + 1] < to) {
+      last++;
+    }
+    return (first, last);
+  }
+
   /// O passo do paginador disse `complete`.
   bool stepped = false;
 
@@ -51,7 +86,7 @@ final class FragmentLayout {
   bool _disposed = false;
 
   /// A soma das alturas das faixas.
-  double get extent => heights.fold(0, (a, b) => a + b);
+  late final double extent = heights.fold(0, (a, b) => a + b);
 
   /// O que o conteúdo ocupa na faixa contínua (coordenadas do fragmento): do
   /// topo da primeira linha, imagem ou caixa ao fim da última — as margens
@@ -65,45 +100,49 @@ final class FragmentLayout {
   /// Altura do conteúdo.
   double get height => math.max(0, bottom - top);
 
-  /// Calcula [top] e [bottom] pelas faixas.
-  void measure() {
-    var first = double.infinity;
-    var last = double.negativeInfinity;
-    var offset = 0.0;
-    for (var i = 0; i < pages.length; i++) {
-      final page = pages[i];
-      final h = heights[i];
-      void add(double a, double b) {
-        final from = a.clamp(0.0, h);
-        final to = b.clamp(0.0, h);
-        if (to <= from) return;
-        first = math.min(first, offset + from);
-        last = math.max(last, offset + to);
-      }
+  int _measured = 0;
+  double _offset = 0;
+  bool _hasContent = false;
 
-      for (final item in page.items) {
-        switch (item) {
-          case TextLinesItem(:final paragraph, :final firstLine, :final dy):
-            if (paragraph < 0 || paragraph >= page.paragraphs.length) break;
-            final p = page.paragraphs[paragraph];
-            for (var l = 0; l < item.lineCount; l++) {
-              final line = p.lineAt(firstLine + l);
-              add(dy + line.top, dy + line.top + line.height);
-            }
-          case ImageItem(:final rect) || BoxDecorationItem(:final rect):
-            add(rect.top, rect.bottom);
-          case ListMarkerItem() || TableRegionItem():
-            break;
-        }
+  /// Lê a próxima faixa de [pages] para [top], [bottom] e [semantics];
+  /// `false` quando não há mais nenhuma. Uma por vez: num fragmento de
+  /// milhares de linhas, todas juntas não cabem numa fatia.
+  bool measureNext() {
+    if (_measured >= pages.length) return false;
+    final page = pages[_measured];
+    final h = heights[_measured];
+    _measured++;
+    void add(double a, double b) {
+      final from = a.clamp(0.0, h);
+      final to = b.clamp(0.0, h);
+      if (to <= from) return;
+      top = _hasContent ? math.min(top, _offset + from) : _offset + from;
+      bottom = _hasContent ? math.max(bottom, _offset + to) : _offset + to;
+      _hasContent = true;
+    }
+
+    for (final item in page.items) {
+      switch (item) {
+        case TextLinesItem(:final paragraph, :final firstLine, :final dy):
+          if (paragraph < 0 || paragraph >= page.paragraphs.length) break;
+          final p = page.paragraphs[paragraph];
+          for (var l = 0; l < item.lineCount; l++) {
+            final line = p.lineAt(firstLine + l);
+            add(dy + line.top, dy + line.top + line.height);
+          }
+        case ImageItem(:final rect) || BoxDecorationItem(:final rect):
+          add(rect.top, rect.bottom);
+        case ListMarkerItem() || TableRegionItem():
+          break;
       }
-      offset += h;
     }
-    if (first > last) {
-      top = bottom = 0;
-    } else {
-      top = first;
-      bottom = last;
+    _offset += h;
+    final data = pageSemanticsDataOf(page);
+    if (data != null && data.text.isNotEmpty) {
+      _texts.add(data.text);
+      _direction ??= data.textDirection;
     }
+    return true;
   }
 
   /// Solta as faixas e o paginador.
@@ -117,7 +156,8 @@ final class FragmentLayout {
   }
 }
 
-/// O que está na tela: as faixas montadas de um layout, num tema.
+/// O que está na tela: as faixas montadas de um layout, num tema. As faixas
+/// que faltam são montadas depois ([FragmentJob.strip]).
 @internal
 final class FragmentShown {
   /// O conteúdo pronto de um trabalho.
@@ -125,24 +165,35 @@ final class FragmentShown {
     this.layout,
     this.snapshots,
     this.context,
+    this.colors,
     this.colorGeneration,
+    this.serial,
   );
 
   /// O layout das faixas.
   final FragmentLayout layout;
 
-  /// As faixas montadas, na ordem.
-  final List<PageSnapshot> snapshots;
+  /// As faixas montadas, pela posição no layout.
+  final Map<int, PageSnapshot> snapshots;
+
+  /// As faixas que não montaram: não são tentadas de novo neste conteúdo.
+  final Set<int> failed = {};
 
   /// O tema da pintura.
   final PagePaintContext context;
 
+  /// A paleta das faixas.
+  final ChapterColors colors;
+
   /// A geração de cor da loja do livro com que as cores foram lidas.
   final int colorGeneration;
 
+  /// Ver [FragmentJob.serial].
+  final int serial;
+
   /// Solta os parágrafos de pintura (o layout tem o próprio `dispose`).
   void disposeParagraphs() {
-    for (final s in snapshots) {
+    for (final s in snapshots.values) {
       s.paragraphs.dispose();
     }
   }
@@ -158,8 +209,28 @@ final class FragmentJob {
     required this.layout,
     required this.context,
     required this.serial,
+    required this.what,
+    required this.range,
     required this.onDone,
+    required this.onFailed,
+    this.bookBackground = false,
   });
+
+  /// Trabalho parado que monta só a faixa [strip] do que já está na tela.
+  FragmentJob.strip({
+    required this.kit,
+    required FragmentShown shown,
+    required int strip,
+    required this.what,
+    required this.onDone,
+    required this.onFailed,
+  }) : bookBackground = false,
+       layout = shown.layout,
+       context = shown.context,
+       serial = shown.serial,
+       range = ((_) => (strip, strip)),
+       _colors = shown.colors,
+       _colorGeneration = shown.colorGeneration;
 
   /// O que o trabalho usa do livro.
   final NoteLayoutKit kit;
@@ -173,18 +244,36 @@ final class FragmentJob {
   /// Distingue as páginas deste trabalho no cache de `Picture`.
   final int serial;
 
-  /// Recebe as faixas prontas, que passam a ser de quem recebe.
-  final void Function(FragmentJob job, List<PageSnapshot> snapshots) onDone;
+  /// O que o fragmento é, no diagnóstico de falha ('note', 'table').
+  final String what;
+
+  /// O fundo é o que há atrás do fragmento no livro, com os dos ancestrais
+  /// dele, e não só o da página.
+  final bool bookBackground;
+
+  /// A primeira e a última faixa a montar do layout completo; lida a cada
+  /// passo, porque a parte à vista anda durante o trabalho.
+  final (int, int) Function(FragmentLayout layout) range;
+
+  /// Recebe o conteúdo pronto, que passa a ser de quem recebe. Num trabalho
+  /// de uma faixa ([FragmentJob.strip]), só com ela.
+  final void Function(FragmentJob job, FragmentShown shown) onDone;
+
+  /// O trabalho falhou e parou; não é chamado se ele foi cancelado antes.
+  final void Function(FragmentJob job) onFailed;
+
+  /// Parou porque falhou: o mesmo pedido falharia de novo.
+  bool failed = false;
 
   /// O trabalho parou: nada mais é feito nem entregue.
   bool cancelled = false;
   ChapterColors? _colors;
   int _colorGeneration = 0;
-  final List<PageSnapshot> _snapshots = [];
+  final Map<int, PageSnapshot> _snapshots = {};
   PagePaintParagraphsBuilder? _builder;
 
-  /// A geração de cor com que a paleta foi lida.
-  int get colorGeneration => _colorGeneration;
+  /// A faixa de [_builder].
+  int _building = 0;
 
   /// Uma fatia de até [budget] µs; `true` enquanto falta trabalho.
   Future<bool> slice(int budget) async {
@@ -197,26 +286,40 @@ final class FragmentJob {
         final more = await _advance(left());
         if (cancelled) return false;
         if (!more) {
-          onDone(this, List.of(_snapshots));
+          onDone(
+            this,
+            FragmentShown(
+              layout,
+              Map.of(_snapshots),
+              context,
+              _colors!,
+              _colorGeneration,
+              serial,
+            ),
+          );
           _snapshots.clear();
           return false;
         }
         if (clock.elapsedMicros - start >= budget) return true;
       }
     } on Object catch (e) {
+      // Cancelado no meio, a falha é do cancelamento.
+      if (cancelled) return false;
       // A vista fica no que estava (ou no `placeholder`); nada lança.
       cancel();
+      failed = true;
       try {
         kit.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.error,
             code: DiagnosticCodes.readerLayoutFailed,
-            message: 'Failed to lay out the note: $e',
+            message: 'Failed to lay out the $what: $e',
           ),
         );
       } on Object {
         // Reportar não derruba a vista.
       }
+      onFailed(this);
     }
     return false;
   }
@@ -247,16 +350,34 @@ final class FragmentJob {
         layout.heights.add(paginator.scrollStripHeightOf(n));
         return true;
       }
-      layout
-        ..measure()
-        ..complete = true;
+      if (layout.measureNext()) return true;
+      layout.complete = true;
     }
     if (_colors == null) {
-      _colors = await _palette();
+      final colors = await _palette();
+      final input = layout.input;
+      final root = input.boxes?.root;
+      _colors = bookBackground && root != null
+          ? colors.behind(
+              root.node,
+              layoutStyles: input.styled,
+              tree: input.document.tree,
+              fallback: context.fallbackBackground,
+            )
+          : colors;
       return true;
     }
-    final i = _snapshots.length;
-    if (i >= layout.pages.length) return false;
+    if (_builder == null) {
+      if (layout.pages.isEmpty) return false;
+      final (first, last) = range(layout);
+      var next = first;
+      while (next <= last && _snapshots.containsKey(next)) {
+        next++;
+      }
+      if (next > last) return false;
+      _building = next;
+    }
+    final i = _building;
     final page = layout.pages[i];
     final builder = _builder ??= PagePaintParagraphsBuilder(
       page,
@@ -269,16 +390,14 @@ final class FragmentJob {
     if (!builder.done) builder.step(budget);
     if (!builder.done) return true;
     _builder = null;
-    _snapshots.add(
-      PageSnapshot(
-        key: PageKey(layout.spine, i, serial),
-        colorGeneration: serial,
-        content: page,
-        colors: _colors!,
-        paragraphs: builder.result,
-        pageSize: ui.Size(layout.width, layout.heights[i]),
-        paintContext: context,
-      ),
+    _snapshots[i] = PageSnapshot(
+      key: PageKey(layout.spine, i, serial),
+      colorGeneration: serial,
+      content: page,
+      colors: _colors!,
+      paragraphs: builder.result,
+      pageSize: ui.Size(layout.width, layout.heights[i]),
+      paintContext: context,
     );
     return true;
   }
@@ -304,7 +423,7 @@ final class FragmentJob {
     cancelled = true;
     _builder?.dispose();
     _builder = null;
-    for (final s in _snapshots) {
+    for (final s in _snapshots.values) {
       s.paragraphs.dispose();
     }
     _snapshots.clear();

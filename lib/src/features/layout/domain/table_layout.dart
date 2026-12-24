@@ -567,7 +567,11 @@ final class _ColumnRules {
 final class TableLayouter {
   /// Prepara [table]: posiciona as células na grade e, no modelo
   /// colapsado, resolve as bordas vencedoras.
-  TableLayouter(this.table, this.styles) {
+  ///
+  /// Com [enlarged], as larguras em px da tabela, das colunas e das células
+  /// não contam, e o layout `fixed` vale como `auto`: a tabela tem a largura
+  /// do conteúdo.
+  TableLayouter(this.table, this.styles, {this.enlarged = false}) {
     final ts = styles.own(table);
     final inh = styles.inherited(table);
     _columns = table.columnCount < 0 ? 0 : table.columnCount;
@@ -596,6 +600,7 @@ final class TableLayouter {
     _tableStyle = ts;
     _tableSides = _Sides(1, 2)..read(0, table.style, styles);
     _fixed =
+        !enlarged &&
         _keyword(ts, PropertyId.tableLayout, CssKeywords.auto) ==
             CssKeywords.fixed &&
         ts != null &&
@@ -613,6 +618,9 @@ final class TableLayouter {
 
   /// Leitura de estilo.
   final TableStyles styles;
+
+  /// A tabela é mostrada ampliada.
+  final bool enlarged;
 
   late final int _columns;
   late final int _rows;
@@ -731,7 +739,7 @@ final class TableLayouter {
   ({double min, double max}) get intrinsicWidths {
     final overhead = _overheadH;
     final ts = _tableStyle;
-    final specified = ts == null
+    final specified = ts == null || enlarged
         ? double.nan
         : _borderBoxWidth(styles.length(ts[PropertyId.width], double.nan));
     if (_fixed) {
@@ -894,7 +902,7 @@ final class TableLayouter {
     }
     final overhead = _overheadH;
     final ts = _tableStyle;
-    final specified = ts == null
+    final specified = ts == null || enlarged
         ? double.nan
         : _borderBoxWidth(styles.length(ts[PropertyId.width], available));
     final widths = Float64List(_columns);
@@ -2273,7 +2281,7 @@ final class TableLayouter {
     _anyDeclaredWidth = false;
     _percents = null;
     final (min, max) = _bounds(
-      declared: true,
+      declared: !enlarged,
       inset: _insetDeclared,
       percents: true,
     );
@@ -2360,8 +2368,8 @@ final class TableLayouter {
       }
     }
     final styled = table.columnStyles.length;
-    for (var c = 0; declared && c < styled && c < cols; c++) {
-      final w = _columnWidth(c, double.nan);
+    for (var c = 0; (declared || percents) && c < styled && c < cols; c++) {
+      final w = declared ? _columnWidth(c, double.nan) : double.nan;
       if (!w.isFinite) {
         final style = table.columnStyles[c];
         if (!percents || style < 0) continue;

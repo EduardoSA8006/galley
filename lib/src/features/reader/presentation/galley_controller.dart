@@ -189,8 +189,12 @@ final class NoteLayoutKit {
     required this.clock,
     required this.sink,
     required this.bookLanguage,
+    required this.bookFingerprint,
+    required this.spineOf,
+    required this.releaseEpoch,
     required this._colorGeneration,
     required this._config,
+    required this._targetConfig,
     required this._paginatorFor,
   });
 
@@ -221,8 +225,18 @@ final class NoteLayoutKit {
   /// Idioma do livro (`dc:language`).
   final String? bookLanguage;
 
+  /// `EpubBook.contentFingerprint` do livro.
+  final String bookFingerprint;
+
+  /// O capítulo de uma posição, ou `null` se ela não é do livro.
+  final int? Function(DocumentPosition position) spineOf;
+
+  /// Devolve ao worker a época de um fragmento que não está mais em uso.
+  final void Function(int styleEpoch) releaseEpoch;
+
   final int Function() _colorGeneration;
   final LayoutConfig Function() _config;
+  final LayoutConfig Function() _targetConfig;
   final BookPaginator Function(ChapterInput, int, LayoutConfig) _paginatorFor;
 
   /// A geração de cor da loja (0 até a primeira troca só de tema).
@@ -230,6 +244,10 @@ final class NoteLayoutKit {
 
   /// A configuração de layout do livro (a da vista na tela).
   LayoutConfig get config => _config();
+
+  /// A configuração que o app pediu, também antes de a vista na tela segui-la
+  /// (a página girou, e o livro ainda repagina).
+  LayoutConfig get targetConfig => _targetConfig();
 
   /// Um paginador de um capítulo só (o fragmento [input], saído do item
   /// [spine]) com [config], sobre as dependências do livro (medidor,
@@ -240,7 +258,15 @@ final class NoteLayoutKit {
     ChapterInput input,
     int spine,
     LayoutConfig config,
-  ) => _paginatorFor(input, spine, config);
+  ) {
+    final error = debugPaginatorError;
+    if (error != null) throw error;
+    return _paginatorFor(input, spine, config);
+  }
+
+  /// Se dado, [paginatorFor] lança isto.
+  @visibleForTesting
+  Object? debugPaginatorError;
 }
 
 /// [input] sem as margens do `@page` (a nota não é uma página do livro).
@@ -651,6 +677,7 @@ class GalleyController extends ChangeNotifier
     if (source is SupervisedChapterSource) {
       b.lifecycle = _watchLifecycle(source);
     }
+    final paths = [for (final i in book.spine.items) i.item.path];
     b.noteKit = NoteLayoutKit._(
       session: session,
       readings: readings,
@@ -661,10 +688,18 @@ class GalleyController extends ChangeNotifier
       clock: clock,
       sink: _sink,
       bookLanguage: book.metadata.language,
+      bookFingerprint: book.contentFingerprint,
+      spineOf: (p) => spineIndexOf(p, paths),
+      releaseEpoch: source is SupervisedChapterSource ? source.release : (_) {},
       colorGeneration: () => store.colorGeneration,
       config: () => _engine.shownLayoutConfig ?? paginator.config,
+      targetConfig: () {
+        final target = layoutConfigOf(_layout, _width, _height);
+        return hasUsableContentArea(target) ? target : paginator.config;
+      },
       paginatorFor: (input, spine, fragmentConfig) => BookPaginator(
         chapterCount: 1,
+        holdsWhole: true,
         provider: (_) async {
           try {
             await pool.ensure(
@@ -701,7 +736,6 @@ class GalleyController extends ChangeNotifier
     b.subscriptions
       ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
       ..add(session.events.listen(_forward));
-    final paths = [for (final i in book.spine.items) i.item.path];
     // Pedido a cada pintura do bloco de aviso: o sumário é lido uma vez por
     // item, e o mapa dos caminhos, uma vez, no primeiro título.
     final titles = <int, String?>{};

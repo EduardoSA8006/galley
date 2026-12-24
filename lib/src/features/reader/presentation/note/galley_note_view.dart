@@ -80,7 +80,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
   Widget build(BuildContext context) => FragmentView(
     controller: widget.controller,
     source: _source,
-    placeholder: widget.placeholder,
+    placeholder: (_) => widget.placeholder ?? const SizedBox.shrink(),
   );
 }
 

@@ -378,6 +378,29 @@ class ProbeChapterSource implements ChapterSource {
     return hold.future.then((_) => f);
   }
 
+  /// Tabelas pedidas, em ordem: (capítulo, elemento).
+  final List<(int, int)> tableCalls = [];
+
+  /// Se dado, cada `tableFragment` falha com isto.
+  Object? tableError;
+
+  /// Se dado, a resposta de cada `tableFragment` espera por ele.
+  Completer<void>? holdTable;
+
+  @override
+  Future<ChapterInput?> tableFragment(
+    int spine,
+    int tableElement, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) {
+    tableCalls.add((spine, tableElement));
+    final error = tableError;
+    if (error != null) return Future.error(error);
+    final f = inner.tableFragment(spine, tableElement, priority: priority);
+    final hold = holdTable;
+    return hold == null ? f : hold.future.then((_) => f);
+  }
+
   /// O sinal "sobrescrito" de cada pedido de [noteCalls].
   final List<bool> noteSuperscripts = [];
 

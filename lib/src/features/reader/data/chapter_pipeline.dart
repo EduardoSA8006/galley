@@ -168,6 +168,19 @@ final class PipelineNote {
   final StyleRepresentatives representatives;
 }
 
+/// Uma tabela sozinha e os representantes do estilo dela (como
+/// [PipelineNote]).
+final class PipelineTable {
+  /// Cria o resultado.
+  const PipelineTable(this.input, this.representatives);
+
+  /// O capítulo da tabela, com as caixas só dela.
+  final ChapterInput input;
+
+  /// Representantes dos estilos de `input.styled`.
+  final StyleRepresentatives representatives;
+}
+
 /// Um capítulo lido e casado (e o estilo nas preferências atuais).
 final class _Chapter {
   _Chapter(this.document, this.links, this.matched);
@@ -574,6 +587,36 @@ final class ChapterPipeline {
         detection: detection,
       ),
       StyleRepresentatives.of(styled, tree: targetTree),
+    );
+  }
+
+  /// A tabela do elemento [tableElement] de [spine], com a época [epoch], ou
+  /// `null` se o nó não é uma tabela. Ver `ChapterSource.tableFragment`.
+  Future<PipelineTable?> tableFragment(
+    int spine,
+    int tableElement, {
+    required int epoch,
+  }) async {
+    final c = await _load(spine, retain: false);
+    final styled = c.styled!;
+    final boxes = buildTableBoxTree(
+      c.document,
+      styled,
+      table: tableElement,
+      sink: _sink,
+    );
+    if (boxes == null) return null;
+    final tree = c.document.tree;
+    return PipelineTable(
+      ChapterInput(
+        document: c.document,
+        styled: styled,
+        boxes: boxes,
+        summary: _summaryOf(c),
+        colors: ChapterColors.of(styled, tree: tree),
+        styleEpoch: epoch,
+      ),
+      StyleRepresentatives.of(styled, tree: tree),
     );
   }
 

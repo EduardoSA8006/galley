@@ -27,6 +27,7 @@ int? requestSpine(WorkerRequest request) => switch (request) {
   ChapterRequest(:final spine) ||
   ReadingRequest(:final spine) ||
   NoteFragmentRequest(:final spine) ||
+  TableFragmentRequest(:final spine) ||
   SummaryRequest(:final spine) ||
   ColorsRequest(:final spine) ||
   StatsRequest(:final spine) ||
@@ -96,6 +97,25 @@ final class NoteFragmentRequest extends WorkerRequest {
 
   /// A chamada está em sobrescrito (calculado no raiz).
   final bool callSuperscript;
+
+  /// Época do estilo do fragmento.
+  final int epoch;
+}
+
+/// `tableFragment`: a tabela do elemento [tableElement] de [spine].
+final class TableFragmentRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const TableFragmentRequest(
+    this.spine,
+    this.tableElement, {
+    required this.epoch,
+  });
+
+  /// Item do spine.
+  final int spine;
+
+  /// O elemento da tabela.
+  final int tableElement;
 
   /// Época do estilo do fragmento.
   final int epoch;
@@ -400,6 +420,8 @@ final class ChapterWorkerCore {
         callSuperscript: callSuperscript,
         epoch: epoch,
       ),
+    TableFragmentRequest(:final spine, :final tableElement, :final epoch) =>
+      _pipeline.tableFragment(spine, tableElement, epoch: epoch),
     SummaryRequest(:final spine) => _pipeline.summary(spine),
     ColorsRequest(:final spine, :final representatives) => _pipeline.colors(
       spine,

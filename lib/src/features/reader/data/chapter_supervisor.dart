@@ -444,6 +444,19 @@ abstract class SupervisedChapterSource implements ChapterSource {
   }
 
   @override
+  Future<ChapterInput?> tableFragment(
+    int spine,
+    int tableElement, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    final value = await _submit(
+      TableFragmentRequest(spine, tableElement, epoch: _nextEpoch++),
+      priority,
+    );
+    return (value as PipelineTable?)?.input;
+  }
+
+  @override
   void focus(Set<int> spines) {
     final target = _queues[ChapterPriority.target.index];
     final demoted = <_Job>[];
@@ -1093,6 +1106,10 @@ abstract class SupervisedChapterSource implements ChapterSource {
             value.fragment.target.spineIndex,
             value.representatives,
           );
+        }
+      case TableFragmentRequest(:final spine, :final epoch):
+        if (value is PipelineTable) {
+          _epochs[epoch] = (spine, value.representatives);
         }
       case StatsRequest():
         _statsDelivered++;
