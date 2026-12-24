@@ -628,7 +628,7 @@ final class FlowLayouter {
       if (f.marker != null) y = math.min(y, f.top);
       if (f.slot < 0) continue;
       final s = f.style!;
-      final (w, style, _) = _borderProps[3];
+      final (w, style) = _borderProps[3];
       if (_nonNegative(_length(s[w], double.nan)) > 0) {
         final line = _keyword(s, style, CssKeywords.none);
         if (line == CssKeywords.dashed || line == CssKeywords.dotted) {
