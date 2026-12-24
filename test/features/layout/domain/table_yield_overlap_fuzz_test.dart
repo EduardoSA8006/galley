@@ -1,6 +1,7 @@
 // O padding que uma tabela apertada cede não pode pôr texto sobre texto nem
 // fora da página: cada tabela aleatória é medida com a regra e sem ela, e a
-// regra não pode piorar nenhuma das duas contas.
+// regra não pode piorar nenhuma das duas contas. As mesmas tabelas com `%` nas
+// células também não podem ficar piores do que sem ele.
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,10 @@ List<_Rect> _rects(PageContent page) => [
   }
   return (over: over, outside: outside);
 }
+
+/// Onde começam os textos da primeira página.
+String _left(PaginatedChapter chapter) =>
+    _rects(chapter.pages.first).map((r) => r.l.toStringAsFixed(1)).join(' ');
 
 PaginatedChapter _run(String body, {required bool yields}) {
   TableLayouter.debugYieldsPadding = yields;
@@ -114,8 +119,18 @@ final Map<String, _Cell> _contents = {
       '<p style="margin-left:-${r.nextInt(30)}%">$t</p>',
 };
 
-void _fuzz(_Cell content, {required bool rtl, required int tables}) {
+const _percents = ['', '5%', '20%', '33.3%', '50%', '70%', '100%'];
+
+void _fuzz(
+  _Cell content, {
+  required bool rtl,
+  required int tables,
+  bool percent = false,
+}) {
   final r = Random(5);
+  // À parte: as tabelas são as mesmas com e sem `%`.
+  final p = Random(7);
+  var changed = 0;
   String word() => 'abcdefghijklmnopqrst'.substring(0, 1 + r.nextInt(14));
   var yielded = 0;
   for (var n = 0; n < tables; n++) {
@@ -135,14 +150,39 @@ void _fuzz(_Cell content, {required bool rtl, required int tables}) {
         var text = [for (var k = 0; k <= r.nextInt(3); k++) word()].join(' ');
         if (r.nextBool()) text = content(r, text);
         b.write(
-          '<td$span style="padding-left:${left}px;padding-right:${right}px;'
+          '<td$span style="${percent ? '%${p.nextInt(_percents.length)}%' : ''}'
+          'padding-left:${left}px;padding-right:${right}px;'
           '$border">$text</td>',
         );
       }
       b.write('</tr>');
     }
     b.write('</table>');
-    if (_check('$b')) yielded++;
+    if (!percent) {
+      if (_check('$b')) yielded++;
+      continue;
+    }
+    final mark = RegExp(r'%(\d)%(?=padding-left)');
+    final plain = '$b'.replaceAll(mark, '');
+    final body = '$b'.replaceAllMapped(mark, (m) {
+      final w = _percents[int.parse(m[1]!)];
+      return w.isEmpty ? '' : 'width:$w;';
+    });
+    if (_check(body)) yielded++;
+    final before = _run(plain, yields: true);
+    final after = _run(body, yields: true);
+    final x = _faults(before);
+    final y = _faults(after);
+    expect(
+      y.over <= x.over && y.outside <= x.outside,
+      isTrue,
+      reason: 'com %: $x → $y\n$body',
+    );
+    if (_left(before) != _left(after)) changed++;
+  }
+  // Conteúdo que sai da célula desliga os `%` em quase toda tabela.
+  if (percent && identical(content, _contents['texto'])) {
+    expect(changed, greaterThan(tables ~/ 6));
   }
   // O caso só prova algo se a regra agiu.
   expect(yielded, greaterThan(0));
@@ -174,6 +214,15 @@ void main() {
     for (final rtl in [false, true]) {
       final title = '$name, ${rtl ? 'rtl' : 'ltr'}';
       test(title, () => _fuzz(content, rtl: rtl, tables: 60));
+      test(
+        '$title, com %',
+        () => _fuzz(content, rtl: rtl, tables: 60, percent: true),
+      );
+      test(
+        '$title, com %, mais tabelas (pesado)',
+        () => _fuzz(content, rtl: rtl, tables: 700, percent: true),
+        tags: 'heavy',
+      );
       test(
         '$title, mais tabelas (pesado)',
         () => _fuzz(content, rtl: rtl, tables: 700),

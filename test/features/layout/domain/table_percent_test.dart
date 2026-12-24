@@ -1,0 +1,555 @@
+// `%` no `width` de célula, `<col>` e `<colgroup>` no layout automático: as
+// nove regras da spec 2026-12-23-galley-030-sp8-recorte-design.md, §4.
+//
+// As larguras esperadas foram conferidas no Chromium 158 e no Firefox 161, com
+// uma fonte de 8 px por caractere; onde os dois diferem, o teste diz.
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/table_layout.dart';
+
+import '../../../support/conservation.dart';
+import '../../../support/layout_fixture.dart';
+
+/// Folha base: sem espaçamento nem padding.
+const String _css =
+    'body{margin:0} p{margin:0} table{border-spacing:0} td,th{padding:0}';
+
+/// 30 caracteres: máximo de 240 px, palavra mais longa de 40.
+const String _thirty = 'aaaa aaaa aaaa aaaa aaaa aaaaa';
+
+/// Texto de [box], com um espaço entre os blocos.
+String _text(TestChapter c, LayoutBox box) {
+  final out = StringBuffer();
+  final stack = <LayoutBox>[box];
+  while (stack.isNotEmpty) {
+    final b = stack.removeLast();
+    if (b is BlockBox) stack.addAll(b.children.reversed);
+    if (b is! InlineContentBox) continue;
+    for (final s in b.segments) {
+      if (s is TextSegment) {
+        out.write(c.document.tree.textOf(s.node).substring(s.start, s.end));
+      }
+    }
+  }
+  return out.toString().trim();
+}
+
+/// A primeira tabela de [body], medida a 8 px por caractere e ainda sem
+/// larguras; [words] recebe a palavra mais longa de cada célula, em px.
+TableLayouter _measured(String body, {String css = _css, List<double>? words}) {
+  final c = chapter(body, css: css);
+  final stack = <LayoutBox>[c.boxes().root];
+  TableBox? table;
+  while (table == null) {
+    final box = stack.removeLast();
+    if (box is TableBox) table = box;
+    if (box is BlockBox) stack.addAll(box.children.reversed);
+  }
+  final t = TableLayouter(
+    table,
+    TableStyles(c.styled, viewportWidth: 448, viewportHeight: 624),
+  );
+  for (var i = 0; t.needsIntrinsicWidths && i < t.cellCount; i++) {
+    final text = _text(c, t.cellAt(i));
+    final longest = text.split(' ').map((w) => w.length).reduce(max) * 8.0;
+    words?.add(longest);
+    t.setIntrinsicWidths(i, longest, text.length * 8);
+  }
+  return t;
+}
+
+TableLayouter _layouter(
+  String body, {
+  String css = _css,
+  double width = 400,
+  List<double>? words,
+}) => _measured(body, css: css, words: words)..resolveWidths(width);
+
+/// Larguras das colunas de [body] em [width] px.
+List<double> _columns(String body, {String css = _css, double width = 400}) =>
+    _layouter(body, css: css, width: width).finish().columnWidths;
+
+/// Célula com [width] (`''` = sem largura) e [text].
+String _td(String width, [String text = 'a', String attributes = '']) =>
+    '<td $attributes style="${width.isEmpty ? '' : 'width:$width'}">$text</td>';
+
+/// Tabela de 400 px, ou com o [style] dado, e as [rows].
+String _table(List<String> rows, {String style = 'width:400px'}) =>
+    '<table style="$style">${rows.map((r) => '<tr>$r</tr>').join()}</table>';
+
+Matcher _near(List<double> expected) => pairwiseCompare<double, double>(
+  expected,
+  (a, b) => (a - b).abs() < 0.06,
+  '≈',
+);
+
+void _expectColumns(String body, List<double> expected, {double width = 400}) =>
+    expect(_columns(body, width: width), _near(expected), reason: body);
+
+void main() {
+  group('as regras, com a tabela de 400 px', () {
+    test('1, 4 e 5: cada coluna com o seu %', () {
+      _expectColumns(_table([_td('25%') + _td('75%')]), [100, 300]);
+      // Vale o maior da coluna, com a célula de rowspan também.
+      _expectColumns(
+        _table([_td('25%', 'a', 'rowspan="2"') + _td(''), _td('50%')]),
+        [400 / 3, 800 / 3],
+      );
+      _expectColumns(_table([_td('10%') + _td(''), _td('25%') + _td('')]), [
+        100,
+        300,
+      ]);
+    });
+
+    test('1: <col> e <colgroup> contra a célula, o maior', () {
+      String of(String columns, String cell) =>
+          '<table style="width:400px">$columns'
+          '<tr>${_td(cell)}${_td('')}</tr></table>';
+      const col = '<col style="width:30%"/><col/>';
+      _expectColumns(of(col, ''), [120, 280]);
+      _expectColumns(of(col, '40%'), [160, 240]);
+      _expectColumns(of(col, '20%'), [120, 280]);
+      _expectColumns(of('<col width="30%"/><col/>', ''), [120, 280]);
+      _expectColumns(
+        '<table style="width:400px"><colgroup span="2" style="width:20%">'
+        '</colgroup><tr>${_td('') * 3}</tr></table>',
+        [80, 80, 240],
+      );
+    });
+
+    test('1: max-width em % limita o %, e sozinho não conta', () {
+      _expectColumns(_table([_td('50%;max-width:30%') + _td('')]), [120, 280]);
+      _expectColumns(_table([_td('50%;max-width:60%') + _td('')]), [200, 200]);
+      _expectColumns(_table([_td('auto;max-width:30%') + _td('')]), [200, 200]);
+    });
+
+    test('2: colspan reparte o que falta na proporção dos máximos', () {
+      _expectColumns(
+        _table([
+          _td('50%', 'a', 'colspan="2"') + _td(''),
+          _td('', 'aaaa aaaaa') + _td('', _thirty) + _td(''),
+        ]),
+        [50, 150, 200],
+      );
+      // Máximos zero: por igual.
+      _expectColumns(_table([_td('50%', '', 'colspan="2"') + _td('')]), [
+        100,
+        100,
+        200,
+      ]);
+    });
+
+    test('2: colspan sobre colunas que já têm %', () {
+      // As duas já têm: 20 e 10 ficam.
+      _expectColumns(
+        _table([
+          _td('50%', 'a', 'colspan="2"') + _td(''),
+          _td('20%') + _td('10%') + _td(''),
+        ]),
+        [80, 40, 280],
+      );
+      // Só a segunda recebe o que falta.
+      _expectColumns(
+        _table([
+          _td('50%', 'a', 'colspan="2"') + _td(''),
+          _td('20%') + _td('') + _td(''),
+        ]),
+        [80, 120, 200],
+      );
+      // Já passam: nada a repartir.
+      _expectColumns(
+        _table([
+          _td('20%', 'a', 'colspan="2"') + _td(''),
+          _td('50%') + _td('') + _td(''),
+        ]),
+        [200, 100, 100],
+      );
+    });
+
+    test('2: colspan que se cruzam', () {
+      _expectColumns(
+        _table([
+          _td('50%', 'a', 'colspan="2"') + _td('', 'aaaa'),
+          _td('', 'aaaa') + _td('60%', 'a', 'colspan="2"'),
+        ]),
+        [200, 0, 200],
+      );
+    });
+
+    test('3 e 6: a soma acima de 100 é cortada da primeira para a última', () {
+      final row = _td('60%', 'aaaa') + _td('60%', 'aaaa') + _td('', 'aaaa');
+      _expectColumns(_table([row]), [220.2, 147.8, 32]);
+      // Uma coluna depois dos 100% fica como as sem %.
+      _expectColumns(_table([_td('250%') + _td('40%', 'aaaa')]), [368, 32]);
+    });
+
+    test('6: não cabem os %: cada uma cresce na proporção do que falta', () {
+      _expectColumns(_table([_td('50%', 'a' * 5) + _td('50%', 'a' * 35)]), [
+        120,
+        280,
+      ]);
+      _expectColumns(_table([_td('50%') + _td('50%') + _td('', 'aaaa')]), [
+        184,
+        184,
+        32,
+      ]);
+    });
+
+    test('5 e 7: as colunas sem % ficam entre o mínimo e o máximo, e com a '
+        'sobra', () {
+      _expectColumns(_table([_td('70%', 'aaaa') + _td('', _thirty)]), [
+        280,
+        120,
+      ]);
+      _expectColumns(_table([_td('50%') + _td('', 'aaa') + _td('')]), [
+        200,
+        150,
+        50,
+      ]);
+      // Vazias e sem padding: por igual; com outra ao lado, nada.
+      _expectColumns(_table([_td('50%') + _td('', '')]), [200, 200]);
+      _expectColumns(_table([_td('50%') + _td('', '') + _td('')]), [
+        200,
+        0,
+        200,
+      ]);
+    });
+
+    test('7: todas com % e soma abaixo de 100: na proporção dos %', () {
+      _expectColumns(_table([_td('20%') + _td('30%')]), [160, 240]);
+      _expectColumns(_table([_td('20%', 'a', 'colspan="2"') + _td('30%')]), [
+        80,
+        80,
+        240,
+      ]);
+    });
+
+    test('4: a base desconta espaços, bordas e padding da tabela; o % inclui '
+        'os da célula', () {
+      _expectColumns(
+        '<table style="width:400px;border-spacing:10px"><tr>'
+        '<td style="width:25%;padding:0 5px">a</td>'
+        '<td style="padding:0 5px">a</td></tr></table>',
+        [92.5, 277.5],
+      );
+      for (final sizing in ['content-box', 'border-box']) {
+        _expectColumns(
+          _table([_td('25%;padding:0 5px;box-sizing:$sizing') + _td('')]),
+          [100, 300],
+        );
+      }
+      _expectColumns(
+        '<table style="width:400px;border-collapse:collapse;border:4px solid">'
+        '<tr><td style="width:25%;border:2px solid">a</td>'
+        '<td style="border:2px solid">a</td></tr></table>',
+        [99, 297],
+      );
+    });
+  });
+
+  group('8: tabela sem largura própria', () {
+    TableLayouter of(String row, {double width = 400}) =>
+        _layouter(_table([row], style: ''), width: width);
+
+    test('cresce até cada coluna ter o seu %', () {
+      final t = of(_td('50%', 'aaaa aaaaa') + _td('', 'aaaaa'));
+      expect(t.finish().columnWidths, _near([80, 80]));
+      expect(t.width, closeTo(160, 1e-6));
+      // Pelas colunas sem %: 40 px são os 25% que sobram.
+      expect(of(_td('75%') + _td('', 'aaaaa')).width, closeTo(160, 1e-6));
+      expect(
+        of(_td('30%', 'aaaa') + _td('30%', 'aaaa')).finish().columnWidths,
+        _near([53.33, 53.33]),
+      );
+    });
+
+    test('no máximo a área', () {
+      expect(of(_td('100%') + _td('', 'aaaa')).width, closeTo(400, 1e-6));
+      expect(of(_td('1%', 'aaaa') + _td('')).width, closeTo(400, 1e-6));
+      // Soma 100 e a outra coluna vazia: nada pede mais.
+      expect(of(_td('100%') + _td('', '')).width, 8);
+    });
+
+    test('nenhuma coluna fica abaixo da palavra mais longa', () {
+      expect(
+        of(
+          _td('80%', 'aaaa') + _td('', _thirty),
+          width: 200,
+        ).finish().columnWidths,
+        _near([160, 40]),
+      );
+    });
+  });
+
+  test('9: quem contém a tabela vê só a soma dos máximos', () {
+    final row = _td('50%', 'aaaa aaaaa') + _td('', 'aaaaa');
+    final inner = _table([row], style: '');
+    expect(_measured(inner).intrinsicWidths, (min: 80.0, max: 120.0));
+    // De ponta a ponta: 120 px dentro de célula e de float (como no Firefox;
+    // o Chromium dá 160 no float), 160 na própria tabela em float.
+    double first(String body) {
+      final c = chapter(body, css: '$_css table.x{background-color:#ccc}');
+      final page = paginate(c.document, c.styled, width: 400).pages.first;
+      return page.items.whereType<BoxDecorationItem>().first.rect.width;
+    }
+
+    final marked = inner.replaceFirst('<table', '<table class="x"');
+    expect(first('<table><tr><td>$marked</td><td>a</td></tr></table>'), 120);
+    expect(first('<div style="float:left">$marked</div>'), 120);
+    expect(first(marked.replaceFirst('style="', 'style="float:left;')), 160);
+  });
+
+  group('o que não muda', () {
+    test('sem %: as mesmas larguras, sem passada a mais', () {
+      final t = _layouter(
+        '<table style="width:400px"><col width="60"/><col/><tr><td>aaaa</td>'
+        '<td width="100">aa</td><td>$_thirty</td></tr></table>',
+      );
+      expect(t.debugHasPercents, isFalse);
+      expect(t.debugBoundsPasses, 1);
+      // Com %, também uma só.
+      final p = _layouter(_table([_td('25%') + _td('75%')]));
+      expect(p.debugHasPercents, isTrue);
+      expect(p.debugBoundsPasses, 1);
+    });
+
+    test('0% não conta', () {
+      expect(
+        _layouter(_table([_td('0%') + _td('0%')])).debugHasPercents,
+        isFalse,
+      );
+    });
+
+    test('table-layout: fixed', () {
+      const style = 'width:400px;table-layout:fixed';
+      _expectColumns(_table([_td('20%') + _td('30%')], style: style), [
+        180,
+        220,
+      ]);
+    });
+
+    test('espremida: os % não contam', () {
+      List<double> of(String a, String b) => _columns(
+        _table([_td(a, 'a' * 20) + _td(b, 'a' * 40)], style: ''),
+        width: 200,
+      );
+      expect(of('90%', '10%'), of('', ''));
+      final t = _layouter(
+        _table([_td('90%', 'a' * 20) + _td('10%', 'a' * 40)], style: ''),
+        width: 200,
+      );
+      expect(t.squeezed, isTrue);
+      expect(t.width, closeTo(200, 1e-6));
+    });
+  });
+
+  test('padding cedido: a tabela que não cabe continua inteira', () {
+    // Mínimos de 72 e 40 mais 40 de padding em cada: 192 em 160.
+    final t = _layouter(
+      '<table><tr><td style="width:80%;padding:0 20px">aaaaaaaaa</td>'
+      '<td style="padding:0 20px">aaaaa</td></tr></table>',
+      width: 160,
+    );
+    expect(t.paddingYielded, isTrue);
+    expect(t.squeezed, isFalse);
+    expect(t.width, closeTo(160, 1e-6));
+    for (var i = 0; i < 2; i++) {
+      expect(t.cellContentWidth(i), greaterThanOrEqualTo(i == 0 ? 72 : 40));
+    }
+  });
+
+  test('resolver de novo, noutra largura: as mesmas larguras', () {
+    final body = _table([
+      _td('50%', 'aaaa aaaaa', 'colspan="2"') + _td('30%', _thirty),
+      _td('') + _td('', 'aaaaaa') + _td(''),
+    ], style: '');
+    for (final width in [60.0, 150.0, 300.0, 400.0]) {
+      final t = _layouter(body, width: 237)
+        ..resolveWidths(90)
+        ..resolveWidths(width);
+      expect(
+        t.finish().columnWidths,
+        _columns(body, width: width),
+        reason: '$width',
+      );
+    }
+  });
+
+  test('da direita para a esquerda: conta da primeira coluna', () {
+    final row = _td('60%', 'aaaa') + _td('60%', 'aaaa') + _td('', 'aaaa');
+    _expectColumns(_table([row], style: 'width:400px;direction:rtl'), [
+      220.2,
+      147.8,
+      32,
+    ]);
+  });
+
+  group('conteúdo que passa do padding da célula: os % não contam', () {
+    // A primeira coluna de texto e a largura da tabela, na página.
+    (double, double) of(String style, String inner, {bool percent = true}) {
+      final w = percent ? 'width:20%;' : '';
+      final c = chapter(
+        '<table><tr><td style="$w">aaaa</td>'
+        '<td style="$style">$inner</td></tr></table>',
+        css: '$_css table{background-color:#ccc}',
+      );
+      final page = paginate(c.document, c.styled, width: 400).pages.first;
+      final table = page.items.whereType<BoxDecorationItem>().first.rect;
+      final second = page.items.whereType<TextLinesItem>().last;
+      return (second.dx, table.width);
+    }
+
+    test('margem negativa, recuo pendurado e marcador de lista', () {
+      const list = '<ul style="margin:0;padding:0"><li>aaaa</li></ul>';
+      for (final (style, inner) in [
+        ('', '<p style="margin-left:-10px">aaaa</p>'),
+        ('', '<p style="margin-right:-10px">aaaa</p>'),
+        ('text-indent:-1em', 'aaaa'),
+        ('direction:rtl', list),
+        ('', list),
+        ('', '<table style="margin-left:-10px"><tr><td>aaaa</td></tr></table>'),
+      ]) {
+        final reason = '$style $inner';
+        final without = of(style, inner, percent: false);
+        expect(of(style, inner), without, reason: reason);
+        // Com espaço para o que avança, contam.
+        final padded = of('$style;padding:0 40px', inner);
+        expect(padded.$2, greaterThan(150), reason: reason);
+        expect(
+          padded,
+          isNot(of('$style;padding:0 40px', inner, percent: false)),
+          reason: reason,
+        );
+      }
+    });
+  });
+
+  test('valores extremos: larguras finitas, dentro da área', () {
+    for (final w in ['1000000000%', '99999999999999999999%', '0.0000001%']) {
+      for (final style in ['', 'width:400px', 'width:1%']) {
+        final body = _table([
+          _td(w, 'aaaa', 'colspan="1000"'),
+          _td(w, 'aaaa') + _td('', 'aaaa') + _td(w, 'aaaa'),
+        ], style: style);
+        final t = _layouter(body);
+        expect(t.width, lessThanOrEqualTo(400 + 1e-6), reason: body);
+        for (final c in t.finish().columnWidths) {
+          expect(c, inInclusiveRange(0, 400 + 1e-6), reason: body);
+        }
+      }
+    }
+  });
+
+  test('fuzz: soma, mínimos e área', () {
+    final r = Random(10);
+    const widths = [
+      '',
+      '',
+      '10%',
+      '25%',
+      '33.3%',
+      '50%',
+      '80%',
+      '120%',
+      '60px',
+    ];
+    String pick(List<String> of) => of[r.nextInt(of.length)];
+    var used = 0;
+    for (var n = 0; n < 1000; n++) {
+      final cols = 1 + r.nextInt(6);
+      final b = StringBuffer(
+        '<table style="${pick(['', 'width:100%', 'width:300px'])};'
+        'border-spacing:${r.nextInt(4)}px;'
+        '${pick(['', 'border-collapse:collapse'])}">',
+      );
+      for (var c = 0; r.nextBool() && c < cols; c++) {
+        b.write('<col style="width:${pick(widths)}"/>');
+      }
+      for (var y = 0; y <= r.nextInt(3); y++) {
+        b.write('<tr>');
+        for (var c = 0; c < cols; c++) {
+          final text = [
+            for (var k = 0; k <= r.nextInt(4); k++) 'a' * (1 + r.nextInt(9)),
+          ].join(' ');
+          b.write(
+            '<td colspan="${r.nextInt(5) == 0 ? 2 + r.nextInt(3) : 1}" '
+            'style="width:${pick(widths)};padding:0 ${r.nextInt(9)}px">'
+            '${r.nextInt(9) == 0 ? '' : text}</td>',
+          );
+        }
+        b.write('</tr>');
+      }
+      b.write('</table>');
+      final area = 60.0 + r.nextInt(400);
+      final body = '$b';
+      final words = <double>[];
+      final t = _layouter(body, width: area, words: words);
+      final g = t.finish();
+      final free = _layouter(
+        body
+            .replaceAll(RegExp(r'width:[\d.]+%;pa'), 'pa')
+            .replaceAll(
+              RegExp(r'(<col style=")width:[\d.]+%'),
+              r'<col style="',
+            ),
+        width: area,
+      );
+      // Os % não mudam quem cabe nem quem cede.
+      final reason = '$area: $body';
+      expect(t.squeezed, free.squeezed, reason: reason);
+      expect(t.paddingYielded, free.paddingYielded, reason: reason);
+      if (!t.overflowing) {
+        expect(g.width, lessThanOrEqualTo(area + 1e-6), reason: reason);
+      }
+      if (!t.debugHasPercents) continue;
+      used++;
+      // Sem largura própria, a tabela só cresce.
+      expect(g.width, greaterThanOrEqualTo(free.width - 1e-6), reason: reason);
+      if (t.squeezed || t.paddingYielded) continue;
+      for (var i = 0; i < t.cellCount; i++) {
+        expect(
+          t.cellContentWidth(i),
+          greaterThanOrEqualTo(words[i] - 1e-6),
+          reason: '$i em $reason',
+        );
+      }
+    }
+    expect(used, greaterThan(300));
+  });
+
+  test('custo: 2.000 linhas e 200 tabelas aninhadas, uma passada em cada', () {
+    final rows = List.filled(2000, '${_td('30%')}${_td('', 'aa')}');
+    expect(_layouter(_table(rows)).debugBoundsPasses, 1);
+    final b = StringBuffer();
+    for (var i = 0; i < 200; i++) {
+      b.write('<table><tr><td width="50%">a</td><td>');
+    }
+    b.write('a');
+    for (var i = 0; i < 200; i++) {
+      b.write('</td></tr></table>');
+    }
+    final c = chapter('$b', css: _css);
+    final p = paginate(c.document, c.styled, width: 400);
+    expect(conservationOf(c, p.pages, p.diagnostics).violations, isEmpty);
+  });
+
+  test('conservação: nada some nem espreme com o % de um livro comum', () {
+    final c = chapter(
+      '<table width="100%"><tr><td width="20%">aaaa aaaa</td>'
+      '<td width="80%">${'aaaa ' * 300}</td></tr></table>',
+      css: _css,
+    );
+    final p = paginate(c.document, c.styled, width: 340);
+    expect(conservationOf(c, p.pages, p.diagnostics).violations, isEmpty);
+    expect(
+      p.diagnostics.where(
+        (d) => d.code == DiagnosticCodes.layoutContentLimited,
+      ),
+      isEmpty,
+    );
+  });
+}
