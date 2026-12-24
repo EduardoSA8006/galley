@@ -14,6 +14,7 @@
 * The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers. The alignment of `<center>` and of the `align` attribute of the elements around a table no longer applies to the text inside the table, also as in browsers.
 * The HTML attributes `border`, `width`, `cellpadding`, `cellspacing` and `align` of tables, and `width` and `height` of images, are now applied, with less weight than any CSS of the book. Books that use them can change in appearance and number of pages. The border of the `border` attribute is gray, also under a reader theme. An image is never stretched: it keeps its proportions inside the declared size, and both attributes are ignored if the CSS of the book gives a size to either side. `height: auto` in the CSS cancels only the `height` attribute, and `width: auto` only the `width`, as in browsers. An image that cannot be read and has no `alt` now keeps the space of its declared size, instead of disappearing.
 * A table that does not fit the page now gives up the side padding of its cells, only as much as needed and never below 1 px next to a border or 0.2em without one, before it breaks words, as Kindle does. It applies to `cellpadding` and to CSS `padding`. The space used by list markers and hanging indents is kept. Tables that fit do not change; the others can take fewer pages.
+* In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
 
 ### Fixed
 
@@ -24,8 +25,9 @@
 * Fixed numbers generated with CSS counters (`counter()` and `counters()`) being left out, as in lists numbered "(1)", "(2)" that showed "()".
 * Fixed a table cell taller than the page losing text when it contains a float or a nested table: the content now continues on the next page (#127).
 * Fixed scroll mode showing nothing until a whole chapter was laid out. Text now appears as soon as the reading position is ready, however long the chapter is (#134). Scrolling past the text that is ready shows a placeholder until it arrives, and the reading position does not move until then.
-* In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
 * Fixed a change of font, margins or screen size in scroll mode waiting for the whole chapter. The previous text stays on screen until the new one is ready (#115).
+* Fixed the reading position moving, in scroll mode, to the start of a chapter that was not laid out yet when a book was opened near its end or the font changed there. The last known position is kept, and is the one to save.
+* Fixed, in scroll mode over a chapter that was not laid out yet, a jump to the start of that chapter doing nothing and `next()` going back.
 * Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme, except in books whose own CSS changes the layout with `prefers-color-scheme`. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text, but one saved right after a table may open one page earlier.
 
 ## 0.2.5
