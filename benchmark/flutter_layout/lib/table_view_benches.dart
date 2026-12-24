@@ -58,6 +58,7 @@ const List<_Shape> _shapes = [
     links: false,
     around: 15000,
   ),
+  (name: '6000x2', rows: 6000, columns: 2, words: 2, links: false, around: 1),
 ];
 
 /// Os benchmarks da vista da tabela.
@@ -359,7 +360,7 @@ Future<void> _units(
     layout.heights.add(paginator.scrollStripHeightOf(i));
   }
   clock.reset();
-  layout.measure();
+  while (layout.measureNext()) {}
   add('extent', clock.elapsedMicroseconds);
   layout.dispose();
 }

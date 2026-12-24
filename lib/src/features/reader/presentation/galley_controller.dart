@@ -691,6 +691,7 @@ class GalleyController extends ChangeNotifier
       },
       paginatorFor: (input, spine, fragmentConfig) => BookPaginator(
         chapterCount: 1,
+        holdsWhole: true,
         provider: (_) async {
           try {
             await pool.ensure(

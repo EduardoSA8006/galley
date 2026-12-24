@@ -15,6 +15,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/fragment/fragment_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/table/galley_table_view.dart';
@@ -41,10 +42,13 @@ final class _Measurer implements TextMeasurer {
   final double microsPerChar;
   late final FakeTextMeasurer inner;
   bool broken = false;
+  int calls = 0;
 
   @override
-  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
-      broken ? throw StateError('quebrou') : inner.layout(spec, width);
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    calls++;
+    return broken ? throw StateError('quebrou') : inner.layout(spec, width);
+  }
 
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
@@ -760,6 +764,73 @@ void main() {
           await r.close();
         }
       }
+    });
+  });
+
+  group('tabela feita para travar o leitor:', () {
+    /// Quadros até a vista de [body] ficar pronta, com o texto custando tempo.
+    Future<(_Rig, int)> open(WidgetTester tester, String body) async {
+      final r = await _Rig.open(tester, body, microsPerChar: 20);
+      final table = await r.table('t');
+      r.measurer.calls = 0;
+      r.paint.built = 0;
+      await r.pumpFree(r.view(table));
+      var frames = 0;
+      await r.until(() {
+        frames++;
+        return !r.waiting;
+      });
+      return (r, frames);
+    }
+
+    testWidgets('200 tabelas uma dentro da outra', (tester) async {
+      const depth = 200;
+      final (r, frames) = await open(
+        tester,
+        '<table id="t"><tr><td>a</td><td>'
+        '${'<table><tr><td>a</td><td>' * (depth - 1)}fundo'
+        '${'</td></tr></table>' * depth}',
+      );
+      expect(r.measurer.calls, lessThan(8 * depth));
+      expect(frames, lessThan(20 * depth));
+      expect(tester.takeException(), isNull);
+      await r.settle();
+      await r.close();
+    });
+
+    testWidgets('milhares de células com link: afastada, cada link é calculado '
+        'uma vez', (tester) async {
+      const rows = 1500;
+      final (r, _) = await open(
+        tester,
+        '<p id="alvo">Alvo.</p><table id="t">'
+        '${'<tr><td><a href="#alvo">elo</a></td><td>v</td></tr>' * rows}'
+        '</table>',
+      );
+      expect(r.measurer.calls, lessThan(3 * 2 * rows));
+      // Só o que está à vista é pintado.
+      expect(r.paint.built, lessThan(2 * rows / 5));
+      FragmentView.debugLinkNodes = 0;
+      final at = TransformationController(Matrix4.diagonal3Values(.01, .01, 1));
+      addTearDown(at.dispose);
+      await r.pump(
+        InteractiveViewer(
+          constrained: false,
+          minScale: 0.01,
+          transformationController: at,
+          child: r.view(await r.table('t')),
+        ),
+      );
+      double mounted() => r.strips().fold(0.0, (a, s) => a + s.pageSize.height);
+      await r.until(
+        () =>
+            !r.waiting &&
+            mounted() >=
+                tester.getSize(find.byType(GalleyTableView)).height - 1,
+      );
+      expect(FragmentView.debugLinkNodes, greaterThanOrEqualTo(rows));
+      expect(FragmentView.debugLinkNodes, lessThan(2 * rows));
+      await r.close();
     });
   });
 

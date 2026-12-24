@@ -108,6 +108,10 @@ class FragmentView extends StatefulWidget {
   /// fragmento longo não pesa na memória nem atrasa o quadro em que aparece.
   final bool onlyVisible;
 
+  /// Links cuja caixa e rótulo foram calculados, somando todas as vistas.
+  @visibleForTesting
+  static int debugLinkNodes = 0;
+
   @override
   State<FragmentView> createState() => _FragmentViewState();
 }
@@ -144,6 +148,10 @@ class _FragmentViewState extends State<FragmentView> {
   /// A altura da tela: a parte à vista enquanto não há [_visible]. Sem ela, a
   /// da página do livro.
   double? _screen;
+
+  /// Os nós de link de cada faixa, e de que layout, links e idioma são.
+  final Map<int, List<Widget>> _stripLinks = {};
+  Object? _linkNodesOf;
 
   /// O texto de leitura do capítulo do fragmento foi pedido (links).
   int? _readingAsked;
@@ -219,6 +227,8 @@ class _FragmentViewState extends State<FragmentView> {
     _gaveUp = false;
     _readingAsked = null;
     _visible = null;
+    _linkNodesOf = null;
+    _stripLinks.clear();
     _job?.cancel();
     final jobLayout = _job?.layout;
     _job = null;
@@ -577,54 +587,69 @@ class _FragmentViewState extends State<FragmentView> {
   /// Os links das faixas montadas: rótulo, caixa (coordenadas do conteúdo) e
   /// ação. Os das outras o Flutter tiraria da semântica, por estarem fora do
   /// recorte de quem as esconde.
+  /// Cada faixa é calculada uma vez: a vista se refaz a cada faixa que chega.
   List<Widget> _linkNodes(FragmentShown shown, Locale? locale) {
     final kit = _kit;
     if (kit == null) return const [];
-    final spine = shown.layout.spine;
-    final links = kit.readings.peek(spine)?.links;
+    final links = kit.readings.peek(shown.layout.spine)?.links;
     if (links == null || links.entries.isEmpty) return const [];
-    final tree = shown.layout.input.document.tree;
+    final of = (shown.layout, links, locale);
+    if (_linkNodesOf != of) {
+      _linkNodesOf = of;
+      _stripLinks.clear();
+    }
+    return [
+      for (final i in shown.snapshots.keys.toList()..sort())
+        ..._stripLinks[i] ??= _linkNodesIn(kit, shown.layout, i, links, locale),
+    ];
+  }
+
+  List<Widget> _linkNodesIn(
+    NoteLayoutKit kit,
+    FragmentLayout layout,
+    int strip,
+    ChapterLinks links,
+    Locale? locale,
+  ) {
+    final page = layout.pages[strip];
+    final range = drawnRangeOf(page);
+    if (range == null) return const [];
+    final spine = layout.spine;
+    final tree = layout.input.document.tree;
+    final geometry = pageGeometryOf(page);
     final out = <Widget>[];
-    final layout = shown.layout;
-    for (final i in shown.snapshots.keys.toList()..sort()) {
-      final range = drawnRangeOf(layout.pages[i]);
-      if (range != null) {
-        final geometry = pageGeometryOf(layout.pages[i]);
-        for (final entry in links.entries) {
-          if (entry.subtreeEnd <= range.start.node ||
-              entry.element > range.end.node) {
-            continue;
-          }
-          final rects = geometry.rectsFor(
-            DocumentPosition(0, entry.element, 0),
-            DocumentPosition(0, entry.subtreeEnd, 0),
-          );
-          if (rects.isEmpty) continue;
-          final label = _linkLabel(tree, entry);
-          if (label.isEmpty) continue;
-          final rect = rects
-              .reduce((a, b) => a.expandToInclude(b))
-              .shift(Offset(0, layout.tops[i] - layout.top));
-          out.add(
-            Positioned.fromRect(
-              rect: rect,
-              child: Semantics(
-                container: true,
-                link: true,
-                linkUrl: entry.kind == LinkKind.external
-                    ? entry.external
-                    : null,
-                attributedLabel: attributedInLocale(label, locale),
-                onTap: () {
-                  kit.session.reportInteraction(InteractionKind.accessibility);
-                  widget.source.onLink(kit, spine, entry);
-                },
-                child: const SizedBox.expand(),
-              ),
-            ),
-          );
-        }
+    for (final entry in links.entries) {
+      if (entry.subtreeEnd <= range.start.node ||
+          entry.element > range.end.node) {
+        continue;
       }
+      FragmentView.debugLinkNodes++;
+      final rects = geometry.rectsFor(
+        DocumentPosition(0, entry.element, 0),
+        DocumentPosition(0, entry.subtreeEnd, 0),
+      );
+      if (rects.isEmpty) continue;
+      final label = _linkLabel(tree, entry);
+      if (label.isEmpty) continue;
+      final rect = rects
+          .reduce((a, b) => a.expandToInclude(b))
+          .shift(Offset(0, layout.tops[strip] - layout.top));
+      out.add(
+        Positioned.fromRect(
+          rect: rect,
+          child: Semantics(
+            container: true,
+            link: true,
+            linkUrl: entry.kind == LinkKind.external ? entry.external : null,
+            attributedLabel: attributedInLocale(label, locale),
+            onTap: () {
+              kit.session.reportInteraction(InteractionKind.accessibility);
+              widget.source.onLink(kit, spine, entry);
+            },
+            child: const SizedBox.expand(),
+          ),
+        ),
+      );
     }
     return out;
   }

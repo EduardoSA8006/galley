@@ -308,6 +308,7 @@ final class BookPaginator {
     this._fonts,
     HyphenatorLookup? hyphenators,
     this._summaries,
+    this.holdsWhole = false,
   }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
@@ -323,6 +324,13 @@ final class BookPaginator {
 
   /// Quantidade de itens do spine.
   final int chapterCount;
+
+  /// Na rolagem, o capítulo fica inteiro preso mesmo acima de
+  /// [kScrollHoldMaxParagraphs]: para quem vai prender todas as faixas (um
+  /// fragmento). Sem isso, pedi-las uma a uma refaz o capítulo a cada
+  /// [kScrollHoldMaxParagraphs] parágrafos, e o trabalho cresce com o
+  /// quadrado do tamanho.
+  final bool holdsWhole;
 
   /// Direção de progressão das páginas (ordem do lado a lado).
   final PageProgressionDirection direction;
@@ -1952,7 +1960,8 @@ final class BookPaginator {
     List<PageContent> strips,
     int? want,
   ) {
-    if (first == 0 && whole.paragraphs.length <= kScrollHoldMaxParagraphs) {
+    if (first == 0 &&
+        (holdsWhole || whole.paragraphs.length <= kScrollHoldMaxParagraphs)) {
       memory.hold(spine, whole, strips, requested: want != null);
       return;
     }

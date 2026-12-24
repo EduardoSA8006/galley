@@ -1,6 +1,8 @@
 // A tabela ampliada: as medidas das células antes do layout
 // (`BookPaginator.measureTable`) e o que vale do CSS do livro nela
 // (`LayoutConfig.enlargedTable`).
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -10,6 +12,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/table_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -244,5 +247,111 @@ void main() {
     final m = await view.measure();
     final rects = await view.cells(m.max);
     expect(rects.first.height, closeTo(19.2 + 2, 0.01));
+  });
+
+  group('tabela feita para travar o leitor: o trabalho cresce com o tamanho, '
+      'não mais que ele;', () {
+    /// Medidas de texto, passos e caixas olhadas para ceder padding, com um
+    /// parágrafo por fatia, na largura [limit] (`null`: a da vista).
+    Future<({int texts, int steps, int visits})> work(
+      String body, {
+      double? limit,
+    }) async {
+      final measurer = _CountingMeasurer(FakeTextMeasurer());
+      final view = _View(body, css: 'td{padding:0 21px}', measurer: measurer);
+      TableLayouter.debugOverhangVisits = 0;
+      var steps = 0;
+      final measuring = view.paginator(
+        340,
+        const EnlargedTable(pageWidth: 340),
+      );
+      TableMeasures? m;
+      while (m == null) {
+        m = await measuring.measureTable(budgetMicros: 1);
+        steps++;
+      }
+      measuring.dispose();
+      final p = view.paginator(
+        limit ?? math.max(m.min, 850),
+        EnlargedTable(pageWidth: 340, measures: m),
+      );
+      while (await p.step(
+            target: const DocumentPosition(0, 0, 0),
+            budgetMicros: 1,
+          ) !=
+          LayoutStep.complete) {
+        steps++;
+      }
+      expect(p.index.length, greaterThan(0));
+      p.dispose();
+      return (
+        texts: measurer.widths.length,
+        steps: steps,
+        visits: TableLayouter.debugOverhangVisits,
+      );
+    }
+
+    for (final (name, shape) in [
+      ('uma célula', '<table><tr><td>@</td></tr></table>'),
+      ('duas células', '<table><tr><td>a</td><td>@</td></tr></table>'),
+      ('título', '<table><caption>@</caption><tr><td>aaaa</td></tr></table>'),
+      (
+        'colspan',
+        '<table><tr><td>a</td><td>b</td></tr>'
+            '<tr><td colspan="2">@</td></tr></table>',
+      ),
+      (
+        'float',
+        '<table><tr><td><div style="float:left">@</div></td></tr></table>',
+      ),
+      (
+        'inline-block',
+        '<table><tr><td>a <span style="display:inline-block">@</span></td>'
+            '</tr></table>',
+      ),
+    ]) {
+      test('tabelas uma dentro da outra: $name', () async {
+        final [open, close] = shape.split('@');
+        // Raso primeiro: o que dobra por nível falha aqui, sem travar.
+        for (final depth in [14, 200, 600]) {
+          final body = '${open * depth}${'a' * 60}${close * depth}'
+              .replaceFirst('<table', '<table id="t"');
+          for (final limit in [null, 300.0]) {
+            final w = await work(body, limit: limit);
+            printOnFailure('$depth, $limit: $w');
+            expect(w.texts / depth, lessThan(8));
+            expect(w.steps / depth, lessThan(40));
+            expect(w.visits / depth, lessThan(100));
+          }
+        }
+      });
+    }
+
+    test('milhares de células', () async {
+      for (final (name, body, cells) in [
+        for (final n in [500, 8000])
+          ('$n linhas', '<tr><td>a</td><td>bb cc</td></tr>' * n, 2 * n),
+        ('1.000 colunas', '<tr>${'<td>a b</td>' * 1000}</tr>', 1000),
+        (
+          'rowspan',
+          '<tr><td rowspan="9000">a</td><td>b</td></tr>' * 1000,
+          2000,
+        ),
+        (
+          'colspan',
+          [for (var i = 1; i <= 1000; i++) '<tr><td colspan="$i">a</td></tr>']
+              .join(),
+          1000,
+        ),
+      ]) {
+        for (final limit in [null, 300.0]) {
+          final w = await work('<table id="t">$body</table>', limit: limit);
+          printOnFailure('$name, $limit: $w');
+          expect(w.texts, lessThanOrEqualTo(3 * cells), reason: name);
+          expect(w.steps, lessThan(8 * cells + 50), reason: name);
+          expect(w.visits, lessThanOrEqualTo(4 * cells), reason: name);
+        }
+      }
+    });
   });
 }

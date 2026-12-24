@@ -100,45 +100,49 @@ final class FragmentLayout {
   /// Altura do conteúdo.
   double get height => math.max(0, bottom - top);
 
-  /// Calcula [top] e [bottom] pelas faixas.
-  void measure() {
-    var first = double.infinity;
-    var last = double.negativeInfinity;
-    var offset = 0.0;
-    for (var i = 0; i < pages.length; i++) {
-      final page = pages[i];
-      final h = heights[i];
-      void add(double a, double b) {
-        final from = a.clamp(0.0, h);
-        final to = b.clamp(0.0, h);
-        if (to <= from) return;
-        first = math.min(first, offset + from);
-        last = math.max(last, offset + to);
-      }
+  int _measured = 0;
+  double _offset = 0;
+  bool _hasContent = false;
 
-      for (final item in page.items) {
-        switch (item) {
-          case TextLinesItem(:final paragraph, :final firstLine, :final dy):
-            if (paragraph < 0 || paragraph >= page.paragraphs.length) break;
-            final p = page.paragraphs[paragraph];
-            for (var l = 0; l < item.lineCount; l++) {
-              final line = p.lineAt(firstLine + l);
-              add(dy + line.top, dy + line.top + line.height);
-            }
-          case ImageItem(:final rect) || BoxDecorationItem(:final rect):
-            add(rect.top, rect.bottom);
-          case ListMarkerItem() || TableRegionItem():
-            break;
-        }
+  /// Lê a próxima faixa de [pages] para [top], [bottom] e [semantics];
+  /// `false` quando não há mais nenhuma. Uma por vez: num fragmento de
+  /// milhares de linhas, todas juntas não cabem numa fatia.
+  bool measureNext() {
+    if (_measured >= pages.length) return false;
+    final page = pages[_measured];
+    final h = heights[_measured];
+    _measured++;
+    void add(double a, double b) {
+      final from = a.clamp(0.0, h);
+      final to = b.clamp(0.0, h);
+      if (to <= from) return;
+      top = _hasContent ? math.min(top, _offset + from) : _offset + from;
+      bottom = _hasContent ? math.max(bottom, _offset + to) : _offset + to;
+      _hasContent = true;
+    }
+
+    for (final item in page.items) {
+      switch (item) {
+        case TextLinesItem(:final paragraph, :final firstLine, :final dy):
+          if (paragraph < 0 || paragraph >= page.paragraphs.length) break;
+          final p = page.paragraphs[paragraph];
+          for (var l = 0; l < item.lineCount; l++) {
+            final line = p.lineAt(firstLine + l);
+            add(dy + line.top, dy + line.top + line.height);
+          }
+        case ImageItem(:final rect) || BoxDecorationItem(:final rect):
+          add(rect.top, rect.bottom);
+        case ListMarkerItem() || TableRegionItem():
+          break;
       }
-      offset += h;
     }
-    if (first > last) {
-      top = bottom = 0;
-    } else {
-      top = first;
-      bottom = last;
+    _offset += h;
+    final data = pageSemanticsDataOf(page);
+    if (data != null && data.text.isNotEmpty) {
+      _texts.add(data.text);
+      _direction ??= data.textDirection;
     }
+    return true;
   }
 
   /// Solta as faixas e o paginador.
@@ -331,17 +335,8 @@ final class FragmentJob {
         layout.heights.add(paginator.scrollStripHeightOf(n));
         return true;
       }
-      if (layout._texts.length < n) {
-        final data = pageSemanticsDataOf(layout.pages[layout._texts.length]);
-        final text = data?.text ?? '';
-        if (text.isNotEmpty) layout._direction ??= data!.textDirection;
-        layout._texts.add(text);
-        return true;
-      }
-      layout._texts.removeWhere((t) => t.isEmpty);
-      layout
-        ..measure()
-        ..complete = true;
+      if (layout.measureNext()) return true;
+      layout.complete = true;
     }
     if (_colors == null) {
       _colors = await _palette();
