@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:galley_device_meter/src/core/personal_data.dart';
 import 'package:test/test.dart';
 
+import 'support/git.dart';
+
 void main() {
   test('nenhum arquivo do pacote tem dado pessoal', () {
     expect(
@@ -81,7 +83,7 @@ void main() {
     late Directory repo;
     setUp(() {
       repo = Directory.systemTemp.createTempSync('medidor-dados');
-      gitOutput(repo, ['init', '-q', '-b', 'main']);
+      git(repo, ['init', '-q', '-b', 'main']);
     });
     tearDown(() => repo.deleteSync(recursive: true));
 
@@ -89,22 +91,8 @@ void main() {
         File('${repo.path}/$path')..createSync(recursive: true);
 
     void commit(String message) {
-      gitOutput(repo, ['add', '-A']);
-      gitOutput(repo, [
-        '-c',
-        'user.name=teste',
-        '-c',
-        'user.email=teste',
-        '-c',
-        'commit.gpgsign=false',
-        '-c',
-        'core.hooksPath=/dev/null',
-        'commit',
-        '-q',
-        '--allow-empty',
-        '-m',
-        message,
-      ]);
+      git(repo, ['add', '-A']);
+      git(repo, ['commit', '-q', '--allow-empty', '-m', message]);
     }
 
     List<String> commits(String range, {List<String> serials = const []}) =>
@@ -132,9 +120,9 @@ void main() {
       // Um repositório dentro do outro: o git lista a pasta, não os arquivos.
       final inner = Directory('${repo.path}/fulana${at}exemplo.com')
         ..createSync();
-      gitOutput(inner, ['init', '-q']);
+      git(inner, ['init', '-q']);
       File('${inner.path}/x').createSync();
-      gitOutput(inner, ['add', 'x']);
+      git(inner, ['add', 'x']);
       expect(
         () => repositoryFiles(repo),
         throwsA(
@@ -149,7 +137,7 @@ void main() {
 
     test('dado acrescentado e apagado no commit seguinte é acusado', () {
       commit('base');
-      gitOutput(repo, ['tag', 'base']);
+      git(repo, ['tag', 'base']);
       final f = file('medidor/gravação.txt')
         ..writeAsStringSync('++ fulana${at}exemplo.com\n');
       commit('entra');
@@ -168,7 +156,7 @@ void main() {
 
     test('mensagem do commit e serial ligado em qualquer pasta', () {
       commit('base');
-      gitOutput(repo, ['tag', 'base']);
+      git(repo, ['tag', 'base']);
       file('fora/x.txt').writeAsStringSync('${home}fulana e $invented');
       commit('veio de fulana${at}exemplo.com');
       expect(commits('base..HEAD'), [endsWith('mensagem: e-mail')]);
@@ -182,7 +170,7 @@ void main() {
 
     test('dado no nome do arquivo sai mascarado', () {
       commit('base');
-      gitOutput(repo, ['tag', 'base']);
+      git(repo, ['tag', 'base']);
       file('medidor/fulana${at}exemplo.com/x.txt');
       file('medidor/$invented.txt');
       commit('entra');
@@ -202,7 +190,7 @@ void main() {
 
     test('UTF-16, binário e destino de link', () {
       commit('base');
-      gitOutput(repo, ['tag', 'base']);
+      git(repo, ['tag', 'base']);
       final text = '$invented fulana${at}exemplo.com';
       file('medidor/utf16.txt').writeAsBytesSync([
         0xFF,
@@ -229,23 +217,23 @@ void main() {
     test('arquivo renomeado e dado posto só no merge', () {
       file('fora/velho.txt').writeAsStringSync('${home}fulana e mais texto\n');
       commit('base');
-      gitOutput(repo, ['tag', 'base']);
+      git(repo, ['tag', 'base']);
       Directory('${repo.path}/medidor').createSync();
-      gitOutput(repo, ['mv', 'fora/velho.txt', 'medidor/novo.txt']);
+      git(repo, ['mv', 'fora/velho.txt', 'medidor/novo.txt']);
       commit('move');
       expect(commits('base..HEAD'), [
         endsWith('medidor/novo.txt: pasta pessoal'),
       ]);
 
-      gitOutput(repo, ['rm', '-q', 'medidor/novo.txt']);
+      git(repo, ['rm', '-q', 'medidor/novo.txt']);
       commit('limpa');
-      gitOutput(repo, ['tag', '-f', 'base']);
-      gitOutput(repo, ['checkout', '-q', '-b', 'lado']);
+      git(repo, ['tag', '-f', 'base']);
+      git(repo, ['checkout', '-q', '-b', 'lado']);
       file('medidor/a.txt').writeAsStringSync('limpo');
       commit('lado');
-      gitOutput(repo, ['checkout', '-q', 'main']);
+      git(repo, ['checkout', '-q', 'main']);
       commit('principal');
-      gitOutput(repo, ['merge', '-q', '--no-ff', '--no-commit', 'lado']);
+      git(repo, ['merge', '-q', '--no-ff', '--no-commit', 'lado']);
       file('medidor/a.txt').writeAsStringSync('fulana${at}exemplo.com');
       commit('junta');
       expect(commits('base..HEAD'), [endsWith('medidor/a.txt: e-mail')]);
