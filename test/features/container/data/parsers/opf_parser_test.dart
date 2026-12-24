@@ -568,6 +568,61 @@ void main() {
     });
   });
 
+  group('metadados forjados, o trabalho cresce como o arquivo:', () {
+    String repeat(int n, String Function(int i) build) =>
+        [for (var i = 0; i < n; i++) build(i)].join();
+    String collection(int i) =>
+        '<meta property="belongs-to-collection" id="c$i">N$i</meta>';
+    String calibre(String name) =>
+        '<meta name="calibre:series" content="$name"/>';
+
+    for (final MapEntry(key: name, value: metadata)
+        in <String, String Function(int n)>{
+          'coleções e calibre:series de nomes diferentes': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('M$i')}'),
+          'coleções e calibre:series de nomes iguais': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('N$i')}'),
+          'calibre:series repetidos': (n) => repeat(n, (i) => calibre('M$i')),
+          'coleções set e calibre:series': (n) => repeat(
+            n,
+            (i) =>
+                '${collection(i)}${calibre('N$i')}'
+                '<meta refines="#c$i" property="collection-type">set</meta>',
+          ),
+          for (final (tag, property) in [
+            ('title', 'alternate-script'),
+            ('creator', 'alternate-script'),
+            ('creator', 'role'),
+            ('contributor', 'role'),
+          ])
+            'dc:$tag de mesmo id e $property': (n) => repeat(
+              n,
+              (i) =>
+                  '<dc:$tag id="a" opf:role="r$i">N</dc:$tag>'
+                  '<meta refines="#a" property="$property">x$i</meta>',
+            ),
+        }.entries) {
+      test(name, () {
+        int steps(int n) {
+          final work = WorkCounter();
+          parseOpf(
+            opf3(
+              packageAttrs: 'xmlns:opf="http://www.idpf.org/2007/opf"',
+              extraMetadata: metadata(n),
+            ),
+            opfPath: 'o.opf',
+            sink: const NullDiagnosticSink(),
+            debugWork: work,
+          );
+          return work.steps;
+        }
+
+        // Comparar ou copiar tudo com tudo multiplicaria por 64.
+        expect(steps(800), lessThan(10 * steps(100) + 100));
+      });
+    }
+  });
+
   test('refines para o id do próprio package não gera aviso', () {
     _parse(
       opf3(

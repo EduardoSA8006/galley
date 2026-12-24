@@ -40,10 +40,6 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   - Fora do tolerante do container: um diagnóstico por reparo (sai só o
     `document.recovered`) e o `encryption.xml` (malformado continua ignorado,
     com `encryption.invalid`).
-- **Metadados do OPF em tempo quadrático com entrada forjada** (já era assim
-  no `package:xml`): `reconcileSeries` compara cada `calibre:series` com cada
-  coleção EPUB 3 (mil de cada levam segundos), e elementos com o mesmo `id`
-  recebem cada um a lista inteira de refinamentos dele.
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).

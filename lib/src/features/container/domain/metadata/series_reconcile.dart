@@ -1,15 +1,25 @@
+import '../../../../core/diagnostics/work_counter.dart';
+import '../../../../core/text/white_space.dart';
 import '../models/epub_series.dart';
-
-final RegExp _spaces = RegExp(r'\s+');
-final RegExp _trailingPunctuation = RegExp(r'[\s.,;:!?…]+$');
 
 /// Forma de comparação de nomes: sem caixa, espaço colapsado e sem pontuação
 /// final.
-String _nameKey(String name) => name
-    .trim()
-    .toLowerCase()
-    .replaceAll(_spaces, ' ')
-    .replaceFirst(_trailingPunctuation, '');
+String _nameKey(String name) {
+  final s = collapseRegExpSpace(name.trim().toLowerCase());
+  var end = s.length;
+  while (end > 0 && _isTrailing(s.codeUnitAt(end - 1))) {
+    end--;
+  }
+  return s.substring(0, end);
+}
+
+/// `[\s.,;:!?…]`.
+bool _isTrailing(int c) =>
+    isRegExpSpace(c) ||
+    switch (c) {
+      0x2E || 0x2C || 0x3B || 0x3A || 0x21 || 0x3F || 0x2026 => true,
+      _ => false,
+    };
 
 EpubCollectionType _typeOf(String? raw) {
   switch (raw?.trim().toLowerCase()) {
@@ -69,11 +79,14 @@ EpubSeries _fromCalibre(EpubRawSeries r) {
 /// Título `collection` só vale sem nenhuma das duas fontes. Posições `NaN` ou
 /// infinitas são descartadas (o rótulo do EPUB 3 fica).
 ///
+/// [debugWork] recebe as séries examinadas.
+///
 /// `conflict` indica posições divergentes ou nomes diferentes entre EPUB 3 e
 /// Calibre.
 ({List<EpubSeries> collections, bool conflict}) reconcileSeries(
-  List<EpubRawSeries> raw,
-) {
+  List<EpubRawSeries> raw, {
+  WorkCounter? debugWork,
+}) {
   final epub3 = [
     for (final r in raw)
       if (r.source == EpubSeriesSource.epub3) _fromEpub3(r),
@@ -102,32 +115,33 @@ EpubSeries _fromCalibre(EpubRawSeries r) {
 
   var conflict = false;
   final merged = List<EpubSeries>.of(epub3);
-  bool fromEpub3(EpubSeries e) =>
-      e.source == EpubSeriesSource.epub3 ||
-      e.source == EpubSeriesSource.epub3AndCalibre;
-  int find(bool Function(EpubSeries e) test) => merged.indexWhere(test);
+  // A primeira posição em [merged] de cada nome, por origem e tipo. Fundir
+  // não muda o nome nem o tipo, então os mapas não precisam ser refeitos.
+  final seriesAt = <String, int>{};
+  final unspecifiedAt = <String, int>{};
+  final setAt = <String, int>{};
+  final calibreAt = <String, int>{};
+  if (calibre.isNotEmpty) {
+    for (final (i, e) in epub3.indexed) {
+      assert(debugWork == null || debugWork.add(1));
+      final at = switch (e.type) {
+        EpubCollectionType.series => seriesAt,
+        EpubCollectionType.unspecified => unspecifiedAt,
+        EpubCollectionType.set => setAt,
+      };
+      at.putIfAbsent(_nameKey(e.name), () => i);
+    }
+  }
 
   for (final c in calibre) {
+    assert(debugWork == null || debugWork.add(1));
     final key = _nameKey(c.name);
-    bool sameName(EpubSeries e) => _nameKey(e.name) == key;
     // Um `set` não recebe o Calibre: herdaria `set` e sumiria de `series`.
-    var i = find(
-      (e) => fromEpub3(e) && sameName(e) && e.type == EpubCollectionType.series,
-    );
-    if (i < 0) {
-      i = find(
-        (e) =>
-            fromEpub3(e) &&
-            sameName(e) &&
-            e.type == EpubCollectionType.unspecified,
-      );
-    }
-    if (i < 0) {
+    final i = seriesAt[key] ?? unspecifiedAt[key];
+    if (i == null) {
       // Calibre repetido com o mesmo nome: funde com o anterior.
-      final j = find(
-        (e) => e.source == EpubSeriesSource.calibre && sameName(e),
-      );
-      if (j >= 0) {
+      final j = calibreAt[key];
+      if (j != null) {
         final e = merged[j];
         if (e.positionLabel == null) {
           merged[j] = c;
@@ -136,11 +150,9 @@ EpubSeries _fromCalibre(EpubRawSeries r) {
         }
         continue;
       }
+      calibreAt[key] = merged.length;
       merged.add(c);
-      final homonymSet = epub3.any(
-        (e) => e.type == EpubCollectionType.set && sameName(e),
-      );
-      if (epub3.isNotEmpty && !homonymSet) conflict = true;
+      if (epub3.isNotEmpty && !setAt.containsKey(key)) conflict = true;
       continue;
     }
     final e = merged[i];

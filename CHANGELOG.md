@@ -35,6 +35,7 @@
 * Fixed a color theme changing where pages break. Opening a book with a theme could give a different page count than without one, a paragraph gap left at the top of a page, or a blank page; switching between no theme and a theme with the book open could leave lines that no page showed until the book was reopened. Pages are now the same with and without a theme, except in books whose own CSS changes the layout with `prefers-color-scheme`. In books read with a theme, page numbers and totals may change once with this version; saved positions keep pointing to the same text, but one saved right after a table may open one page earlier.
 * Fixed a book with thousands of nested `EncryptedData` elements in `encryption.xml` taking minutes to open.
 * Fixed a book failing to open with `CorruptArchiveException` when its `dc:description` has elements nested thousands of levels deep.
+* Fixed a book with forged metadata (thousands of series, or thousands of titles or creators with the same `id` and as many refinements) taking seconds or minutes to open.
 
 ## 0.2.5
 

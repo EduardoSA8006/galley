@@ -7,6 +7,7 @@ import '../../../../core/xml/xml_dom.dart';
 import '../../domain/metadata/identifier_view.dart';
 import '../../domain/metadata/language_tag.dart';
 import '../../domain/metadata/series_reconcile.dart';
+import '../../domain/metadata/shared_roles.dart';
 import '../../domain/models/epub_contributor.dart';
 import '../../domain/models/epub_date.dart';
 import '../../domain/models/epub_identifier.dart';
@@ -105,10 +106,29 @@ EpubMetadata parseOpfMetadata(
   String? fileAs(XmlElement e) =>
       first(e, 'file-as') ?? _nonEmpty(opfAttribute(e, 'file-as'));
 
-  List<EpubAlternateScript> alternates(XmlElement e) => [
-    for (final r in refined(e, 'alternate-script'))
-      EpubAlternateScript(text: r.value, lang: r.lang),
-  ];
+  // O que vem dos refinamentos é montado uma vez por alvo: elementos de mesmo
+  // `id` (inválido, mas possível) dividem a lista, em vez de cada um copiá-la.
+  final alternatesOf = <List<_Refinement>, List<EpubAlternateScript>>{};
+  List<EpubAlternateScript> alternates(XmlElement e) {
+    final values = refined(e, 'alternate-script');
+    if (values.isEmpty) return const [];
+    return alternatesOf[values] ??= () {
+      assert(debugWork == null || debugWork.add(values.length));
+      return List<EpubAlternateScript>.unmodifiable([
+        for (final r in values)
+          EpubAlternateScript(text: r.value, lang: r.lang),
+      ]);
+    }();
+  }
+
+  final rolesOf = <List<_Refinement>, SharedRoles>{};
+  SharedRoles roles(XmlElement e) {
+    final values = refined(e, 'role');
+    return rolesOf[values] ??= () {
+      assert(debugWork == null || debugWork.add(values.length));
+      return SharedRoles([for (final r in values) r.value]);
+    }();
+  }
 
   Iterable<XmlElement> dc(String local) =>
       children.where((e) => isDcElement(e, local));
@@ -119,7 +139,7 @@ EpubMetadata parseOpfMetadata(
   for (final e in dc('title')) {
     final text = _lineOf(e);
     if (text == null) continue;
-    final title = EpubTitle(
+    final title = EpubTitle.shared(
       text: text,
       rawType: first(e, 'title-type'),
       fileAs: fileAs(e),
@@ -153,13 +173,11 @@ EpubMetadata parseOpfMetadata(
   EpubContributor? contributor(XmlElement e) {
     final name = _lineOf(e);
     if (name == null) return null;
-    return EpubContributor(
+    return EpubContributor.shared(
       name: name,
       fileAs: fileAs(e),
-      rawRoles: [
-        for (final r in refined(e, 'role')) r.value,
-        ?_nonEmpty(opfAttribute(e, 'role')),
-      ],
+      sharedRoles: roles(e),
+      ownRole: _nonEmpty(opfAttribute(e, 'role')),
       displaySeq: displaySeq(e),
       alternateScripts: alternates(e),
     );
@@ -302,7 +320,7 @@ EpubMetadata parseOpfMetadata(
     );
   }
   rawSeries.addAll(titleCollections);
-  if (reconcileSeries(rawSeries).conflict) {
+  if (reconcileSeries(rawSeries, debugWork: debugWork).conflict) {
     report(
       DiagnosticSeverity.info,
       DiagnosticCodes.opfSeriesConflict,
