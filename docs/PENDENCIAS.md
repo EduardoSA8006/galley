@@ -2837,6 +2837,15 @@ quebraria. Ficam de fora, por raros:
 
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
+- **Primeira tarefa depois da 0.3.0: Flutter do CI** (aprovado em
+  2026-12-28). Desempenho, goldens, API pública e integração passam do 3.47.5
+  para a última estável, com número fixo (hoje a 3.50.4), num PR próprio a
+  cada estável nova. Os testes principais seguem na mínima e na última
+  estável. Cuidar de: base nova das medições, goldens que mudarem,
+  `public_surface_test` no 3.50, chave do cache do Gradle, e a mínima do
+  `pubspec.yaml` (3.47.0), que não é a testada (3.47.5). Atualizar também o
+  Flutter local. A 3.50.4 traz o Dart 3.14.4: rever a adoção do `xml` 7.2.0.
+
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
 
