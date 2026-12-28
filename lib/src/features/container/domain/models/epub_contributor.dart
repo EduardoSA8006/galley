@@ -19,9 +19,9 @@ final class EpubContributor {
        roles = List.unmodifiable(normalizeRoles(rawRoles)),
        alternateScripts = List.unmodifiable(alternateScripts);
 
-  /// Como o construtor comum, mas sem copiar o que vem de refinamentos, que
-  /// elementos de mesmo `id` dividem: [sharedRoles], seguidos de [ownRole], e
-  /// [alternateScripts], já não modificável.
+  /// Like the default constructor, but without copying what comes from
+  /// refinements, which elements with the same `id` share: [sharedRoles],
+  /// followed by [ownRole], and [alternateScripts], already unmodifiable.
   @internal
   EpubContributor.shared({
     required this.name,
