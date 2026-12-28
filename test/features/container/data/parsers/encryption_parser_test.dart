@@ -4,6 +4,8 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/data/parsers/encryption_parser.dart';
 
+import '../../../../support/time_guard.dart';
+
 const _ns =
     'xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
     'xmlns:enc="http://www.w3.org/2001/04/xmlenc#"';
@@ -67,4 +69,41 @@ void main() {
     expect(r.single.path, 'OEBPS/fonts/Café.otf');
     expect(sink.diagnostics, isEmpty);
   });
+
+  test('EncryptedData aninhado e CipherReference fora de CipherData', () {
+    final sink = CollectingDiagnosticSink();
+    final r = parseEncryptionXml('''
+<encryption $_ns>
+  <enc:EncryptedData>
+    <enc:EncryptedData>
+      <enc:EncryptionMethod Algorithm="dentro"/><enc:CipherReference URI="a"/>
+    </enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="fora"/><enc:CipherReference URI="b"/>
+  </enc:EncryptedData>
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="x"/>
+    <enc:EncryptedData><enc:CipherReference URI="c"/></enc:EncryptedData>
+  </enc:EncryptedData>
+</encryption>''', sink);
+    // O primeiro descendente na ordem do documento, também o de um aninhado.
+    expect(r, const [
+      EncryptedResource(path: 'a', algorithm: 'dentro'),
+      EncryptedResource(path: 'a', algorithm: 'dentro'),
+      EncryptedResource(path: 'c', algorithm: 'x'),
+    ]);
+    expect(sink.diagnostics.map((d) => d.code), ['encryption.invalid']);
+  });
+
+  test('EncryptedData aninhado: tempo linear', () {
+    // Sem algoritmo, cada um procuraria até o fim dos de dentro.
+    final xml = {
+      for (final n in [250, 4000])
+        n: '<e>${'<EncryptedData>' * n}${'</EncryptedData>' * n}</e>',
+    };
+    expectScalesLinearly(
+      (n) => parseEncryptionXml(xml[n]!, const NullDiagnosticSink()),
+      small: 250,
+      big: 4000,
+    );
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

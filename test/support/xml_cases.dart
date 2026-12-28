@@ -126,3 +126,48 @@ const List<(String, String, int?)> xmlCases = [
     null,
   ),
 ];
+
+/// Entradas patológicas de tamanho n para o modo tolerante.
+final Map<String, String Function(int)> tolerantPathological = {
+  'comentários sem fim': (n) => '<a>${'<!--x' * n}',
+  'CDATA sem fim': (n) => '<a>${'<![CDATA[x' * n}',
+  'instruções sem fim': (n) => '<a>${'<?x' * n}',
+  'doctypes sem fim': (n) => '<a>${'<!DOCTYPE x ' * n}',
+  'doctypes com subconjunto sem fim': (n) => '<a>${'<!DOCTYPE x [' * n}',
+  '"<" no texto': (n) => '<a>${'1 < 2 ' * n}</a>',
+  'tags sem aspas': (n) => '<a>${'<b x=1>' * n}',
+  'aspas sem fechamento': (n) => '<a>${'<b x="' * n}${"<b y='" * n}',
+  '"<" no valor de tag sem fim': (n) => '<a>${'<a x="<a" ' * n}',
+  'fechamentos sem par sob pilha funda': (n) => '${'<a>' * n}${'</z>' * n}',
+  'fechamentos com caixa trocada sob pilha funda': (n) =>
+      '${'<a>' * n}${'</A>' * n}',
+  'doctypes com "]" e sem ">" depois': (n) =>
+      '<a>${'<!DOCTYPE [>' * n}]${'x' * n}',
+};
+
+/// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo
+/// trata como conteúdo.
+Iterable<MapEntry<String, String>> tolerantCrossProduct(int n) sync* {
+  const openings = [
+    '<!--',
+    '<![CDATA[',
+    '<?x ',
+    '<!DOCTYPE x [',
+    '<a b="',
+    "<a b='",
+    '</a',
+    '<!DOCTYPE [>',
+  ];
+  const wrappers = {
+    'instrução inválida': ('<?! ', ' ?>'),
+    'valor de tag que não fecha': ('<a b="', '"<'),
+    'comentário': ('<!--', '-->'),
+    'CDATA': ('<![CDATA[', ']]>'),
+    'doctype com "]" e sem ">" depois': ('<!DOCTYPE [', ']'),
+  };
+  for (final MapEntry(key: where, value: (open, close)) in wrappers.entries) {
+    for (final opening in openings) {
+      yield MapEntry('$opening em $where', '<r>$open${opening * n}$close</r>');
+    }
+  }
+}

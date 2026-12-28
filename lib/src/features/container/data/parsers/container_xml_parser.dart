@@ -1,9 +1,9 @@
-import 'package:xml/xml.dart';
-
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 import 'tolerant_xml.dart';
 
 const String _opfMediaType = 'application/oebps-package+xml';
@@ -18,10 +18,7 @@ const String _opfMediaType = 'application/oebps-package+xml';
 List<String> parseContainerXml(String xml, DiagnosticSink sink) {
   final XmlDocument doc;
   try {
-    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
-    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
-    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    doc = parseXml(xml);
   } on XmlException catch (e) {
     final recovered = parseTolerantXml(xml, leaves: const {'rootfile'});
     final found = recovered == null ? const <String>[] : _rootfiles(recovered);
