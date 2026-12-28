@@ -385,6 +385,45 @@ void main() {
       await r.close();
     });
 
+    testWidgets('alvo alinhado e rolar dentro dele durante a espera: solta o '
+        'alinhamento e guarda onde parou', (tester) async {
+      final r = await halfImage(tester);
+      final target = r.resume!;
+      final half = r.px;
+      await r.topAt(1200);
+      unawaited(r.c.goTo(target, alignment: 0.5));
+      await r.settle();
+      final session = r.h.engine.session!;
+      expect(session.alignment, 0.5, reason: 'o cenário');
+      expect(r.px, lessThan(half - 100), reason: 'o cenário');
+      final generation = session.generation;
+      r.h.engine.pages!.debugHoldBuilds = true;
+      r.c.layout = _layout(44);
+      for (var i = 0; session.generation == generation; i++) {
+        if (i > 300) fail('a troca não começa');
+        await tester.pump(const Duration(milliseconds: 16));
+        await r.h.driver.pump();
+      }
+      r.scroll.jumpTo(half);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 300));
+      r.h.engine.pages!.debugHoldBuilds = false;
+      await r.settle();
+      double shown() {
+        final (top, bottom) = r.image;
+        return (r.px + _bar - r.paginator.scrollExtentOf(0)! - top) /
+            (bottom - top);
+      }
+
+      expect(r.resume, target);
+      expect(session.alignment, 0);
+      expect(shown(), closeTo(0.5, 0.01));
+      r.c.layout = _layout(8);
+      await r.settle();
+      expect(shown(), closeTo(0.5, 0.01));
+      await r.close();
+    });
+
     testWidgets('soltar o dedo e girar no mesmo quadro, no fim do livro: o '
         'lugar salvo fica', (tester) async {
       final r = await _Rig.open(tester, (_) => _p(5) * 6, chapters: 2);

@@ -203,20 +203,29 @@ class _Harness {
       tester.getTopLeft(find.byType(GalleyReader)) &
       tester.getSize(find.byType(GalleyReader));
 
-  /// Muda o modo de leitura e espera o leitor ficar pronto de novo.
-  Future<void> setMode(ReadingMode mode) async {
-    container
-        .read(readerSettingsProvider.notifier)
-        .update((s) => s.copyWith(mode: mode));
-    await until(() => controller.layout.mode == mode);
-    await until(() => state.status is ReaderReady && !state.isRepaginating);
-    // Idem `openReader`: a árvore alcança o estado do controller.
-    await tester.pump();
+  /// Escolhe o modo de leitura antes de [openReader]: com o leitor aberto, a
+  /// troca pode acontecer no meio do teste e mover o texto.
+  void setMode(ReadingMode mode) => container
+      .read(readerSettingsProvider.notifier)
+      .update((s) => s.copyWith(mode: mode));
+
+  /// Uma palavra do primeiro parágrafo da Seção 1.1: na primeira página em
+  /// qualquer modo e fora de link, ao contrário do centro da tela.
+  Future<Offset> wordPoint() async {
+    SearchHit? hit;
+    final search = controller.search('navegador');
+    final sub = search.results.listen((h) => hit ??= h);
+    await until(() => hit != null);
+    await tester.runAsync(sub.cancel);
+    search.cancel();
+    final rects = controller.rectsFor(hit!.start, hit!.end);
+    expect(rects, isNotEmpty, reason: 'a palavra está na tela');
+    return readerRect.topLeft + rects.first.center;
   }
 
-  /// Long-press no centro do texto e espera o menu de seleção.
+  /// Long-press numa palavra e espera o menu de seleção.
   Future<void> selectWord() async {
-    await tester.longPressAt(readerRect.center);
+    await tester.longPressAt(await wordPoint());
     await until(
       () =>
           controller.selection.value != null &&
@@ -424,8 +433,9 @@ void main() {
     ) async {
       final h = _Harness(tester);
       await h.start();
+      h.setMode(mode);
       await h.openReader();
-      if (mode != ReadingMode.singlePage) await h.setMode(mode);
+      expect(h.controller.layout.mode, mode);
 
       await h.selectWord();
       expect(find.byKey(const Key('selection-menu')), findsOneWidget);

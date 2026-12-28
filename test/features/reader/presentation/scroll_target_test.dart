@@ -1421,6 +1421,36 @@ void main() {
       await r.close();
     });
 
+    testWidgets('roda que leva a linha do alvo ao topo durante a troca de '
+        'letra: ela fica no topo', (tester) async {
+      final r = await _Rig.open(tester);
+      final target = r.inside(6);
+      await r.aim(target, 1 / 3);
+      final line = r.c
+          .rectsFor(
+            target,
+            DocumentPosition(target.spineIndex, target.node, target.offset + 1),
+          )
+          .first;
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(1.3));
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: const Offset(200, 300),
+          scrollDelta: Offset(0, line.top),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        r.h.currentPage!.generation,
+        lessThan(r.h.engine.session!.generation),
+        reason: 'o cenário: as faixas antigas ainda na tela',
+      );
+      r.expectAt(target, 0, reason: 'o cenário: a roda');
+      await r.settle();
+      r.expectAt(target, 0);
+      await r.close();
+    });
+
     testWidgets('reabrir com at: resumePosition: o alvo no topo', (
       tester,
     ) async {

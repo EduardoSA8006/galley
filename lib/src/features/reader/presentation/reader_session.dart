@@ -2747,10 +2747,13 @@ final class ReaderSession {
     final request = _request;
     if (_disposed || request == null || request.origin != null) return;
     final anchor = _withHref(top);
+    // Também na mesma linha: ela parou noutra altura, e um alinhamento pedido
+    // antes já não vale.
+    final aligned = _linePlace.alignment != 0;
     request.place = _linePlace = line == null
         ? LinePlace.top
         : LinePlace.held(line);
-    if (anchor == _anchor) return;
+    if (anchor == _anchor && !aligned) return;
     _followed = strip;
     _userMoves++;
     _endOrigin = _moveOrigin = origin;
