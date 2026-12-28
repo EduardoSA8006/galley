@@ -1303,6 +1303,24 @@ void main() {
       await r.close();
     });
 
+    testWidgets('goTo no quadro da rolagem que já pôs a linha na altura '
+        'pedida: vale o goTo', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.aim(r.inside(2, 1000), 0.5);
+      final half = r.scroll.pixels;
+      await r.aim(r.inside(2, 1000), 0);
+      final target = r.state.resumePosition!;
+      r.scroll.jumpTo(half);
+      unawaited(r.c.goTo(target, alignment: 0.5));
+      await r.settle();
+      expect(r.scroll.pixels, closeTo(half, 0.5));
+      expect(r.state.resumePosition, target);
+      r.c.layout = _layout(side: 44);
+      await r.settle();
+      r.expectAt(target, 0.5, reason: 'depois da troca de margem');
+      await r.close();
+    });
+
     testWidgets('showSearchHit: à vista não rola; fora, a 1/3, também um '
         'trecho de 20 linhas', (tester) async {
       final r = await _Rig.open(tester);

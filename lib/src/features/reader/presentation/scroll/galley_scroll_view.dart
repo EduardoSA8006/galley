@@ -1635,6 +1635,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         );
         if ((to - position.pixels).abs() <= kScrollEdgeSlack) {
           _landings = session.landings;
+          // Como em [_takeJump]: o que se rolou antes do pedido já não conta.
+          _scrolled = _userMoved = false;
           return;
         }
       }
