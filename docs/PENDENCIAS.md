@@ -2844,7 +2844,10 @@ quebraria. Ficam de fora, por raros:
   estável. Cuidar de: base nova das medições, goldens que mudarem,
   `public_surface_test` no 3.50, chave do cache do Gradle, e a mínima do
   `pubspec.yaml` (3.47.0), que não é a testada (3.47.5). Atualizar também o
-  Flutter local. A 3.50.4 traz o Dart 3.14.4: rever a adoção do `xml` 7.2.0.
+  Flutter local. O Dart 3.14.4 da 3.50.4 já permite o `xml` 7.2.0, mas ele
+  subiria a mínima para o Flutter 3.50: preferir levar os capítulos para o
+  leitor próprio (parte B de "Velocidade do `package:xml`"), na 0.4, com spec;
+  a 7.2.0 fica como plano B, se o leitor próprio não ganhar nos capítulos.
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
