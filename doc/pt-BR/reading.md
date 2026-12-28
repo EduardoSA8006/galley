@@ -39,7 +39,7 @@ Os recuos laterais (um recorte em paisagem) não entram em nenhum modo. Deixe as
 
 ### Esqueleto durante a rolagem rápida
 
-No `ReadingMode.scroll`, a faixa cujo texto ainda não foi pintado (um arremesso rápido, um salto para longe) mostra barras claras onde as linhas dela vão ficar, na cor do texto do tema, e barras genéricas sobre os capítulos ainda não postos, em vez do fundo da página. O texto as substitui assim que fica pronto, sem transição. `GalleyReader(showTextPlaceholders: false)` desliga o esqueleto: a faixa mostra só o fundo até o texto chegar. Trocar o valor só repinta; os modos paginados o ignoram.
+No `ReadingMode.scroll`, a faixa cujo texto ainda não foi pintado (um arremesso rápido, um salto para longe) mostra barras claras onde as linhas dela vão ficar, na cor do texto do tema, e barras genéricas sobre o texto ainda não posto (um capítulo, ou o resto de um), em vez do fundo da página. O texto as substitui assim que fica pronto, sem transição. `GalleyReader(showTextPlaceholders: false)` desliga o esqueleto: a faixa mostra só o fundo até o texto chegar. Trocar o valor só repinta; os modos paginados o ignoram.
 
 ## Virar a página
 
@@ -55,6 +55,8 @@ await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
 `next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A lista traz todas as entradas do sumário do livro, inclusive as que o documento de navegação marca com o atributo `hidden` do HTML (a EPUB 3.3 pede isso no sumário do próprio leitor); `NavPoint.hidden` diz quais são, se o app quiser a lista curta que o livro mostra no conteúdo. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste ou rolagem, pelo toque ou pela acessibilidade) também vence: o salto é largado.
+
+No `ReadingMode.scroll`, um pedido do app para o arremesso em curso: `next`, `previous`, `goTo`, `goToSpine`, `goToTocEntry` e `showSearchHit`. O dedo que arrasta o texto vence o salto. O `showSpoken` não para a rolagem.
 
 No `ReadingMode.scroll`, `goTo` e `showSearchHit` aceitam um `alignment`: onde a linha pousa na área entre as barras do sistema, de 0 (o topo, o padrão) a 1 (a base). Fique com 0 nos lugares onde a leitura começa, como um marcador ou um capítulo; use perto de 1/3 num destaque, numa nota ou num resultado de busca, para o leitor ver o que vem antes:
 

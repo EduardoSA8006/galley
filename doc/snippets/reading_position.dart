@@ -7,12 +7,12 @@ import 'package:galley/galley.dart';
 StreamSubscription<ReaderEvent> savePosition(
   GalleyController controller,
   EpubBook book,
-  void Function(String fingerprint, String positionJson, double progress) store,
+  void Function(String fingerprint, String positionJson) store,
 ) {
   // #docregion save
   final subscription = controller.events.listen((event) {
-    if (event case PositionSettled(:final position, :final progress)) {
-      store(book.contentFingerprint, jsonEncode(position.toJson()), progress);
+    if (event case PositionSettled(:final position)) {
+      store(book.contentFingerprint, jsonEncode(position.toJson()));
     }
   });
   // #enddocregion save
@@ -48,18 +48,13 @@ String? currentPosition(GalleyController controller) {
 AppLifecycleListener savePositionOnPause(
   GalleyController controller,
   EpubBook book,
-  void Function(String fingerprint, String positionJson, double progress) store,
+  void Function(String fingerprint, String positionJson) store,
 ) {
   // #docregion flush
   void save() {
-    final state = controller.value;
-    final position = state.resumePosition;
+    final position = controller.value.resumePosition;
     if (position != null) {
-      store(
-        book.contentFingerprint,
-        jsonEncode(position.toJson()),
-        state.progress,
-      );
+      store(book.contentFingerprint, jsonEncode(position.toJson()));
     }
   }
 

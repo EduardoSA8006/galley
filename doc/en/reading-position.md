@@ -4,24 +4,24 @@
 
 A `DocumentPosition` points to a place in the book. Store it as JSON and pass it back to `open` to resume reading.
 
-Two values hold a position, for two different jobs. `controller.value.resumePosition` is the place to resume: the position requested on `open` or `goTo` until the reader moves, then the start of the page (in `scroll` mode, the top of the screen). It stays put when the page is repaginated, so a change of font or size never throws it back to a page start. Read on pause, it gives the current place; `PositionSettled` is the moment to save it. `controller.value.position` is what is on screen right now (the start of the page; in `scroll` mode, the top of the viewport), for display. Save `resumePosition` to resume reading; `position` is for display.
+Two values hold a position, for two different jobs. `controller.value.resumePosition` is the place to resume: the position requested on `open` or `goTo` until the reader moves, then the start of the page (in `scroll` mode, the top of the screen). It stays put when the page is repaginated, so a change of font or size never throws it back to a page start. In `scroll` mode, the text at the top of the screen also stays there; next to an image with text beside it, `resumePosition` can be the line of that text. Read on pause, it gives the current place; `PositionSettled` is the moment to save it. `controller.value.position` is what is on screen right now (the start of the page; in `scroll` mode, the top of the viewport), for display. Save `resumePosition` to resume reading; `position` is for display.
 
-After a `goTo` with an [`alignment`](reading.md#turning-pages), in `scroll` mode, the two differ until the reader moves: `resumePosition` is the requested position, and `position` is the top of the screen, above it. The height on the screen is not part of the position: opening the book at `resumePosition` puts the line at the top.
+After a `goTo` with an [`alignment`](reading.md#turning-pages), in `scroll` mode, the two differ until the reader moves: `resumePosition` is the requested position, and `position` is the top of the screen, above it. The same happens after any jump near the end of the book, where the scrolling stops before the line reaches the top. The height on the screen is not part of the position: opening the book at `resumePosition` puts the line at the top.
 
 ## Save
 
-Save on the `PositionSettled` event. It is emitted when the reading position comes to rest: at the end of a page turn, 200 ms after a scroll stops, and when a jump (`goTo`, a table-of-contents entry, speech reaching another page) lands. It carries the `position` to save and the `progress` of the book, from 0 to 1. Store the book's `contentFingerprint` with them, so a position is never applied to another edition.
+Save on the `PositionSettled` event. It is emitted when the reading position comes to rest: at the end of a page turn, 200 ms after a scroll stops, and when a jump (`goTo`, a table-of-contents entry, speech reaching another page) lands. It carries the `position` to save. Store the book's `contentFingerprint` with it, so a position is never applied to another edition.
 
 <!-- snippet: reading_position.dart#save -->
 ```dart
 final subscription = controller.events.listen((event) {
-  if (event case PositionSettled(:final position, :final progress)) {
-    store(book.contentFingerprint, jsonEncode(position.toJson()), progress);
+  if (event case PositionSettled(:final position)) {
+    store(book.contentFingerprint, jsonEncode(position.toJson()));
   }
 });
 ```
 
-`value.progress`, and the `progress` of the event, only count the whole book once its page estimate has arrived, soon after opening; before that they can read 0 in the middle of the book, or be far from the right value. To record how far the reader got, ask `progressOf`, which returns `null` until then:
+Do not store `value.progress`, or the `progress` of the event: they only count the whole book once its page estimate has arrived, soon after opening; before that they can read 0 in the middle of the book, or be far from the right value. To record how far the reader got, from 0 to 1, ask `progressOf`, which returns `null` until then:
 
 <!-- snippet: reading_position.dart#progress -->
 ```dart
@@ -41,19 +41,14 @@ It is the progress at the start of the page, so it does not reach 1 at the end o
 
 Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position. If the app writes to disk or to a server, debounce the writes in the app.
 
-Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
+Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment; for the progress, call the `save` of the snippet above too. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
 
 <!-- snippet: reading_position.dart#flush -->
 ```dart
 void save() {
-  final state = controller.value;
-  final position = state.resumePosition;
+  final position = controller.value.resumePosition;
   if (position != null) {
-    store(
-      book.contentFingerprint,
-      jsonEncode(position.toJson()),
-      state.progress,
-    );
+    store(book.contentFingerprint, jsonEncode(position.toJson()));
   }
 }
 

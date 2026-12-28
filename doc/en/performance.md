@@ -6,6 +6,8 @@
 
 Galley aims to spend at most 4 ms of work per frame on the UI isolate. Layout and the preparation of painting run in slices that fit that budget, so page turns, scrolling and theme changes keep up with the screen. While a requested page is not ready, the current one stays on screen; after about 300 ms, `isRepaginating` turns `true` (see [Reading](reading.md)).
 
+A chapter is laid out from its start. In `scroll` mode its text appears as soon as the reading position is ready, but opening a book, or jumping, deep inside a long chapter waits for everything before that point.
+
 ## The worker
 
 Each book open in a `GalleyController` has its own long-lived worker isolate. It reads the chapter files, matches the CSS, computes the styles and builds the layout boxes; the UI isolate receives them and lays out and paints the pages, in slices.
@@ -27,11 +29,11 @@ fl_dart_project_set_ui_thread_policy(
 
 Measured on a release Android build (arm64) that uses the full reader, built-in hyphenation patterns included:
 
-- **Worst case**, an app with nothing but a `Text` besides the reader: Galley adds about 2.9 MiB of installed code (the uncompressed `libapp.so`).
-- **A typical Material app** (`MaterialApp`, `Scaffold`, lists, dialogs, text fields), which already has most of the scrolling and gesture code the reader uses: about 2.5 MiB installed.
-- **Download** (the store compresses the APK): about 1 MiB in the worst case and about 0.93 MiB in the Material app.
+- **Worst case**, an app with nothing but a `Text` besides the reader: Galley adds about 3.4 MiB of installed code (the uncompressed `libapp.so`).
+- **A typical Material app** (`MaterialApp`, `Scaffold`, lists, dialogs, text fields), which already has most of the scrolling and gesture code the reader uses: about 3.1 MiB installed.
+- **Download** (the store compresses the APK): about 1.2 MiB in the worst case and about 1.1 MiB in the Material app.
 
-Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops symbol names and part of the stack-trace tables, which cuts Galley's share by roughly another 0.3–0.4 MiB.
+Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops symbol names and part of the stack-trace tables, which cuts Galley's share by roughly another 0.4 MiB.
 
 ## Hyphenation
 

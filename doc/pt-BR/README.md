@@ -13,4 +13,5 @@
 - [Diagnósticos e erros](diagnostics-and-errors.md): exceções, diagnósticos e avisos de terceiros.
 - [Desempenho](performance.md): orçamento por quadro, worker, apps Linux, tamanho do app e hifenização.
 - [Testes](testing.md): testes de widget com o leitor.
+- [Da 0.2 para a 0.3](migrating-to-0-3.md): o que mudar no seu app.
 - [Estabilidade da API](stability.md): o que pode mudar entre versões.
