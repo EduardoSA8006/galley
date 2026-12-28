@@ -20,7 +20,7 @@ Galley lays out and paints books itself, in pure Dart, straight onto Flutter's c
 - Selection, highlights, footnotes in the book's own style, and link handling.
 - Full-text search in the background, ignoring case and accents.
 - Sentences in reading order for text-to-speech, with the page following the voice.
-- Typed metadata and covers, plus `readInfo` for bookshelves with a stable JSON format: about @@MEDIR@@ ms per small book already in memory (300 books in @@MEDIR@@ ms on a GitHub Actions runner).
+- Typed metadata and covers, plus `readInfo` for bookshelves with a stable JSON format: about 0.1 ms per small book already in memory (300 books in 27 ms on a GitHub Actions runner).
 - Reading positions you can save as JSON and restore later.
 
 ## Quick start

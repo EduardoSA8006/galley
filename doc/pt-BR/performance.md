@@ -29,11 +29,11 @@ fl_dart_project_set_ui_thread_policy(
 
 Medido num build Android de release (arm64) que usa o leitor completo, padrões de hifenização embutidos incluídos:
 
-- **Pior caso**, um app que não tem nada além de um `Text` fora o leitor: o Galley acrescenta cerca de @@MEDIR@@ MiB de código instalado (o `libapp.so`, descomprimido).
-- **Um app Material típico** (`MaterialApp`, `Scaffold`, listas, diálogos, campos de texto), que já tem boa parte do código de rolagem e de gestos que o leitor usa: cerca de @@MEDIR@@ MiB instalados.
-- **Download** (a loja comprime o APK): cerca de @@MEDIR@@ MiB no pior caso e cerca de @@MEDIR@@ MiB no app Material.
+- **Pior caso**, um app que não tem nada além de um `Text` fora o leitor: o Galley acrescenta cerca de 3,4 MiB de código instalado (o `libapp.so`, descomprimido).
+- **Um app Material típico** (`MaterialApp`, `Scaffold`, listas, diálogos, campos de texto), que já tem boa parte do código de rolagem e de gestos que o leitor usa: cerca de 3,1 MiB instalados.
+- **Download** (a loja comprime o APK): cerca de 1,2 MiB no pior caso e cerca de 1,1 MiB no app Material.
 
-Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira os nomes de símbolos e parte das tabelas de stack trace, e reduz a parte do Galley em mais uns @@MEDIR@@ MiB.
+Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira os nomes de símbolos e parte das tabelas de stack trace, e reduz a parte do Galley em mais uns 0,4 MiB.
 
 ## Hifenização
 

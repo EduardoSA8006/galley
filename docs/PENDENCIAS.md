@@ -2868,6 +2868,10 @@ quebraria. Ficam de fora, por raros:
     `document/query-id-class`, +6,7%; #182 em `container/read-info-fonts-idpf`,
     +9,9%, com instruções em −0,07% e o `ab` local em −1,6%). Estudar repetir
     sozinho só o caso reprovado, noutra máquina, e reprovar se acusar de novo.
+  - **Tamanho do pacote perto do teto:** a 0.3.0 acrescenta 3,44 MiB ao
+    `libapp.so` do app mínimo (3,12 no app Material); o teto do `size` é
+    3,5 MiB. Medir o que cresceu antes de somar código na 0.4; tirar o
+    `package:xml` dos capítulos deve ajudar, a confirmar.
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,
     `timing` e integração. Vale cobrir: falhas ao pintar a página
     (`page_painter`, `galley_page`), CSS malformado (`@import`, `@charset` e

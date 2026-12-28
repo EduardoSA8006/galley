@@ -29,11 +29,11 @@ fl_dart_project_set_ui_thread_policy(
 
 Measured on a release Android build (arm64) that uses the full reader, built-in hyphenation patterns included:
 
-- **Worst case**, an app with nothing but a `Text` besides the reader: Galley adds about @@MEDIR@@ MiB of installed code (the uncompressed `libapp.so`).
-- **A typical Material app** (`MaterialApp`, `Scaffold`, lists, dialogs, text fields), which already has most of the scrolling and gesture code the reader uses: about @@MEDIR@@ MiB installed.
-- **Download** (the store compresses the APK): about @@MEDIR@@ MiB in the worst case and about @@MEDIR@@ MiB in the Material app.
+- **Worst case**, an app with nothing but a `Text` besides the reader: Galley adds about 3.4 MiB of installed code (the uncompressed `libapp.so`).
+- **A typical Material app** (`MaterialApp`, `Scaffold`, lists, dialogs, text fields), which already has most of the scrolling and gesture code the reader uses: about 3.1 MiB installed.
+- **Download** (the store compresses the APK): about 1.2 MiB in the worst case and about 1.1 MiB in the Material app.
 
-Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops symbol names and part of the stack-trace tables, which cuts Galley's share by roughly another @@MEDIR@@ MiB.
+Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops symbol names and part of the stack-trace tables, which cuts Galley's share by roughly another 0.4 MiB.
 
 ## Hyphenation
 
