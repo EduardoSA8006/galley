@@ -3,7 +3,23 @@ import 'dart:convert';
 /// Caminho resolvido dentro do zip, com o fragmento (sem `#`) se houver.
 typedef ResolvedHref = ({String path, String? fragment});
 
-final RegExp _scheme = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:');
+/// Se [s] começa com um esquema: `^[a-zA-Z][a-zA-Z0-9+.\-]*:`.
+///
+/// Lido à mão, como o resto da abertura do livro: compilar um regex no
+/// primeiro uso custa mais que ler os poucos caracteres dele.
+bool _hasScheme(String s) {
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    final letter = (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7A;
+    if (letter) continue;
+    if (i == 0) return false;
+    if (c == 0x3A) return true;
+    final other =
+        (c >= 0x30 && c <= 0x39) || c == 0x2B || c == 0x2D || c == 0x2E;
+    if (!other) return false;
+  }
+  return false;
+}
 
 /// Resolve [href] relativo ao arquivo [baseFilePath] (caminho na raiz do zip).
 ///
@@ -14,7 +30,7 @@ final RegExp _scheme = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:');
 /// (ou só fragmento) aponta para o próprio [baseFilePath]. O resultado nunca
 /// começa com `/`.
 ResolvedHref? resolveHref(String baseFilePath, String href) {
-  if (_scheme.hasMatch(href)) return null;
+  if (_hasScheme(href)) return null;
 
   String? fragment;
   var rest = href;

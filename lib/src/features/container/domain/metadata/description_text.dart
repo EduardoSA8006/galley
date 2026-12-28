@@ -1,3 +1,4 @@
+import '../../../../core/text/white_space.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../../../core/xml/xml_exception.dart';
@@ -266,7 +267,7 @@ class _Closer {
     while (k >= 0) {
       if (_nameAt(_s, k + 2, _name)) {
         var j = k + 2 + _name.length;
-        while (j < _s.length && _isRegExpSpace(_s.codeUnitAt(j))) {
+        while (j < _s.length && isRegExpSpace(_s.codeUnitAt(j))) {
           j++;
         }
         if (j < _s.length && _s.codeUnitAt(j) == _gt) {
@@ -299,7 +300,7 @@ String _closeVoidTags(String s) {
     if (afterName >= s.length) return -1;
     final next = s.codeUnitAt(afterName);
     var end = -1;
-    if (_isRegExpSpace(next)) {
+    if (isRegExpSpace(next)) {
       // `\s[^>]*?` só pode ir até o primeiro `>`; casa se não vier após `/`.
       final gt = nextGt.from(afterName + 1);
       if (gt >= 0 && s.codeUnitAt(gt - 1) != _slash) end = gt;
@@ -388,17 +389,3 @@ bool _wordBoundaryAfter(String s, int pos) {
       c == 0x5F;
   return !word;
 }
-
-/// `\s` de RegExp (ECMAScript): espaço em branco e terminadores de linha.
-bool _isRegExpSpace(int c) =>
-    (c >= 0x09 && c <= 0x0D) ||
-    c == 0x20 ||
-    c == 0xA0 ||
-    c == 0x1680 ||
-    (c >= 0x2000 && c <= 0x200A) ||
-    c == 0x2028 ||
-    c == 0x2029 ||
-    c == 0x202F ||
-    c == 0x205F ||
-    c == 0x3000 ||
-    c == 0xFEFF;

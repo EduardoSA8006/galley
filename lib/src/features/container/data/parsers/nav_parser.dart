@@ -1,6 +1,7 @@
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/text/white_space.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../../../core/xml/xml_exception.dart';
 import '../../../../core/xml/xml_parser.dart';
@@ -13,10 +14,8 @@ const String _opsNamespace = 'http://www.idpf.org/2007/ops';
 /// Profundidade máxima de aninhamento aceita em navegação.
 const int maxNavDepth = 64;
 
-final RegExp _blank = RegExp(r'[ \t\r\n\f]+');
-
 /// Colapsa espaços ASCII (preserva `&nbsp;`) e apara as pontas.
-String collapseNavText(String s) => s.replaceAll(_blank, ' ').trim();
+String collapseNavText(String s) => collapseHtmlSpace(s).trim();
 
 /// Converte um [href] em `(path, fragment)` ou `null` (externo/inválido).
 ResolvedHref? resolveNavHref(String basePath, String? href) {
@@ -196,7 +195,7 @@ List<String> _typeTokens(XmlElement e) {
   for (final a in e.attributes) {
     if (a.name.local != 'type') continue;
     if (a.name.namespaceUri == _opsNamespace || a.name.prefix == 'epub') {
-      return a.value.split(_blank).where((t) => t.isNotEmpty).toList();
+      return splitHtmlSpace(a.value);
     }
   }
   return const [];
