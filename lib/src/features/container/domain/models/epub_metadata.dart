@@ -167,7 +167,7 @@ final class EpubMetadata {
     }
     return [
       for (final c in contributors)
-        if (c.roles.contains('aut')) c,
+        if (c.hasRole('aut')) c,
     ];
   }());
 
