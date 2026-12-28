@@ -2098,13 +2098,10 @@ Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
 `isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
 que ficou de fora:
 
-- **Alinhamento do alvo (0.3.0):** `goTo(..., alignment:)` e
-  `showSearchHit(..., alignment:)`, como no `Scrollable.ensureVisible`
-  (desenho e casos de borda na avaliação da issue #88). A conta já
-  está num lugar só (`scrollLanding`, usado pelo `_takeJump` da vista e
-  pelo `_scrollView` da sessão); falta o limite ao topo do capítulo, o
-  atalho "mesma faixa" de `_toward` passando pela espera da #42 e o texto
-  do contrato do `resumePosition`.
+- **Guia de migração 0.2 → 0.3 (no lançamento):** o guia ainda não existe;
+  ao escrevê-lo, citar o `alignment` novo de `goTo` e `showSearchHit`: quem
+  implementa ou estende o `GalleyController` (um falso de teste) precisa
+  acrescentá-lo.
 - **Paginado e lado a lado desenham sob a barra (0.3.0, "Changed"):** a 1ª
   linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
   48 px a cobre (confirmado no teste "paginado (documentado)" do

@@ -33,7 +33,7 @@ controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 `GalleyReader` paints edge to edge. Apps that draw behind the system bars (edge-to-edge, the default on Android 15+) have two options:
 
 - Wrap the reader in a `SafeArea`. This works in every mode: the text stays out of the bars, and the area behind them shows the app's background.
-- Leave the reader edge to edge. In `ReadingMode.scroll` the reader reads `MediaQuery.paddingOf(context)`: the text scrolls under the bars, but a jump (`goTo`, a table of contents entry, a search hit, speech) lands its line just below the top bar, `position` and `resumePosition` are the first line below it, and text under the top or bottom bar does not count as on screen. The top margin of the first chapter is still measured from the edge. The paged modes ignore the padding: their first line sits at `margins.top`, under a tall status bar, so use margins large enough for the bars.
+- Leave the reader edge to edge. In `ReadingMode.scroll` the reader reads `MediaQuery.paddingOf(context)`: the text scrolls under the bars, but a jump (`goTo`, a table of contents entry, a search hit, speech) lands its line just below the top bar (or lower, with [`alignment`](#turning-pages)), `position` and `resumePosition` are the first line below it, and text under the top or bottom bar does not count as on screen. The top margin of the first chapter is still measured from the edge. The paged modes ignore the padding: their first line sits at `margins.top`, under a tall status bar, so use margins large enough for the bars.
 
 Horizontal insets (a cutout in landscape) are not applied in any mode. Keep app bars that show and hide out of the reader's `MediaQuery` padding: the reading position would be refined each time they toggle.
 
@@ -55,6 +55,16 @@ await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
 `next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The list keeps every entry of the book's table of contents, including those the navigation document marks with the HTML `hidden` attribute (as EPUB 3.3 requires for a reader's own table of contents); `NavPoint.hidden` tells which, should the app want the shorter list the book shows in its content. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
+
+In `ReadingMode.scroll`, `goTo` and `showSearchHit` take an `alignment`: where the line lands in the area between the system bars, from 0 (the top, the default) to 1 (the bottom). Keep 0 for places where reading starts, such as a bookmark or a chapter; use about 1/3 for a highlight, a note or a search result, so that the reader sees what comes before it:
+
+<!-- snippet: reading.dart#alignment -->
+```dart
+// A third of the way down the screen, with the text before it in view.
+await controller.goTo(highlight, alignment: 1 / 3);
+```
+
+The paged modes show the page of the position and ignore `alignment`. The line lands higher near the start of a chapter, since the jump shows nothing of the chapter before, and lower near the end of the book, where the scrolling stops. It keeps its height when the font, the margins or the screen size changes, until the reader moves.
 
 ## Page number and progress
 

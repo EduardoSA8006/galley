@@ -2105,9 +2105,12 @@ void main() {
       DocumentPosition target,
       PageKey key, {
       double cover = 0,
+      double alignment = 0,
     }) async {
       var done = false;
-      final f = h.controller.goTo(target).whenComplete(() => done = true);
+      final f = h.controller
+          .goTo(target, alignment: alignment)
+          .whenComplete(() => done = true);
       var blank = 0;
       var shown = 0;
       var complete = false;
@@ -2259,6 +2262,46 @@ void main() {
       expect(sliver(tester).visibleStrips, [PageKey(2, last - 1, g), key]);
       await _close(tester, h);
     });
+
+    for (final a in [1 / 3, 0.5, 1.0]) {
+      testWidgets('alinhamento $a (#88): outro capítulo, faixa vizinha e a '
+          'da tela: 0 quadros em branco', (tester) async {
+        // A vista inteira, com a altura da faixa (a tela padrão a cortaria).
+        tester.view
+          ..physicalSize = const Size(800, 800)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final book = await _book(tester, lines: 300);
+        final h = await _open(tester, book);
+        final p = _paginator(h);
+        final g = _gen(h);
+        final first = p.index.firstPageOfChapter(1);
+        for (final (name, local, offset) in [
+          ('outro capítulo', 5, 3),
+          ('a da tela', 5, 260),
+          ('vizinha', 6, 3),
+          ('longe, no mesmo capítulo', 2, 3),
+        ]) {
+          final s = p.positionOf(first + local);
+          final target = DocumentPosition(1, s.node, s.offset + offset);
+          final key = PageKey(1, local, g);
+          expect(
+            await blankFrames(tester, h, target, key, alignment: a),
+            0,
+            reason: name,
+          );
+          if (offset == 3) {
+            // Controle: a faixa de cima entrou na tela.
+            expect(
+              sliver(tester).visibleStrips.first,
+              PageKey(1, local - 1, g),
+              reason: name,
+            );
+          }
+        }
+        await _close(tester, h);
+      });
+    }
 
     testWidgets('com a barra de status (#88): alvo na 1ª linha de uma faixa, '
         'a faixa de cima entra na tela, 0 quadros em branco', (tester) async {
@@ -3938,6 +3981,27 @@ void main() {
       final h = await _open(tester, book, at: at(7), faults: plan);
       plan.crashOn(1, times: 2);
       await h.run(() => h.controller.goTo(at(1, 5, 3)));
+      await _rest(tester, h);
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(h.currentPage, block);
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles.map((e) => e.position), [at(1, 5, 3)]);
+      // A faixa de cima, a menos de 1e-9 px da tela, não está na vista (nem
+      // na semântica dela).
+      expect(sliver(tester).visibleStrips, [block]);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo para um lugar do capítulo que caiu depois de paginado: '
+        'com alinhamento, o aviso no topo', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(at(1, 5, 3), alignment: 0.5));
       await _rest(tester, h);
       final block = PageKey(1, 0, _gen(h));
       expect(_content(h, block).unavailableSpine, 1);

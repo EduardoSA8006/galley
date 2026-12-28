@@ -95,8 +95,10 @@ Um capítulo que não pode ser lido não para a busca. `summary.skippedChapters`
 
 <!-- snippet: search.dart#show -->
 ```dart
-await controller.showSearchHit(hit);
+await controller.showSearchHit(hit, alignment: 1 / 3);
 ```
+
+No modo `scroll`, o [`alignment`](reading.md#virar-a-página) diz em que altura da tela o resultado pousa; sem ele, pousa no topo. Um resultado já à vista não se move.
 
 Quando o usuário fecha a busca:
 

@@ -95,8 +95,10 @@ A chapter that cannot be read does not stop the search. `summary.skippedChapters
 
 <!-- snippet: search.dart#show -->
 ```dart
-await controller.showSearchHit(hit);
+await controller.showSearchHit(hit, alignment: 1 / 3);
 ```
+
+In `scroll` mode, [`alignment`](reading.md#turning-pages) sets how far down the screen the result lands; without it, the result lands at the top. A result already in view does not move.
 
 When the user closes the search:
 
