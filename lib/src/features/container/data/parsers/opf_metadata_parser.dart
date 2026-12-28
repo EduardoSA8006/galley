@@ -1,6 +1,7 @@
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/text/white_space.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../domain/metadata/identifier_view.dart';
 import '../../domain/metadata/language_tag.dart';
@@ -28,9 +29,7 @@ EpubVersion parseEpubVersion(XmlElement package, DiagnosticSink sink) {
   final hasNav = package.descendantElements.any(
     (e) =>
         isOpfElement(e, 'item') &&
-        (e.getAttribute('properties') ?? '')
-            .split(RegExp(r'\s+'))
-            .contains('nav'),
+        splitProperties(e.getAttribute('properties')).contains('nav'),
   );
   sink.report(
     Diagnostic(
@@ -470,10 +469,8 @@ Set<String> _missingIds(XmlElement metadata, Set<String> targets) {
   return missing;
 }
 
-final RegExp _spaces = RegExp(r'\s+');
-
 /// Texto de uma linha: espaço colapsado e trim.
-String _line(String text) => text.trim().replaceAll(_spaces, ' ');
+String _line(String text) => collapseRegExpSpace(text.trim());
 
 /// Texto de uma linha do elemento, ou `null` se vazio.
 String? _lineOf(XmlElement e) {
