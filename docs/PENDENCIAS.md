@@ -102,10 +102,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
   `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
   processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
-  `epub_plus` 3,7 M. Em 2026-12-24, sem o parser do `package:xml`: Galley
-  2,86 e 3,14 M, `epub_plus` 3,88 M; o tempo ainda não foi medido de novo. Do
-  que resta, a compilação de regex no primeiro uso é a próxima (PR 6 do
-  tokenizador).
+  `epub_plus` 3,7 M. Em 2026-12-24, sem o parser do `package:xml` e com os
+  regex do primeiro uso lidos à mão: Galley 2,61 M nos dois livros, `epub_plus`
+  3,88 M. **Falta o tempo de parede**, que é o critério de aceite (abaixo do
+  `epub_plus` nos dois livros, duas vezes, com a máquina quieta):
+  `cd benchmark && dart run tool/cold_open.dart --metric time --runs 200
+  --wait-quiet 15`.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
