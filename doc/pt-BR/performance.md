@@ -6,6 +6,8 @@
 
 O Galley procura gastar no máximo 4 ms de trabalho por quadro no isolate da interface. O layout e a preparação da pintura rodam em fatias que cabem nesse orçamento, para que viradas de página, rolagem e troca de tema acompanhem a tela. Enquanto a página pedida não fica pronta, a atual continua na tela; depois de uns 300 ms, `isRepaginating` vira `true` (veja [Leitura](reading.md)).
 
+Um capítulo é posto desde o começo. No modo `scroll`, o texto aparece assim que a posição de leitura está pronta, mas abrir um livro, ou saltar, no fundo de um capítulo longo espera tudo o que vem antes desse ponto.
+
 ## O worker
 
 Cada livro aberto num `GalleyController` tem o seu próprio isolate de longa duração, o worker. Ele lê os arquivos dos capítulos, casa o CSS, calcula os estilos e monta as caixas de layout; o isolate da interface as recebe e pagina e pinta as páginas, em fatias.
@@ -27,11 +29,11 @@ fl_dart_project_set_ui_thread_policy(
 
 Medido num build Android de release (arm64) que usa o leitor completo, padrões de hifenização embutidos incluídos:
 
-- **Pior caso**, um app que não tem nada além de um `Text` fora o leitor: o Galley acrescenta cerca de 2,9 MiB de código instalado (o `libapp.so`, descomprimido).
-- **Um app Material típico** (`MaterialApp`, `Scaffold`, listas, diálogos, campos de texto), que já tem boa parte do código de rolagem e de gestos que o leitor usa: cerca de 2,5 MiB instalados.
-- **Download** (a loja comprime o APK): cerca de 1 MiB no pior caso e cerca de 0,93 MiB no app Material.
+- **Pior caso**, um app que não tem nada além de um `Text` fora o leitor: o Galley acrescenta cerca de @@MEDIR@@ MiB de código instalado (o `libapp.so`, descomprimido).
+- **Um app Material típico** (`MaterialApp`, `Scaffold`, listas, diálogos, campos de texto), que já tem boa parte do código de rolagem e de gestos que o leitor usa: cerca de @@MEDIR@@ MiB instalados.
+- **Download** (a loja comprime o APK): cerca de @@MEDIR@@ MiB no pior caso e cerca de @@MEDIR@@ MiB no app Material.
 
-Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira os nomes de símbolos e parte das tabelas de stack trace, e reduz a parte do Galley em mais uns 0,3–0,4 MiB.
+Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira os nomes de símbolos e parte das tabelas de stack trace, e reduz a parte do Galley em mais uns @@MEDIR@@ MiB.
 
 ## Hifenização
 

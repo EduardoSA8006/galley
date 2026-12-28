@@ -104,8 +104,9 @@ class GalleyReader extends StatefulWidget {
   final bool enableSelection;
 
   /// Whether, in scroll mode, a strip whose text is not painted yet shows
-  /// placeholder bars where its lines will be (and generic bars over chapters
-  /// not laid out yet), instead of the plain page background.
+  /// placeholder bars where its lines will be (and generic bars over the
+  /// text not laid out yet: a chapter, or the rest of one), instead of the
+  /// plain page background.
   ///
   /// Paged modes ignore it.
   final bool showTextPlaceholders;

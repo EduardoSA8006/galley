@@ -13,4 +13,5 @@
 - [Diagnostics and errors](diagnostics-and-errors.md): exceptions, diagnostics and third-party notices.
 - [Performance](performance.md): frame budget, worker, Linux apps, app size and hyphenation.
 - [Testing](testing.md): widget tests with the reader.
+- [From 0.2 to 0.3](migrating-to-0-3.md): what to change in your app.
 - [API stability](stability.md): what can change between versions.

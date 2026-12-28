@@ -6,10 +6,11 @@ O Galley está em beta (0.x). Esta página diz o que pode mudar entre versões e
 
 ## Versões
 
-- Mudanças incompatíveis só chegam numa versão menor (0.2 → 0.3) e sempre aparecem no [changelog](../../CHANGELOG.md).
-- As versões de correção (0.2.0 → 0.2.1) só trazem correções.
+- Mudanças incompatíveis só chegam numa versão menor (0.3 → 0.4) e sempre aparecem no [changelog](../../CHANGELOG.md).
+- As versões de correção (0.3.0 → 0.3.1) só trazem correções.
+- Só a versão menor mais nova recebe correções: hoje, a 0.3.x. Uma 0.2.6 só sairia para algo grave. As versões 0.2.x já publicadas continuam disponíveis.
 
-Uma dependência `galley: ^0.2.0` aceita só versões 0.2.x, então nunca pega sozinha uma mudança incompatível.
+Uma dependência `galley: ^0.3.0` aceita só versões 0.3.x, então nunca pega sozinha uma mudança incompatível. Para sair da 0.2, veja [Da 0.2 para a 0.3](migrating-to-0-3.md).
 
 ## APIs experimentais
 

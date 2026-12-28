@@ -20,7 +20,7 @@ O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto
 - Seleção, destaques, notas de rodapé no estilo do próprio livro e tratamento de links.
 - Busca no livro inteiro em segundo plano, ignorando caixa e acentos.
 - Frases em ordem de leitura para leitura em voz alta, com a página acompanhando a voz.
-- Metadados tipados e capas, além de um `readInfo` para estantes, com formato JSON estável: cerca de 0,2 ms por livro pequeno já na memória (300 livros em 58 ms num runner do GitHub Actions).
+- Metadados tipados e capas, além de um `readInfo` para estantes, com formato JSON estável: cerca de @@MEDIR@@ ms por livro pequeno já na memória (300 livros em @@MEDIR@@ ms num runner do GitHub Actions).
 - Posições de leitura que se salvam em JSON e se restauram depois.
 
 ## Começo rápido
@@ -74,7 +74,7 @@ Android, iOS, Linux, macOS e Windows. Web não é suportada. O Galley lê livros
 
 ## Estado
 
-Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.2 → 0.3), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.dudualves.com/docs/pt-BR/stability/).
+Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.3 → 0.4), sempre listadas no changelog. Só a 0.3.x recebe correções; uma 0.2.6 só sairia para algo grave. Vem da 0.2? Veja [Da 0.2 para a 0.3](https://galley.dudualves.com/docs/pt-BR/migrating-to-0-3/) e a [política de estabilidade](https://galley.dudualves.com/docs/pt-BR/stability/).
 
 ## Links
 

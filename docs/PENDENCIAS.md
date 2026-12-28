@@ -370,7 +370,7 @@ Paginação, janela e rolagem:
   quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
   do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
-- **Abrir no meio de um capítulo pagina do começo até o alvo** (#111).
+- **Abrir no meio de um capítulo pagina do começo até o alvo** (#172).
   Retomar a leitura, seguir uma âncora do sumário ou um resultado de busca num
   capítulo ainda não paginado mede todos os parágrafos anteriores ao alvo: 805
   medições no meio de 1.600 parágrafos, contra 7 no começo, com ou sem margem
@@ -1407,12 +1407,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   trechos mesmo quando falta 1, pois os pedidos vão para a fila todos de uma
   vez. Pedir um por vez custaria uma ida e volta por capítulo. O custo só
   aparece quando o teto é atingido.
-- **Queda não fatal do worker durante a busca:** o capítulo em curso volta
-  vazio e a busca perde resultados em silêncio; repetir arrisca a segunda
-  queda. Já documentado no dartdoc de `GalleySearch` e `SearchSummary`.
-  Opções: reenviar uma vez o pedido perdido quando a queda veio de outro
-  pedido, ou marcar o resumo (`incomplete`, muda a API: decisão do
-  usuário).
 - **`SentenceReader` e capítulo que não carrega:** a falha sai no `next()` e
   se repete no mesmo capítulo (já documentado no `next()`). A exceção pode
   não dizer qual spine falhou. Alternativa mais coerente com "capítulo sem
@@ -1668,14 +1662,14 @@ código escrito à mão em `lib/` (fora tabelas de hifenização, linhas em
 branco e comentários).
 
 - **Dividir `layout/domain/block_layout.dart` (depois da 0.2.0):** o arquivo
-  tem ~254 KB e 7.133 linhas (só a classe `FlowLayouter` tem ~6,3 mil) e é o
+  tem 9.490 linhas (só a classe `FlowLayouter` tem ~6,3 mil) e é o
   caminho quente onde está o custo de instruções da 7a. Separar as
   responsabilidades por assunto (blocos, floats, margens, listas, tabelas,
   parágrafos, fragmentação, quebras) em arquivos `part` com extensões
   privadas. Reorganização pura, sem mudança de comportamento, validada pelo
   gate de instruções do benchmark. Decidido pelo mantenedor: fazer depois da
   0.2.0.
-- **`reader/presentation/reader_session.dart` (~2,1 mil linhas) e
+- **`reader/presentation/reader_session.dart` (~3,8 mil linhas) e
   `galley_paged_view.dart`:** cresceram com a seleção, os links, as notas e
   as regras de toque. Extrair o roteamento de toques para um componente com a
   tabela de prioridades explícita (seleção → alças → link/nota → destaque →
@@ -2035,52 +2029,22 @@ Annotation, `@experimental`) feitos.
 ### #50
 
 - **`<a id>` vazio no fim da seção pousa no topo da última faixa:** sem
-  conteúdo depois dele no capítulo, `_lineRects` não acha linha e o salto
-  cai no topo da última faixa; `_topAt` então troca a âncora pelo texto do
-  topo (pedido `(1,139,0)`, `resumePosition` `(1,128,0)`). Já existia
-  antes da correção da #50. Ideia: tratar "depois de todo o conteúdo do
-  capítulo" em `_takeJump` e `_topAt` (`galley_scroll_view.dart`, perto do
-  `_leads` no `_takeJump`), como o caso de antes de todo o conteúdo.
-- **`_leads` depende de `pageOf` com o capítulo completo:** hoje o salto só
-  sai com o capítulo exato (`isExact`/`countOf`), então `pageOf` responde.
-  Se um dia o salto deixar de exigir capítulo exato, revisar `_leads` (com
-  `pageOf` nulo ele diz "não" e o começo da seção volta a trocar a âncora).
+  conteúdo depois dele no capítulo, o salto não acha linha e cai no topo da
+  última faixa. O `resumePosition` já fica no lugar pedido (#88); falta o
+  pouso. Ideia: tratar "depois de todo o conteúdo do capítulo" em
+  `_landing` (`galley_scroll_view.dart`), como o caso de antes de todo o
+  conteúdo.
 
 ### #52
 
-- **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
-  página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
-  numa única fatia do worker. A maior parte do pico era outra coisa: acima
-  de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
-  o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
-  `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
-  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
-  (`MemoryWindow.batch`, depois a contagem de referências por parágrafo:
-  soltar uma página custa os parágrafos dela; testes no
-  `memory_window_batch_test` e no `reading_modes_test`); capítulo
-  sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
-  5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
-  ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
-  inteiro, na abertura e em qualquer salto para capítulo ainda não
-  paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
-  rolagem ou um `FlowPage` parcial). **Fechado no PR 6 (fluidez da
-  rolagem):** com o portão parado (seção do portão da fluidez, decisão de
-  2026-12-18), o PR 6 sai sem faixas parciais: o capítulo seguinte é
-  montado antes da borda, de fundo em repouso e urgente perto dela, e a
-  meta 2 da spec (fronteira de capítulo: ≤ 2 quadros sem faixa, 0 com
-  *fundo*) vale só para capítulos curtos (até ~15.000 palavras). As faixas
-  parciais vão com a montagem especulativa da 0.3.0, que terá spec própria.
-- **Arremesso rumo à borda de um capítulo longo (medido no fechamento do
-  PR 6, 2026-12-21):** o bench `fluidez/fling` com a borda medida de fato
-  mostra, antes e depois do PR 6, até 124 quadros sem faixa e uma tela
-  inteira vazia (720 px) num arremesso que chega ao seguinte de 60.000
-  palavras: ele leva ~2,5 s para ser posto e o horizonte urgente é
-  |v|·0,7 s. Limite do desenho; resolve com as faixas parciais da 0.3.0.
-  Parado perto da borda, o seguinte é posto em ~3 s (antes: nunca).
+- **Arremesso rumo à borda de um capítulo longo:** antes das faixas parciais
+  (#171), o `fluidez/fling` mostrava até 124 quadros sem faixa ao chegar a um
+  capítulo de 60.000 palavras. Falta medir de novo, no PC e em aparelho.
 - **Pouso do `goTo` sobrescreve a rolagem do usuário (pré-existente):** o
   `goTo` termina antes de a vista pousar (o pouso espera o conteúdo da
   faixa por alguns quadros); uma rolagem nesse intervalo é desfeita pelo
-  pouso. "O usuário vence" só vale com o pedido ainda pendente na sessão.
+  pouso (repetido em 2026-12-27). "O usuário vence" só vale com o pedido
+  ainda pendente na sessão.
   Era o que fazia o bench da fronteira medir o começo do capítulo.
 - **Anterior inteiro na fila urgente (pré-existente):** na rolagem, com a
   leitura no começo de um capítulo, `kPriorityPagesBehind` põe primeiro o
@@ -2089,7 +2053,7 @@ Annotation, `@experimental`) feitos.
 
 ### #88
 
-Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
+Corrigido: na rolagem, o salto pousa abaixo do recuo de cima do
 `MediaQuery.paddingOf`, o topo visível é sondado abaixo dele e o
 `isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
 que ficou de fora:
@@ -2117,11 +2081,7 @@ que ficou de fora:
     ele (já era assim);
   - se a barra do sistema some ou aparece sem gesto, a linha guardada conta do
     recuo antigo: a próxima troca anda a diferença entre os dois.
-- **Guia de migração 0.2 → 0.3 (no lançamento):** o guia ainda não existe;
-  ao escrevê-lo, citar o `alignment` novo de `goTo` e `showSearchHit`: quem
-  implementa ou estende o `GalleyController` (um falso de teste) precisa
-  acrescentá-lo.
-- **Paginado e lado a lado desenham sob a barra (0.3.0, "Changed"):** a 1ª
+- **Paginado e lado a lado desenham sob a barra:** a 1ª
   linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
   48 px a cobre (confirmado no teste "paginado (documentado)" do
   `galley_scroll_view_test`). Hoje só documentado (`SafeArea` ou margens
@@ -2144,7 +2104,7 @@ que ficou de fora:
   altura dela ao `padding.top` do corpo). Uma barra que aparece e some (a
   do exemplo) não deve ir para o padding: a sonda muda a cada troca e a
   posição se refina (sem `PositionSettled` nem movimento). Para ela, o
-  alinhamento da 0.3.0 resolve (pousar a 1/3 tira o alvo de baixo de uma
+  `alignment` do `goTo` resolve (pousar a 1/3 tira o alvo de baixo de uma
   barra de 56 px). Um parâmetro próprio de recuo no `GalleyReader` não vale
   agora; só se aparecer pedido.
 - **Faixa de cima de um capítulo ainda estimado sob a barra:** um salto ao
@@ -2314,31 +2274,11 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
 - **Primeira publicação:** conferir o primeiro deploy do `site.yml`, `/` e
   `/pt-BR/` no domínio e o Lighthouse em produção.
 
-## Antes da primeira publicação no pub.dev
+## Adiado desde a 0.1.0
 
-O que segue é do mantenedor ou ficou para depois da 0.1.0.
-
-- **Fica com o mantenedor** (ordem do spec da beta, §10):
-  - **DNS:** `CNAME galley` → `eduardosa8006.github.io` no domínio
-    `dudualves.com`.
-  - **GitHub Pages:** Settings → Pages, fonte "GitHub Actions", domínio
-    `galley.dudualves.com` com HTTPS obrigatório (e a regra de branch
-    do ambiente `github-pages`); conferir o primeiro deploy do `site.yml`.
-  - **`DOCS_SITE_LIVE=true`** quando
-    `https://galley.dudualves.com/docs/manifest.json` responder pelo
-    domínio próprio, com HTTPS.
-  - **Publisher:** verificação do domínio no Google Search Console e criação
-    do *verified publisher* no pub.dev.
-  - **Contato do código de conduta** (hoje o `CODE_OF_CONDUCT.md` aponta
-    para o GitHub do mantenedor).
-  - **Publicar**, com o site no ar (o pana confere o `homepage`): merge do
-    PR; `flutter pub publish` pela conta pessoal; transferir para o
-    publisher (aba Admin); tag `v0.1.0` e release no GitHub. Publicar é quase
-    permanente: não dá para apagar uma versão, só retirá-la em até 7 dias ou
-    marcar o pacote como descontinuado.
-  - **Repositório no GitHub:** descrição, topics e social preview
-    (`doc/logo/galley-social-preview.png`).
-- **Adiado para 0.2+ (aditivos):**
+- **Contato do código de conduta** (do mantenedor): o `CODE_OF_CONDUCT.md`
+  aponta para o perfil do GitHub.
+- **API, só acrescenta:**
   - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
     corrente no sumário exige comparar `href` à mão);
   - não há API para achar a chamada de nota nem os links de uma página (o
@@ -2352,31 +2292,16 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
   - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
     estado e trata sobreposição e ids obsoletos;
   - `fontFamily` genérica (`'serif'`) não verificada visualmente.
-- **Adiado (metadados do pacote e publicação):**
-  - **`xml` 7.x:** ver "Dependem de upstream". Ao migrar, depender da versão
-    hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
-    dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
-  - **`documentation:`** no `pubspec`
-    (`https://galley.dudualves.com/docs/en/`), numa versão seguinte,
-    com o site no ar.
-  - **`screenshots:`** quando houver captura do exemplo (PNG/WebP,
-    < 4 MB) com `description`.
-  - **Publicação automática** pelo GitHub Actions com OIDC, disparada por
-    tag, sem token guardado.
-- **Plano de publicação** (decisão do usuário, 2026-12-01):
-  1. SP7 (concluído: 7a e 7b).
-  2. Publicar a 0.1.0 no pub.dev, com a política de estabilidade 0.x
-     (guia `stability`), dartdoc e guias prontos (preparada na branch
-     `chore/beta-0.1.0`).
-  3. Migrar o readlivra para validar a API em uso real, corrigindo os
-     atritos com liberdade de quebrar compatibilidade.
-  4. Fechamento da 1.0: comparação de render (FPS, abertura, memória)
-     contra os concorrentes, de preferência em aparelho físico; decisão do
-     tamanho do APK; ajustes de API; o que congela na 1.0 e o que segue
-     `@experimental` (`PageOverlay`, `PageGeometry`).
-  5. 1.0 com a API congelada e o gate contra concorrentes ligado (spec de
-     arquitetura §6 e §8: 1.0 = SP1–7 com os benchmarks verdes para texto
-     corrido).
+- **`xml` 7.x:** ver "Dependem de upstream". Ao migrar, depender da versão
+  hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
+  dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
+- **`documentation:`** no `pubspec` (`https://galley.dudualves.com/docs/en/`).
+- **Fechamento da 1.0** (decisão do usuário, 2026-12-01): validar a API no
+  readlivra; comparação de render (FPS, abertura, memória) contra os
+  concorrentes, de preferência em aparelho físico; decisão do tamanho do APK;
+  o que congela e o que segue `@experimental` (`PageOverlay`,
+  `PageGeometry`). Depois, 1.0 com a API congelada e o gate contra
+  concorrentes ligado (spec de arquitetura §6 e §8).
 
 ## Motor — bidi das linhas remontadas (defeito 1, 2026-12-09)
 
@@ -2502,7 +2427,7 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
   custo (ex.: pausar o fundo com o app oculto).
 - Esqueleto da rolagem (PR 4): no modo paginado não há esqueleto
-  (`showTextPlaceholders` é ignorado ali); candidato da 0.3.0.
+  (`showTextPlaceholders` é ignorado ali); não entrou na 0.3.0.
 - Esqueleto genérico em RTL: a direção das barras vem só do
   `page-progression-direction` do livro. Um livro RTL sem essa propriedade
   (ou com o idioma dizendo outra coisa) mostra as barras coladas à esquerda
@@ -2522,8 +2447,8 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
 
 ## Worker resiliente (0.2.4)
 
-- **Vigia por tiques (abordagem B da spec do worker resiliente), para a
-  0.3.0:** o worker mandaria um tique a cada ~50 ms pelo `SendPort`, e a
+- **Vigia por tiques (abordagem B da spec do worker resiliente), não
+  entrou na 0.3.0:** o worker mandaria um tique a cada ~50 ms pelo `SendPort`, e a
   supervisão mataria só quem para de dar sinal, sem prazo fixo por pedido.
   Distingue laço infinito de trabalho lento, mas custa mensagens e mexe no
   laço do worker. A 0.2.4 usa o prazo por pedido (15 s + 4 s/MiB, teto de
@@ -2668,7 +2593,7 @@ renderizar não pode sentir nada:
   pode existir sempre; não tira nada de ninguém.
 - Evento que **toma um gesto** (toque longo em imagem, tabela ou link, que
   hoje inicia seleção) só age se o app pedir, ex.:
-  `GalleyReader(longPressTargets: {LongPressTarget.image, ...})`. Sem isso,
+  `GalleyReader(longPressTargets: {LongPressTarget.link})`. Sem isso,
   o toque longo segue selecionando.
 - Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
   (`load()`), nada retido antes.
@@ -2697,19 +2622,10 @@ renderizar não pode sentir nada:
   spec 2026-12-24-galley-030-toque-longo-link-design.md). Falta:
   - conferir em aparelho o toque longo em Android e iOS e a ação pelo TalkBack
     e pelo VoiceOver, antes do release da 0.3.0;
-  - a linha do `switch` exaustivo sobre `ReaderEvent` no guia de migração
-    0.2 → 0.3, que ainda não existe;
   - depois da 0.3.0: prévia do destino de um link comum (o mesmo fragmento das
     notas, sem saltar) e botão direito do mouse.
-- **`BookEndReached`**: emitido uma vez ao chegar à última página/fim da
-  rolagem (para "próximo volume", avaliação, marcar como lido). Dá para
-  derivar de `PageChanged`, mas todo app refaz a conta e erra com a
-  numeração ainda estimada.
-- Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
-  com `position.spine` basta (provável: basta; só documentar o padrão).
-
-**Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
-mostra a receita com `PageChanged` e `position`). `LinkLongPressed`.
+`BookEndReached` entrou. `ChapterChanged` foi dispensado: o guia mostra a
+receita com `PageChanged` e `position`.
 
 ## Vista da tabela ampliada (0.3.0, PRs 6a e 6b)
 
@@ -2728,8 +2644,8 @@ Limites conhecidos do `GalleyTableView`:
   1.800, menos de 16 ms e cerca de 2 s, quase tudo espera entre quadros (fatias
   de 4 ms). A unidade é a que passa o capítulo inteiro ao cortador de faixas
   (`drainTo` e `StripCutter`; medido antes dele, com `_emitPage` e `_strips`),
-  a mesma do leitor na rolagem contínua, e cresce na proporção do tamanho. O
-  R2/R3 da rolagem progressiva pode resolver. O número 3.000 é estimado, e falta medir em celular. Enquanto
+  a mesma do leitor na rolagem contínua, e cresce na proporção do tamanho. A
+  montagem em partes da rolagem (#171) pode ter mudado isso: medir de novo. O número 3.000 é estimado, e falta medir em celular. Enquanto
   espera, a vista mostra o `placeholder` do app (sem ele, um indicador) e pode
   ser fechada.
 - **Célula com dezenas de milhares de palavras:** a medida é uma caixa de texto
@@ -2759,14 +2675,11 @@ ruby e sem chamada) já entraram.
   - A borda de `<table border>` é um cinza fixo, também com tema do leitor. Um
     tema próprio de fundo cinza médio pode escondê-la.
   - `cellpadding` e `cellspacing` em `%` são ignorados (a norma lê `50%` como 50).
-  - Com `cellpadding="0"`, colunas vizinhas podem ficar encostadas em livros que
-    as separam por `padding` lateral num `span`, que o Galley não aplica em
-    texto em linha (PG 46711).
 - **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
 - **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
 - **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
 - **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
-- **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
+- **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageActivated`. Fonte: `epub-formatos.md`, ideia B.
 - Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
 
 ## Progresso e capítulo de uma posição (#39)
@@ -2792,16 +2705,16 @@ ruby e sem chamada) já entraram.
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
 Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livros
-únicos (20 do corpus público, 300 do Project Gutenberg, 30 reais). Entram na
-0.3.0, depois de spec própria:
+únicos (20 do corpus público, 300 do Project Gutenberg, 30 reais). Entraram
+na 0.3.0:
 
 - **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
   `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
-  Standard Ebooks mostram hoje um título que deveria ficar oculto. Feito; ver abaixo.
-- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Feito;
+  Standard Ebooks mostravam um título que deveria ficar oculto.
+- **Contadores** (`counter()`): 1 livro, com erro visível (saía `() `);
   o que falta está em "Contadores do CSS".
-- **Tabelas:** largura de célula em `%` (feito; ver "`%` em célula e coluna") e
-  o toque duplo que a amplia (feito; ver "Vista da tabela ampliada").
+- **Tabelas:** largura de célula em `%` (ver "`%` em célula e coluna") e o
+  toque duplo que a amplia (ver "Vista da tabela ampliada").
 
 O resto está em "Fora da 0.3.0".
 
@@ -2946,15 +2859,29 @@ Das issues #35, #39 e #40 (spec
 uma posição e o evento `ChapterUnavailable` ficaram fora desses três PRs e,
 em 2026-12-24, da 0.3.0 (abaixo). Também ficou para depois:
 
-- **`unavailableChapterBuilder`** (o app desenha o próprio aviso): mexe na
-  pintura e pede spec própria.
-- **Arquivo que some com o livro aberto e o worker precisa ser recriado:** o
-  erro final continua genérico (`WorkerFailedException`); a causa se perde no
-  spawn. Raro, e mexe na supervisão.
-- **Re-ancorar com o capítulo que falhou na etapa B e foi lido na C:** o
-  acerto da C é descartado. Só acontece quando outra âncora pediu o capítulo.
-- **Capítulo com tipo errado e ilegível na sondagem:** é entregue vazio, sem
-  erro, e não entra em `skippedChapters`.
+- **Arquivo que some com o livro aberto e o worker precisa ser recriado:** ver
+  "Arquivo inacessível". Raro, e mexe na supervisão.
+- **Âncora cujo capítulo falhou uma vez, e capítulo ilegível na sondagem:** ver
+  "`skippedChapters` (#40), o que ficou de fora". Raros.
+
+Previsto para a 0.3.0 em outras seções, onde estão os detalhes:
+
+- **Margens medidas a partir da barra do sistema** nos modos de páginas, e o
+  recorte lateral em todos os modos (seção da #88): muda as páginas de quem já
+  compensa nas margens.
+- **Esqueleto no modo de páginas** ("Fluidez da rolagem").
+- **Vigia do worker por tiques** ("Worker resiliente"): só se o prazo por
+  pedido der falso positivo em aparelho.
+- **Prévia do destino de um link comum e botão direito do mouse** ("Eventos
+  novos do leitor").
+- **O que falta em contadores** ("Contadores do CSS", no SP4), **`%` em
+  tabelas, conteúdo fora da tela, espaço lateral em linha e nota colada**
+  (seções próprias): casos raros ou sem livro que os use.
+- **`inline-block` mais alto que a página, com texto no mesmo parágrafo da
+  célula** (#133, no SP5): continua cortado.
+- **Limites do lugar ao repaginar** (#113, na seção da #88).
+- **Tabela ampliada com mais de umas 3.000 células** ("Vista da tabela
+  ampliada"): trava a tela uma vez.
 
 Da ampliação de tabelas (spec
 `2026-12-23-galley-030-ampliar-imagem-tabela-design.md`):
@@ -2995,7 +2922,7 @@ zero no público dos apps):
 
 - **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
   sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
-  vem antes. Issue própria, aberta na entrega da 0.3.0.
+  vem antes. Issue #172.
 - **Rolar além do texto antigo enquanto uma troca espera** (letra, margem, giro
   ou erro interno): a troca volta ao último texto mostrado no topo. Fora das
   faixas antigas montadas (a da tela e as vizinhas), o esqueleto lê o índice

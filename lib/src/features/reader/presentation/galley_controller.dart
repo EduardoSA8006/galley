@@ -1592,6 +1592,10 @@ class GalleyController extends ChangeNotifier
   /// when the text is laid out again (a new font size, a rotation) until the
   /// reader moves, but the height is not saved: opening the book at
   /// `resumePosition` puts the line at the top.
+  ///
+  /// In [ReadingMode.scroll], [goTo], [next], [previous], [goToSpine],
+  /// [goToTocEntry] and [showSearchHit] stop a fling in progress. A finger
+  /// dragging the text wins over the jump.
   Future<void> goTo(DocumentPosition position, {double alignment = 0}) {
     _navigation++;
     return _withBook((b) async {

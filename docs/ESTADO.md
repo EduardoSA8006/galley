@@ -11,6 +11,6 @@
 | 5. Layout e paginação | ✅ concluído |
 | 6. Render e API pública (widget, controller) | ✅ concluído |
 | 7. Recursos de leitura (seleção, marcações, notas, busca, TTS) | ✅ concluído |
-| 8. Casos difíceis (layout fixo, texto vertical) | planejado |
+| 8. Casos difíceis | em parte: conteúdo fora da tela, contadores do CSS, larguras em `%` e ampliar tabela (0.3.0); faltam layout fixo, texto vertical, MathML e outros |
 
 A arquitetura e as decisões estão em [`superpowers/specs/`](superpowers/specs/); o que ficou de fora de propósito está em [`PENDENCIAS.md`](PENDENCIAS.md).

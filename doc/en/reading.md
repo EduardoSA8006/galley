@@ -39,7 +39,7 @@ Horizontal insets (a cutout in landscape) are not applied in any mode. Keep app 
 
 ### Placeholders during a fast fling
 
-In `ReadingMode.scroll`, a strip whose text is not painted yet (a fast fling, a jump far away) shows faint bars where its lines will be, in the theme's text color, and generic bars over chapters not laid out yet, instead of the plain page background. The text replaces them as soon as it is ready, without a fade. `GalleyReader(showTextPlaceholders: false)` turns them off: the strip shows only the background until its text arrives. Changing it only repaints; the paged modes ignore it.
+In `ReadingMode.scroll`, a strip whose text is not painted yet (a fast fling, a jump far away) shows faint bars where its lines will be, in the theme's text color, and generic bars over the text not laid out yet (a chapter, or the rest of one), instead of the plain page background. The text replaces them as soon as it is ready, without a fade. `GalleyReader(showTextPlaceholders: false)` turns them off: the strip shows only the background until its text arrives. Changing it only repaints; the paged modes ignore it.
 
 ## Turning pages
 
@@ -55,6 +55,8 @@ await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
 `next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The list keeps every entry of the book's table of contents, including those the navigation document marks with the HTML `hidden` attribute (as EPUB 3.3 requires for a reader's own table of contents); `NavPoint.hidden` tells which, should the app want the shorter list the book shows in its content. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
+
+In `ReadingMode.scroll`, a request from the app stops a fling in progress: `next`, `previous`, `goTo`, `goToSpine`, `goToTocEntry` and `showSearchHit`. A finger dragging the text wins over the jump. `showSpoken` does not stop the scrolling.
 
 In `ReadingMode.scroll`, `goTo` and `showSearchHit` take an `alignment`: where the line lands in the area between the system bars, from 0 (the top, the default) to 1 (the bottom). Keep 0 for places where reading starts, such as a bookmark or a chapter; use about 1/3 for a highlight, a note or a search result, so that the reader sees what comes before it:
 
