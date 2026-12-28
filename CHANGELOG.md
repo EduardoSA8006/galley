@@ -9,6 +9,7 @@
 * Added `TableActivated` and `GalleyTableView`: with `ActivationTarget.table` in `doubleTapTargets`, a double tap on a table that is squeezed or wraps on the page can open it at its natural width, with the book's formatting and links. The app provides the screen around it, zoom and the close button; `errorBuilder` shows its own message when the table cannot be shown. Tables with a link in half of their rows or more, such as a table of contents, are not targets. Screen readers can activate the table, named by its caption or by `GalleyReader.tableSemanticLabel`. A `switch` that lists every `ReaderEvent` subtype needs the new case.
 * Added `fromTable` to `NoteTapped`, `InternalLinkTapped` and `ExternalLinkTapped`: `true` when the tap came from a `GalleyTableView`.
 * Added `longPressTargets` to `GalleyReader`, `GalleyNoteView` and `GalleyTableView`: with `LongPressTarget.link`, a long press on a link emits `LinkLongPressed`, with the kind of link (`ExternalLink`, `InternalLink` or `NoteLink`), its text, its range and its rectangle, instead of selecting the word. Off by default. A `switch` that lists every `ReaderEvent` subtype needs the new case.
+* `GalleyController.goTo` and `showSearchHit` take an `alignment`, from 0 (the default, the top of the screen) to 1 (the bottom), so that a highlight or a search result can appear with some text above it. Scroll mode only; paged modes ignore it (#88).
 
 ### Changed
 
@@ -18,6 +19,7 @@
 * A table that does not fit the page now gives up the side padding of its cells, only as much as needed and never below 1 px next to a border or 0.2em without one, before it breaks words, as Kindle does. It applies to `cellpadding` and to CSS `padding`. The space used by list markers and hanging indents is kept. Tables that fit do not change; the others can take fewer pages.
 * Percentage widths of table cells and columns are now respected in every table, as in browsers; before, they only had an effect with `table-layout: fixed`. In these tables, a column with a width in px gives way to the percentages, down to its longest word, when the table does not fit. Tables that use them can change in appearance and number of pages. They are ignored in a table where the content of a cell can stick out of it (a list marker, a hanging indent, a negative margin, or a block with `width: 100%` plus padding or margins), so that it does not cover the next column because of them.
 * In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
+* **Breaking** only for a class that implements or extends `GalleyController`, such as a fake in a test: `goTo` and `showSearchHit` need the new `alignment` parameter.
 * Opening a book no longer uses the parser of `package:xml`: `container.xml`, the package document, the navigation document, the NCX, `encryption.xml`, cover pages and `EpubMetadata.descriptionText` are now read by a small linear reader internal to the package, with the same results. Only the wording of XML errors changed, in diagnostic messages and in `MissingPackageDocumentException`; codes and lines did not. Chapters are still read by `package:xml`.
 
 ### Fixed
@@ -40,6 +42,7 @@
 * Fixed the reading position moving, in scroll mode, to the start of a chapter that was not laid out yet when a book was opened near its end or the font changed there. The last known position is kept, and is the one to save.
 * Fixed, in scroll mode over a chapter that was not laid out yet, a jump to the start of that chapter doing nothing and `next()` going back.
 * Fixed, in scroll mode, `resumePosition` moving away from the requested position after a jump near the end of the book, and two `PageChanged` events for one jump. It also no longer moves when the screen is rotated there. A second `PageChanged` can still follow when the jump lands in a short last chapter, or next to a chapter not laid out yet, and the top of the screen changes once that chapter is ready (#88).
+* Fixed `goTo` doing nothing, in scroll mode, when its target is the line or image already at the top of the screen, even if cut off there. It now lands at the requested height (#88).
 * Fixed a jump asked by the app (`goTo`, a search hit, the table of contents, `next()`) being lost, or drifting away, when the text was still moving from a fling. The jump now stops it; a finger dragging still wins.
 * Fixed a book with thousands of nested `EncryptedData` elements in `encryption.xml` taking minutes to open.
 * Fixed a book failing to open with `CorruptArchiveException` when its `dc:description` has elements nested thousands of levels deep.

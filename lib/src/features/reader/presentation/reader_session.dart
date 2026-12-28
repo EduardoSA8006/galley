@@ -109,9 +109,12 @@ final class _Ping extends ChangeNotifier {
 /// fundem: `next`/`previous` somam ao [delta]; `goTo` troca a [base] e zera
 /// o [delta] (vale o último).
 final class _Request {
-  _Request(this.base, this.delta, this.origin);
+  _Request(this.base, this.delta, this.origin, {this.alignment = 0});
 
   DocumentPosition? base;
+
+  /// O alinhamento de [base]; não vale com [delta] (uma virada).
+  double alignment;
   int delta;
 
   /// Origem do `PageChanged` (`null`: manter a posição numa repaginação,
@@ -446,6 +449,9 @@ final class ReaderSession {
   /// livro a posição pedida não chega a ele.
   DocumentPosition _anchor = const DocumentPosition(0, 0, 0);
 
+  /// O alinhamento do lugar salvo: ver [alignment].
+  double _alignment = 0;
+
   _Request? _request;
 
   /// A última âncora assentada (emitida em `PositionSettled`, ou a da
@@ -529,6 +535,12 @@ final class ReaderSession {
   /// A âncora de leitura: a posição mantida numa repaginação.
   DocumentPosition get anchor => _anchor;
 
+  /// Onde a linha de [anchor] fica na área descoberta da rolagem, de 0 (o topo)
+  /// a 1 (a base): o pedido no salto, mantido ao repaginar. Volta a 0 quando o
+  /// usuário se mexe, numa virada (também na desfeita) e num salto sem ele. Os
+  /// modos de página não o usam, mas o guardam: vale ao trocar para a rolagem.
+  double get alignment => _alignment;
+
   /// Geração da configuração de layout atual.
   int get generation => _generation;
 
@@ -593,6 +605,11 @@ final class ReaderSession {
   /// Rolagem: a vista para a inércia (ou a animação de uma tecla) em curso.
   /// Chamado por [stopMotion].
   void Function()? onProgramRequest;
+
+  /// Rolagem: há um salto novo ([landings]) e o estado publicado não mudou, como
+  /// num `goTo` para a imagem cortada no topo, que já é o lugar salvo. Sem este
+  /// aviso a vista não o saberia, e a tela não andaria.
+  void Function()? onLanding;
 
   /// O app pediu um salto: a rolagem que ainda anda sozinha para, já no pedido
   /// e não no pouso — a inércia cancelaria um pedido que espera texto e levaria
@@ -670,9 +687,13 @@ final class ReaderSession {
     _mount();
   }
 
-  /// Vai para [position] (já resolvida contra o spine). Completa como
-  /// [turn].
-  Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
+  /// Vai para [position] (já resolvida contra o spine), na rolagem com
+  /// [alignment] ([normalizeAlignment]). Completa como [turn].
+  Future<bool> request(
+    DocumentPosition position,
+    PageChangeOrigin origin, {
+    double alignment = 0,
+  }) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
     if (origin == PageChangeOrigin.program) stopMotion();
     _urged = null;
@@ -680,7 +701,12 @@ final class ReaderSession {
     _dropDemands();
     final completer = Completer<bool>();
     _request?.complete(false);
-    _request = _Request(_withHref(position), 0, origin)..waiters.add(completer);
+    _request = _Request(
+      _withHref(position),
+      0,
+      origin,
+      alignment: normalizeAlignment(alignment),
+    )..waiters.add(completer);
     _evaluate();
     return completer.future;
   }
@@ -837,6 +863,7 @@ final class ReaderSession {
     } else if (refine && _anchor == _scrollTop) {
       if (_anchor == _lastSettled) _lastSettled = place;
       _anchor = place;
+      _alignment = 0;
       _targetStrip = shown;
     }
     _scrollTop = place;
@@ -859,7 +886,8 @@ final class ReaderSession {
     if (_disposed || _paused || _request != null || _status is! ReaderReady) {
       return;
     }
-    if (top == null || current == null || top == _anchor) return;
+    if (top == null || current == null) return;
+    if (top == _anchor && _alignment == 0) return;
     _follow(top, current, origin);
     _publish();
   }
@@ -868,6 +896,7 @@ final class ReaderSession {
   void _follow(DocumentPosition place, PageKey strip, PageChangeOrigin origin) {
     if (place != _anchor) _moveOrigin = origin;
     _anchor = place;
+    _alignment = 0;
     _targetStrip = strip;
   }
 
@@ -894,6 +923,9 @@ final class ReaderSession {
   /// [_viewChanges], que conta o que chegou à tela.
   int get landings => _landings;
   int _landings = 0;
+
+  /// Os [landings] já publicados.
+  int _publishedLandings = 0;
 
   /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
   /// inverteu, ou o leitor parou). Refaz a janela, a montagem e o foco; não
@@ -2661,9 +2693,11 @@ final class ReaderSession {
     _pages.layoutGeneration = -1;
     final request = _request;
     if (request == null) {
-      _request = _Request(_anchor, 0, null);
-    } else {
-      request.base ??= _anchor;
+      _request = _Request(_anchor, 0, null, alignment: _alignment);
+    } else if (request.base == null) {
+      request
+        ..base = _anchor
+        ..alignment = _alignment;
     }
     _startRepaginating();
   }
@@ -2679,9 +2713,11 @@ final class ReaderSession {
     _focusTarget = null;
     final request = _request;
     if (request == null) {
-      _request = _Request(_anchor, 0, null);
-    } else {
-      request.base ??= _anchor;
+      _request = _Request(_anchor, 0, null, alignment: _alignment);
+    } else if (request.base == null) {
+      request
+        ..base = _anchor
+        ..alignment = _alignment;
     }
     _evaluate();
   }
@@ -2706,11 +2742,12 @@ final class ReaderSession {
     final request = _request;
     if (_disposed || request == null || request.origin != null) return;
     final anchor = _withHref(top);
-    if (anchor == _anchor) return;
+    if (anchor == _anchor && _alignment == 0) return;
     _followed = strip;
     _userMoves++;
     _endOrigin = _moveOrigin = origin;
     request.base = _scrollTop = _anchor = anchor;
+    request.alignment = _alignment = 0;
     _evaluate();
   }
 
@@ -2813,6 +2850,7 @@ final class ReaderSession {
         _view = _previousView = _nextView = _scrollAhead = const [];
         _scrollBehind = null;
         _anchor = _withHref(request.base ?? _anchor);
+        _alignment = 0;
         _status = const ReaderReady();
         _opened = true;
         _stopRepaginating();
@@ -2829,7 +2867,8 @@ final class ReaderSession {
         _status is ReaderReady &&
         current.generation == _generation &&
         !_topUnknown &&
-        _samePage(current, key)) {
+        _samePage(current, key) &&
+        _landsHere(request, key, current)) {
       // Já na tela (borda do livro, ou goTo na mesma página).
       _request = null;
       if (request.base != null && request.delta == 0) {
@@ -2841,6 +2880,7 @@ final class ReaderSession {
           _landings++;
         }
         _anchor = anchor;
+        _alignment = request.alignment;
         _targetStrip = key;
       }
       request.complete(false);
@@ -2851,16 +2891,21 @@ final class ReaderSession {
       return;
     }
     var view = _viewKeys(key);
-    var target = request.base != null && request.delta == 0
-        ? request.base!
-        : _positionOf(key);
+    final jumps = request.base != null && request.delta == 0;
+    var target = jumps ? request.base! : _positionOf(key);
+    final alignment = jumps ? request.alignment : 0.0;
     // Virada desfeita (D3): voltar à vista da última posição assentada
     // devolve a âncora a ela, não ao início da página. Janela conhecida:
     // depois de um `goTo` na mesma página (âncora Y, ainda não assentada),
     // virar e voltar antes do `viewSettled` devolve a âncora a X (a
     // assentada), não a Y; a vista chama `viewSettled` no quadro seguinte.
+    // Com alinhamento, a faixa do alvo pode ser a seguinte à do topo: `next()`
+    // vai ao começo dela, e nada foi desfeito.
     final settled = _lastSettled;
-    if (request.base == null && settled != null && _viewKeyOf(settled) == key) {
+    if (request.base == null &&
+        settled != null &&
+        (_alignment == 0 || settled != _anchor) &&
+        _viewKeyOf(settled) == key) {
       target = settled;
     }
     if (view == null) {
@@ -2885,7 +2930,11 @@ final class ReaderSession {
     var wait = view;
     _LandingTop? top;
     if (_paginator.config.mode == ReadingMode.scroll) {
-      final (:all, :shown, :partial, top: landing) = _scrollView(key, target);
+      final (:all, :shown, :partial, top: landing) = _scrollView(
+        key,
+        target,
+        alignment,
+      );
       if (partial) {
         // O resto da tela é do mesmo capítulo e ainda não foi montado.
         _focus(target, _wantOf(shown));
@@ -2906,7 +2955,28 @@ final class ReaderSession {
       _startRepaginating();
       return;
     }
-    _commit(request, key, view, target, top: top);
+    _commit(request, key, view, target, alignment: alignment, top: top);
+  }
+
+  /// O pedido, para a página [key], já na tela ([current]), não precisa de
+  /// outra: não é um salto na rolagem, ou o topo dele pousa na mesma faixa e
+  /// todas as que aparecem têm texto. Senão ele espera como os outros (#42).
+  bool _landsHere(_Request request, PageKey key, PageKey current) {
+    final base = request.base;
+    if (_paginator.config.mode != ReadingMode.scroll ||
+        base == null ||
+        request.delta != 0 ||
+        request.origin == null) {
+      return true;
+    }
+    final (all: _, :shown, :partial, :top) = _scrollView(
+      key,
+      base,
+      request.alignment,
+    );
+    return !partial &&
+        top?.strip == current &&
+        shown.every((k) => _pages.snapshotOf(k) != null);
   }
 
   /// Um pedido leva a âncora a [anchor] sem trocar a página na tela.
@@ -2933,6 +3003,7 @@ final class ReaderSession {
     PageKey key,
     List<PageKey> view,
     DocumentPosition target, {
+    required double alignment,
     _LandingTop? top,
   }) {
     final previous = _current;
@@ -2963,6 +3034,7 @@ final class ReaderSession {
     _current = shown;
     _view = view;
     _anchor = anchor;
+    _alignment = alignment;
     _targetStrip = key;
     _scrollTop = place;
     _status = const ReaderReady();
@@ -2993,24 +3065,21 @@ final class ReaderSession {
   }
 
   /// Rolagem: as faixas na tela depois do salto para [target], na faixa
-  /// [key], em ordem de leitura. Segue a `GalleyScrollView`: o salto leva
-  /// ao topo da área descoberta ([scrollLanding], logo abaixo do recuo de
-  /// cima de [scrollInsets]) o topo da faixa quando [target] vem antes de
-  /// todo o conteúdo dela ([leadsStrip]: o começo da seção, ou um
-  /// elemento no vão entre duas faixas) e, fora disso, a linha de
-  /// [target]; sob o recuo, acima dela, ficam as faixas de cima (#88). A
-  /// rolagem para nas bordas do livro. A tela tem a altura de uma faixa
-  /// inteira. Sem a página montada, conta com a linha em qualquer
-  /// ponto da faixa: pode sobrar faixa montada fora da tela, nunca faltar. Para numa faixa ainda fora do
-  /// índice (`_Move.unknown`); `partial` diz que ela é, para baixo, do
-  /// capítulo de [key]: a troca a espera. Um capítulo vizinho, ou a faixa
-  /// de cima, não segura a troca (o sumário não espera o capítulo
-  /// anterior). `shown` são as que cruzam a área descoberta
-  /// (as que a troca espera): fora delas, só as de cima inteiras sob o
-  /// recuo de cima em qualquer pouso possível. `top` é o topo visível no
-  /// pouso; `null` sem a linha de [target], ou num trecho ainda sem faixa.
+  /// [key], em ordem de leitura. Segue a `GalleyScrollView`, com a mesma conta
+  /// ([scrollTargetLanding]); com [alignment], e sob o recuo de cima, entram
+  /// as faixas acima da de [target] (#88). A rolagem para nas bordas do livro.
+  /// A tela tem a altura de uma faixa inteira. Sem a página montada, conta com
+  /// a linha em qualquer ponto da faixa: pode sobrar faixa montada fora da
+  /// tela, nunca faltar. Para numa faixa ainda fora do índice
+  /// (`_Move.unknown`); `partial` diz que ela é, para baixo, do capítulo de
+  /// [key]: a troca a espera. Um capítulo vizinho, ou a faixa de cima, não
+  /// segura a troca (o sumário não espera o capítulo anterior). `shown` são as
+  /// que cruzam a área descoberta (as que a troca espera): fora delas, só as
+  /// de cima inteiras sob o recuo de cima em qualquer pouso possível. `top` é
+  /// o topo visível no pouso; `null` sem a linha de [target], ou num trecho
+  /// ainda sem faixa.
   ({List<PageKey> all, List<PageKey> shown, bool partial, _LandingTop? top})
-  _scrollView(PageKey key, DocumentPosition target) {
+  _scrollView(PageKey key, DocumentPosition target, double alignment) {
     final global = _globalOf(key);
     if (global == null) {
       return (all: [key], shown: [key], partial: false, top: null);
@@ -3018,26 +3087,38 @@ final class ReaderSession {
     double height(PageKey k) =>
         _paginator.scrollStripHeightOf(_globalOf(k) ?? global);
     final screen = _paginator.config.pageHeight;
-    // Onde a linha de [target] pode cair, a partir do topo de [key]:
-    // [lo, hi].
-    double lo = 0;
-    var hi = 0.0;
+    // Onde o topo da tela pode cair, a partir do topo de [key]: [lo, hi].
+    final insets = scrollInsets.within(screen);
+    final chapterTop = -key.local * screen;
+    double lo;
+    double hi;
+    final page =
+        _pages.snapshotOf(key)?.content ?? _paginator.pageIfReady(global);
     final leads =
         target.spineIndex != key.spine ||
         target < _paginator.positionOf(global);
-    if (!leads) {
-      final page =
-          _pages.snapshotOf(key)?.content ?? _paginator.pageIfReady(global);
-      if (page == null) {
-        hi = height(key);
-      } else {
-        lo = hi = scrollLineOf(page, target)?.top ?? 0;
-      }
+    final known = page != null || leads && alignment == 0;
+    if (page != null) {
+      lo = hi = scrollTargetLanding(
+        page,
+        target,
+        insets,
+        shownHere: true,
+        alignment: alignment,
+        viewport: screen,
+        chapterTop: chapterTop,
+      );
+    } else {
+      // A linha em qualquer ponto da faixa, com qualquer altura.
+      lo = scrollLanding(
+        0,
+        insets,
+        alignment: alignment,
+        viewport: screen,
+        chapterTop: chapterTop,
+      );
+      hi = scrollLanding(known ? 0 : height(key), insets);
     }
-    // Onde o topo da tela pode cair: o pouso de cada uma.
-    final insets = scrollInsets.within(screen);
-    lo = scrollLanding(lo, insets);
-    hi = scrollLanding(hi, insets);
     final keys = [key];
     var bottom = height(key);
     var last = key;
@@ -3097,7 +3178,7 @@ final class ReaderSession {
       all: keys,
       shown: shown,
       partial: partial,
-      top: lo == hi && !partial
+      top: known && !partial
           ? _landingTop(
               keys,
               height,
@@ -3559,7 +3640,10 @@ final class ReaderSession {
     final becameKnown = known && !_progressKnown;
     _progressKnown = known;
     final next = _computeState();
+    final landed = _landings != _publishedLandings;
+    _publishedLandings = _landings;
     if (next == _state) {
+      if (landed) onLanding?.call();
       if (becameKnown) _onProgressKnown?.call();
       return;
     }

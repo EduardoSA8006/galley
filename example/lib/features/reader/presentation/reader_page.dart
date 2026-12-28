@@ -141,7 +141,8 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
           context,
           controller: widget.controller,
           current: current,
-          onGoTo: (note) => _goTo(note.target),
+          // A um terço da tela, com o texto de antes à vista.
+          onGoTo: (note) => _goTo(note.target, alignment: 1 / 3),
         ),
       ).whenComplete(() {
         _note = null;
@@ -151,11 +152,12 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
   }
 
   /// Vai a [target] no livro, fechando o que estiver por cima dele: a nota, a
-  /// tabela ampliada ou a nota aberta da tabela.
-  void _goTo(DocumentPosition target) {
+  /// tabela ampliada ou a nota aberta da tabela. [alignment] como no
+  /// `GalleyController.goTo`.
+  void _goTo(DocumentPosition target, {double alignment = 0}) {
     final book = ModalRoute.of(context);
     Navigator.of(context).popUntil((route) => route == book || route.isFirst);
-    unawaited(widget.controller.goTo(target));
+    unawaited(widget.controller.goTo(target, alignment: alignment));
   }
 
   Future<void> _showHighlightSheet(List<String> ids) {
