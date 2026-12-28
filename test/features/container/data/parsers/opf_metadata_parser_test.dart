@@ -2,16 +2,17 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
+import 'package:galley/src/core/xml/xml_dom.dart';
+import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/opf_metadata_parser.dart';
-import 'package:xml/xml.dart';
 
 import '../../../../support/epub_builder.dart';
 import '../../../../support/metadata_fixtures.dart';
 
-XmlElement _package(String opf) => XmlDocument.parse(opf).rootElement;
+XmlElement _package(String opf) => parseXml(opf).rootElement;
 
 XmlElement _metadataOf(XmlElement package) =>
-    package.findElements('metadata').first;
+    package.childElements.firstWhere((e) => e.name.qualified == 'metadata');
 
 const _opfPath = 'OEBPS/content.opf';
 
@@ -341,7 +342,7 @@ void main() {
           '<opf:meta name="cover" content="c"/></opf:metadata></package>';
       final pkg = _package(opf);
       final m = parseOpfMetadata(
-        pkg.findElements('metadata', namespace: '*').first,
+        pkg.childElements.firstWhere((e) => e.name.local == 'metadata'),
         version: EpubVersion.epub2,
         uniqueIdentifierId: 'bookid',
         sink: CollectingDiagnosticSink(),

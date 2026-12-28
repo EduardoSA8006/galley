@@ -13,7 +13,6 @@
 
 ### Changed
 
-* Cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. The other files of the book are still read by `package:xml`.
 * **Breaking:** a book file that does not exist or cannot be opened (no permission, a directory) now throws the new `BookFileUnavailableException`, with the `path` and the original error in `cause`, instead of `NotAnEpubException`. This applies to `EpubBook.open`, `EpubBook.readInfo` and `ReaderFailed.error`. A read that fails once the file is open (a disk that failed or was removed) throws it too, instead of `CorruptArchiveException`, both during `EpubBook.open` or `EpubBook.readInfo` and later, with the book open. Code that catches those two types for these cases no longer does, without a compile error: handle `BookFileUnavailableException` as well. A `switch` that lists every `GalleyException` subtype needs the new case. Data that is not a zip, including an empty file, is still `NotAnEpubException`, and `EpubBook.fromBytes` never throws the new exception (#35).
 * The HTML attributes `align`, `valign` and `font size` are now applied, with less weight than any CSS of the book: columns of numbers aligned with `align="right"` are now on the right. A table header is no longer centered when the element around it sets another alignment, as in browsers. The alignment of `<center>` and of the `align` attribute of the elements around a table no longer applies to the text inside the table, also as in browsers.
 * The HTML attributes `border`, `width`, `cellpadding`, `cellspacing` and `align` of tables, and `width` and `height` of images, are now applied, with less weight than any CSS of the book. Books that use them can change in appearance and number of pages. The border of the `border` attribute is gray, also under a reader theme. An image is never stretched: it keeps its proportions inside the declared size, and both attributes are ignored if the CSS of the book gives a size to either side. `height: auto` in the CSS cancels only the `height` attribute, and `width: auto` only the `width`, as in browsers. An image that cannot be read and has no `alt` now keeps the space of its declared size, instead of disappearing.
@@ -21,6 +20,7 @@
 * Percentage widths of table cells and columns are now respected in every table, as in browsers; before, they only had an effect with `table-layout: fixed`. In these tables, a column with a width in px gives way to the percentages, down to its longest word, when the table does not fit. Tables that use them can change in appearance and number of pages. They are ignored in a table where the content of a cell can stick out of it (a list marker, a hanging indent, a negative margin, or a block with `width: 100%` plus padding or margins), so that it does not cover the next column because of them.
 * In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
 * **Breaking** only for a class that implements or extends `GalleyController`, such as a fake in a test: `goTo` and `showSearchHit` need the new `alignment` parameter.
+* Opening a book no longer uses the parser of `package:xml`: `container.xml`, the package document, the navigation document, the NCX, `encryption.xml`, cover pages and `EpubMetadata.descriptionText` are now read by a small linear reader internal to the package, with the same results. Only the wording of XML errors changed, in diagnostic messages and in `MissingPackageDocumentException`; codes and lines did not. Chapters are still read by `package:xml`.
 
 ### Fixed
 
@@ -45,6 +45,8 @@
 * Fixed, in scroll mode, the text moving back after a change of font, margins, line spacing or screen size, by up to a whole image when the top of the screen was inside one, or by a few lines between two chapters. The line, or the part of an image, that was at the top stays there; next to a floated image, it is the line of text beside it. Undoing the change brings the screen back to the same place, within one line (#113).
 * Fixed `goTo` doing nothing, in scroll mode, when its target is the line or image already at the top of the screen, even if cut off there. It now lands at the requested height (#88).
 * Fixed a jump asked by the app (`goTo`, a search hit, the table of contents, `next()`) being lost, or drifting away, when the text was still moving from a fling. The jump now stops it; a finger dragging still wins.
+* Fixed a book with thousands of nested `EncryptedData` elements in `encryption.xml` taking minutes to open.
+* Fixed a book failing to open with `CorruptArchiveException` when its `dc:description` has elements nested thousands of levels deep.
 
 ## 0.2.5
 

@@ -1,10 +1,9 @@
-import 'package:xml/xml.dart';
-import 'package:xml/xml_events.dart';
-
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
 import '../../../../core/xml/xml_grammar.dart';
+import '../../../../core/xml/xml_tokenizer.dart';
 
 /// Elementos vazios do HTML, para o documento de navegação.
 const Set<String> htmlVoidElements = {
@@ -24,11 +23,11 @@ const Set<String> htmlVoidElements = {
 };
 
 /// Lê pelo modo tolerante um documento do pacote (container.xml, OPF, NCX
-/// ou nav) que o `XmlDocument.parse` estrito recusou.
+/// ou nav) que o `parseXml` estrito recusou.
 ///
 /// Só roda depois da falha do estrito: o caminho de um XML válido não muda.
-/// A árvore é a do `package:xml`, montada a partir do `parseEvents` não
-/// validante (entidades HTML5, como no estrito), com estes reparos:
+/// A árvore é do mesmo tipo, montada a partir do [XmlTokenizer], com estes
+/// reparos:
 ///
 /// - antes da leitura, um passe de preparo põe as tags na forma canônica
 ///   (valores sem aspas ou com `<` incluídos), tira comentários,
@@ -53,37 +52,28 @@ XmlDocument? parseTolerantXml(
 }) {
   final source = _Preparer(text).run();
   final builder = _Builder(leaves, siblings);
-  final iterator = parseEvents(
-    source,
-    entityMapping: linearHtml5Entities,
-    withLocation: true,
-  ).iterator;
-  // Fim do último evento: num erro, o `package:xml` pula esse caractere.
-  var cursor = 0;
+  final tokens = XmlTokenizer(source);
   while (true) {
-    final XmlEvent event;
     try {
-      if (!iterator.moveNext()) break;
-      event = iterator.current;
+      if (!tokens.moveNext()) break;
     } on XmlException {
-      builder.text(source[cursor]);
-      cursor++;
+      // A leitura segue uma unidade depois; a que falhou é texto.
+      builder.text(source[tokens.start]);
       continue;
     }
-    cursor = event.stop!;
-    switch (event) {
-      case XmlStartElementEvent():
-        builder.start(event);
-      case XmlEndElementEvent():
-        builder.end(event.name);
-      case XmlTextEvent():
-        builder.text(event.value);
-      case XmlCDATAEvent():
-        builder.cdata(event.value);
-      case XmlCommentEvent():
-      case XmlProcessingEvent():
-      case XmlDoctypeEvent():
-      case XmlDeclarationEvent():
+    switch (tokens.kind) {
+      case XmlTokenKind.startElement:
+        builder.start(tokens);
+      case XmlTokenKind.endElement:
+        builder.end(tokens.name);
+      case XmlTokenKind.text:
+        builder.text(tokens.value);
+      case XmlTokenKind.cdata:
+        builder.cdata(tokens.value);
+      case XmlTokenKind.comment:
+      case XmlTokenKind.processing:
+      case XmlTokenKind.doctype:
+      case XmlTokenKind.declaration:
         break;
     }
   }
@@ -93,10 +83,7 @@ XmlDocument? parseTolerantXml(
 /// `document.recovered` (warning) de um documento do pacote em [path], na
 /// linha de [failure] (o erro do estrito), como nos capítulos.
 Diagnostic recoveredDiagnostic(XmlException failure, String path) {
-  final line = switch (failure) {
-    XmlFormatException(buffer: _?, position: _?, :final line) => line,
-    _ => null,
-  };
+  final line = failure.line;
   return Diagnostic(
     severity: DiagnosticSeverity.warning,
     code: DiagnosticCodes.recovered,
@@ -112,6 +99,7 @@ final class _Builder {
 
   final Set<String> leaves;
   final Set<String> siblings;
+  final XmlDocument _document = XmlDocument();
   XmlElement? _root;
 
   /// Pilha dos elementos abertos, com o nome qualificado e o mesmo em
@@ -130,32 +118,27 @@ final class _Builder {
   /// Texto contíguo ainda não gravado: vira um nó só, como no estrito.
   final StringBuffer _text = StringBuffer();
 
-  void start(XmlStartElementEvent event) {
+  /// Abre o elemento do token atual de [token].
+  void start(XmlTokenizer token) {
     _flush();
-    var attributes = event.attributes;
+    // De um atributo repetido vale o primeiro.
     final seen = <String>{};
-    if (!attributes.every((a) => seen.add(a.name))) {
-      // Atributo repetido: vale o primeiro.
-      seen.clear();
-      attributes = [
-        for (final a in attributes)
-          if (seen.add(a.name)) a,
-      ];
-    }
-    // Montado como no `XmlDocument.parse` (`XmlElement.tag` com um `map`
-    // dos atributos do evento): outra forma de montar o elemento torna
-    // polimórficos laços do `package:xml` que o estrito também usa, e a
-    // abertura de um livro válido custava +0,08% em instruções.
-    final element = XmlElement.tag(
-      event.name,
-      attributes: attributes.map(
-        (a) =>
-            XmlAttribute(XmlName.fromString(a.name), a.value, a.attributeType),
-      ),
+    final element = XmlElement(
+      XmlName(token.name),
+      attributes: [
+        for (final a in token.attributes)
+          if (seen.add(a.name))
+            XmlAttribute(
+              XmlName(a.name),
+              a.value,
+              singleQuoted: a.singleQuoted,
+            ),
+      ],
     );
     final root = _root;
     if (root == null) {
       _root = element;
+      _document.append(element);
     } else {
       if (_open.isEmpty) _push(root);
       if (_open.length > 1) {
@@ -165,9 +148,9 @@ final class _Builder {
           _popTo(_open.length - 1);
         }
       }
-      _open.last.children.add(element);
+      _open.last.append(element);
     }
-    if (!event.isSelfClosing) _push(element);
+    if (!token.isSelfClosing) _push(element);
   }
 
   void end(String name) {
@@ -207,18 +190,17 @@ final class _Builder {
 
   void cdata(String value) {
     _flush();
-    if (_open.isNotEmpty) _open.last.children.add(XmlCDATA(value));
+    if (_open.isNotEmpty) _open.last.append(XmlCDATA(value));
   }
 
   XmlDocument? finish() {
     _flush();
-    final root = _root;
-    return root == null ? null : XmlDocument([root]);
+    return _root == null ? null : _document;
   }
 
   void _flush() {
     if (_text.isEmpty) return;
-    _open.last.children.add(XmlText(_text.toString()));
+    _open.last.append(XmlText(_text.toString()));
     _text.clear();
   }
 }
@@ -245,7 +227,7 @@ final class _Finder {
 }
 
 /// O passe de preparo de [parseTolerantXml], linear. Na saída, todo `<` ou
-/// abre uma unidade que o `package:xml` lê inteira, num evento só, ou vira
+/// abre uma unidade que o [XmlTokenizer] lê inteira, num token só, ou vira
 /// `&lt;` (texto): a leitura nunca falha nem volta a um trecho, então não
 /// pode ler como marcação o que o preparo tratou como conteúdo.
 ///
@@ -322,8 +304,8 @@ final class _Preparer {
   }
 
   /// Instrução ou declaração em [i]: sai se o alvo é um nome XML seguido de
-  /// espaço ou `?>` e há `?>` adiante; senão, o `<` vira texto (o
-  /// `package:xml` falharia nele e leria o resto como conteúdo).
+  /// espaço ou `?>` e há `?>` adiante; senão, o `<` vira texto (a leitura
+  /// falharia nele e leria o resto como conteúdo).
   int _processing(int i) {
     final nameEnd = xmlNameEnd(s, i + 2);
     if (nameEnd < 0) return _escape(i);

@@ -1,9 +1,9 @@
-import 'package:xml/xml.dart';
-
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 import '../../domain/models/navigation.dart';
 import 'nav_parser.dart';
 import 'tolerant_xml.dart';
@@ -20,10 +20,7 @@ EpubNavigation? parseNcx(
 }) {
   final XmlDocument doc;
   try {
-    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
-    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
-    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    doc = parseXml(xml);
   } on XmlException catch (e) {
     return _recoverNcx(xml, e, ncxPath, sink);
   }
