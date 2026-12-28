@@ -18,14 +18,14 @@
 # Tempo (o job tem 45 min): o script para de gastar em ORCAMENTO, 40 min, e
 # sobram 5 para o checkout e o Flutter (1 a 3 min) e o envio do diagnóstico.
 # Medido: boot 3 min; 1º build 5 min; os seguintes 1 a 2 min; job sem falha,
-# 9 a 16 min. Uma travada custa o build mais 2 min; zerar custa mais 2,5.
-# 4 travadas no 1º arquivo: 3 (boot) + 7 + 4 + 6,5 + 6,5 = 27 min, mais 4 dos
-# outros arquivos = 31. Acima disso (várias travadas em mais de um arquivo), o
+# 9 a 16 min. Uma travada custa o build mais 3 min; zerar custa mais 2,5.
+# 4 travadas no 1º arquivo: 3 (boot) + 8 + 5 + 7,5 + 7,5 = 31 min, mais 4 dos
+# outros arquivos = 35. Acima disso (várias travadas em mais de um arquivo), o
 # orçamento encurta o prazo da última tentativa ou desiste com mensagem.
 set -uo pipefail
 
 PRAZO="${PRAZO:-600}"            # por tentativa, do build ao fim dos testes
-SILENCIO="${SILENCIO:-120}"      # do fim do build à 1ª linha de teste
+SILENCIO="${SILENCIO:-180}"      # do fim do build à 1ª linha de teste (sadio: até 115)
 ORCAMENTO="${ORCAMENTO:-2400}"   # o script inteiro
 MINIMO="${MINIMO:-240}"          # sobra mínima para começar outra tentativa
 RESERVA="${RESERVA:-90}"         # para guardar o diagnóstico da última
