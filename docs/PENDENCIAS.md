@@ -24,6 +24,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
     spec, com um levantamento de defeitos reais; o corpus público quase não os
     tem (nenhum capítulo inválido em 5.314). Um parser HTML5 completo ficou de
     fora em 2026-11-25; reavaliar ali.
+    Não há livros reais defeituosos à mão, então o primeiro passo é forjar a
+    coleção: defeitos clássicos à mão (`&` solto, tag sem fechar ou fora de
+    ordem, atributo sem aspas, arquivo cortado, codificação errada); livros
+    públicos com defeitos sorteados por semente, conferidos contra o original;
+    e casos hostis, para o tempo linear. A referência dos feitos à mão é o que
+    um navegador mostra. Para a frequência real, relatos públicos de outros
+    leitores (só a descrição; o código deles é GPL/AGPL).
 - **Velocidade do `package:xml` (parte B, capítulos):** o leitor de documento,
   a recuperação dos capítulos e o `docdiff` ainda usam os eventos e a árvore
   do `xml`, ~43% do parse de cada documento (medido em 2026-12-14). A parte A
