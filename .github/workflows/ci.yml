@@ -393,11 +393,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # No job do macOS: o mesmo bash 3.2 do job do iPhone, sem gastar o
+      # tempo dele.
+      - name: Testar o script dos testes de integração do iOS (sem simulador)
+        if: matrix.platform == 'macos'
+        run: /bin/bash ../.github/scripts/integration-ios-test.sh
       - name: Testes de integração (ios)
         if: matrix.platform == 'ios'
         run: bash ../.github/scripts/integration-ios.sh
-      - name: Enviar diagnóstico do iOS (tela do simulador)
-        if: failure() && matrix.platform == 'ios'
+      # Também quando passa na repetição: é a evidência das travadas.
+      - name: Enviar diagnóstico do iOS (tela e saída das tentativas)
+        if: "!cancelled() && matrix.platform == 'ios'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-diag
