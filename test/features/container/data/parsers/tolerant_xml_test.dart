@@ -1,12 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
+import 'package:galley/src/core/xml/xml_dom.dart';
+import 'package:galley/src/core/xml/xml_exception.dart';
+import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/tolerant_xml.dart';
-import 'package:xml/xml.dart';
 
 import '../../../../support/epub_builder.dart';
 import '../../../../support/time_guard.dart';
+import '../../../../support/xml_cases.dart';
 
 /// Árvore canônica: nomes com namespace, atributos e texto. Comentários e
 /// instruções ficam de fora, e o texto em volta deles conta como um nó só:
@@ -42,56 +44,10 @@ String _canonical(XmlElement e) {
   return (b..write('</>')).toString();
 }
 
-XmlElement _strict(String xml) =>
-    XmlDocument.parse(xml, entityMapping: linearHtml5Entities).rootElement;
+XmlElement _strict(String xml) => parseXml(xml).rootElement;
 
 XmlElement _tolerant(String xml, {Set<String> leaves = const {}}) =>
     parseTolerantXml(xml, leaves: leaves)!.rootElement;
-
-/// Entradas patológicas de tamanho n.
-final Map<String, String Function(int)> _pathological = {
-  'comentários sem fim': (n) => '<a>${'<!--x' * n}',
-  'CDATA sem fim': (n) => '<a>${'<![CDATA[x' * n}',
-  'instruções sem fim': (n) => '<a>${'<?x' * n}',
-  'doctypes sem fim': (n) => '<a>${'<!DOCTYPE x ' * n}',
-  'doctypes com subconjunto sem fim': (n) => '<a>${'<!DOCTYPE x [' * n}',
-  '"<" no texto': (n) => '<a>${'1 < 2 ' * n}</a>',
-  'tags sem aspas': (n) => '<a>${'<b x=1>' * n}',
-  'aspas sem fechamento': (n) => '<a>${'<b x="' * n}${"<b y='" * n}',
-  '"<" no valor de tag sem fim': (n) => '<a>${'<a x="<a" ' * n}',
-  'fechamentos sem par sob pilha funda': (n) => '${'<a>' * n}${'</z>' * n}',
-  'fechamentos com caixa trocada sob pilha funda': (n) =>
-      '${'<a>' * n}${'</A>' * n}',
-  'doctypes com "]" e sem ">" depois': (n) =>
-      '<a>${'<!DOCTYPE [>' * n}]${'x' * n}',
-};
-
-/// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo
-/// trata como conteúdo.
-Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
-  const openings = [
-    '<!--',
-    '<![CDATA[',
-    '<?x ',
-    '<!DOCTYPE x [',
-    '<a b="',
-    "<a b='",
-    '</a',
-    '<!DOCTYPE [>',
-  ];
-  const wrappers = {
-    'instrução inválida': ('<?! ', ' ?>'),
-    'valor de tag que não fecha': ('<a b="', '"<'),
-    'comentário': ('<!--', '-->'),
-    'CDATA': ('<![CDATA[', ']]>'),
-    'doctype com "]" e sem ">" depois': ('<!DOCTYPE [', ']'),
-  };
-  for (final MapEntry(key: where, value: (open, close)) in wrappers.entries) {
-    for (final opening in openings) {
-      yield MapEntry('$opening em $where', '<r>$open${opening * n}$close</r>');
-    }
-  }
-}
 
 void main() {
   group('XML válido: a árvore do estrito, com o texto em volta de comentários '
@@ -277,7 +233,8 @@ void main() {
     // n = 50.000, e a que varria a pilha a cada fechamento passou de 3 min
     // com n = 80.000). Linear, cada um leva menos de 1 s com n = 200.000;
     // o teto de 20 s só pega o quadrático, mesmo com a máquina carregada.
-    for (final MapEntry(key: name, value: build) in _pathological.entries) {
+    for (final MapEntry(key: name, value: build)
+        in tolerantPathological.entries) {
       test(name, () {
         expect(parseTolerantXml(build(200000)), isNotNull);
       }, timeout: const Timeout(Duration(seconds: 20)));
@@ -287,10 +244,12 @@ void main() {
   group('produto cruzado: aberturas dentro do que o preparo pula', () {
     // Cada abertura repetida n vezes dentro de cada trecho que o preparo
     // trata como conteúdo (instrução com alvo inválido, valor de tag que não
-    // fecha, comentário, CDATA). Se a leitura do `package:xml` voltasse a
+    // fecha, comentário, CDATA). Se a leitura voltasse a
     // esse trecho e o lesse como marcação, varreria até o fim a cada
     // abertura (quadrático).
-    for (final MapEntry(key: name, value: xml) in _crossProduct(200000)) {
+    for (final MapEntry(key: name, value: xml) in tolerantCrossProduct(
+      200000,
+    )) {
       test(name, () {
         expect(parseTolerantXml(xml), isNotNull);
       }, timeout: const Timeout(Duration(seconds: 20)));
@@ -299,10 +258,10 @@ void main() {
 
   group('tempo linear: t(16n)/t(n) < 64 (linear ≈ 16, quadrático ≈ 256)', () {
     final cases = {
-      ..._pathological,
-      for (final MapEntry(key: name) in _crossProduct(1))
+      ...tolerantPathological,
+      for (final MapEntry(key: name) in tolerantCrossProduct(1))
         name: (int n) =>
-            _crossProduct(n).firstWhere((e) => e.key == name).value,
+            tolerantCrossProduct(n).firstWhere((e) => e.key == name).value,
     };
     for (final MapEntry(key: name, value: build) in cases.entries) {
       test(name, () {
@@ -326,7 +285,7 @@ void main() {
     });
 
     test('sem posição: só o caminho', () {
-      final d = recoveredDiagnostic(XmlParserException('x'), 'p.opf');
+      final d = recoveredDiagnostic(XmlException('x'), 'p.opf');
       expect(d.location, 'p.opf');
     });
   });

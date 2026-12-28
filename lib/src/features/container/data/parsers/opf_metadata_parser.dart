@@ -1,8 +1,7 @@
-import 'package:xml/xml.dart';
-
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/xml/xml_dom.dart';
 import '../../domain/metadata/identifier_view.dart';
 import '../../domain/metadata/language_tag.dart';
 import '../../domain/metadata/series_reconcile.dart';

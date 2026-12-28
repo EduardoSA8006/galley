@@ -1047,6 +1047,59 @@ void main() {
       await book.close();
     },
   );
+
+  // Fundo o bastante para uma escrita recursiva estourar a pilha também em
+  // JIT, onde 20 mil níveis ainda cabem (em AOT, 16 mil já não cabem).
+  test('descrição com 200 mil níveis abre o livro', () async {
+    const item =
+        '<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>';
+    final deep = '${'<b>' * 200000}x${'</b>' * 200000}';
+    final book = await EpubBook.fromBytes(
+      buildEpub({
+        'OEBPS/content.opf': opf3(
+          manifest: item,
+          spine: '<itemref idref="c1"/>',
+          extraMetadata: '<dc:description>$deep</dc:description>',
+        ),
+        'OEBPS/ch1.xhtml': '<html/>',
+      }),
+    );
+    addTearDown(book.close);
+    // Sem o `expect` nos textos: a falha imprimiria a descrição inteira.
+    expect(book.metadata.description == deep, isTrue);
+    expect(book.metadata.descriptionText, 'x');
+  });
+
+  group('OPF malformado abre pelo modo tolerante, com a linha do erro', () {
+    final opf = opf3(
+      manifest:
+          '<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>',
+      spine: '<itemref idref="c1"/>',
+      title: 'Caf\u00E9\n\n<b>',
+    ).replaceFirst(' encoding="UTF-8"', '');
+    final units = '\uFEFF$opf'.codeUnits;
+    for (final (name, bytes) in [
+      (
+        'UTF-16 LE com BOM',
+        [
+          for (final u in units) ...[u & 0xFF, u >> 8],
+        ],
+      ),
+      ('UTF-8 com BOM', utf8.encode('\uFEFF$opf')),
+    ]) {
+      test(name, () async {
+        final book = await EpubBook.fromBytes(
+          buildEpub({'OEBPS/content.opf': bytes, 'OEBPS/ch1.xhtml': '<html/>'}),
+        );
+        addTearDown(book.close);
+        expect(book.metadata.titles.single.text, 'Caf\u00E9');
+        expect(book.spine.items, hasLength(1));
+        expect([
+          for (final d in book.diagnostics) '${d.code}@${d.location}',
+        ], contains('document.recovered@OEBPS/content.opf:3'));
+      });
+    }
+  });
 }
 
 /// Fonte que lê de forma assíncrona e falha após fechada (como um arquivo).
