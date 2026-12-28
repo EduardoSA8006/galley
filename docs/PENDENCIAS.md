@@ -2863,6 +2863,11 @@ quebraria. Ficam de fora, por raros:
     Acrescentar rolagem, troca de letra, busca, giro da tela e ampliar uma
     tabela, nas cinco plataformas (giro só em Android e iOS). Cuidar do tempo
     do job do iPhone, já o mais longo (até 19 min).
+  - **Falsos positivos do `ab` (tempo):** em 2026-12-28, 2 de 5 PRs
+    reprovaram num caso que o código não piorou (#179 em
+    `document/query-id-class`, +6,7%; #182 em `container/read-info-fonts-idpf`,
+    +9,9%, com instruções em −0,07% e o `ab` local em −1,6%). Estudar repetir
+    sozinho só o caso reprovado, noutra máquina, e reprovar se acusar de novo.
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,
     `timing` e integração. Vale cobrir: falhas ao pintar a página
     (`page_painter`, `galley_page`), CSS malformado (`@import`, `@charset` e
