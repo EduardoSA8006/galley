@@ -606,6 +606,11 @@ final class ReaderSession {
   /// Chamado por [stopMotion].
   void Function()? onProgramRequest;
 
+  /// Rolagem: há um salto novo ([landings]) e o estado publicado não mudou, como
+  /// num `goTo` para a imagem cortada no topo, que já é o lugar salvo. Sem este
+  /// aviso a vista não o saberia, e a tela não andaria.
+  void Function()? onLanding;
+
   /// O app pediu um salto: a rolagem que ainda anda sozinha para, já no pedido
   /// e não no pouso — a inércia cancelaria um pedido que espera texto e levaria
   /// a leitura para longe do alvo. Um dedo arrastando continua a vencer.
@@ -918,6 +923,9 @@ final class ReaderSession {
   /// [_viewChanges], que conta o que chegou à tela.
   int get landings => _landings;
   int _landings = 0;
+
+  /// Os [landings] já publicados.
+  int _publishedLandings = 0;
 
   /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
   /// inverteu, ou o leitor parou). Refaz a janela, a montagem e o foco; não
@@ -3632,7 +3640,10 @@ final class ReaderSession {
     final becameKnown = known && !_progressKnown;
     _progressKnown = known;
     final next = _computeState();
+    final landed = _landings != _publishedLandings;
+    _publishedLandings = _landings;
     if (next == _state) {
+      if (landed) onLanding?.call();
       if (becameKnown) _onProgressKnown?.call();
       return;
     }

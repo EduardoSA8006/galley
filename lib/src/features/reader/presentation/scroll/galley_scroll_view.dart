@@ -1414,7 +1414,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _pagesSub = _layoutSub = null;
     final session = _session;
     if (session != null && session.onProgramRequest == _stopMotion) {
-      session.onProgramRequest = null;
+      session
+        ..onProgramRequest = null
+        ..onLanding = null;
     }
     _session = null;
     _strips = null;
@@ -1437,6 +1439,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _session = session;
     session?.scrollInsets = _insets;
     session?.onProgramRequest = _stopMotion;
+    session?.onLanding = _onLanding;
     final pages = _engine.pages;
     if (session != null && pages != null) {
       _pagesSub = pages.changes.listen((_) => _onPages());
@@ -1607,6 +1610,40 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// âncora ainda).
   double? _takeJump() {
     if (!_jump) return null;
+    final target = _landing();
+    // Sem o conteúdo da faixa ainda (capítulo que voltou do cache): o
+    // salto espera — `_onPages` refaz o layout quando o snapshot chega.
+    if (target == null) return null;
+    _jump = false;
+    _program = true;
+    // O que o usuário rolou antes do salto já não conta.
+    _scrolled = false;
+    return target;
+  }
+
+  /// Um salto que não muda o estado publicado. Se a tela já está onde ele
+  /// pousa, não há o que mover: armado, desfaria uma rolagem do mesmo quadro.
+  void _onLanding() {
+    final session = _session;
+    final position = _position;
+    if (session != null && position != null && position.hasPixels && !_jump) {
+      final target = _landing();
+      if (target != null && position.hasContentDimensions) {
+        final to = target.clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((to - position.pixels).abs() <= kScrollEdgeSlack) {
+          _landings = session.landings;
+          return;
+        }
+      }
+    }
+    _sync();
+  }
+
+  /// Onde a âncora da sessão pousa, ou `null` sem o conteúdo da faixa dela.
+  double? _landing() {
     final session = _session;
     final strips = _strips;
     final pages = _engine.pages;
@@ -1617,13 +1654,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final content = _debugHideContent
         ? null
         : pages.snapshotOf(key)?.content ?? _pageOf(key);
-    // Sem o conteúdo da faixa ainda (capítulo que voltou do cache): o
-    // salto espera — `_onPages` refaz o layout quando o snapshot chega.
     if (content == null) return null;
-    _jump = false;
-    _program = true;
-    // O que o usuário rolou antes do salto já não conta.
-    _scrolled = false;
     final top = strips.topOf(key);
     final insets = _insets.within(strips.stripHeight);
     final anchor = session.anchor;
