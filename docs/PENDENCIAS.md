@@ -6,29 +6,23 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Migrar `xml` 6.6.1 → 7.x:** a 7.2.0 (2026-12-04) traz os PRs
-  mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
-  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e
-  #225 (normalização de espaço em atributos, §3.3.3); a 7.1.0 (2026-09-27)
-  ainda não os tinha. Conferir os três no changelog ao migrar. A migração
-  fica para depois da SP7b. Ao migrar: remover `LinearHtml5EntityMapping`
-  (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
-  equivalência e de tempo), a normalização de CRLF do mesmo arquivo
-  (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
-  viram espaço hoje; ajustar o `docdiff` na mesma migração), e ganhar o parser
-  de nomes. Fica fora do SP6 (subprojeto próprio ou o próximo passe do SP3).
-  Hoje a restrição `xml: ^6.5.0` custa 10 pontos do pub.dev ("Support
-  up-to-date dependencies"), mas a 7.2.0 exige Dart ^3.14.0 e o Flutter
-  estável usa Dart 3.13.4: a migração espera um Flutter estável com Dart
-  ≥ 3.14.
+- **Sair do `package:xml` (parte B do leitor próprio), na 0.4:** decidido em
+  2026-12-15; a parte A (abertura) está na 0.3.0. Com os capítulos no leitor de
+  `lib/src/core/xml`, o `xml` e o `petitparser` saem das dependências do
+  pacote. Falta levar para ele: os eventos dos capítulos (`EventAdapter`), a
+  recuperação tolerante e a tabela de entidades HTML5. O `docdiff` e os testes
+  diferenciais podem manter o `xml` como dependência de desenvolvimento. Some
+  junto o que só contorna o pacote: `LinearHtml5EntityMapping` e as
+  normalizações de CRLF e de espaço em atributos (manter os testes). Pede spec
+  próprio. A migração para o `xml` 7.x, planejada antes dessa decisão, foi
+  abandonada; até lá, `xml: ^6.5.0` custa 10 pontos no pub.dev.
 - **Velocidade do `package:xml` (parte B, capítulos):** o leitor de documento,
   a recuperação dos capítulos e o `docdiff` ainda usam os eventos e a árvore
   do `xml`, ~43% do parse de cada documento (medido em 2026-12-14). A parte A
   (abertura) está feita: os parsers do container usam o leitor de
   `lib/src/core/xml`, e a abertura a frio caiu de 5,32 para 2,86 M de
   instruções no `hm/epub2-ncx` e de 5,73 para 3,14 M no `hm/typography`
-  (`epub_plus`: 3,88 M). A parte B pede spec próprio. O `xml` 7.2.0 não
-  resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
+  (`epub_plus`: 3,88 M). A parte B pede spec próprio.
   - **Os dois modos tolerantes têm a mesma lógica e dois preparos:** o do
     container (`features/container/data/parsers/tolerant_xml.dart`) reescreve
     as tags na forma canônica e tira comentários e instruções; o dos capítulos
@@ -2844,10 +2838,7 @@ quebraria. Ficam de fora, por raros:
   estável. Cuidar de: base nova das medições, goldens que mudarem,
   `public_surface_test` no 3.50, chave do cache do Gradle, e a mínima do
   `pubspec.yaml` (3.47.0), que não é a testada (3.47.5). Atualizar também o
-  Flutter local. O Dart 3.14.4 da 3.50.4 já permite o `xml` 7.2.0, mas ele
-  subiria a mínima para o Flutter 3.50: preferir levar os capítulos para o
-  leitor próprio (parte B de "Velocidade do `package:xml`"), na 0.4, com spec;
-  a 7.2.0 fica como plano B, se o leitor próprio não ganhar nos capítulos.
+  Flutter local.
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
