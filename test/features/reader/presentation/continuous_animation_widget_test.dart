@@ -586,4 +586,33 @@ void main() {
     }
     await _close(tester, c);
   });
+
+  // Num Galaxy A13 sem toque na tela, os quadros da animação saíam a cada
+  // ~380 ms, e o salto da busca para o fim de um capítulo longo não terminava.
+  for (final mode in [ReadingMode.scroll, ReadingMode.singlePage]) {
+    testWidgets('animação com quadros a cada 380 ms (${mode.name}): o salto '
+        'para o fim de um capítulo longo termina', (tester) async {
+      final c = await _open(tester, mode: mode);
+      // Orçamento pequeno (~270 µs por fatia), no lugar de um celular lento.
+      tester.view.display.refreshRate = 1500;
+      addTearDown(tester.view.display.reset);
+      const target = DocumentPosition(2, 230, 0);
+      var done = false;
+      unawaited(
+        c.goTo(target, alignment: 1 / 3).whenComplete(() => done = true),
+      );
+      var elapsed = 0;
+      for (; elapsed < 15000 && !done; elapsed += 5) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+        await tester.binding.delayed(const Duration(milliseconds: 5));
+        if (elapsed % 380 == 0) await tester.pump();
+      }
+      _expectSpinning(tester);
+      expect(done, isTrue, reason: 'parado depois de $elapsed ms');
+      expect(c.value.position!.spineIndex, 2);
+      await _close(tester, c);
+    });
+  }
 }
