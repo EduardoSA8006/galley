@@ -2,14 +2,33 @@ import 'package:meta/meta.dart';
 
 import 'language_tables.dart';
 
-final RegExp _primaryPattern = RegExp(r'^[a-z]{2,3}$');
-final RegExp _extlangPattern = RegExp(r'^[a-z]{3}$');
-final RegExp _scriptPattern = RegExp(r'^[a-z]{4}$');
-final RegExp _regionPattern = RegExp(r'^(?:[a-z]{2}|[0-9]{3})$');
+// Idioma, extlang, script e região são lidos à mão, porque rodam em toda
+// abertura de livro, e compilar um regex no primeiro uso custa mais que isso.
+// Os regex abaixo só rodam em tags raras.
 final RegExp _variantPattern = RegExp(r'^(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3})$');
 final RegExp _singletonPattern = RegExp(r'^[0-9a-wy-z]$');
 final RegExp _extensionSubtagPattern = RegExp(r'^[a-z0-9]{2,8}$');
 final RegExp _privateSubtagPattern = RegExp(r'^[a-z0-9]{1,8}$');
+
+/// Se [s] tem [length] letras de `a` a `z`.
+bool _isLetters(String s, int length) {
+  if (s.length != length) return false;
+  for (var i = 0; i < length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c < 0x61 || c > 0x7A) return false;
+  }
+  return true;
+}
+
+/// Se [s] é uma região: duas letras ou três algarismos.
+bool _isRegion(String s) {
+  if (s.length != 3) return _isLetters(s, 2);
+  for (var i = 0; i < 3; i++) {
+    final c = s.codeUnitAt(i);
+    if (c < 0x30 || c > 0x39) return false;
+  }
+  return true;
+}
 
 Set<String> _iso6391 = kIso639_1;
 Map<String, String> _iso6392To1 = kIso639_2To1;
@@ -37,7 +56,8 @@ String? normalizeLanguageTag(String raw) {
   var i = 0;
 
   final primary = parts[i++];
-  if (!_primaryPattern.hasMatch(primary) || primary == 'und') return null;
+  if (!_isLetters(primary, 2) && !_isLetters(primary, 3)) return null;
+  if (primary == 'und') return null;
   final String language;
   if (primary.length == 2) {
     if (!_iso6391.contains(primary)) return null;
@@ -48,19 +68,17 @@ String? normalizeLanguageTag(String raw) {
   final out = <String>[language];
 
   var extlangs = 0;
-  while (i < parts.length &&
-      extlangs < 3 &&
-      _extlangPattern.hasMatch(parts[i])) {
+  while (i < parts.length && extlangs < 3 && _isLetters(parts[i], 3)) {
     out.add(parts[i++]);
     extlangs++;
   }
 
-  if (i < parts.length && _scriptPattern.hasMatch(parts[i])) {
+  if (i < parts.length && _isLetters(parts[i], 4)) {
     final script = parts[i++];
     out.add(script[0].toUpperCase() + script.substring(1));
   }
 
-  if (i < parts.length && _regionPattern.hasMatch(parts[i])) {
+  if (i < parts.length && _isRegion(parts[i])) {
     out.add(parts[i++].toUpperCase());
   }
 

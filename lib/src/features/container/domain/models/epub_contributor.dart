@@ -2,6 +2,7 @@ import 'package:meta/meta.dart';
 
 import '../../../../core/equality/deep_equality.dart';
 import '../json/metadata_json.dart';
+import '../metadata/shared_roles.dart';
 import 'epub_title.dart';
 
 /// A `dc:creator` or `dc:contributor` entry with its refinements.
@@ -15,8 +16,22 @@ final class EpubContributor {
     this.displaySeq,
     List<EpubAlternateScript> alternateScripts = const [],
   }) : rawRoles = List.unmodifiable(rawRoles),
-       roles = List.unmodifiable(_normalizeRoles(rawRoles)),
+       roles = List.unmodifiable(normalizeRoles(rawRoles)),
        alternateScripts = List.unmodifiable(alternateScripts);
+
+  /// Como o construtor comum, mas sem copiar o que vem de refinamentos, que
+  /// elementos de mesmo `id` dividem: [sharedRoles], seguidos de [ownRole], e
+  /// [alternateScripts], já não modificável.
+  @internal
+  EpubContributor.shared({
+    required this.name,
+    this.fileAs,
+    required SharedRoles sharedRoles,
+    String? ownRole,
+    this.displaySeq,
+    required this.alternateScripts,
+  }) : rawRoles = sharedRoles.rawWith(ownRole),
+       roles = sharedRoles.normalizedWith(ownRole);
 
   /// The name as written.
   final String name;
@@ -40,15 +55,6 @@ final class EpubContributor {
   /// Whether this contributor is an author: no role declared, or the `aut`
   /// role.
   bool get isAuthor => roles.isEmpty || roles.contains('aut');
-
-  static List<String> _normalizeRoles(List<String> raw) {
-    final seen = <String>{};
-    for (final r in raw) {
-      final role = r.trim().toLowerCase();
-      if (role.isNotEmpty) seen.add(role);
-    }
-    return seen.toList();
-  }
 
   /// Reads an instance from [json], as produced by [toJson].
   ///

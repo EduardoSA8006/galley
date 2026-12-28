@@ -271,4 +271,80 @@ void main() {
     expect(EpubNavigation.empty.pageList, isEmpty);
     expect(EpubNavigation.empty.landmarks, isEmpty);
   });
+
+  group('prefixos', () {
+    EpubNavigation parse(String xml, CollectingDiagnosticSink sink) =>
+        parseNavDocument(xml, navPath: 'nav.xhtml', sink: sink)!;
+
+    test('nav todo com prefixo e epub ligado a outro URI', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parse(
+        '<h:nav xmlns:h="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://outro/" epub:type="toc"><h:ol><h:li>'
+        '<h:a href="a.xhtml">A</h:a></h:li></h:ol></h:nav>',
+        sink,
+      );
+      expect(nav.toc.single.label, 'A');
+      expect(nav.toc.single.path, 'a.xhtml');
+      expect(sink.diagnostics, isEmpty);
+    });
+
+    test('outro prefixo ligado ao namespace do EPUB vale como epub', () {
+      final nav = parse(
+        '<html xmlns:ops="http://www.idpf.org/2007/ops" xmlns:z="http://z/">'
+        '<nav z:type="landmarks" ops:type="toc"><ol><li>'
+        '<a ops:type="bodymatter" href="a">A</a></li></ol></nav></html>',
+        CollectingDiagnosticSink(),
+      );
+      expect(nav.toc.single.type, 'bodymatter');
+      expect(nav.landmarks, isEmpty);
+    });
+
+    test('type sem prefixo herda o namespace padrão', () {
+      final nav = parse(
+        '<nav xmlns="http://www.idpf.org/2007/ops" type="toc"><ol><li>'
+        '<a href="a">A</a></li></ol></nav>',
+        CollectingDiagnosticSink(),
+      );
+      expect(nav.toc.single.label, 'A');
+    });
+
+    test('hidden com prefixo não esconde', () {
+      final nav = parse(
+        '<nav xmlns:epub="e" xmlns:x="x" epub:type="toc"><ol>'
+        '<li x:hidden=""><a href="a">A</a></li>'
+        '<li hidden=""><a href="b">B</a></li></ol></nav>',
+        CollectingDiagnosticSink(),
+      );
+      expect(nav.toc.map((p) => p.hidden), [false, true]);
+    });
+  });
+
+  test('XML malformado: <br> sem fechamento não engole o link', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNavDocument(
+      '<nav xmlns:epub="e" epub:type="toc"><ol>'
+      '<li><br><a href="a">A</a></li></ol></nav>',
+      navPath: 'nav.xhtml',
+      sink: sink,
+    )!;
+    expect(nav.toc.single.label, 'A');
+    expect(nav.toc.single.path, 'a');
+    expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+  });
+
+  test('espaço é o do HTML: nem NBSP, nem tabulação vertical', () {
+    expect(collapseNavText('a\u00A0 \fb'), 'a\u00A0 b');
+    expect(collapseNavText('a\v\vb \u2003 c'), 'a\v\vb \u2003 c');
+    expect(collapseNavText('\uFEFF \t'), '');
+    EpubNavigation read(String type) => parseNavDocument(
+      '<nav xmlns:epub="e" epub:type="$type"><ol><li><a href="a">A</a></li>'
+      '</ol></nav>',
+      navPath: 'n.xhtml',
+      sink: CollectingDiagnosticSink(),
+    )!;
+    expect(read('x\f\ttoc').toc, hasLength(1));
+    expect(read('toc\vx').toc, isEmpty);
+    expect(read('toc\u00A0x').toc, isEmpty);
+  });
 }

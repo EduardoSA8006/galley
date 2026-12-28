@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/diagnostics/work_counter.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/parsers/opf_parser.dart';
 import 'package:galley/src/features/container/domain/models/epub_metadata.dart';
@@ -527,5 +528,130 @@ void main() {
       final doc = _parse(opf3(title: 'A &amp; B &lt;C&gt; &#233;'), sink);
       expect(doc.metadata.title, 'A & B <C> é');
     });
+  });
+
+  group('refines em pacote grande', () {
+    String opf(int items, {int refines = 500}) => opf3(
+      manifest: [
+        for (var i = 0; i < items; i++)
+          '<item id="i$i" href="h$i" media-type="text/css"/>',
+      ].join(),
+      extraMetadata: [
+        for (var i = 0; i < refines; i++)
+          '<meta refines="#i${items - 1 - i}" property="p">v</meta>',
+      ].join(),
+    );
+
+    test('para itens do manifest não gera aviso', () {
+      final doc = _parse(opf(10000), sink);
+      expect(doc.manifest, hasLength(10000));
+      expect(doc.metadata.meta, hasLength(501));
+      expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
+    });
+
+    test('com um refines por item, o trabalho cresce como o arquivo', () {
+      int steps(int n) {
+        final work = WorkCounter();
+        parseOpf(
+          opf(n, refines: n),
+          opfPath: 'o.opf',
+          sink: const NullDiagnosticSink(),
+          debugWork: work,
+        );
+        return work.steps;
+      }
+
+      final small = steps(100);
+      expect(small, greaterThanOrEqualTo(200));
+      // Percorrer o documento uma vez por alvo multiplicaria por 64.
+      expect(steps(800), lessThan(10 * small));
+    });
+  });
+
+  group('metadados forjados, o trabalho cresce como o arquivo:', () {
+    String repeat(int n, String Function(int i) build) =>
+        [for (var i = 0; i < n; i++) build(i)].join();
+    String collection(int i) =>
+        '<meta property="belongs-to-collection" id="c$i">N$i</meta>';
+    String calibre(String name) =>
+        '<meta name="calibre:series" content="$name"/>';
+
+    for (final MapEntry(key: name, value: metadata)
+        in <String, String Function(int n)>{
+          'coleções e calibre:series de nomes diferentes': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('M$i')}'),
+          'coleções e calibre:series de nomes iguais': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('N$i')}'),
+          'calibre:series repetidos': (n) => repeat(n, (i) => calibre('M$i')),
+          'coleções set e calibre:series': (n) => repeat(
+            n,
+            (i) =>
+                '${collection(i)}${calibre('N$i')}'
+                '<meta refines="#c$i" property="collection-type">set</meta>',
+          ),
+          for (final (tag, property) in [
+            ('title', 'alternate-script'),
+            ('creator', 'alternate-script'),
+            ('creator', 'role'),
+            ('contributor', 'role'),
+          ])
+            'dc:$tag de mesmo id e $property': (n) => repeat(
+              n,
+              (i) =>
+                  '<dc:$tag id="a" opf:role="r$i">N</dc:$tag>'
+                  '<meta refines="#a" property="$property">x$i</meta>',
+            ),
+        }.entries) {
+      test(name, () {
+        int steps(int n) {
+          final work = WorkCounter();
+          parseOpf(
+            opf3(
+              packageAttrs: 'xmlns:opf="http://www.idpf.org/2007/opf"',
+              extraMetadata: metadata(n),
+            ),
+            opfPath: 'o.opf',
+            sink: const NullDiagnosticSink(),
+            debugWork: work,
+          );
+          return work.steps;
+        }
+
+        // Comparar ou copiar tudo com tudo multiplicaria por 64.
+        expect(steps(800), lessThan(10 * steps(100) + 100));
+      });
+    }
+  });
+
+  test('refines para o id do próprio package não gera aviso', () {
+    _parse(
+      opf3(
+        packageAttrs: 'id="pk"',
+        extraMetadata:
+            '<meta refines="#pk" property="p">v</meta>'
+            '<meta refines="#falta" property="p">v</meta>',
+      ),
+      sink,
+    );
+    expect(
+      sink.diagnostics
+          .where((d) => d.code == DiagnosticCodes.opfRefinesTargetMissing)
+          .map((d) => d.message),
+      [contains('#falta')],
+    );
+  });
+
+  test('OPF sem metadata: só faltam o título e o identificador', () {
+    final doc = _parse(
+      '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+      '<manifest>$_ch1</manifest><spine><itemref idref="c1"/></spine>'
+      '</package>',
+      sink,
+    );
+    expect(doc.metadata.meta, isEmpty);
+    expect(_codes(sink), [
+      DiagnosticCodes.opfTitleMissing,
+      DiagnosticCodes.opfUniqueIdentifierMissing,
+    ]);
   });
 }

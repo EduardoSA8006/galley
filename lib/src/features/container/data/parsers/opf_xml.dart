@@ -1,4 +1,5 @@
-import 'package:xml/xml.dart';
+import '../../../../core/text/white_space.dart';
+import '../../../../core/xml/xml_dom.dart';
 
 /// Namespace Dublin Core.
 const String dcNamespace = 'http://purl.org/dc/elements/1.1/';
@@ -28,10 +29,8 @@ String? opfAttribute(XmlElement e, String local) {
 }
 
 /// Divide um atributo `properties` em tokens (qualquer espaço em branco).
-Set<String> splitProperties(String? value) => {
-  for (final t in (value ?? '').split(RegExp(r'\s+')))
-    if (t.isNotEmpty) t,
-};
+Set<String> splitProperties(String? value) =>
+    value == null ? {} : splitRegExpSpace(value).toSet();
 
 /// `xml:lang` de [e], cru, ou `null` se ausente.
 String? xmlLang(XmlElement e) {

@@ -162,4 +162,50 @@ void main() {
     )!;
     expect(nav.toc.single.label, 'A &foo; B');
   });
+
+  test('NCX todo com prefixo', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      '<n:ncx xmlns:n="http://www.daisy.org/z3986/2005/ncx/"><n:navMap>'
+      '<n:navPoint playOrder="2"><n:navLabel><n:text>B</n:text></n:navLabel>'
+      '<n:content src="b.xhtml"/></n:navPoint>'
+      '<n:navPoint playOrder="1"><n:navLabel><n:text>A</n:text></n:navLabel>'
+      '<n:content src="a.xhtml"/></n:navPoint></n:navMap></n:ncx>',
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    expect(nav.toc.map((p) => (p.label, p.path)), [
+      ('A', 'a.xhtml'),
+      ('B', 'b.xhtml'),
+    ]);
+    expect(sink.diagnostics, isEmpty);
+  });
+
+  group('XML malformado: elemento sem filhos e sem fechamento', () {
+    test('<content> não engole o navPoint seguinte', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        '<ncx><navMap><navPoint><navLabel><text>A</text></navLabel>'
+        '<content src="a"><navPoint><navLabel><text>B</text></navLabel>'
+        '<content src="b"/></navPoint></navPoint></navMap></ncx>',
+        ncxPath: 'toc.ncx',
+        sink: sink,
+      )!;
+      expect(nav.toc.single.path, 'a');
+      expect(nav.toc.single.children.single.path, 'b');
+      expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+    });
+
+    test('<text> termina na abertura de outro elemento', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        '<ncx><navMap><navPoint><navLabel><text>A<b/>B</navLabel>'
+        '<content src="a"/></navPoint></navMap></ncx>',
+        ncxPath: 'toc.ncx',
+        sink: sink,
+      )!;
+      expect(nav.toc.single.label, 'A');
+      expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+    });
+  });
 }

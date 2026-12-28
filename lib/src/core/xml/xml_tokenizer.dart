@@ -93,7 +93,7 @@ final class XmlTokenizer {
 
   /// Unidades de texto examinadas, para os testes de tempo linear; só conta
   /// com os `assert` ligados.
-  @visibleForTesting
+  @internal
   int debugSteps = 0;
 
   bool _count(int steps) {

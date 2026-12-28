@@ -2,16 +2,18 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
+import 'package:galley/src/core/xml/xml_dom.dart';
+import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/opf_metadata_parser.dart';
-import 'package:xml/xml.dart';
+import 'package:galley/src/features/container/data/parsers/opf_xml.dart';
 
 import '../../../../support/epub_builder.dart';
 import '../../../../support/metadata_fixtures.dart';
 
-XmlElement _package(String opf) => XmlDocument.parse(opf).rootElement;
+XmlElement _package(String opf) => parseXml(opf).rootElement;
 
 XmlElement _metadataOf(XmlElement package) =>
-    package.findElements('metadata').first;
+    package.childElements.firstWhere((e) => e.name.qualified == 'metadata');
 
 const _opfPath = 'OEBPS/content.opf';
 
@@ -341,7 +343,7 @@ void main() {
           '<opf:meta name="cover" content="c"/></opf:metadata></package>';
       final pkg = _package(opf);
       final m = parseOpfMetadata(
-        pkg.findElements('metadata', namespace: '*').first,
+        pkg.childElements.firstWhere((e) => e.name.local == 'metadata'),
         version: EpubVersion.epub2,
         uniqueIdentifierId: 'bookid',
         sink: CollectingDiagnosticSink(),
@@ -844,6 +846,102 @@ void main() {
         m.releaseIdentifier,
       );
     });
+  });
+
+  group('espaço Unicode', () {
+    test('no título, o U+0085 não é colapsado', () {
+      expect(_meta('').titles.single.text, 'T');
+      final m = _parse(
+        _opfWith(
+          '<dc:title>a\u0085 \u2003b\uFEFF\u00A0c</dc:title>',
+          includeBaseTitle: false,
+        ),
+        CollectingDiagnosticSink(),
+      );
+      expect(m.titles.single.text, 'a\u0085 b c');
+    });
+
+    test('em properties, separa como o \\s do RegExp', () {
+      expect(splitProperties(' nav\u00A0svg\n nav '), {'nav', 'svg'});
+      expect(splitProperties('a\u0085b'), {'a\u0085b'});
+      expect(splitProperties(null), isEmpty);
+      expect(splitProperties(' \uFEFF'), isEmpty);
+    });
+
+    test('sem version, o item nav é achado entre espaços Unicode', () {
+      final sink = CollectingDiagnosticSink();
+      final package = _package(
+        '<package><manifest><item properties="svg\u2003nav"/></manifest>'
+        '</package>',
+      );
+      expect(parseEpubVersion(package, sink), EpubVersion.epub3);
+    });
+  });
+
+  test('elementos de mesmo id recebem, cada um, todos os refinamentos', () {
+    const refines =
+        '<meta refines="#a" property="role">AUT</meta>'
+        '<meta refines="#a" property="role"> trl </meta>'
+        '<meta refines="#a" property="role">aut</meta>'
+        '<meta refines="#a" property="alternate-script" xml:lang="ja">x</meta>'
+        '<meta refines="#a" property="alternate-script">y</meta>';
+    final m = _parse(
+      _opf2With(
+        '<dc:title id="a">T1</dc:title><dc:title id="a">T2</dc:title>'
+        '<dc:creator id="a">A</dc:creator>'
+        '<dc:creator id="a" opf:role="Edt">B</dc:creator>'
+        '<dc:creator id="a" opf:role="TRL">C</dc:creator>'
+        '<dc:creator opf:role="ill">D</dc:creator>'
+        '<dc:creator>E</dc:creator>$refines',
+      ),
+      CollectingDiagnosticSink(),
+    );
+    const scripts = [
+      EpubAlternateScript(text: 'x', lang: 'ja'),
+      EpubAlternateScript(text: 'y'),
+    ];
+    EpubContributor person(String name, List<String> roles, [bool a = true]) =>
+        EpubContributor(
+          name: name,
+          rawRoles: roles,
+          alternateScripts: a ? scripts : const [],
+        );
+    final expected = [
+      person('A', ['AUT', 'trl', 'aut']),
+      person('B', ['AUT', 'trl', 'aut', 'Edt']),
+      person('C', ['AUT', 'trl', 'aut', 'TRL']),
+      person('D', ['ill'], false),
+      person('E', [], false),
+    ];
+    expect(m.creators, expected);
+    expect('${m.creators}', '$expected');
+    expect(
+      [for (final c in m.creators) c.hashCode],
+      [for (final c in expected) c.hashCode],
+    );
+    expect(
+      [for (final c in m.creators) c.toJson()],
+      [for (final c in expected) c.toJson()],
+    );
+    expect(
+      [for (final c in m.creators) c.roles],
+      [
+        ['aut', 'trl'],
+        ['aut', 'trl', 'edt'],
+        ['aut', 'trl'],
+        ['ill'],
+        <String>[],
+      ],
+    );
+    expect([for (final a in m.authors) a.name], ['A', 'B', 'C', 'E']);
+    for (final c in m.creators) {
+      expect(() => c.roles.add('x'), throwsUnsupportedError);
+      expect(() => c.rawRoles.add('x'), throwsUnsupportedError);
+      expect(() => c.alternateScripts.clear(), throwsUnsupportedError);
+    }
+    for (final t in m.titles.where((t) => t.text != 'T')) {
+      expect(t.alternateScripts, scripts);
+    }
   });
 }
 
