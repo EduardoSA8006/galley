@@ -1,3 +1,4 @@
+import '../../../../core/text/white_space.dart';
 import '../models/epub_identifier.dart';
 
 /// Leitura normalizada de um `dc:identifier`.
@@ -35,14 +36,22 @@ String? isbn13From(String raw) {
 }
 
 /// Só os caracteres do ISBN (dígitos e `X` final), ou `null` se sobrar lixo.
+///
+/// O mesmo que tirar `[\s-]` e exigir `^(?:\d{13}|\d{9}[\dXx])$`, num laço
+/// só: todo identificador sem rótulo passa por aqui a cada leitura.
 String? _isbnDigits(String raw) {
-  final s = raw
-      .trim()
-      .replaceFirst(_isbnPrefix, '')
-      .replaceAll(RegExp(r'[\s-]'), '');
-  return RegExp(r'^(?:\d{13}|\d{9}[\dXx])$').hasMatch(s)
-      ? s.toUpperCase()
-      : null;
+  final s = raw.trim().replaceFirst(_isbnPrefix, '');
+  final kept = <int>[];
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c == 0x2D || isRegExpSpace(c)) continue;
+    final isDigit = c >= 0x30 && c <= 0x39;
+    final isCheckX = kept.length == 9 && (c == 0x58 || c == 0x78);
+    if (!isDigit && !isCheckX || kept.length == 13) return null;
+    kept.add(isCheckX ? 0x58 : c);
+  }
+  final valid = kept.length == 10 || (kept.length == 13 && kept[9] != 0x58);
+  return valid ? String.fromCharCodes(kept) : null;
 }
 
 String? _toIsbn13(String digits) {
