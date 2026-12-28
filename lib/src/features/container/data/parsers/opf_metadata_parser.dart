@@ -108,17 +108,14 @@ EpubMetadata parseOpfMetadata(
 
   // O que vem dos refinamentos é montado uma vez por alvo: elementos de mesmo
   // `id` (inválido, mas possível) dividem a lista, em vez de cada um copiá-la.
-  final alternatesOf = <List<_Refinement>, List<EpubAlternateScript>>{};
+  final alternatesOf = <List<_Refinement>, _SharedScripts>{};
   List<EpubAlternateScript> alternates(XmlElement e) {
     final values = refined(e, 'alternate-script');
     if (values.isEmpty) return const [];
-    return alternatesOf[values] ??= () {
+    return (alternatesOf[values] ??= () {
       assert(debugWork == null || debugWork.add(values.length));
-      return List<EpubAlternateScript>.unmodifiable([
-        for (final r in values)
-          EpubAlternateScript(text: r.value, lang: r.lang),
-      ]);
-    }();
+      return _SharedScripts(values);
+    }()).list;
   }
 
   final rolesOf = <List<_Refinement>, SharedRoles>{};
@@ -352,6 +349,21 @@ EpubMetadata parseOpfMetadata(
 
 /// Valor de um refinamento, com o `xml:lang` e o `scheme` do `<meta>`.
 typedef _Refinement = ({String value, String? lang, String? scheme});
+
+/// As grafias alternativas comuns a todos os elementos de mesmo `id`.
+///
+/// Uma classe, e não a lista direto no mapa: ao sair de um mapa, o AOT não
+/// sabe mais o tipo da lista, e quem percorre as dos modelos (o JSON dos
+/// metadados) pagava +1% por isso. O tipo do campo ele conhece.
+final class _SharedScripts {
+  _SharedScripts(List<_Refinement> values)
+    : list = List.unmodifiable([
+        for (final r in values)
+          EpubAlternateScript(text: r.value, lang: r.lang),
+      ]);
+
+  final List<EpubAlternateScript> list;
+}
 
 /// O que o passo cru lê do `<metadata>`, na ordem do documento.
 typedef _Raw = ({
