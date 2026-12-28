@@ -2852,6 +2852,23 @@ quebraria. Ficam de fora, por raros:
   `pubspec.yaml` (3.47.0), que não é a testada (3.47.5). Atualizar também o
   Flutter local.
 
+- **CI e testes, depois da 0.3.0** (medido em 2026-12-28 nos PRs #179 e #180):
+  33 jobs somam 240 min; o PR leva 37 a 51 min de relógio, e o job mais longo,
+  17 a 19. O gargalo é a fila de máquinas, não a divisão. Primeiro: `ci.yml`
+  sem `concurrency`; cancelar a corrida da `main` que um merge mais novo
+  tornou velha (a do commit da tag tem de rodar inteira). As fatias `heavy`
+  vão de 6 a 15 min; equilibrar é ganho pequeno.
+  - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,
+    `timing` e integração. Vale cobrir: falhas ao pintar a página
+    (`page_painter`, `galley_page`), CSS malformado (`@import`, `@charset` e
+    `@supports` em `stylesheet_builder`), linhas e células anônimas de tabela
+    (`box_builder`), erro interno no meio da paginação (`book_paginator`) e
+    `clearSemantics` da rolagem. O resto é sobretudo `toString` e `hashCode`.
+  - **Guardas de tempo na suíte comum** (`expectScalesLinearly`): o
+    `cover_page_scanner_test` falhou com a máquina carregada e a cobertura
+    ligada, e passou sozinho. Trocar por contagem de trabalho, como no XML 7,
+    ou levar para o job `timing`.
+
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
 
