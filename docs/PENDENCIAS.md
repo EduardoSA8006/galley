@@ -1804,8 +1804,8 @@ Pendências da branch `chore/beta-0.1.0` (spec
 
 - **pana fixado em 0.23.19:** ao atualizar, remedir e ajustar o limiar e o
   comentário no `ci.yml`.
-- **Limiar 10 = perda do `xml`:** baixar para 0 quando a migração para o
-  `xml` 7.x acontecer.
+- **Limiar 10 = perda do `xml`:** baixar para 0 quando o `xml` sair das
+  dependências (parte B do leitor próprio, 0.4).
 - **A regra "dependências atualizadas" depende do tempo:** se uma dependência
   ganhar versão maior, ou se o Flutter estável (não fixado no
   `publish-check`) mudar o que o pana compara, o job fica vermelho sem
@@ -2286,9 +2286,6 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
   - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
     estado e trata sobreposição e ids obsoletos;
   - `fontFamily` genérica (`'serif'`) não verificada visualmente.
-- **`xml` 7.x:** ver "Dependem de upstream". Ao migrar, depender da versão
-  hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
-  dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
 - **`documentation:`** no `pubspec` (`https://galley.dudualves.com/docs/en/`).
 - **Fechamento da 1.0** (decisão do usuário, 2026-12-01): validar a API no
   readlivra; comparação de render (FPS, abertura, memória) contra os
