@@ -46,4 +46,26 @@ void main() {
     expect(normalizeAlignment(double.negativeInfinity), 0);
     expect(normalizeAlignment(0.25), 0.25);
   });
+
+  group('HeldLine: o topo da linha depois de repaginar', () {
+    double after(double top, double height, double now, {bool image = false}) =>
+        HeldLine(top: top, height: height, image: image).topFor(now, 500);
+
+    test('abaixo do topo: a mesma distância, sem sair da tela', () {
+      expect(after(30, 20, 26), 30);
+      expect(after(490, 20, 26), 474);
+      expect(after(30, 20, 900), 0);
+    });
+
+    test('já passou inteira: o pé fica à mesma distância', () {
+      expect(after(-28, 20, 26), -34);
+      expect(after(-20, 20, 26), -26);
+    });
+
+    test('cortada: o texto sobe inteiro; a imagem fica na mesma fração', () {
+      expect(after(-5, 20, 26), 0);
+      expect(after(-300, 400, 800, image: true), -600);
+      expect(after(-300, 400, 200, image: true), -150);
+    });
+  });
 }

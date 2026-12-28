@@ -14,7 +14,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart'
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show positionAtPoint, rectsForRange;
 import 'package:galley/src/features/layout/domain/paint_items.dart'
-    show PageContent;
+    show ImageItem, PageContent, PositionSpan, spanShownOnPage;
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 
 /// As caixas da linha de [p] em [page]: as do caractere em [p] ou, sem caixa
@@ -74,11 +74,46 @@ bool leadsStrip(
   required bool shownHere,
 }) => shownHere && p.spineIndex == page.start.spineIndex && p < page.start;
 
+/// Onde a linha de [p] está com o topo visível [y] px abaixo do topo da faixa
+/// [page]; `null` sem a linha dele ali.
+HeldLine? heldLineAt(
+  PageContent page,
+  DocumentPosition p,
+  double y, {
+  required bool shownHere,
+}) {
+  if (page.unavailable) return null;
+  final line = scrollLineOf(
+    page,
+    p,
+    lead: leadsStrip(page, p, shownHere: shownHere),
+  );
+  if (line == null) return null;
+  final bottom = line.top + line.height;
+  final top = line.top - y;
+  return HeldLine(
+    // Até 1 px abaixo, ela já é a do topo ([scrollTopPosition]).
+    top: top > 0 && top <= 1 + kScrollEdgeSlack ? 0 : top,
+    height: line.height,
+    image: page.items.any(
+      (i) =>
+          i is ImageItem &&
+          // Dentro da linha: a imagem ao lado de um texto não é dele.
+          i.rect.top >= line.top - 1 &&
+          i.rect.bottom <= bottom + 1 &&
+          i.rect.height > line.height / 2,
+    ),
+  );
+}
+
 /// O pouso ([scrollLanding]) de um salto para [p] na faixa [page], a partir do
 /// topo dela: o da linha de [p] ou, sem linha, o topo da faixa. Com [p] antes
 /// de todo o conteúdo ([leadsStrip]), também o topo da faixa, com a margem de
-/// cima; com [alignment], a primeira linha dela. Num bloco de aviso, que não
+/// cima; com alinhamento, a primeira linha dela. Num bloco de aviso, que não
 /// tem linhas, sempre o topo.
+///
+/// Uma linha onde o leitor a deixou ([LinePlace.held]) volta para lá, também
+/// sem subir a vista além do começo do capítulo.
 ///
 /// [viewport] é a altura da vista, e [chapterTop], onde o capítulo começa.
 double scrollTargetLanding(
@@ -86,15 +121,21 @@ double scrollTargetLanding(
   DocumentPosition p,
   ScrollInsets insets, {
   required bool shownHere,
-  required double alignment,
+  required LinePlace place,
   required double viewport,
   required double chapterTop,
 }) {
+  final LinePlace(:alignment, :held) = place;
   final leads = leadsStrip(page, p, shownHere: shownHere);
-  final line = page.unavailable || leads && alignment == 0
+  final line = page.unavailable || leads && alignment == 0 && held == null
       ? null
       : scrollLineOf(page, p, lead: leads);
   if (line == null) return scrollLanding(0, insets);
+  if (held != null) {
+    final free = viewport - insets.top - insets.bottom;
+    final landing = line.top - held.topFor(line.height, free);
+    return scrollLanding(math.max(landing, chapterTop), insets);
+  }
   return scrollLanding(
     line.top,
     insets,
@@ -116,6 +157,9 @@ double scrollTargetLanding(
 /// - a faixa é o bloco de aviso da página dele, que não tem linhas (só a faixa
 ///   dele, e não o capítulo inteiro, que pode ter várias).
 ///
+/// Numa imagem cortada com texto ao lado, a posição é a do texto; [keep] nela só
+/// cede a ele se o leitor rolou até aqui ([scrolled]).
+///
 /// [shownHere]: a faixa que mostra [keep] é esta. `null` sem posição no ponto.
 DocumentPosition? scrollTopPosition(
   PageContent page,
@@ -123,6 +167,7 @@ DocumentPosition? scrollTopPosition(
   DocumentPosition? keep,
   bool shownHere = false,
   bool atBookStart = false,
+  bool scrolled = false,
 }) {
   // Um px dentro da linha que começa no topo.
   final inside = y + 1;
@@ -131,9 +176,45 @@ DocumentPosition? scrollTopPosition(
     final lead = leadsStrip(page, keep, shownHere: shownHere);
     final rects = scrollLineRects(page, keep, lead: lead);
     if (rects.any((r) => (lead || r.top <= inside) && inside < r.bottom)) {
-      return keep;
+      return scrolled ? _besideImage(page, keep, inside) ?? keep : keep;
     }
     if (atBookStart && rects.any((r) => r.top < inside)) return keep;
   }
-  return positionAtPoint(page, page.clip.left + 1, inside);
+  final p = positionAtPoint(page, page.clip.left + 1, inside);
+  return p == null ? null : _besideImage(page, p, inside) ?? p;
+}
+
+/// Com [p] numa imagem que passou de [y] e texto ao lado dela (um float), o
+/// começo da 1ª linha desse texto que ainda não passou: é ele que se lê, e ao
+/// girar a tela a imagem muda de altura, e ele não a acompanha (#113). `null`
+/// se [p] não é uma imagem cortada, se ela está sozinha na linha ou se essa
+/// linha ainda está a mais de uma altura dela de [y]: reabrir ali pularia o
+/// trecho da imagem à vista.
+DocumentPosition? _besideImage(PageContent page, DocumentPosition p, double y) {
+  LayoutRect? image;
+  for (final s in page.positions) {
+    if (s.paragraph >= 0 || s.node != p.node) continue;
+    final r = s.rect;
+    if (r.top < y - 1 - kScrollEdgeSlack && y < r.bottom) image = r;
+  }
+  if (image == null) return null;
+  var beside = false;
+  PositionSpan? best;
+  for (final s in page.positions) {
+    final r = s.rect;
+    if (s.paragraph < 0 || !spanShownOnPage(s, page)) continue;
+    // A primeira abaixo da imagem também vale: o vão antes dela é do texto.
+    final below = r.top >= image.bottom;
+    if (r.top - y > r.height || !below && r.bottom <= image.top) continue;
+    if (!below) {
+      if (r.left < image.right && r.right > image.left) continue;
+      // A linha da própria imagem, com texto nela.
+      if (r.top <= image.top && r.bottom >= image.bottom) continue;
+      beside = true;
+    }
+    if (r.bottom > y && (best == null || r.top < best.rect.top)) best = s;
+  }
+  return best == null || !beside
+      ? null
+      : DocumentPosition(p.spineIndex, best.node, best.start);
 }

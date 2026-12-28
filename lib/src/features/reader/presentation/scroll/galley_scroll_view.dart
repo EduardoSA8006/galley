@@ -1337,6 +1337,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// novas).
   int _landings = -1;
 
+  /// O usuário rolou, e onde ele deixou a linha do topo ainda não foi
+  /// guardado ([ReaderSession.holdLine]): espera a rolagem parar.
+  bool _holdDue = false;
+
   /// A altura da tela no primeiro relatório das faixas atuais.
   double? _extent;
 
@@ -1617,7 +1621,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _jump = false;
     _program = true;
     // O que o usuário rolou antes do salto já não conta.
-    _scrolled = false;
+    _scrolled = _holdDue = false;
     return target;
   }
 
@@ -1636,7 +1640,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         if ((to - position.pixels).abs() <= kScrollEdgeSlack) {
           _landings = session.landings;
           // Como em [_takeJump]: o que se rolou antes do pedido já não conta.
-          _scrolled = _userMoved = false;
+          _scrolled = _userMoved = _holdDue = false;
           return;
         }
       }
@@ -1666,7 +1670,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           anchor,
           insets,
           shownHere: _shows(key, content, anchor),
-          alignment: session.alignment,
+          place: session.linePlace,
           viewport: strips.stripHeight,
           chapterTop: -key.local * strips.stripHeight,
         );
@@ -1963,7 +1967,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
-    var (top, exact) = _topAt(strips, offset, keep: session.anchor);
+    var (top, exact) = _topAt(
+      strips,
+      offset,
+      keep: session.anchor,
+      scrolled: !_program && (_userMoved || _scrolling),
+    );
     // Com um pedido esperando, o texto pode chegar aqui sem que a posição seja
     // informada: o lugar vale até lá.
     final place = _placeOf(strips, offset);
@@ -2035,17 +2044,19 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // agora não é um lugar em que o leitor esteve.
     var current = _currentStrip(render, strips);
     final shown = session.currentPage;
+    final resized = (render.viewportExtent - extent).abs() > 0.5;
     if (!interaction &&
         !_scrolled &&
         !_topInexact &&
         !_topUnknown &&
         _reported != null &&
         keys.contains(shown) &&
-        (render.viewportExtent - extent).abs() > 0.5) {
+        resized) {
       top = _reported;
       exact = true;
       current = shown;
     }
+    if (_scrolled) _holdDue = true;
     final refine = _topInexact;
     _topInexact = top != null && !exact;
     if (top == null) {
@@ -2095,6 +2106,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         session.releaseTarget(origin);
       }
     }
+    // Uma vez por rolagem, e não a cada quadro dela. Com a tela já em outra
+    // altura, a linha pode não estar onde o leitor a deixou.
+    if (_holdDue && !_scrolling && exact) {
+      _holdDue = false;
+      if (!resized) {
+        session.holdLine(_heldLine(strips, offset, session.anchor));
+      }
+    }
     _demandChapters(session, render, strips, paginator, offset, velocity);
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
     // repouso espera o relatório com a linha exata (o conteúdo chegando
@@ -2122,7 +2141,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   ) {
     if (_jump || session.currentPage?.generation != strips.generation) return;
     session.setViewGeometry(render.visibleRects);
-    if (_program || !_scrolled) return;
+    if (_program || !(_scrolled || _holdDue)) return;
     final drawn = _drawnTop(strips, render.layoutScrollOffset, session.anchor);
     if (drawn == null) return;
     session.followScroll(
@@ -2131,14 +2150,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _accessibility
           ? PageChangeOrigin.accessibility
           : PageChangeOrigin.gesture,
+      line: drawn.$3,
     );
     // Levado ao pedido: só outra rolagem o muda.
-    if (session.anchor == drawn.$1) _scrolled = false;
+    if (session.anchor == drawn.$1) _scrolled = _holdDue = false;
   }
 
   /// Como [_topAt], só pelo conteúdo montado da faixa do topo: o índice do
-  /// paginador já é de outra geração. Com a faixa; `null` sem o conteúdo dela.
-  (DocumentPosition, PageKey)? _drawnTop(
+  /// paginador já é de outra geração. Com a faixa e onde a linha está; `null`
+  /// sem o conteúdo da faixa.
+  (DocumentPosition, PageKey, HeldLine?)? _drawnTop(
     ScrollStrips strips,
     double offset,
     DocumentPosition keep,
@@ -2151,8 +2172,31 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final content = _snapshotOf(key)?.content;
     if (content == null) return null;
     final y = loc.y - kScrollEdgeSlack - local * strips.stripHeight;
-    final top = scrollTopPosition(content, y, keep: keep);
-    return top == null ? null : (top, key);
+    final top = scrollTopPosition(content, y, keep: keep, scrolled: true);
+    if (top == null) return null;
+    final line = heldLineAt(
+      content,
+      top,
+      y + kScrollEdgeSlack,
+      shownHere: false,
+    );
+    return (top, key, line);
+  }
+
+  /// Onde a linha de [p], a posição do topo visível, está com a rolagem em
+  /// [offset]; `null` sem o conteúdo da faixa dela.
+  HeldLine? _heldLine(ScrollStrips strips, double offset, DocumentPosition p) {
+    final inset = _insets.within(strips.stripHeight).top;
+    final key = _session?.targetStrip;
+    if (key == null || key.generation != strips.generation) return null;
+    final content = _contentOf(key);
+    if (content == null) return null;
+    return heldLineAt(
+      content,
+      p,
+      offset + inset - strips.topOf(key),
+      shownHere: _shows(key, content, p),
+    );
   }
 
   /// O fim do conteúdo do livro está na tela (os capítulos ainda estimados
@@ -2233,6 +2277,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     ScrollStrips strips,
     double offset, {
     DocumentPosition? keep,
+    bool scrolled = false,
   }) {
     final model = strips.model;
     final inset = _insets.within(strips.stripHeight).top;
@@ -2260,6 +2305,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // A margem de cima do livro é medida da borda: a abertura sem lugar
       // salvo fica em (0,0,0).
       atBookStart: inset > 0 && offset <= 0,
+      scrolled: scrolled,
     );
     return (hit ?? paginator.positionOf(global), true);
   }
