@@ -2858,6 +2858,11 @@ quebraria. Ficam de fora, por raros:
   sem `concurrency`; cancelar a corrida da `main` que um merge mais novo
   tornou velha (a do commit da tag tem de rodar inteira). As fatias `heavy`
   vão de 6 a 15 min; equilibrar é ganho pequeno.
+  - **Integração com uso real** (aprovado em 2026-12-28; a maior lacuna): o
+    `example/integration_test/app_test.dart` só vira páginas e abre uma nota.
+    Acrescentar rolagem, troca de letra, busca, giro da tela e ampliar uma
+    tabela, nas cinco plataformas (giro só em Android e iOS). Cuidar do tempo
+    do job do iPhone, já o mais longo (até 19 min).
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,
     `timing` e integração. Vale cobrir: falhas ao pintar a página
     (`page_painter`, `galley_page`), CSS malformado (`@import`, `@charset` e
