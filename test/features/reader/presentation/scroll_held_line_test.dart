@@ -448,7 +448,6 @@ void main() {
       final r = await halfImage(tester);
       final target = r.resume!;
       final half = r.px;
-      await r.topAt(1200);
       unawaited(r.c.goTo(target, alignment: 0.5));
       await r.settle();
       final session = r.h.engine.session!;

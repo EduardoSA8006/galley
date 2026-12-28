@@ -1243,6 +1243,84 @@ void main() {
       await r.close();
     });
 
+    // O alvo é o lugar já salvo: nada muda no estado publicado, e a tela tem de
+    // andar mesmo assim.
+    testWidgets('goTo para o que já está cortado no topo: na altura pedida', (
+      tester,
+    ) async {
+      final r = await _Rig.open(
+        tester,
+        body: (_) =>
+            '<p>${wordsForLines(30)}</p>'
+            '<img style="display:block" src="m.png" alt="m"/>'
+            '<p>${wordsForLines(100)}</p>',
+        extra: {'OEBPS/m.png': pngHeader(384, 400)},
+      );
+      final index = r.paginator.index;
+      final (strip, image) = [
+        for (var i = 0; i < index.pageCountOf(0); i++)
+          for (final item
+              in r.paginator.pageIfReady(i)!.items.whereType<ImageItem>())
+            (i, item),
+      ].single;
+      final top = strip * _short + image.rect.top;
+      final target = DocumentPosition(0, image.node, 0);
+      for (final a in [0.0, 0.25, 0.5, 1.0]) {
+        r.scroll.jumpTo(top + 200);
+        await r.settle();
+        expect(r.state.resumePosition!.node, target.node, reason: 'o cenário');
+        await r.aim(target, a);
+        expect(
+          r.scroll.pixels,
+          closeTo(top - a * (_short - image.rect.height), 0.5),
+          reason: 'imagem a $a',
+        );
+        expect(r.state.resumePosition!.node, target.node);
+      }
+      await r.close();
+    });
+
+    testWidgets('goTo para a linha do topo, inteira ou cortada: na altura '
+        'pedida', (tester) async {
+      final r = await _Rig.open(tester);
+      // Longe das bordas da faixa: a 1/3 e a 1/2, o topo fica na mesma.
+      await r.aim(r.inside(2, 1000), 0);
+      final line = r.scroll.pixels;
+      for (final cut in [0.0, 12.0]) {
+        for (final a in [0.0, 1 / 3, 0.5, 1.0]) {
+          r.scroll.jumpTo(line + 300);
+          await r.settle();
+          r.scroll.jumpTo(line + cut);
+          await r.settle();
+          final top = r.state.resumePosition!;
+          final settles = r.h.settles.length;
+          await r.aim(top, a);
+          r.expectAt(top, a, reason: 'cortada em $cut, a $a');
+          expect(r.state.resumePosition, top);
+          expect(r.h.settles, hasLength(settles), reason: 'o mesmo lugar');
+        }
+      }
+      await r.close();
+    });
+
+    testWidgets('goTo no quadro da rolagem que já pôs a linha na altura '
+        'pedida: vale o goTo', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.aim(r.inside(2, 1000), 0.5);
+      final half = r.scroll.pixels;
+      await r.aim(r.inside(2, 1000), 0);
+      final target = r.state.resumePosition!;
+      r.scroll.jumpTo(half);
+      unawaited(r.c.goTo(target, alignment: 0.5));
+      await r.settle();
+      expect(r.scroll.pixels, closeTo(half, 0.5));
+      expect(r.state.resumePosition, target);
+      r.c.layout = _layout(side: 44);
+      await r.settle();
+      r.expectAt(target, 0.5, reason: 'depois da troca de margem');
+      await r.close();
+    });
+
     testWidgets('showSearchHit: à vista não rola; fora, a 1/3, também um '
         'trecho de 20 linhas', (tester) async {
       final r = await _Rig.open(tester);
