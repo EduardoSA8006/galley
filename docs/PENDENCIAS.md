@@ -2094,6 +2094,29 @@ Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
 `isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
 que ficou de fora:
 
+- **Lugar ao repaginar na rolagem (#113), limites:**
+  - uma linha de texto cortada pelo topo sobe inteira: a leitura volta até uma
+    linha, uma vez só (mudar de novo não soma);
+  - no fim do livro, com letra menor ou tela mais alta, falta texto embaixo e a
+    tela mostra mais do que vem antes; desfazer volta ao lugar;
+  - com uma imagem cortada pelo topo e texto ao lado dela, o lugar salvo é a
+    linha do texto, e a imagem muda de altura ao girar: o que se via dela pode
+    não ser o que se vê depois. Se o texto ao lado já acabou, ou se ainda está a
+    mais de uma linha do topo, quem fica no lugar é a fração da imagem, e o
+    texto anda o que ela cresce: ao girar, pode sair da tela (113 px, com o texto
+    150 px abaixo do topo de um float). Salvar a linha distante evitaria isso,
+    mas reabrir pularia o trecho da imagem ainda à vista;
+  - uma imagem mais alta que a tela depois de girar fica na mesma fração, e o
+    texto depois dela pode sair da tela até o leitor rolar;
+  - com o topo no vão do fim do capítulo, a troca espera a 1ª faixa do capítulo
+    seguinte (um quadro a mais no medidor falso). Se ele abre com uma tabela, um
+    float ou um `inline-block` do tamanho do capítulo, que só saem inteiros, ela
+    espera o bloco todo, com a tela antiga à vista;
+  - uma faixa só com a margem de baixo do capítulo não tem posição própria: com o
+    topo nela, o lugar salvo é o começo do último parágrafo, e a troca volta a
+    ele (já era assim);
+  - se a barra do sistema some ou aparece sem gesto, a linha guardada conta do
+    recuo antigo: a próxima troca anda a diferença entre os dois.
 - **Guia de migração 0.2 → 0.3 (no lançamento):** o guia ainda não existe;
   ao escrevê-lo, citar o `alignment` novo de `goTo` e `showSearchHit`: quem
   implementa ou estende o `GalleyController` (um falso de teste) precisa
