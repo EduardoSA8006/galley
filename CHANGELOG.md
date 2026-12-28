@@ -17,7 +17,7 @@
 * A table that does not fit the page now gives up the side padding of its cells, only as much as needed and never below 1 px next to a border or 0.2em without one, before it breaks words, as Kindle does. It applies to `cellpadding` and to CSS `padding`. The space used by list markers and hanging indents is kept. Tables that fit do not change; the others can take fewer pages.
 * Percentage widths of table cells and columns are now respected in every table, as in browsers; before, they only had an effect with `table-layout: fixed`. In these tables, a column with a width in px gives way to the percentages, down to its longest word, when the table does not fit. Tables that use them can change in appearance and number of pages. They are ignored in a table where the content of a cell can stick out of it (a list marker, a hanging indent, a negative margin, or a block with `width: 100%` plus padding or margins), so that it does not cover the next column because of them.
 * In scroll mode, a negative margin now moves content up by at most one screen, with a `layout.contentLimited` diagnostic, as paged mode already does at the top of a page.
-* `container.xml`, `encryption.xml`, the navigation document, the NCX, cover pages and `EpubMetadata.descriptionText` are now read by a small XML reader internal to the package instead of `package:xml`, with the same results. Only the wording of XML errors in diagnostic messages changed; codes and lines did not. The package document and the chapters are still read by `package:xml`.
+* Opening a book no longer uses the parser of `package:xml`: `container.xml`, the package document, the navigation document, the NCX, `encryption.xml`, cover pages and `EpubMetadata.descriptionText` are now read by a small linear reader internal to the package, with the same results. Only the wording of XML errors changed, in diagnostic messages and in `MissingPackageDocumentException`; codes and lines did not. Chapters are still read by `package:xml`.
 
 ### Fixed
 
@@ -39,6 +39,7 @@
 * Fixed the reading position moving, in scroll mode, to the start of a chapter that was not laid out yet when a book was opened near its end or the font changed there. The last known position is kept, and is the one to save.
 * Fixed, in scroll mode over a chapter that was not laid out yet, a jump to the start of that chapter doing nothing and `next()` going back.
 * Fixed a book with thousands of nested `EncryptedData` elements in `encryption.xml` taking minutes to open.
+* Fixed a book failing to open with `CorruptArchiveException` when its `dc:description` has elements nested thousands of levels deep.
 
 ## 0.2.5
 

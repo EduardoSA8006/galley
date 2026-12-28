@@ -319,4 +319,17 @@ void main() {
       expect(nav.toc.map((p) => p.hidden), [false, true]);
     });
   });
+
+  test('XML malformado: <br> sem fechamento não engole o link', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNavDocument(
+      '<nav xmlns:epub="e" epub:type="toc"><ol>'
+      '<li><br><a href="a">A</a></li></ol></nav>',
+      navPath: 'nav.xhtml',
+      sink: sink,
+    )!;
+    expect(nav.toc.single.label, 'A');
+    expect(nav.toc.single.path, 'a');
+    expect(sink.diagnostics.single.code, DiagnosticCodes.recovered);
+  });
 }

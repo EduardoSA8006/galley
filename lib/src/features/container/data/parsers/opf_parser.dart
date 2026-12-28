@@ -1,10 +1,10 @@
-import 'package:xml/xml.dart';
-
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/errors/galley_exception.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
+import '../../../../core/xml/xml_dom.dart';
+import '../../../../core/xml/xml_exception.dart';
+import '../../../../core/xml/xml_parser.dart';
 import '../../domain/models/epub_metadata.dart';
 import '../../domain/models/manifest.dart';
 import '../../domain/models/opf_document.dart';
@@ -13,7 +13,7 @@ import '../../domain/models/spine.dart';
 import '../../../../core/path/epub_path.dart';
 import 'opf_metadata_parser.dart';
 import 'opf_xml.dart';
-import 'tolerant_xml_package.dart';
+import 'tolerant_xml.dart';
 
 /// Interpreta o OPF em [xml], localizado em [opfPath] dentro do zip.
 ///
@@ -29,13 +29,7 @@ OpfDocument parseOpf(
 }) {
   XmlElement package;
   try {
-    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
-    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
-    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    package = XmlDocument.parse(
-      xml,
-      entityMapping: linearHtml5Entities,
-    ).rootElement;
+    package = parseXml(xml).rootElement;
   } on XmlException catch (e) {
     package = _recoverPackage(xml, e, opfPath, sink);
   }
@@ -50,7 +44,9 @@ OpfDocument parseOpf(
       .where((e) => isOpfElement(e, 'metadata'))
       .firstOrNull;
   final metadata = parseOpfMetadata(
-    metadataElement ?? XmlElement(XmlName('metadata')),
+    // Lista comum, e não a `const` do construtor: com os dois tipos, o AOT
+    // deixa de fixar a chamada, e toda leitura de XML custava +0,3%.
+    metadataElement ?? XmlElement(XmlName('metadata'), attributes: []),
     version: version,
     uniqueIdentifierId: package.getAttribute('unique-identifier'),
     packageLanguage: xmlLang(package),

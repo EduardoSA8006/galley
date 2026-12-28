@@ -1,27 +1,10 @@
+// Cópia congelada do modo tolerante sobre os eventos do `package:xml`, anterior
+// a 2026-12-24, só para o teste diferencial: a versão de
+// lib/.../tolerant_xml.dart tem de dar a mesma árvore. Não usar fora dos testes.
+import 'package:galley/src/core/xml/linear_html5_entities.dart';
+import 'package:galley/src/core/xml/xml_grammar.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
-
-import '../../../../core/diagnostics/diagnostic.dart';
-import '../../../../core/diagnostics/diagnostic_codes.dart';
-import '../../../../core/xml/linear_html5_entities.dart';
-import '../../../../core/xml/xml_grammar.dart';
-
-/// Elementos vazios do HTML, para o documento de navegação.
-const Set<String> htmlVoidElements = {
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'source',
-  'track',
-  'wbr',
-};
 
 /// Lê pelo modo tolerante um documento do pacote (container.xml, OPF, NCX
 /// ou nav) que o `XmlDocument.parse` estrito recusou.
@@ -46,7 +29,7 @@ const Set<String> htmlVoidElements = {
 ///   raiz reabre a raiz.
 ///
 /// Linear no tamanho de [text]. `null` se não há elemento raiz.
-XmlDocument? parseTolerantXml(
+XmlDocument? legacyParseTolerantXml(
   String text, {
   Set<String> leaves = const {},
   Set<String> siblings = const {},
@@ -88,23 +71,6 @@ XmlDocument? parseTolerantXml(
     }
   }
   return builder.finish();
-}
-
-/// `document.recovered` (warning) de um documento do pacote em [path], na
-/// linha de [failure] (o erro do estrito), como nos capítulos.
-Diagnostic recoveredDiagnostic(XmlException failure, String path) {
-  final line = switch (failure) {
-    XmlFormatException(buffer: _?, position: _?, :final line) => line,
-    _ => null,
-  };
-  return Diagnostic(
-    severity: DiagnosticSeverity.warning,
-    code: DiagnosticCodes.recovered,
-    message:
-        'malformed document (${failure.message}); '
-        'read in lenient mode',
-    location: line == null ? path : '$path:$line',
-  );
 }
 
 final class _Builder {
@@ -244,7 +210,7 @@ final class _Finder {
   }
 }
 
-/// O passe de preparo de [parseTolerantXml], linear. Na saída, todo `<` ou
+/// O passe de preparo de [legacyParseTolerantXml], linear. Na saída, todo `<` ou
 /// abre uma unidade que o `package:xml` lê inteira, num evento só, ou vira
 /// `&lt;` (texto): a leitura nunca falha nem volta a um trecho, então não
 /// pode ler como marcação o que o preparo tratou como conteúdo.

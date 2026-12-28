@@ -4,13 +4,10 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/core/xml/xml_exception.dart' as galley;
 import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/tolerant_xml.dart';
-import 'package:galley/src/features/container/data/parsers/tolerant_xml_package.dart'
-    as package;
 import 'package:xml/xml.dart';
 
 import '../../../../support/xml_cases.dart';
@@ -18,6 +15,7 @@ import '../../../../support/xml_fragments.dart';
 import '../../../../support/xml_galley_reader.dart';
 import '../../../../support/xml_oracle.dart';
 import '../../../../support/xml_samples.dart';
+import 'tolerant_xml_legacy.dart';
 
 typedef _Config = ({Set<String> leaves, Set<String> siblings});
 
@@ -35,7 +33,7 @@ const Map<String, _Config> _configs = {
 /// Se os dois modos tolerantes dão a mesma árvore (ou os dois, `null`).
 bool _sameTree(String xml, _Config c) {
   final ours = parseTolerantXml(xml, leaves: c.leaves, siblings: c.siblings);
-  final theirs = package.parseTolerantXml(
+  final theirs = legacyParseTolerantXml(
     xml,
     leaves: c.leaves,
     siblings: c.siblings,
@@ -45,24 +43,27 @@ bool _sameTree(String xml, _Config c) {
 }
 
 /// O diagnóstico de recuperação sem a mensagem; `null` se o estrito aceita.
-String? _where(Diagnostic? d) =>
-    d == null ? null : '${d.code}|${d.severity.name}|${d.location}';
-
 String? _ourDiagnostic(String xml) {
   try {
     parseXml(xml);
     return null;
   } on galley.XmlException catch (e) {
-    return _where(recoveredDiagnostic(e, 'p'));
+    final d = recoveredDiagnostic(e, 'p');
+    return '${d.code}|${d.severity.name}|${d.location}';
   }
 }
 
+/// O mesmo, pela posição do erro do `package:xml`.
 String? _theirDiagnostic(String xml) {
   try {
     XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
     return null;
   } on XmlException catch (e) {
-    return _where(package.recoveredDiagnostic(e, 'p'));
+    final line = switch (e) {
+      XmlFormatException(buffer: _?, position: _?, :final line) => line,
+      _ => null,
+    };
+    return 'document.recovered|warning|${line == null ? 'p' : 'p:$line'}';
   }
 }
 
