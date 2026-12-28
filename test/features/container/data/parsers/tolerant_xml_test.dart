@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/work_counter.dart';
 import 'package:galley/src/core/xml/xml_dom.dart';
 import 'package:galley/src/core/xml/xml_exception.dart';
 import 'package:galley/src/core/xml/xml_parser.dart';
@@ -236,8 +237,11 @@ void main() {
     for (final MapEntry(key: name, value: build)
         in tolerantPathological.entries) {
       test(name, () {
-        expect(parseTolerantXml(build(200000)), isNotNull);
-      }, timeout: const Timeout(Duration(seconds: 20)));
+        expectWithin(
+          const Duration(seconds: 20),
+          () => expect(parseTolerantXml(build(200000)), isNotNull),
+        );
+      });
     }
   });
 
@@ -251,22 +255,59 @@ void main() {
       200000,
     )) {
       test(name, () {
-        expect(parseTolerantXml(xml), isNotNull);
-      }, timeout: const Timeout(Duration(seconds: 20)));
+        expectWithin(
+          const Duration(seconds: 20),
+          () => expect(parseTolerantXml(xml), isNotNull),
+        );
+      });
     }
   });
 
-  group('tempo linear: t(16n)/t(n) < 64 (linear ≈ 16, quadrático ≈ 256)', () {
+  group('trabalho linear: o mesmo custo por unidade de texto em n e em 8n', () {
+    // Conta os passos, não o tempo: o resultado não depende da máquina nem da
+    // carga. Um termo quadrático multiplicaria o custo por unidade por quase
+    // 8. O que o contador não vê fica com os grupos de n = 200.000 acima.
+    double perUnit(String xml) {
+      final work = WorkCounter();
+      parseTolerantXml(
+        xml,
+        leaves: htmlVoidElements,
+        siblings: const {'li'},
+        debugWork: work,
+      );
+      return work.steps / xml.length;
+    }
+
+    test('o contador vê o texto inteiro', () {
+      for (final xml in [
+        '<a>${'x' * 1000}',
+        '<a b="${'x' * 1000}"/>',
+        '<a b=${'x' * 1000}/>',
+        '<a ${' ' * 1000}/>',
+        '<${'x' * 1000}/>',
+        '<a><!--${'x' * 1000}-->',
+        '<a><!DOCTYPE ${'x' * 1000}',
+      ]) {
+        expect(perUnit(xml), greaterThan(1), reason: xml.substring(0, 12));
+      }
+    });
+
     final cases = {
       ...tolerantPathological,
       for (final MapEntry(key: name) in tolerantCrossProduct(1))
         name: (int n) =>
             tolerantCrossProduct(n).firstWhere((e) => e.key == name).value,
+      'li aninhado e sem fechamento': (int n) => '<ol>${'<li><br><b>' * n}',
+      'valor sem aspas': (int n) => '<a b=${'x' * n}<',
     };
     for (final MapEntry(key: name, value: build) in cases.entries) {
       test(name, () {
-        expectSixteenfoldLinear(build, parseTolerantXml, start: 20000);
-      }, timeout: const Timeout(Duration(minutes: 3)));
+        final small = perUnit(build(500));
+        final big = perUnit(build(4000));
+        final reason = 'por unidade: $small → $big';
+        expect(big, lessThan(1.5 * small + 1), reason: reason);
+        expect(big, lessThan(30), reason: reason);
+      });
     }
   });
 

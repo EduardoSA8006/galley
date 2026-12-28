@@ -77,6 +77,18 @@ final class EpubTitle {
   }) : alternateScripts = List.unmodifiable(alternateScripts),
        type = _typeOf(rawType);
 
+  /// Like the default constructor, but without copying [alternateScripts],
+  /// which elements with the same `id` share; it must be unmodifiable.
+  @internal
+  EpubTitle.shared({
+    required this.text,
+    this.rawType,
+    this.fileAs,
+    this.displaySeq,
+    this.lang,
+    required this.alternateScripts,
+  }) : type = _typeOf(rawType);
+
   /// The title text.
   final String text;
 

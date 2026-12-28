@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/diagnostics/work_counter.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/parsers/opf_parser.dart';
 import 'package:galley/src/features/container/domain/models/epub_metadata.dart';
@@ -548,18 +549,78 @@ void main() {
       expect(_codes(sink), [DiagnosticCodes.opfSpineEmpty]);
     });
 
-    // Só o teto, sem comparar tempos: a razão entre dois tamanhos oscila com
-    // a máquina carregada. Itens e `refines` crescem juntos: percorrer o
-    // documento uma vez por alvo passa muito do teto; linear, fica longe.
-    test('com um refines por item, tempo linear', () {
-      const n = 6000;
-      final xml = opf(n, refines: n);
-      final watch = Stopwatch()..start();
-      final doc = _parse(xml, sink);
-      watch.stop();
-      expect(doc.metadata.meta, hasLength(n + 1));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+    test('com um refines por item, o trabalho cresce como o arquivo', () {
+      int steps(int n) {
+        final work = WorkCounter();
+        parseOpf(
+          opf(n, refines: n),
+          opfPath: 'o.opf',
+          sink: const NullDiagnosticSink(),
+          debugWork: work,
+        );
+        return work.steps;
+      }
+
+      final small = steps(100);
+      expect(small, greaterThanOrEqualTo(200));
+      // Percorrer o documento uma vez por alvo multiplicaria por 64.
+      expect(steps(800), lessThan(10 * small));
     });
+  });
+
+  group('metadados forjados, o trabalho cresce como o arquivo:', () {
+    String repeat(int n, String Function(int i) build) =>
+        [for (var i = 0; i < n; i++) build(i)].join();
+    String collection(int i) =>
+        '<meta property="belongs-to-collection" id="c$i">N$i</meta>';
+    String calibre(String name) =>
+        '<meta name="calibre:series" content="$name"/>';
+
+    for (final MapEntry(key: name, value: metadata)
+        in <String, String Function(int n)>{
+          'coleções e calibre:series de nomes diferentes': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('M$i')}'),
+          'coleções e calibre:series de nomes iguais': (n) =>
+              repeat(n, (i) => '${collection(i)}${calibre('N$i')}'),
+          'calibre:series repetidos': (n) => repeat(n, (i) => calibre('M$i')),
+          'coleções set e calibre:series': (n) => repeat(
+            n,
+            (i) =>
+                '${collection(i)}${calibre('N$i')}'
+                '<meta refines="#c$i" property="collection-type">set</meta>',
+          ),
+          for (final (tag, property) in [
+            ('title', 'alternate-script'),
+            ('creator', 'alternate-script'),
+            ('creator', 'role'),
+            ('contributor', 'role'),
+          ])
+            'dc:$tag de mesmo id e $property': (n) => repeat(
+              n,
+              (i) =>
+                  '<dc:$tag id="a" opf:role="r$i">N</dc:$tag>'
+                  '<meta refines="#a" property="$property">x$i</meta>',
+            ),
+        }.entries) {
+      test(name, () {
+        int steps(int n) {
+          final work = WorkCounter();
+          parseOpf(
+            opf3(
+              packageAttrs: 'xmlns:opf="http://www.idpf.org/2007/opf"',
+              extraMetadata: metadata(n),
+            ),
+            opfPath: 'o.opf',
+            sink: const NullDiagnosticSink(),
+            debugWork: work,
+          );
+          return work.steps;
+        }
+
+        // Comparar ou copiar tudo com tudo multiplicaria por 64.
+        expect(steps(800), lessThan(10 * steps(100) + 100));
+      });
+    }
   });
 
   test('refines para o id do próprio package não gera aviso', () {

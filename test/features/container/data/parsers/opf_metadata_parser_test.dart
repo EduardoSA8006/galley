@@ -877,6 +877,72 @@ void main() {
       expect(parseEpubVersion(package, sink), EpubVersion.epub3);
     });
   });
+
+  test('elementos de mesmo id recebem, cada um, todos os refinamentos', () {
+    const refines =
+        '<meta refines="#a" property="role">AUT</meta>'
+        '<meta refines="#a" property="role"> trl </meta>'
+        '<meta refines="#a" property="role">aut</meta>'
+        '<meta refines="#a" property="alternate-script" xml:lang="ja">x</meta>'
+        '<meta refines="#a" property="alternate-script">y</meta>';
+    final m = _parse(
+      _opf2With(
+        '<dc:title id="a">T1</dc:title><dc:title id="a">T2</dc:title>'
+        '<dc:creator id="a">A</dc:creator>'
+        '<dc:creator id="a" opf:role="Edt">B</dc:creator>'
+        '<dc:creator id="a" opf:role="TRL">C</dc:creator>'
+        '<dc:creator opf:role="ill">D</dc:creator>'
+        '<dc:creator>E</dc:creator>$refines',
+      ),
+      CollectingDiagnosticSink(),
+    );
+    const scripts = [
+      EpubAlternateScript(text: 'x', lang: 'ja'),
+      EpubAlternateScript(text: 'y'),
+    ];
+    EpubContributor person(String name, List<String> roles, [bool a = true]) =>
+        EpubContributor(
+          name: name,
+          rawRoles: roles,
+          alternateScripts: a ? scripts : const [],
+        );
+    final expected = [
+      person('A', ['AUT', 'trl', 'aut']),
+      person('B', ['AUT', 'trl', 'aut', 'Edt']),
+      person('C', ['AUT', 'trl', 'aut', 'TRL']),
+      person('D', ['ill'], false),
+      person('E', [], false),
+    ];
+    expect(m.creators, expected);
+    expect('${m.creators}', '$expected');
+    expect(
+      [for (final c in m.creators) c.hashCode],
+      [for (final c in expected) c.hashCode],
+    );
+    expect(
+      [for (final c in m.creators) c.toJson()],
+      [for (final c in expected) c.toJson()],
+    );
+    expect(
+      [for (final c in m.creators) c.roles],
+      [
+        ['aut', 'trl'],
+        ['aut', 'trl', 'edt'],
+        ['aut', 'trl'],
+        ['ill'],
+        <String>[],
+      ],
+    );
+    expect([for (final a in m.authors) a.name], ['A', 'B', 'C', 'E']);
+    for (final c in m.creators) {
+      expect(() => c.roles.add('x'), throwsUnsupportedError);
+      expect(() => c.rawRoles.add('x'), throwsUnsupportedError);
+      expect(() => c.alternateScripts.clear(), throwsUnsupportedError);
+    }
+    for (final t in m.titles.where((t) => t.text != 'T')) {
+      expect(t.alternateScripts, scripts);
+    }
+  });
 }
 
 String _opfWith(String extra, {bool includeBaseTitle = true}) {

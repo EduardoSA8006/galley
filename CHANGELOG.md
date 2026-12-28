@@ -47,6 +47,7 @@
 * Fixed a jump asked by the app (`goTo`, a search hit, the table of contents, `next()`) being lost, or drifting away, when the text was still moving from a fling. The jump now stops it; a finger dragging still wins.
 * Fixed a book with thousands of nested `EncryptedData` elements in `encryption.xml` taking minutes to open.
 * Fixed a book failing to open with `CorruptArchiveException` when its `dc:description` has elements nested thousands of levels deep.
+* Fixed a book with forged metadata (thousands of series, or thousands of titles or creators with the same `id` and as many refinements) taking seconds or minutes to open.
 
 ## 0.2.5
 

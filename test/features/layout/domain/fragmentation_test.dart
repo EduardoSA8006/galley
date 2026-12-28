@@ -965,6 +965,9 @@ void main() {
         'height:5px;background:red"></div></div>',
         height: 1,
       );
+      // O contador de trabalho pega o laço; um `Timeout` não reprova código
+      // síncrono.
+      expect(r.work, lessThan(10000));
       // O float (5 px numa página de 1 px) sai em fatias, sem páginas
       // vazias antes dele.
       final withFloat = r.pages
@@ -972,7 +975,7 @@ void main() {
           .length;
       expect(withFloat, greaterThan(0));
       expect(r.pages.length, lessThanOrEqualTo(6));
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
 
     test('tabela partida com conteúdo de célula 1e10 px abaixo não '
         'percorre as páginas vazias uma a uma (o vão não ocupa espaço)', () {
@@ -981,13 +984,16 @@ void main() {
         '<td>y</td></tr></table><p>depois</p>',
         height: 40,
       );
+      // O contador de trabalho pega o laço; um `Timeout` não reprova código
+      // síncrono.
+      expect(r.work, lessThan(10000));
       final texts = [for (final p in r.pages) ...p.positions.map(r.textOf)]
           .join(' ');
       for (final t in ['x', 'y', 'depois']) {
         expect(texts, contains(t));
       }
       expect(r.pages.length, lessThanOrEqualTo(4));
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
 
     test('float cortado com margem de cima maior que a página: a '
         'continuação não se acumula (a linha sai uma vez)', () {

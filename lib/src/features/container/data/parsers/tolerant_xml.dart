@@ -1,5 +1,6 @@
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
+import '../../../../core/diagnostics/work_counter.dart';
 import '../../../../core/xml/xml_dom.dart';
 import '../../../../core/xml/xml_exception.dart';
 import '../../../../core/xml/xml_grammar.dart';
@@ -45,13 +46,18 @@ const Set<String> htmlVoidElements = {
 ///   raiz reabre a raiz.
 ///
 /// Linear no tamanho de [text]. `null` se não há elemento raiz.
+///
+/// [debugWork] recebe as unidades de texto examinadas, buscadas e copiadas
+/// pelo preparo, os passos do [XmlTokenizer] e os elementos que entram e saem
+/// da pilha.
 XmlDocument? parseTolerantXml(
   String text, {
   Set<String> leaves = const {},
   Set<String> siblings = const {},
+  WorkCounter? debugWork,
 }) {
-  final source = _Preparer(text).run();
-  final builder = _Builder(leaves, siblings);
+  final source = _Preparer(text, debugWork).run();
+  final builder = _Builder(leaves, siblings, debugWork);
   final tokens = XmlTokenizer(source);
   while (true) {
     try {
@@ -77,6 +83,7 @@ XmlDocument? parseTolerantXml(
         break;
     }
   }
+  assert(debugWork == null || debugWork.add(tokens.debugSteps));
   return builder.finish();
 }
 
@@ -95,7 +102,9 @@ Diagnostic recoveredDiagnostic(XmlException failure, String path) {
 }
 
 final class _Builder {
-  _Builder(this.leaves, this.siblings);
+  _Builder(this.leaves, this.siblings, this._work);
+
+  final WorkCounter? _work;
 
   final Set<String> leaves;
   final Set<String> siblings;
@@ -154,6 +163,7 @@ final class _Builder {
   }
 
   void end(String name) {
+    assert(_work == null || _work.add(1));
     _flush();
     final exact = _byName[name];
     if (exact != null && exact.isNotEmpty) {
@@ -165,6 +175,7 @@ final class _Builder {
   }
 
   void _push(XmlElement element) {
+    assert(_work == null || _work.add(1));
     final name = element.name.qualified;
     final folded = name.toLowerCase();
     (_byName[name] ??= []).add(_open.length);
@@ -178,6 +189,7 @@ final class _Builder {
   /// vez: O(1) amortizado por abertura).
   void _popTo(int length) {
     while (_open.length > length) {
+      assert(_work == null || _work.add(1));
       _byName[_names.removeLast()]!.removeLast();
       _byFolded[_folded.removeLast()]!.removeLast();
       _open.removeLast();
@@ -185,6 +197,7 @@ final class _Builder {
   }
 
   void text(String value) {
+    assert(_work == null || _work.add(value.length));
     if (_open.isNotEmpty) _text.write(value);
   }
 
@@ -210,8 +223,9 @@ final class _Builder {
 /// Só aceita posições crescentes (conferido em debug): uma posição menor
 /// refaria a busca e o custo deixaria de ser linear.
 final class _Finder {
-  _Finder(this.text, this.pattern);
+  _Finder(this.text, this.pattern, this._work);
 
+  final WorkCounter? _work;
   final String text;
   final String pattern;
   int _from = -1;
@@ -222,6 +236,9 @@ final class _Finder {
     if (_from >= 0 && from >= _from && (_at < 0 || _at >= from)) return _at;
     _from = from;
     _at = text.indexOf(pattern, from);
+    assert(
+      _work == null || _work.add((_at < 0 ? text.length : _at) - from + 1),
+    );
     return _at;
   }
 }
@@ -240,18 +257,19 @@ final class _Finder {
 ///   fica. Sem terminador, ou com alvo inválido, viram texto.
 /// - Qualquer outro `<` vira texto.
 final class _Preparer {
-  _Preparer(this.s)
-    : _lt = _Finder(s, '<'),
-      _quote = _Finder(s, '"'),
-      _apostrophe = _Finder(s, "'"),
-      _greaterThan = _Finder(s, '>'),
-      _bracketOpen = _Finder(s, '['),
-      _bracketClose = _Finder(s, ']'),
-      _commentEnd = _Finder(s, '-->'),
-      _cdataEnd = _Finder(s, ']]>'),
-      _processingEnd = _Finder(s, '?>');
+  _Preparer(this.s, this._work)
+    : _lt = _Finder(s, '<', _work),
+      _quote = _Finder(s, '"', _work),
+      _apostrophe = _Finder(s, "'", _work),
+      _greaterThan = _Finder(s, '>', _work),
+      _bracketOpen = _Finder(s, '[', _work),
+      _bracketClose = _Finder(s, ']', _work),
+      _commentEnd = _Finder(s, '-->', _work),
+      _cdataEnd = _Finder(s, ']]>', _work),
+      _processingEnd = _Finder(s, '?>', _work);
 
   final String s;
+  final WorkCounter? _work;
   final _Finder _lt;
   final _Finder _quote;
   final _Finder _apostrophe;
@@ -270,13 +288,14 @@ final class _Preparer {
       i = _lt.next(_step(i));
     }
     if (_copied == 0) return s;
-    _out.write(s.substring(_copied));
+    _out.write(_slice(_copied));
     return _out.toString();
   }
 
   /// Trata o `<` em [i] e devolve de onde seguir, sempre adiante de tudo o
   /// que este passo examinou: nada é examinado duas vezes.
   int _step(int i) {
+    assert(_count(1));
     if (s.startsWith('<!--', i)) {
       final end = _commentEnd.next(i + 4);
       return end < 0 ? _escape(i) : _drop(i, end + 3);
@@ -307,7 +326,7 @@ final class _Preparer {
   /// espaço ou `?>` e há `?>` adiante; senão, o `<` vira texto (a leitura
   /// falharia nele e leria o resto como conteúdo).
   int _processing(int i) {
-    final nameEnd = xmlNameEnd(s, i + 2);
+    final nameEnd = _nameEnd(i + 2);
     if (nameEnd < 0) return _escape(i);
     if (!s.startsWith('?>', nameEnd) && !_isSpaceAt(nameEnd)) {
       return _escape(i);
@@ -332,18 +351,18 @@ final class _Preparer {
     // Com `]` e sem `>` depois: todo `<` até o `]` vira texto e o preparo
     // segue depois dele. Seguir em i + 1 voltaria a buscar `>` em posições
     // menores, e cada doctype seguinte varreria até o fim (quadrático).
-    _replace(i, close + 1, s.substring(i, close + 1).replaceAll('<', '&lt;'));
+    _replace(i, close + 1, _slice(i, close + 1).replaceAll('<', '&lt;'));
     return close + 1;
   }
 
   /// Fechamento em [i]: `</nome>` se o nome é válido e só há espaço até o
   /// `>`; senão, o `<` vira texto.
   int _endTag(int i) {
-    final nameEnd = xmlNameEnd(s, i + 2);
+    final nameEnd = _nameEnd(i + 2);
     if (nameEnd < 0) return _escape(i);
     final gt = _skipSpace(nameEnd);
     if (gt >= s.length || s.codeUnitAt(gt) != 0x3E) return _escape(i);
-    _replace(i, gt + 1, '</${s.substring(i + 2, nameEnd)}>');
+    _replace(i, gt + 1, '</${_slice(i + 2, nameEnd)}>');
     return gt + 1;
   }
 
@@ -354,15 +373,15 @@ final class _Preparer {
     // Fim do trecho examinado se a tag falha; os `<` nele estão em valores
     // entre aspas (um `<` fora de aspas encerra a tag).
     int fail(int end) {
-      _replace(start, end, s.substring(start, end).replaceAll('<', '&lt;'));
+      _replace(start, end, _slice(start, end).replaceAll('<', '&lt;'));
       return end;
     }
 
-    final nameEnd = xmlNameEnd(s, start + 1);
+    final nameEnd = _nameEnd(start + 1);
     if (nameEnd < 0) return _escape(start);
     final attributes = <(String, String)>[];
     int finish(int gt, {bool selfClosing = false}) {
-      final b = StringBuffer('<')..write(s.substring(start + 1, nameEnd));
+      final b = StringBuffer('<')..write(_slice(start + 1, nameEnd));
       for (final (name, value) in attributes) {
         b
           ..write(' ')
@@ -386,7 +405,7 @@ final class _Preparer {
         return finish(i + 1, selfClosing: true);
       }
       if (c == 0x3C) return fail(i);
-      final attributeEnd = xmlNameEnd(s, i);
+      final attributeEnd = _nameEnd(i);
       if (attributeEnd < 0) {
         // Barra solta, aspa ou outro lixo entre os atributos: pulado.
         if (c == 0x22 || c == 0x27) {
@@ -401,7 +420,7 @@ final class _Preparer {
         }
         continue;
       }
-      final attribute = s.substring(i, attributeEnd);
+      final attribute = _slice(i, attributeEnd);
       i = _skipSpace(attributeEnd);
       var value = '';
       if (i < n && s.codeUnitAt(i) == 0x3D) {
@@ -412,14 +431,11 @@ final class _Preparer {
           final (close, cut) = _quoted(i);
           if (cut >= 0) {
             final slash = s.codeUnitAt(cut - 1) == 0x2F && cut - 1 > i;
-            attributes.add((
-              attribute,
-              s.substring(i + 1, slash ? cut - 1 : cut),
-            ));
+            attributes.add((attribute, _slice(i + 1, slash ? cut - 1 : cut)));
             return finish(cut, selfClosing: slash);
           }
           if (close < 0) return fail(i + 1);
-          value = s.substring(i + 1, close);
+          value = _slice(i + 1, close);
           i = close + 1;
         } else {
           final valueStart = i;
@@ -428,11 +444,12 @@ final class _Preparer {
             if (isXmlSpace(v) || v == 0x3E || v == 0x3C) break;
             i++;
           }
+          assert(_count(i - valueStart));
           // `href=a.xhtml/>`: a barra é do auto-fechamento.
           if (i < n && s.codeUnitAt(i) == 0x3E && s.codeUnitAt(i - 1) == 0x2F) {
             i--;
           }
-          value = s.substring(valueStart, i);
+          value = _slice(valueStart, i);
         }
       }
       attributes.add((attribute, value));
@@ -460,17 +477,32 @@ final class _Preparer {
 
   void _replace(int start, int end, String value) {
     _out
-      ..write(s.substring(_copied, start))
+      ..write(_slice(_copied, start))
       ..write(value);
     _copied = end;
   }
 
   int _skipSpace(int i) {
-    while (i < s.length && isXmlSpace(s.codeUnitAt(i))) {
-      i++;
+    var k = i;
+    while (k < s.length && isXmlSpace(s.codeUnitAt(k))) {
+      k++;
     }
-    return i;
+    assert(_count(k - i + 1));
+    return k;
   }
+
+  int _nameEnd(int i) {
+    final end = xmlNameEnd(s, i);
+    assert(_count(end < 0 ? 1 : end - i));
+    return end;
+  }
+
+  String _slice(int from, [int? to]) {
+    assert(_count((to ?? s.length) - from));
+    return s.substring(from, to);
+  }
+
+  bool _count(int steps) => _work == null || _work.add(steps);
 
   bool _isSpaceAt(int i) => i < s.length && isXmlSpace(s.codeUnitAt(i));
 }
