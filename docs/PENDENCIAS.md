@@ -6,8 +6,8 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Sair do `package:xml` (parte B do leitor próprio), na 0.4:** decidido em
-  2026-12-15; a parte A (abertura) está na 0.3.0. Com os capítulos no leitor de
+- **Sair do `package:xml` (parte B do leitor próprio), item principal da 0.4**
+  (versão confirmada em 2026-12-28): decidido em 2026-12-15; a parte A (abertura) está na 0.3.0. Com os capítulos no leitor de
   `lib/src/core/xml`, o `xml` e o `petitparser` saem das dependências do
   pacote. Falta levar para ele: os eventos dos capítulos (`EventAdapter`), a
   recuperação tolerante e a tabela de entidades HTML5. O `docdiff` e os testes
@@ -16,6 +16,14 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   normalizações de CRLF e de espaço em atributos (manter os testes). Pede spec
   próprio. A migração para o `xml` 7.x, planejada antes dessa decisão, foi
   abandonada; até lá, `xml: ^6.5.0` custa 10 pontos no pub.dev.
+  - **Ler melhor XML quebrado** (pedido do mantenedor em 2026-12-28): objetivo
+    da mesma parte B. Hoje a abertura e os capítulos já têm modo tolerante,
+    mas com dois preparos separados, e o dos capítulos ainda deixa o
+    `package:xml` falhar e reler. Unir os dois no leitor próprio, com reparo
+    direto e tempo linear, e ampliar o que se recupera. O alcance se decide no
+    spec, com um levantamento de defeitos reais; o corpus público quase não os
+    tem (nenhum capítulo inválido em 5.314). Um parser HTML5 completo ficou de
+    fora em 2026-11-25; reavaliar ali.
 - **Velocidade do `package:xml` (parte B, capítulos):** o leitor de documento,
   a recuperação dos capítulos e o `docdiff` ainda usam os eventos e a árvore
   do `xml`, ~43% do parse de cada documento (medido em 2026-12-14). A parte A
