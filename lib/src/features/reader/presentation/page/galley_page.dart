@@ -648,7 +648,8 @@ typedef PageTableNode = ({
 });
 
 /// O que o leitor de tela pode ativar nas páginas
-/// (`GalleyReader.doubleTapTargets`). Igual (`==`) enquanto responde igual.
+/// (`GalleyReader.doubleTapTargets` e `longPressTargets`). Igual (`==`)
+/// enquanto responde igual.
 @internal
 abstract interface class PageActivationSemantics {
   /// A ação de ativar da imagem do elemento [node] na página [key], ou `null`
@@ -657,6 +658,10 @@ abstract interface class PageActivationSemantics {
 
   /// As tabelas-alvo da página [key].
   List<PageTableNode> tablesOf(PageKey key);
+
+  /// A ação de toque longo do link do elemento [element] na página [key], ou
+  /// `null` se ele não toma o gesto.
+  VoidCallback? linkLongPressOf(PageKey key, int element);
 }
 
 /// Os nós das [tables] (reaproveita os de [previous], na ordem), deslocados
@@ -718,11 +723,12 @@ List<SemanticsNode> pageImageNodes(
   return out;
 }
 
-/// Um link visível de uma página, para a semântica (spec §8.8): o texto
-/// dele, a união das caixas (coordenadas da página), o endereço (só de um
+/// Um link visível de uma página, para a semântica (spec §8.8): o elemento e
+/// o texto dele, a união das caixas (coordenadas da página), o endereço (só de um
 /// link externo) e o toque, que segue o mesmo caminho do toque na tela.
 @internal
 typedef PageLinkNode = ({
+  int element,
   String label,
   Rect rect,
   Uri? url,
@@ -742,7 +748,8 @@ abstract interface class PageLinkSemantics implements Listenable {
 /// Os nós dos [links] (reaproveita os de [previous], na ordem), deslocados
 /// por [origin]: rótulo no idioma [locale], marcados como link (os alvos
 /// pequenos do texto corrido não seguem o tamanho mínimo de toque) e com a
-/// ação de toque.
+/// ação de toque. [longPressOf] dá a de toque longo do elemento de cada um
+/// (`null`: nenhum tem).
 @internal
 List<SemanticsNode> pageLinkNodes(
   List<PageLinkNode> links,
@@ -750,6 +757,7 @@ List<SemanticsNode> pageLinkNodes(
   TextDirection textDirection,
   List<SemanticsNode> previous, {
   Offset origin = Offset.zero,
+  VoidCallback? Function(int element)? longPressOf,
 }) {
   final out = <SemanticsNode>[];
   for (var i = 0; i < links.length; i++) {
@@ -761,6 +769,9 @@ List<SemanticsNode> pageLinkNodes(
       ..textDirection = textDirection
       ..attributedLabel = attributedInLocale(link.label, locale)
       ..onTap = link.onTap;
+    if (longPressOf?.call(link.element) case final action?) {
+      config.onLongPress = action;
+    }
     node
       ..rect = link.rect.shift(origin)
       ..updateWith(config: config);
@@ -1235,7 +1246,15 @@ final class RenderGalleyPage extends RenderBox {
       _imageNodes = const [];
     }
     try {
-      _linkNodes = pageLinkNodes(links, locale, data.textDirection, _linkNodes);
+      _linkNodes = pageLinkNodes(
+        links,
+        locale,
+        data.textDirection,
+        _linkNodes,
+        longPressOf: activation == null || key == null
+            ? null
+            : (n) => activation.linkLongPressOf(key, n),
+      );
     } on Object {
       _linkNodes = const [];
     }

@@ -8,6 +8,15 @@ library;
 
 import 'package:meta/meta.dart';
 
+/// Folga (px) ao decidir em que faixa ou capítulo está uma borda da tela.
+///
+/// Um salto põe o topo de uma faixa no topo da área descoberta, mas as somas
+/// em ponto flutuante (as alturas, o recuo, a correção da rolagem) podem
+/// parar ~1e-12 px antes dele: sem a folga, a borda cairia na faixa de cima,
+/// que nem aparece. Muito acima desse erro e muito abaixo de um pixel físico:
+/// uma rolagem de verdade até a faixa de cima continua valendo.
+const double kScrollEdgeSlack = 1e-3;
+
 /// O recuo, em px lógicos, das bordas de cima e de baixo da área do leitor
 /// cobertas pelo sistema (barra de status, recorte da câmera, barra de
 /// navegação): o `MediaQuery.paddingOf` que chega ao leitor. O texto passa

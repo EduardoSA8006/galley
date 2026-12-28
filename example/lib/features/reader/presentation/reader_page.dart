@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/router.dart';
 
 import 'image_viewer_page.dart';
+import 'link_sheet.dart';
 import 'note_sheet.dart';
 import 'preferences_sheet.dart';
 import 'reader_bars.dart';
@@ -103,9 +104,24 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
             ),
           ),
         );
+      case LinkLongPressed(:final link):
+        unawaited(Feedback.forLongPress(context));
+        _showLink(link);
       default:
         break;
     }
+  }
+
+  /// O link segurado: a nota, na folha dela; os outros, com o que dá para
+  /// fazer.
+  void _showLink(ReaderLink link) {
+    if (link case NoteLink(:final note)) {
+      _showNote(note);
+      return;
+    }
+    unawaited(
+      _openSheet(() => showLinkSheet(context, link: link, onGoTo: _goTo)),
+    );
   }
 
   /// A nota aberta; `null` com a folha fechada.
@@ -179,6 +195,7 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                       ActivationTarget.image,
                       ActivationTarget.table,
                     },
+                    longPressTargets: const {LongPressTarget.link},
                     tableSemanticLabel: 'Tabela',
                     onTap: (_) {
                       // O resultado escolhido na busca some no próximo toque.

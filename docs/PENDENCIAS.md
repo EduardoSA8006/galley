@@ -2551,10 +2551,10 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   seguintes esperam a volta. Sem `WidgetsBinding` iniciado (controller fora
   de um app Flutter), o vigia nunca pausa. Retomar se um app de desktop
   reclamar de worker travado com a janela sem foco.
-- **Capítulo indisponível na API (0.3.0):** a 0.2.4 não tem API pública
+- **Capítulo indisponível na API (0.4):** a 0.2.4 não tem API pública
   para o capítulo indisponível; o app só o percebe pelos diagnósticos
   (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
-  aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
+  aviso do PR B. Para a 0.4, a spec do worker resiliente deixa:
   o evento `ChapterUnavailable { spineIndex, GalleyException error }` e o
   `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco).
   Junto, o vigia por tiques acima. O `SearchSummary.chaptersSkipped`
@@ -2673,9 +2673,14 @@ renderizar não pode sentir nada:
   - na rolagem, a tabela que cruza faixas tem um nó por faixa à vista, como a
     imagem;
   - tabela só com imagens sem `alt` não ganha nó: não há o que ler.
-- **`LinkLongPressed`**: interno → prévia do alvo (o mesmo fragmento das
-  notas, sem saltar); externo → o app oferece copiar/abrir. Hoje o toque
-  longo num link inicia seleção.
+- **Toque longo em link: feito** (`longPressTargets` e `LinkLongPressed`;
+  spec 2026-12-24-galley-030-toque-longo-link-design.md). Falta:
+  - conferir em aparelho o toque longo em Android e iOS e a ação pelo TalkBack
+    e pelo VoiceOver, antes do release da 0.3.0;
+  - a linha do `switch` exaustivo sobre `ReaderEvent` no guia de migração
+    0.2 → 0.3, que ainda não existe;
+  - depois da 0.3.0: prévia do destino de um link comum (o mesmo fragmento das
+    notas, sem saltar) e botão direito do mouse.
 - **`BookEndReached`**: emitido uma vez ao chegar à última página/fim da
   rolagem (para "próximo volume", avaliação, marcar como lido). Dá para
   derivar de `PageChanged`, mas todo app refaz a conta e erra com a
@@ -2684,8 +2689,7 @@ renderizar não pode sentir nada:
   com `position.spine` basta (provável: basta; só documentar o padrão).
 
 **Feito (0.3.0):** `BookEndReached`. `ChapterChanged` dispensado (o guia
-mostra a receita com `PageChanged` e `position`). `LinkLongPressed` com spec
-própria.
+mostra a receita com `PageChanged` e `position`). `LinkLongPressed`.
 
 ## Vista da tabela ampliada (0.3.0, PRs 6a e 6b)
 
@@ -2718,7 +2722,7 @@ Limites conhecidos do `GalleyTableView`:
 - **Rota opaca por cima do leitor:** ao girar a tela, o leitor escondido não é
   refeito, e a vista segue com a largura da página antiga até ele voltar.
 
-## Ideias do ReadEra 26.11 (0.3.0)
+## Ideias do ReadEra 26.11 (0.4)
 
 Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
 de código; relatórios em `.superpowers/openreadera/v26.11/`). As quatro
@@ -2903,11 +2907,24 @@ quebraria. Ficam de fora, por raros:
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
 
+Decidido com o usuário em 2026-12-24, ao fechar o escopo. Passa para a 0.4:
+
+- **Valores de texto da editora na API (#118).** Só acrescenta; não quebra
+  apps se vier depois.
+- **Evento `ChapterUnavailable` e `unavailableChapterBuilder`** ("Capítulo
+  indisponível na API"). O aviso padrão já funciona.
+- **Ideias médias do ReadEra** ("Ideias do ReadEra 26.11"): ruby com vários
+  pares, sumário pelos títulos, `pagesOf` em lote e o número da página de uma
+  posição, `page-list` navegável, `poster` de vídeo. Grandes, com spec própria.
+- **Leitura em voz alta além do que existe.** Pede desenho próprio.
+
+A #66 (abrir no meio de uma seção em duas etapas) não tem decisão: conferir em
+aparelho, junto com a medição.
+
 Das issues #35, #39 e #40 (spec
 `2026-12-22-galley-030-respostas-incertas-design.md`). O número da página de
-uma posição e o evento `ChapterUnavailable` ficaram fora desses três PRs, mas
-**continuam no plano da 0.3.0** ("Ideias do ReadEra" e "Worker resiliente");
-se não entrarem, vêm para cá:
+uma posição e o evento `ChapterUnavailable` ficaram fora desses três PRs e,
+em 2026-12-24, da 0.3.0 (abaixo). Também ficou para depois:
 
 - **`unavailableChapterBuilder`** (o app desenha o próprio aviso): mexe na
   pintura e pede spec própria.
@@ -2959,9 +2976,10 @@ zero no público dos apps):
 - **Começar a montar o capítulo na posição de leitura:** hoje a montagem começa
   sempre no começo dele, e abrir no fundo de um capítulo longo espera tudo o que
   vem antes. Issue própria, aberta na entrega da 0.3.0.
-- **Rolar enquanto uma troca de preferência espera:** a rolagem se perde e a
-  troca volta à posição de antes. Se ela sai das faixas já pintadas, o
-  esqueleto lê o índice novo (`_pageOf` ignora a geração).
+- **Rolar além do texto antigo enquanto uma troca espera** (letra, margem, giro
+  ou erro interno): a troca volta ao último texto mostrado no topo. Fora das
+  faixas antigas montadas (a da tela e as vizinhas), o esqueleto lê o índice
+  novo (`_pageOf` ignora a geração).
 - **Fatia de 12 ms na abertura** (opção c): só depois de medir em aparelho. Na
   sonda, o meio cai de 17 para 7 quadros.
 - **#66** (texto em duas etapas): some desde a 0.2.3 nas sondas; falta conferir
@@ -2970,8 +2988,15 @@ zero no público dos apps):
   só quando pronto.
 - **Subir para um capítulo anterior ainda incompleto:** guardar a distância do
   fim, não a do começo.
-- **Erro interno no meio do capítulo:** ainda troca o texto sob o leitor pelo
-  layout simples. É o PR seguinte (R3 do plano).
+- **Erro interno no meio do capítulo, no modo de páginas:** a página na tela e
+  as vizinhas já montadas ficam com o texto do layout que falhou, e as outras
+  vêm do layout simples: na passagem, texto pode repetir ou faltar. Já era
+  assim antes da 0.3.0. Na rolagem está resolvido (`onPublishedReset`).
+- **Erro interno com o capítulo na tela, na rolagem:** ao entrar o layout
+  simples, a linha de leitura do quadro anterior vai ao topo da tela. Se estava
+  cortada nele, o texto anda até uma linha, como numa troca de letra. Num
+  arremesso, o pé da tela pode mostrar esqueleto antes da troca (visto a
+  6.000 px/s com 4 quadros de espera).
 - **Dois quadros perdidos quando sai a primeira faixa de um capítulo:** a fatia
   acaba ali, e o quadro seguinte passa sem trabalho até a vista pedir o resto.
   Num salto a 98% de um capítulo distante de 700 parágrafos, com letra 0,6, são

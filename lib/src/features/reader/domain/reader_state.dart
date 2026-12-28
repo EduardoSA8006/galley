@@ -216,13 +216,16 @@ final class ReaderState {
   final ReaderStatus status;
 
   /// The start of the page (or view) on screen, with an `href`; in scroll
-  /// mode, the top of the viewport. `null` without a book.
+  /// mode, the top of the viewport. After a jump near the end of the book in
+  /// scroll mode it comes before [resumePosition]: the book ends, and the
+  /// requested position cannot reach the top. `null` without a book.
   final DocumentPosition? position;
 
   /// The position to save to resume reading here (with an `href`): the
   /// position requested on open or `goTo` until the user moves, then the
-  /// start of the page (scroll: the top of the viewport). Stays put across
-  /// repaginations. `null` without a book.
+  /// start of the page (scroll: the top of the viewport). It is the requested
+  /// position even where it cannot reach the top of the viewport, near the
+  /// end of the book. Stays put across repaginations. `null` without a book.
   final DocumentPosition? resumePosition;
 
   /// The chapter of [position].

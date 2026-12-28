@@ -1,5 +1,5 @@
 /// The reader's events: page changes, interactions, taps on highlights,
-/// notes and links, and activated images and tables.
+/// notes and links, links pressed for long, and activated images and tables.
 library;
 
 import 'dart:ui' show Rect;
@@ -8,12 +8,14 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
+import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
 import 'package:galley/src/features/reader/presentation/table/reader_table.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:meta/meta.dart';
 
 /// An event emitted by the reader: a page change, an interaction, a tap on a
-/// highlight, note or link, or an activated image or table.
+/// highlight, note or link, a long press on a link, or an activated image or
+/// table.
 ///
 /// This type is `sealed`, and subtypes may be added in a minor release. A
 /// `switch` that lists every subtype stops compiling when one is added:
@@ -290,6 +292,54 @@ final class ExternalLinkTapped extends ReaderEvent {
   @override
   String toString() =>
       'ExternalLinkTapped($uri, fromNote: $fromNote, '
+      'fromTable: $fromTable)';
+}
+
+/// A long press on a link (or the long press action of a screen reader).
+///
+/// Only emitted when `longPressTargets` of the widget that received the
+/// gesture has `LongPressTarget.link`. Nothing is opened: the app decides what
+/// to show. It comes while the finger is still down; for a link inside the
+/// book, as soon as Galley knows whether it leads to a note, and not at all if
+/// the page changes before that.
+final class LinkLongPressed extends ReaderEvent {
+  /// Creates the event. [fromNote] is `true` when the link is inside an
+  /// already open note, and [fromTable] when it is in a `GalleyTableView`.
+  const LinkLongPressed({
+    required this.link,
+    required this.anchorRect,
+    this.fromNote = false,
+    this.fromTable = false,
+  });
+
+  /// The link: an [ExternalLink], an [InternalLink] or a [NoteLink].
+  final ReaderLink link;
+
+  /// Rectangle of the link, for anchoring a menu or a bubble, in the local
+  /// coordinates of the widget that received the gesture: the `GalleyReader`,
+  /// the `GalleyNoteView` or the `GalleyTableView`.
+  final Rect anchorRect;
+
+  /// Whether the link is inside an open note.
+  final bool fromNote;
+
+  /// Whether the link is in a table shown by a `GalleyTableView`.
+  final bool fromTable;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LinkLongPressed &&
+      other.link == link &&
+      other.anchorRect == anchorRect &&
+      other.fromNote == fromNote &&
+      other.fromTable == fromTable;
+
+  @override
+  int get hashCode => Object.hash(link, anchorRect, fromNote, fromTable);
+
+  @override
+  String toString() =>
+      'LinkLongPressed($link, $anchorRect, fromNote: $fromNote, '
       'fromTable: $fromTable)';
 }
 

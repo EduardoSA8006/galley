@@ -6,22 +6,31 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
+import '../../../support/breaking_measurer.dart';
 import '../../../support/layout_fixture.dart';
 import '../../../support/scroll_harness.dart';
 import '../../../support/strip_matcher.dart';
 
 /// Conta os parágrafos medidos e os vivos, e recusa o uso de um descartado.
 final class _Measurer implements TextMeasurer {
-  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  /// Com [clock], medir leva 1 µs por caractere.
+  _Measurer({FakeClock? clock})
+    : _inner = clock == null
+          ? FakeTextMeasurer()
+          : FakeTextMeasurer(clock: clock, microsPerChar: 1);
+
+  final FakeTextMeasurer _inner;
   int calls = 0;
   int live = 0;
 
@@ -616,6 +625,248 @@ void main() {
       expect(cuts, failAt);
     });
   }
+
+  group('medida que lança sempre no meio do capítulo', () {
+    late _Measurer live;
+    late BreakingMeasurer broken;
+    late CollectingDiagnosticSink sink;
+    late List<int> resetsSeen;
+    setUp(() {
+      live = _Measurer();
+      sink = CollectingDiagnosticSink();
+      resetsSeen = [];
+    });
+
+    BookPaginator open(List<TestChapter> book, {bool plainToo = false}) {
+      broken = BreakingMeasurer(live, plainToo: plainToo);
+      final p = scrollPaginator(book, measurer: broken, sink: sink);
+      p.onPublishedReset = (spine) {
+        // O que saiu já não está no índice, e nada do novo entrou.
+        expect(p.index.pageCountOf(spine), 0);
+        expect(p.index.isComplete(spine), isFalse);
+        resetsSeen.add(spine);
+      };
+      return p;
+    }
+
+    TestChapter bad(int at) => chapter(
+      [for (var i = 0; i < 400; i++) _p(1, i == at ? kBreakingText : '')]
+          .join(),
+      css: kBreakingCss,
+    );
+
+    void happened({
+      required List<int> resets,
+      required int errors,
+      required int broke,
+    }) {
+      expect(resetsSeen, resets);
+      expect(
+        sink.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutInternalError,
+        ),
+        hasLength(errors),
+      );
+      expect(broken.broke, broke);
+    }
+
+    test('com faixas publicadas: um aviso, um diagnóstico, layout simples, e '
+        'nada do primeiro layout fica vivo', () async {
+      final p = open([bad(200)]);
+      await finishChapterByUnits(p);
+      happened(resets: [0], errors: 1, broke: 1);
+      expect(p.hadInternalError(0), isTrue);
+      expect(p.index.pageCountOf(0), greaterThan(10));
+      expect(live.live, p.memory.paragraphCount);
+      p.dispose();
+      await pumpEventQueue();
+      expect(live.live, 0);
+    });
+
+    // A rolagem publica uma vez por fatia: o erro pega faixas prontas que
+    // ainda não saíram. `null`: tudo numa fatia, e nenhuma saiu.
+    for (final slice in <int?>[4000, null]) {
+      test('no meio de uma fatia ${slice == null ? 'única' : 'de $slice µs'}, '
+          'com faixas prontas por publicar', () async {
+        /// Quantas faixas já saíram quando o layout lança, e o que fica.
+        Future<(int, List<List<String>>)> run(int budget) async {
+          final clock = FakeClock();
+          live = _Measurer(clock: clock);
+          resetsSeen = [];
+          sink = CollectingDiagnosticSink();
+          broken = BreakingMeasurer(live);
+          final p = scrollPaginator(
+            [bad(200)],
+            measurer: broken,
+            sink: sink,
+            clock: clock,
+          );
+          var published = -1;
+          broken.onBreak = () => published = p.index.pageCountOf(0);
+          p.onPublishedReset = resetsSeen.add;
+          await finishChapterByUnits(p, budgetMicros: budget);
+          happened(resets: [if (published > 0) 0], errors: 1, broke: 1);
+          expect(p.hadInternalError(0), isTrue);
+          expect(live.live, p.memory.paragraphCount);
+          final strips = (await stripsOf(p)).map(describeStrip).toList();
+          p.dispose();
+          await pumpEventQueue();
+          expect(live.live, 0);
+          return (published, strips);
+        }
+
+        final (ready, simple) = await run(1);
+        final (published, strips) = await run(slice ?? 1 << 40);
+        expect(ready, greaterThan(published), reason: 'controle');
+        expect(published, slice == null ? 0 : greaterThan(0));
+        expect(strips, simple);
+      });
+    }
+
+    test('sem nada publicado: nenhum aviso', () async {
+      final p = open([bad(0)]);
+      await finishChapterByUnits(p);
+      happened(resets: [], errors: 1, broke: 1);
+      expect(p.hadInternalError(0), isTrue);
+    });
+
+    test('sair do capítulo e voltar: segue no layout simples, sem tentar de '
+        'novo', () async {
+      final p = open([
+        _paras(5),
+        bad(200),
+        for (var i = 0; i < 5; i++) _paras(5),
+      ]);
+      const there = DocumentPosition(1, 0, 0);
+      await _untilReady(p, there);
+      while (!p.index.isComplete(1)) {
+        await p.stepChapter(1, budgetMicros: 1);
+      }
+      await _untilReady(p, const DocumentPosition(6, 0, 0));
+      expect(p.memory.heldChapters, isNot(contains(1)), reason: 'controle');
+      await _untilReady(p, there);
+      final page = await p.page(p.pageOf(there)!);
+      expect(page.paragraphs.first.spec.baseStyle.fontFamilies.first, 'serif');
+      happened(resets: [1], errors: 1, broke: 1);
+    });
+
+    test('capítulo recarregado na mesma configuração (o tema mudou a medida '
+        'dele): direto no layout simples', () async {
+      final others = [_paras(5), for (var i = 0; i < 5; i++) _paras(5)];
+      List<TestChapter> book(String css) => [
+        others.first,
+        chapter(
+          [for (var i = 0; i < 400; i++) _p(1, i == 200 ? kBreakingText : '')]
+              .join(),
+          css: css,
+        ),
+        ...others.skip(1),
+      ];
+      final p = open(book(kBreakingCss));
+      const there = DocumentPosition(1, 0, 0);
+      // Uma unidade por vez: há faixas publicadas quando o layout lança.
+      while (!p.index.isComplete(1)) {
+        await p.stepChapter(1, budgetMicros: 1);
+      }
+      await _untilReady(p, const DocumentPosition(6, 0, 0));
+      final next = book('$kBreakingCss p{padding-left:9px}');
+      expect(
+        await p.recolor(
+          provider: (s) async =>
+              ChapterInput(document: next[s].document, styled: next[s].styled),
+        ),
+        isTrue,
+      );
+      await p.page(p.index.firstPageOfChapter(1));
+      expect(p.recolorMismatches, 1, reason: 'controle');
+      await _untilReady(p, there);
+      while (!p.index.isComplete(1)) {
+        await p.stepChapter(1, budgetMicros: 1);
+      }
+      expect(p.hadInternalError(1), isTrue);
+      happened(resets: [1], errors: 1, broke: 1);
+    });
+
+    test('outra configuração tenta de novo, uma vez', () async {
+      final p = open([bad(200)]);
+      await finishChapterByUnits(p);
+      await p.reconfigure(config: kTinyScrollConfig, keep: start);
+      expect(p.hadInternalError(0), isFalse);
+      await finishChapterByUnits(p);
+      happened(resets: [0, 0], errors: 1, broke: 2);
+      expect(p.hadInternalError(0), isTrue);
+    });
+
+    test('o layout simples também lança: capítulo sem páginas, sem '
+        'laço', () async {
+      final p = open([bad(200), _paras(5)], plainToo: true);
+      await finishChapterByUnits(p);
+      // O erro do layout e o do layout simples.
+      happened(resets: [0], errors: 2, broke: 1);
+      expect(broken.brokePlain, 1);
+      expect(p.index.pageCountOf(0), 0);
+      expect(live.live, 0);
+    });
+
+    test('faixa sendo refeita quando o layout lança: a nova é do layout '
+        'simples', () async {
+      final p = open([bad(200)]);
+      while (p.index.pageCountOf(0) < 3) {
+        await p.stepChapter(0, budgetMicros: 1);
+      }
+      p.memory.dropChapter(0);
+      expect(await p.preparePage(2, budgetMicros: 1), isNull);
+      await finishChapterByUnits(p);
+      p.memory.dropChapter(0);
+      PageContent? page;
+      while (page == null) {
+        page = await p.preparePage(2, budgetMicros: 1);
+      }
+      expect(page.paragraphs.first.spec.baseStyle.fontFamilies.first, 'serif');
+      expect(page.start, p.positionOf(2));
+    });
+
+    test('depois do erro, uma imagem que falha uma vez ainda é pedida de '
+        'novo', () async {
+      final book = [
+        bad(200),
+        chapter('<p>aaaa</p><p><img src="i.png" alt="x"/></p>'),
+      ];
+      broken = BreakingMeasurer(live);
+      var asked = 0;
+      final p = BookPaginator(
+        chapterCount: book.length,
+        provider: (s) async =>
+            ChapterInput(document: book[s].document, styled: book[s].styled),
+        measurer: broken,
+        config: kScrollTestConfig,
+        resources: (_) async => null,
+        imageSizes: (paths, _) async {
+          if (++asked == 1) throw WorkerFailedException('x', fatal: false);
+          return {for (final path in paths) path: const ImageSize(120, 80)};
+        },
+      )..onPublishedReset = resetsSeen.add;
+      await finishChapterByUnits(p);
+      expect(resetsSeen, [0], reason: 'controle');
+      await p.stepChapter(1, budgetMicros: 1 << 40);
+      expect(asked, 2);
+      final page = await p.page(p.index.firstPageOfChapter(1));
+      expect(page.items.whereType<ImageItem>(), hasLength(1));
+    });
+
+    test('pedidos feitos antes do erro não valem depois dele', () async {
+      final p = open([bad(200)]);
+      while (p.index.pageCountOf(0) < 3) {
+        await p.stepChapter(0, budgetMicros: 1);
+      }
+      final step = p.stepChapter(0, budgetMicros: 1 << 40);
+      final page = p.preparePage(2);
+      await step;
+      expect(resetsSeen, [0], reason: 'controle');
+      expect(await page, isNull);
+      expect(await p.preparePage(2, budgetMicros: 1 << 40), isNotNull);
+    });
+  });
 
   // Achados pela revisão: o que não tem texto, no topo de um embutido, também
   // não pode subir para uma faixa já publicada.
