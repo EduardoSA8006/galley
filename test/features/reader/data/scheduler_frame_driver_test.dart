@@ -709,6 +709,136 @@ void main() {
       expect(order, ['f', 'f', 'o', 'o']);
     });
   });
+
+  // Num Galaxy A13 sem toque na tela, os quadros de uma animação saíam a cada
+  // ~380 ms: com uma fatia por quadro, um salto para o fim de um capítulo
+  // longo não terminava.
+  group('quadro pedido que demora', () {
+    /// [seconds] segundos com um `Ticker` do app e um quadro a cada [every].
+    Future<void> animate(
+      WidgetTester tester, {
+      required Duration every,
+      int seconds = 2,
+    }) async {
+      final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+      final frames =
+          Duration(seconds: seconds).inMicroseconds ~/ every.inMicroseconds;
+      for (var i = 0; i < frames; i++) {
+        await binding.delayed(every);
+        await tester.pump();
+      }
+    }
+
+    /// [body] com a animação do app em curso.
+    void testAnimated(String name, Future<void> Function(WidgetTester) body) {
+      testWidgets(name, (tester) async {
+        final ticker = tester.createTicker((_) {});
+        unawaited(ticker.start());
+        await tester.pump();
+        try {
+          await body(tester);
+        } finally {
+          ticker.dispose();
+        }
+      });
+    }
+
+    for (final lane in ['urgente', 'fundo']) {
+      SchedulerFrameDriver running(void Function() onRun) {
+        final driver = SchedulerFrameDriver();
+        addTearDown(driver.cancel);
+        Future<bool> work(int _) async {
+          onRun();
+          return true;
+        }
+
+        lane == 'urgente' ? driver.urgent(work) : driver.background(work);
+        return driver;
+      }
+
+      testAnimated('$lane: anda entre os quadros', (tester) async {
+        var runs = 0;
+        final driver = running(() => runs++);
+        await animate(tester, every: const Duration(milliseconds: 380));
+        // Metade do ritmo de 60 quadros por segundo, no mínimo.
+        expect(runs, greaterThanOrEqualTo(60));
+        // E nunca mais que ele: sobra tempo para o toque e o quadro.
+        expect(runs, lessThanOrEqualTo(120));
+        driver.cancel();
+      });
+
+      for (final hz in [120, 60, 30]) {
+        testAnimated('$lane: a $hz quadros por segundo, uma por quadro', (
+          tester,
+        ) async {
+          var runs = 0;
+          final driver = running(() => runs++);
+          final every = Duration(microseconds: 1000000 ~/ hz);
+          await animate(tester, every: every);
+          expect(runs, closeTo(2 * hz, 1));
+          driver.cancel();
+        });
+      }
+
+      testAnimated('$lane: cancel durante a espera não deixa timer', (
+        tester,
+      ) async {
+        var runs = 0;
+        final driver = running(() => runs++);
+        final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+        await binding.delayed(const Duration(milliseconds: 200));
+        final before = runs;
+        driver.cancel();
+        await binding.delayed(const Duration(seconds: 1));
+        await tester.pump();
+        expect(runs, before);
+      });
+
+      testAnimated('$lane: com o app oculto, espera os quadros voltarem', (
+        tester,
+      ) async {
+        var runs = 0;
+        final driver = running(() => runs++);
+        final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+        addTearDown(
+          () =>
+              binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+        );
+        binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await binding.delayed(const Duration(seconds: 2));
+        expect(runs, 0);
+        binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(runs, 1);
+        driver.cancel();
+      });
+    }
+
+    testAnimated('a fatia que espera o worker não ganha outra por cima', (
+      tester,
+    ) async {
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      final gate = Completer<void>();
+      var runs = 0;
+      driver.urgent((_) async {
+        runs++;
+        if (runs == 1) await gate.future;
+        return true;
+      });
+      final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+      await binding.delayed(const Duration(seconds: 1));
+      expect(runs, 1);
+      gate.complete();
+      await binding.delayed(const Duration(milliseconds: 200));
+      expect(runs, greaterThan(1));
+      driver.cancel();
+    });
+  });
 }
 
 /// Conta os `Timer` criados na zona de [body] (e nas dos callbacks deles).

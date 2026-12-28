@@ -23,6 +23,12 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 /// o app oculto e nenhum callback pendente, rodam pelo `Timer`. A ociosa só
 /// roda sem urgente e sem fundo.
 ///
+/// Um quadro pedido pode demorar: num Galaxy A13 sem toque na tela, os de uma
+/// animação do app saíam a cada ~380 ms, e uma fatia por quadro não chegava ao
+/// fim de um capítulo longo. Passados [kFrameWait] sem o quadro, a urgente (ou,
+/// sem ela, a de fundo) roda por um `Timer`, uma a cada [kIdleRetry], até ele
+/// chegar. Com os quadros desligados, espera a volta deles.
+///
 /// Não usa `scheduleTask`: com um callback de quadro pendente (um `Ticker`,
 /// ou o `LayoutBuilder` que adia a reconstrução pedida fora do quadro) a
 /// estratégia padrão recusa tarefas ociosas, e a fila do `SchedulerBinding`
@@ -75,6 +81,16 @@ final class SchedulerFrameDriver implements FrameDriver {
   /// Espera de uma ociosa com o binding travado, ou recusada pela
   /// `schedulingStrategy` do app sem quadro a esperar.
   static const Duration kIdleRetry = Duration(milliseconds: 16);
+
+  /// Quanto a urgente e a de fundo esperam um quadro pedido: três quadros a
+  /// 60 Hz. Menos que isso poria fatias entre os quadros de uma rolagem.
+  static const Duration kFrameWait = Duration(milliseconds: 50);
+
+  /// O prazo do quadro que uma fatia espera.
+  Timer? _late;
+
+  /// O quadro esperado já passou do prazo.
+  bool _isLate = false;
 
   /// Conta os [cancel]: um callback agendado antes não roda nada.
   int _generation = 0;
@@ -134,6 +150,7 @@ final class SchedulerFrameDriver implements FrameDriver {
     _retry = null;
     _task?.cancel();
     _task = null;
+    _frameArrived();
   }
 
   /// Agenda a próxima fatia (urgente > fundo > ociosa), se nenhuma está
@@ -141,6 +158,7 @@ final class SchedulerFrameDriver implements FrameDriver {
   void _kick() {
     if (_running) return;
     if (_urgent != null) {
+      _awaitFrame();
       if (_frameRequested) return;
       _frameRequested = true;
       final generation = _generation;
@@ -148,6 +166,7 @@ final class SchedulerFrameDriver implements FrameDriver {
         ..addPostFrameCallback((_) => _onFrame(generation))
         ..scheduleFrame();
     } else if (_background != null || _idle != null) {
+      if (_backgroundRequested) _awaitFrame();
       if (_taskRequested || _backgroundRequested) return;
       final generation = _generation;
       // Fundo com quadro a caminho: logo depois dele, sem pedir outro.
@@ -163,8 +182,37 @@ final class SchedulerFrameDriver implements FrameDriver {
     }
   }
 
+  /// Arma o prazo do quadro pedido.
+  void _awaitFrame() {
+    _late ??= Timer(_isLate ? kIdleRetry : kFrameWait, _onLate);
+  }
+
+  void _frameArrived() {
+    _late?.cancel();
+    _late = null;
+    _isLate = false;
+  }
+
+  /// O quadro não chegou: uma fatia sem ele. O pedido continua de pé.
+  void _onLate() {
+    _late = null;
+    // Rodando, o fim da fatia volta a [_kick]; com os quadros desligados, a
+    // volta deles traz o quadro.
+    if (_running || !_binding.framesEnabled) return;
+    _isLate = true;
+    // ignore: invalid_use_of_protected_member
+    if (_binding.locked) {
+      _awaitFrame();
+    } else if (_urgent != null) {
+      _start(_Lane.urgent);
+    } else if (_backgroundRequested) {
+      _start(_Lane.background);
+    }
+  }
+
   void _onFrame(int generation) {
     if (generation != _generation) return;
+    _frameArrived();
     _frameRequested = false;
     if (!_running && _urgent != null) {
       _lastUrgentStamp = _binding.currentFrameTimeStamp;
@@ -175,12 +223,14 @@ final class SchedulerFrameDriver implements FrameDriver {
   /// Roda uma fatia de fundo depois do próximo quadro, sem pedi-lo.
   void _backgroundAfterFrame(int generation) {
     _backgroundRequested = true;
+    _awaitFrame();
     _binding.addPostFrameCallback((_) => _onBackgroundFrame(generation));
   }
 
   void _onBackgroundFrame(int generation) {
     if (generation != _generation) return;
     _backgroundRequested = false;
+    _frameArrived();
     // Urgente pendente ou fatia rodando (a urgente deste quadro): cede; o
     // fim dela agenda de novo.
     if (_running || _urgent != null || _background == null) {

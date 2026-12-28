@@ -248,8 +248,12 @@ void main() {
     final r = await _Reader.open(tester, [5, 1600, 5]);
     await r.toText(1);
     final before = r.controller.value.position;
+    // Na pausa sem quadro cabem várias fatias: com o orçamento mínimo, o texto
+    // não chega ao topo antes da troca.
+    tester.view.display.refreshRate = 40000;
     await r.scrollTo(r.scroll.pixels + 30000);
     expect(r.session.topUnknown, isTrue);
+    tester.view.display.resetRefreshRate();
     r.controller.layout = _margins(44);
     final next = r.session.generation;
     await r.until(() => r.session.generation != next || r.full(1));
