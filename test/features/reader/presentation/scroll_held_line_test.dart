@@ -53,6 +53,7 @@ final class _Rig {
     WidgetTester tester,
     String Function(int spine) body, {
     int chapters = 3,
+    DocumentPosition at = const DocumentPosition(1, 0, 0),
   }) async {
     tester.view
       ..physicalSize = _tall
@@ -79,9 +80,7 @@ final class _Rig {
     );
     final r = _Rig(tester, h);
     var done = false;
-    final opened = h.controller
-        .open(book, at: const DocumentPosition(1, 0, 0))
-        .then((_) => done = true);
+    final opened = h.controller.open(book, at: at).then((_) => done = true);
     for (var i = 0; i < 5000 && !done; i++) {
       await tester.pump();
       await h.driver.pump();
@@ -364,6 +363,41 @@ void main() {
         }
       }
       await r.close();
+    });
+  }
+
+  for (final (name, body) in [
+    (
+      'um float',
+      '<img class="f" style="width:60%" src="i.png" alt=""/>'
+          '<p style="padding-top:150px">${wordsForLines(60)}</p>',
+    ),
+    (
+      'uma célula',
+      '<table><tr><td><img style="width:200px" src="i.png" alt=""/></td>'
+          '<td style="vertical-align:top;padding-top:120px">'
+          '${wordsForLines(1)}</td></tr></table>${_p(60)}',
+    ),
+  ]) {
+    testWidgets('texto que começa abaixo do topo de uma imagem, em $name: '
+        'reabrir no lugar salvo não pula parte dela', (tester) async {
+      Future<_Rig> open([
+        DocumentPosition at = const DocumentPosition(1, 0, 0),
+      ]) => _Rig.open(tester, (_) => '${_p(6)}$body', at: at);
+      final r = await open();
+      final (top, bottom) = r.image;
+      final saved = <(double, DocumentPosition)>[];
+      for (final cut in [5.0, 40.0, (bottom - top) / 2, bottom - top - 20]) {
+        await r.topAt(top + cut);
+        saved.add((r.px, r.resume!));
+      }
+      await r.close();
+      for (final (from, at) in saved) {
+        final again = await open(at);
+        // Uma linha, contada de 1 px abaixo do topo ([scrollTopPosition]).
+        expect(again.px, lessThan(from + _line + 1), reason: '$at');
+        await again.close();
+      }
     });
   }
 

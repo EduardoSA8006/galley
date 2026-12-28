@@ -2141,8 +2141,11 @@ que ficou de fora:
     tela mostra mais do que vem antes; desfazer volta ao lugar;
   - com uma imagem cortada pelo topo e texto ao lado dela, o lugar salvo é a
     linha do texto, e a imagem muda de altura ao girar: o que se via dela pode
-    não ser o que se vê depois. Se o texto ao lado já acabou, quem fica no lugar
-    é a fração da imagem, e o texto abaixo dela anda o que ela cresce;
+    não ser o que se vê depois. Se o texto ao lado já acabou, ou se ainda está a
+    mais de uma linha do topo, quem fica no lugar é a fração da imagem, e o
+    texto anda o que ela cresce: ao girar, pode sair da tela (113 px, com o texto
+    150 px abaixo do topo de um float). Salvar a linha distante evitaria isso,
+    mas reabrir pularia o trecho da imagem ainda à vista;
   - uma imagem mais alta que a tela depois de girar fica na mesma fração, e o
     texto depois dela pode sair da tela até o leitor rolar;
   - com o topo no vão do fim do capítulo, a troca espera a 1ª faixa do capítulo

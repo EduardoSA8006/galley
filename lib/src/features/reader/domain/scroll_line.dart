@@ -187,7 +187,9 @@ DocumentPosition? scrollTopPosition(
 /// Com [p] numa imagem que passou de [y] e texto ao lado dela (um float), o
 /// começo da 1ª linha desse texto que ainda não passou: é ele que se lê, e ao
 /// girar a tela a imagem muda de altura, e ele não a acompanha (#113). `null`
-/// se [p] não é uma imagem cortada, ou se ela está sozinha na linha.
+/// se [p] não é uma imagem cortada, se ela está sozinha na linha ou se essa
+/// linha ainda está a mais de uma altura dela de [y]: reabrir ali pularia o
+/// trecho da imagem à vista.
 DocumentPosition? _besideImage(PageContent page, DocumentPosition p, double y) {
   LayoutRect? image;
   for (final s in page.positions) {
@@ -201,9 +203,9 @@ DocumentPosition? _besideImage(PageContent page, DocumentPosition p, double y) {
   for (final s in page.positions) {
     final r = s.rect;
     if (s.paragraph < 0 || !spanShownOnPage(s, page)) continue;
-    // A primeira abaixo da imagem também: o vão antes dela é do texto.
+    // A primeira abaixo da imagem também vale: o vão antes dela é do texto.
     final below = r.top >= image.bottom;
-    if (below ? r.top - y > r.height : r.bottom <= image.top) continue;
+    if (r.top - y > r.height || !below && r.bottom <= image.top) continue;
     if (!below) {
       if (r.left < image.right && r.right > image.left) continue;
       // A linha da própria imagem, com texto nela.
