@@ -1934,7 +1934,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
-    var (top, exact) = _topAt(strips, offset, keep: session.anchor);
+    var (top, exact) = _topAt(
+      strips,
+      offset,
+      keep: session.anchor,
+      scrolled: !_program && (_userMoved || _scrolling),
+    );
     // Com um pedido esperando, o texto pode chegar aqui sem que a posição seja
     // informada: o lugar vale até lá.
     final place = _placeOf(strips, offset);
@@ -2134,7 +2139,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final content = _snapshotOf(key)?.content;
     if (content == null) return null;
     final y = loc.y - kScrollEdgeSlack - local * strips.stripHeight;
-    final top = scrollTopPosition(content, y, keep: keep);
+    final top = scrollTopPosition(content, y, keep: keep, scrolled: true);
     if (top == null) return null;
     final line = heldLineAt(
       content,
@@ -2239,6 +2244,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     ScrollStrips strips,
     double offset, {
     DocumentPosition? keep,
+    bool scrolled = false,
   }) {
     final model = strips.model;
     final inset = _insets.within(strips.stripHeight).top;
@@ -2266,6 +2272,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // A margem de cima do livro é medida da borda: a abertura sem lugar
       // salvo fica em (0,0,0).
       atBookStart: inset > 0 && offset <= 0,
+      scrolled: scrolled,
     );
     return (hit ?? paginator.positionOf(global), true);
   }

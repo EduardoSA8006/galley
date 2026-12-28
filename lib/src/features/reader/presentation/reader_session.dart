@@ -886,7 +886,8 @@ final class ReaderSession {
       return;
     }
     if (top == null || current == null) return;
-    if (top == _anchor && identical(_linePlace, LinePlace.top)) return;
+    // Onde o leitor deixou a linha ([holdLine]) fica até a rolagem parar.
+    if (top == _anchor && _linePlace.alignment == 0) return;
     _follow(top, current, origin);
     _publish();
   }
@@ -3083,7 +3084,9 @@ final class ReaderSession {
   /// tela, nunca faltar. Para numa faixa ainda fora do índice
   /// (`_Move.unknown`); `partial` diz que ela é, para baixo, do capítulo de
   /// [key]: a troca a espera. Um capítulo vizinho, ou a faixa de cima, não
-  /// segura a troca (o sumário não espera o capítulo anterior). `shown` são as
+  /// segura a troca (o sumário não espera o capítulo anterior), salvo o
+  /// seguinte com a linha guardada já cortada pelo topo ou acima dele: sem a 1ª
+  /// faixa dele, a tela ficaria quase em branco (#113). `shown` são as
   /// que cruzam a área descoberta (as que a troca espera): fora delas, só as
   /// de cima inteiras sob o recuo de cima em qualquer pouso possível. `top` é
   /// o topo visível no pouso; `null` sem a linha de [target], ou num trecho
@@ -3151,7 +3154,8 @@ final class ReaderSession {
         if (move != _Move.ok) {
           partial =
               last.spine == key.spine &&
-              !_paginator.index.isComplete(key.spine);
+              (!_paginator.index.isComplete(key.spine) ||
+                  move == _Move.unknown && held != null && held.top < 0);
           return move == _Move.edge;
         }
         keys.add(next!);

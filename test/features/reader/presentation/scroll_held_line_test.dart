@@ -13,6 +13,8 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/scroll_line.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -126,6 +128,17 @@ final class _Rig {
 
   (double, double) get image =>
       box((p) => p.items.whereType<ImageItem>().firstOrNull?.rect);
+
+  /// O topo da linha de [p] (do capítulo 1), do topo descoberto.
+  double lineTop(DocumentPosition p) {
+    final n = paginator.pageOf(p)!;
+    final local = n - paginator.index.firstPageOfChapter(1);
+    return paginator.scrollExtentOf(0)! +
+        local * paginator.config.pageHeight +
+        scrollLineOf(paginator.pageIfReady(n)!, p)!.top -
+        px -
+        _bar;
+  }
 
   /// As mudanças, e como desfazer cada uma.
   late final Map<String, (void Function(), void Function())> changes = {
@@ -309,6 +322,51 @@ void main() {
     await r.close();
   });
 
+  // A imagem muda de altura com a largura da tela, e o texto ao lado não a
+  // acompanha: quem fica no lugar é a linha dele.
+  for (final (name, style) in [
+    ('à esquerda', 'width:60%'),
+    // Acaba no vão entre dois parágrafos ao lado.
+    ('à direita', 'float:right'),
+  ]) {
+    testWidgets('texto ao lado de uma imagem $name: a linha continua na tela', (
+      tester,
+    ) async {
+      final r = await _Rig.open(
+        tester,
+        (_) =>
+            '${_p(6)}<img class="f" style="$style" src="i.png" alt=""/>'
+            '${_p(3) * 14}',
+      );
+      final (top, bottom) = r.image;
+      for (var i = 0; i < 9; i++) {
+        final y = top + 8 + (bottom - top - 18) * i / 8;
+        // Vindo de longe, ou da imagem inteira, que era o lugar.
+        await r.topAt(i.isEven ? 0 : top - 4);
+        await r.topAt(y);
+        final from = r.px;
+        final saved = r.resume!;
+        expect(r.lineTop(saved), inInclusiveRange(-_line, _line), reason: '$y');
+        for (final MapEntry(key: name, value: (go, back))
+            in r.changes.entries) {
+          go();
+          await r.settle();
+          expect(r.resume, saved, reason: '$name em $y');
+          expect(
+            r.lineTop(saved),
+            inInclusiveRange(-1, _line),
+            reason: '$name em $y',
+          );
+          back();
+          await r.settle();
+          expect(r.resume, saved, reason: '$name em $y e de volta');
+          expect(r.px, closeTo(from, _line), reason: '$name em $y');
+        }
+      }
+      await r.close();
+    });
+  }
+
   group('vizinhos', () {
     /// Aberto com meia imagem acima do topo; com [first], ela abre o capítulo.
     Future<_Rig> halfImage(WidgetTester tester, {bool first = false}) async {
@@ -423,6 +481,128 @@ void main() {
       expect(shown(), closeTo(0.5, 0.01));
       await r.close();
     });
+
+    testWidgets('alvo alinhado que a rolagem leva ao topo na espera, já noutra '
+        'faixa: um PageChanged do gesto', (tester) async {
+      final r = await _Rig.open(tester, (_) => _p(100));
+      // Pouco abaixo do começo da 2ª faixa: com o alvo no meio da tela, o topo
+      // é da 1ª.
+      await r.topAt(_tall.height + 100);
+      final target = r.resume!;
+      final at = r.px;
+      await r.topAt(0);
+      unawaited(r.c.goTo(target, alignment: 0.5));
+      await r.settle();
+      final session = r.h.engine.session!;
+      expect(session.currentPage!.local, 0, reason: 'o cenário');
+      final generation = session.generation;
+      r.h.engine.pages!.debugHoldBuilds = true;
+      r.c.layout = _layout(12);
+      for (var i = 0; session.generation == generation; i++) {
+        if (i > 300) fail('a troca não começa');
+        await tester.pump(const Duration(milliseconds: 16));
+        await r.h.driver.pump();
+      }
+      final events = r.h.pageChanges.length;
+      r.scroll.jumpTo(at);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 300));
+      r.h.engine.pages!.debugHoldBuilds = false;
+      await r.settle();
+      expect(r.resume, target);
+      expect(session.currentPage!.local, 1, reason: 'o cenário');
+      expect(r.h.pageChanges.skip(events).map((e) => e.origin), [
+        PageChangeOrigin.gesture,
+      ]);
+      await r.close();
+    });
+
+    testWidgets('a linha guardada é a do topo: a de um alvo alinhado abaixo '
+        'dele não', (tester) async {
+      final r = await halfImage(tester);
+      final target = DocumentPosition(1, r.resume!.node + 2, 400);
+      unawaited(r.c.goTo(target, alignment: 0.5));
+      await r.settle();
+      final session = r.h.engine.session!
+        ..holdLine(const HeldLine(top: -5, height: 26, image: false));
+      expect(session.alignment, 0.5);
+      expect(session.linePlace.held, isNull);
+      await r.close();
+    });
+
+    /// Arrasta [by] px e, no quadro em que solta, muda a altura da tela.
+    Future<void> dragAndResize(_Rig r, double by) async {
+      final finger = await r.tester.startGesture(const Offset(180, 600));
+      await finger.moveBy(const Offset(0, -20));
+      await finger.moveBy(Offset(0, -by));
+      await r.tester.pump(const Duration(milliseconds: 300));
+      await finger.moveBy(Offset.zero);
+      await finger.up();
+      r.tester.view.physicalSize = const Size(360, 1100);
+      await r.settle();
+    }
+
+    testWidgets('da imagem para o texto, soltar e girar no mesmo quadro: a '
+        'linha nova no topo, não onde a imagem estava', (tester) async {
+      final r = await halfImage(tester);
+      final image = r.resume!;
+      await dragAndResize(r, 400);
+      expect(r.resume!.node, greaterThan(image.node), reason: 'o cenário');
+      expect(r.lineTop(r.resume!), closeTo(0, 1));
+      await r.close();
+    });
+
+    testWidgets('dentro da imagem, soltar e girar no mesmo quadro: ela não '
+        'volta inteira', (tester) async {
+      final r = await halfImage(tester);
+      final image = r.resume!;
+      await dragAndResize(r, 40);
+      expect(r.resume, image, reason: 'o cenário');
+      expect(r.lineTop(image), lessThan(-150));
+      await r.close();
+    });
+
+    for (final (name, end) in [
+      ('no vão do fim do capítulo', ''),
+      (
+        'no fim da imagem que fecha o capítulo',
+        '<img class="b" src="i.png" alt=""/>',
+      ),
+    ]) {
+      testWidgets('troca $name: nenhum quadro sem o capítulo seguinte, e sem '
+          'esperar que ele acabe', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          (s) => s == 2 ? _p(2) * 800 : '${_p(2) * 30}$end',
+          chapters: 4,
+        );
+        await r.topAt(
+          end.isEmpty ? r.paginator.scrollExtentOf(1)! - 8 : r.image.$2 - 40,
+        );
+        final session = r.h.engine.session!;
+        final held = session.linePlace.held!;
+        expect(held.top, lessThan(0), reason: 'o cenário');
+        expect(held.image, end.isNotEmpty, reason: 'o cenário');
+        expect(held.top > -held.height, held.image, reason: 'o cenário');
+        final generation = session.generation;
+        r.c.layout = _layout(44);
+        for (
+          var i = 0;
+          session.viewGeometry.first.$1.generation == generation;
+          i++
+        ) {
+          if (i > 100) fail('a troca não vem');
+          await r.h.driver.urgentUpTo(1);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(r.paginator.index.isComplete(2), isFalse);
+        expect(session.viewGeometry.map((e) => e.$1.spine), contains(2));
+        for (final (k, _) in session.viewGeometry) {
+          expect(r.h.engine.pages!.snapshotOf(k), isNotNull, reason: '$k');
+        }
+        await r.close();
+      });
+    }
 
     testWidgets('soltar o dedo e girar no mesmo quadro, no fim do livro: o '
         'lugar salvo fica', (tester) async {

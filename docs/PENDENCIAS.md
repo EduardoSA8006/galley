@@ -2139,8 +2139,19 @@ que ficou de fora:
     linha, uma vez só (mudar de novo não soma);
   - no fim do livro, com letra menor ou tela mais alta, falta texto embaixo e a
     tela mostra mais do que vem antes; desfazer volta ao lugar;
-  - uma imagem ao lado de texto pode andar mais ao girar: quem fica no lugar é
-    a linha, que quebra de outro jeito;
+  - com uma imagem cortada pelo topo e texto ao lado dela, o lugar salvo é a
+    linha do texto, e a imagem muda de altura ao girar: o que se via dela pode
+    não ser o que se vê depois. Se o texto ao lado já acabou, quem fica no lugar
+    é a fração da imagem, e o texto abaixo dela anda o que ela cresce;
+  - uma imagem mais alta que a tela depois de girar fica na mesma fração, e o
+    texto depois dela pode sair da tela até o leitor rolar;
+  - com o topo no vão do fim do capítulo, a troca espera a 1ª faixa do capítulo
+    seguinte (um quadro a mais no medidor falso). Se ele abre com uma tabela, um
+    float ou um `inline-block` do tamanho do capítulo, que só saem inteiros, ela
+    espera o bloco todo, com a tela antiga à vista;
+  - uma faixa só com a margem de baixo do capítulo não tem posição própria: com o
+    topo nela, o lugar salvo é o começo do último parágrafo, e a troca volta a
+    ele (já era assim);
   - se a barra do sistema some ou aparece sem gesto, a linha guardada conta do
     recuo antigo: a próxima troca anda a diferença entre os dois.
 - **Guia de migração 0.2 → 0.3 (no lançamento):** o guia ainda não existe;
