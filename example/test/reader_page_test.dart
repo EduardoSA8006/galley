@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +49,30 @@ class FakeSpeechEngine implements SpeechEngine {
 
   @override
   Stream<void> get completed => _completed.stream;
+}
+
+/// Relógio das barras que só anda quando o teste manda.
+class _ManualTimer implements Timer {
+  _ManualTimer(this.delay, this._callback);
+
+  final Duration delay;
+  final void Function() _callback;
+
+  @override
+  bool isActive = true;
+
+  @override
+  int get tick => isActive ? 0 : 1;
+
+  @override
+  void cancel() => isActive = false;
+
+  /// O prazo venceu.
+  void fire() {
+    expect(isActive, isTrue);
+    isActive = false;
+    _callback();
+  }
 }
 
 /// Repositório cujo livro não é EPUB: `openSample` falha com
@@ -110,7 +135,10 @@ class _Harness {
   final WidgetTester tester;
   late final EpubBook book;
 
-  Future<void> start({SpeechEngine? engine}) async {
+  Future<void> start({
+    SpeechEngine? engine,
+    Timer Function(Duration, void Function())? barsTimer,
+  }) async {
     book = (await tester.runAsync(
       () => EpubBook.fromBytes(File('assets/sample.epub').readAsBytesSync()),
     ))!;
@@ -124,6 +152,7 @@ class _Harness {
         overrides: [
           bookProvider.overrideWith((ref) => book),
           if (engine != null) speechEngineProvider.overrideWithValue(engine),
+          if (barsTimer != null) barsTimerProvider.overrideWithValue(barsTimer),
         ],
         child: const GalleyExampleApp(),
       ),
@@ -239,17 +268,34 @@ void main() {
     tester,
   ) async {
     final h = _Harness(tester);
-    await h.start();
+    // O relógio é do teste: abrir o livro pode passar dos 3 s reais.
+    late _ManualTimer timer;
+    await h.start(
+      barsTimer: (delay, hide) => timer = _ManualTimer(delay, hide),
+    );
     await h.openReader();
     expect(h.barsVisible, isTrue);
-    await tester.pump(const Duration(seconds: 4));
+    expect(timer.delay, const Duration(seconds: 3));
+    timer.fire();
+    await tester.pump();
     expect(h.barsVisible, isFalse);
-    await tester.tapAt(tester.getCenter(find.byType(GalleyReader)));
+    final center = tester.getCenter(find.byType(GalleyReader));
+    await tester.tapAt(center);
     await tester.pump();
     expect(h.barsVisible, isTrue);
     expect(find.byKey(const Key('page-indicator')), findsOneWidget);
-    await tester.pump(const Duration(seconds: 4));
+    expect(timer.delay, const Duration(seconds: 3));
+    timer.fire();
+    await tester.pump();
     expect(h.barsVisible, isFalse);
+    // O segundo toque esconde, e o relógio para.
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(h.barsVisible, isTrue);
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(h.barsVisible, isFalse);
+    expect(timer.isActive, isFalse);
   });
 
   testWidgets('item do sumário muda o capítulo', (tester) async {
@@ -464,6 +510,99 @@ void main() {
     expect(find.byType(GalleyNoteView), findsOneWidget);
   });
 
+  group('segurar um link:', () {
+    bool linked(String label) =>
+        find.semantics.byLabel(label).evaluate().isNotEmpty;
+
+    /// Um ponto no começo da última linha do link [label], na tela: num link
+    /// quebrado em duas, o centro pode cair fora dele.
+    Offset pointOf(WidgetTester tester, String label) {
+      final node = find.semantics.byLabel(label).evaluate().single;
+      var rect = node.rect;
+      for (SemanticsNode? n = node; n != null; n = n.parent) {
+        final transform = n.transform;
+        if (transform != null) {
+          rect = MatrixUtils.transformRect(transform, rect);
+        }
+      }
+      // A raiz da semântica está em pixels físicos.
+      return rect.bottomLeft / tester.view.devicePixelRatio +
+          const Offset(3, -6);
+    }
+
+    /// Abre o capítulo [spine] e segura o link [label], na página dele.
+    Future<_Harness> hold(WidgetTester tester, int spine, String label) async {
+      final h = _Harness(tester);
+      await h.start();
+      await h.openReader();
+      unawaited(h.controller.goToSpine(spine));
+      await h.until(() => h.state.chapter?.spineIndex == spine);
+      await h.settleSheet();
+      // Os links da página só existem depois do texto do capítulo.
+      final r = h.readerRect;
+      await h.until(
+        () => h.controller.positionAt(r.size.center(Offset.zero)) != null,
+      );
+      while (!linked(label)) {
+        final page = h.state.page!;
+        unawaited(h.controller.next());
+        await h.until(() => h.state.page! > page);
+        await h.settleSheet();
+        expect(h.state.chapter?.spineIndex, spine);
+      }
+      await tester.longPressAt(pointOf(tester, label));
+      return h;
+    }
+
+    testWidgets('a nota abre a folha da nota', (tester) async {
+      final h = await hold(tester, 0, '1');
+      await h.until(() => _shows('note-view'));
+      await h.settleSheet();
+      expect(find.text('Ir para a nota'), findsOneWidget);
+    });
+
+    testWidgets('o externo mostra o endereço, e "Copiar endereço" o copia', (
+      tester,
+    ) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final h = await hold(tester, 0, 'site do projeto');
+      await h.until(() => _shows('link-copy'));
+      await h.settleSheet();
+      expect(find.text('https://example.com/galley'), findsOneWidget);
+      await tester.tap(find.text('Copiar endereço'));
+      await h.until(() => !_shows('link-copy'));
+      expect(copied, 'https://example.com/galley');
+    });
+
+    testWidgets('o interno mostra "Ir para", que navega e fecha a folha', (
+      tester,
+    ) async {
+      final h = await hold(tester, 2, 'figuras do livro');
+      await h.until(() => _shows('link-goto'));
+      await h.settleSheet();
+      expect(h.state.chapter?.spineIndex, 2);
+      await tester.tap(find.text('Ir para'));
+      await h.until(() => h.state.chapter?.spineIndex == 1);
+      await h.until(() => !_shows('link-goto'));
+      expect(find.byType(GalleyReader), findsOneWidget);
+    });
+  });
+
   testWidgets('toque duplo numa imagem a abre em tela cheia; fechar volta ao '
       'livro', (tester) async {
     final h = _Harness(tester);
@@ -585,6 +724,24 @@ void main() {
       await h.until(() => h.state.chapter?.spineIndex == 1);
       await h.until(() => !_shows('table-viewer'));
       expect(find.byType(GalleyReader), findsOneWidget);
+    });
+
+    testWidgets('segurar um link da tabela: a nota e "Ir para"', (
+      tester,
+    ) async {
+      final h = await openTable(tester);
+      tester.semantics.longPress(find.semantics.byLabel('2'));
+      await h.until(() => _shows('note-view'));
+      await h.settleSheet();
+      Navigator.of(tester.element(find.byType(GalleyNoteView))).pop();
+      await h.until(() => !_shows('note-view'));
+      await h.settleSheet();
+      tester.semantics.longPress(find.semantics.byLabel('figuras do livro'));
+      await h.until(() => _shows('link-goto'));
+      await h.settleSheet();
+      await tester.tap(find.text('Ir para'));
+      await h.until(() => h.state.chapter?.spineIndex == 1);
+      await h.until(() => !_shows('link-goto') && !_shows('table-viewer'));
     });
 
     testWidgets('na tabela mais alta que a tela, o botão de fechar não cobre '

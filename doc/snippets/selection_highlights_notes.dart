@@ -183,6 +183,35 @@ StreamSubscription<ReaderEvent> listenToTaps(
   return subscription;
 }
 
+// #docregion link-long-press
+Widget readerWithLinkMenu(GalleyController controller) {
+  return GalleyReader(
+    controller: controller,
+    longPressTargets: const {LongPressTarget.link},
+  );
+}
+
+StreamSubscription<ReaderEvent> listenToHeldLinks(
+  GalleyController controller, {
+  required void Function(ReaderNote note) showNote,
+  required void Function(Uri uri, Rect anchorRect) showAddressMenu,
+  required void Function(DocumentPosition target, Rect anchorRect) showGoTo,
+}) {
+  return controller.events.listen((event) {
+    if (event case LinkLongPressed(:final link, :final anchorRect)) {
+      switch (link) {
+        case NoteLink(:final note):
+          showNote(note);
+        case ExternalLink(:final uri):
+          showAddressMenu(uri, anchorRect);
+        case InternalLink(:final target):
+          showGoTo(target, anchorRect);
+      }
+    }
+  });
+}
+// #enddocregion link-long-press
+
 // #docregion note-view
 Widget noteContent(GalleyController controller, ReaderNote note) {
   return SingleChildScrollView(

@@ -17,6 +17,8 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
+import 'package:galley/src/features/reader/presentation/activation/link_long_press_recognizer.dart';
 import 'package:galley/src/features/reader/presentation/fragment/fragment_job.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -71,7 +73,33 @@ abstract interface class FragmentSource {
   /// O link [entry] do capítulo [spine] foi ativado (toque ou leitor de
   /// tela); a interação já foi informada.
   void onLink(NoteLayoutKit kit, int spine, LinkEntry entry);
+
+  /// O link [entry] do capítulo [spine], de texto [text], foi segurado (dedo
+  /// ou leitor de tela, [via]); a interação ainda não foi informada.
+  /// [anchorRect] dá a caixa dele na vista, ou `null` se ela já não o mostra.
+  void onLinkLongPress(
+    NoteLayoutKit kit,
+    int spine,
+    LinkEntry entry, {
+    required String text,
+    required Rect? Function() anchorRect,
+    required InteractionKind via,
+  });
 }
+
+/// Quanto a vista pode andar na tela, com o dedo parado, sem perder o toque
+/// longo: só o que não se vê.
+const double _stillSlop = 0.5;
+
+/// O link sob o dedo que o segura, de que conteúdo ele é e onde o ponto está
+/// na tela.
+typedef _HeldLink = ({
+  NoteLayoutKit kit,
+  Object identity,
+  int spine,
+  LinkEntry entry,
+  Offset screen,
+});
 
 /// Monta, pinta e dá semântica ao fragmento de [source]; o tamanho é o do
 /// conteúdo.
@@ -84,6 +112,7 @@ class FragmentView extends StatefulWidget {
     required this.source,
     required this.placeholder,
     this.what = 'note',
+    this.longPressTargets = const {},
     this.consumeTaps = true,
     this.onlyVisible = false,
     this.bookBackground = false,
@@ -101,6 +130,9 @@ class FragmentView extends StatefulWidget {
 
   /// O que o fragmento é, no diagnóstico de falha.
   final String what;
+
+  /// O que responde ao toque longo.
+  final Set<LongPressTarget> longPressTargets;
 
   /// A vista fica com todo toque; `false`: só com o que cai num link, e o
   /// resto é do app.
@@ -642,6 +674,113 @@ class _FragmentViewState extends State<FragmentView> {
     widget.source.onLink(kit, hit.$1, hit.$2);
   }
 
+  // ------------------------------------------------------- toque longo
+
+  bool get _holdsLinks =>
+      widget.longPressTargets.contains(LongPressTarget.link);
+
+  /// O link sob [local] que toma o toque longo, ou `null`.
+  _HeldLink? _heldAt(Offset local) {
+    final hit = _linkAt(local);
+    final kit = _kit;
+    if (hit == null || kit == null || !kit.session.takesLink(hit.$2)) {
+      return null;
+    }
+    return (
+      kit: kit,
+      identity: widget.source.identity,
+      spine: hit.$1,
+      entry: hit.$2,
+      screen: _onScreen(local),
+    );
+  }
+
+  /// Onde o ponto [local] da vista está na tela agora.
+  Offset _onScreen(Offset local) =>
+      (context.findRenderObject()! as RenderBox).localToGlobal(local);
+
+  void _onHold(_HeldLink held, Offset local) {
+    // O conteúdo, o pedido do app ou o lugar da vista (a inércia de um
+    // `InteractiveViewer`) pode ter mudado com o dedo na tela. O [local] é o de
+    // quando o dedo desceu: só vale se a vista não andou.
+    final now = _holdsLinks ? _heldAt(local) : null;
+    if (now == null ||
+        !identical(now.kit, held.kit) ||
+        now.identity != held.identity ||
+        now.spine != held.spine ||
+        now.entry.element != held.entry.element ||
+        (now.screen - held.screen).distance > _stillSlop) {
+      return;
+    }
+    _longPress(now.kit, now.spine, now.entry, InteractionKind.tap);
+  }
+
+  void _longPress(
+    NoteLayoutKit kit,
+    int spine,
+    LinkEntry entry,
+    InteractionKind via,
+  ) {
+    final shown = _shown;
+    if (shown == null) return;
+    final source = widget.source;
+    final identity = source.identity;
+    source.onLinkLongPress(
+      kit,
+      spine,
+      entry,
+      text: _linkLabel(shown.layout.input.document.tree, entry),
+      anchorRect: () =>
+          mounted && identical(_kit, kit) && widget.source.identity == identity
+          ? _linkRect(entry)
+          : null,
+      via: via,
+    );
+  }
+
+  /// A união das caixas de [entry] em todas as faixas do conteúdo na tela, nas
+  /// coordenadas da vista; `null` se não há nenhuma.
+  Rect? _linkRect(LinkEntry entry) {
+    final layout = _shown?.layout;
+    if (layout == null) return null;
+    Rect? out;
+    for (var i = 0; i < layout.pages.length; i++) {
+      final box = _linkRectIn(layout, i, entry);
+      if (box != null) out = out?.expandToInclude(box) ?? box;
+    }
+    return out;
+  }
+
+  /// A caixa de [entry] na faixa [strip], nas coordenadas da vista, ou `null`
+  /// se ele não está nela.
+  static Rect? _linkRectIn(FragmentLayout layout, int strip, LinkEntry entry) {
+    final page = layout.pages[strip];
+    final range = drawnRangeOf(page);
+    if (range == null ||
+        entry.subtreeEnd <= range.start.node ||
+        entry.element > range.end.node) {
+      return null;
+    }
+    return _boxOf(pageGeometryOf(page), layout, strip, entry);
+  }
+
+  static Rect? _boxOf(
+    PageGeometry geometry,
+    FragmentLayout layout,
+    int strip,
+    LinkEntry entry,
+  ) {
+    final rects = geometry.rectsFor(
+      DocumentPosition(0, entry.element, 0),
+      DocumentPosition(0, entry.subtreeEnd, 0),
+    );
+    return rects.isEmpty
+        ? null
+        : rects
+              .reduce((a, b) => a.expandToInclude(b))
+              .shift(Offset(0, layout.tops[strip] - layout.top));
+  }
+
   // --------------------------------------------------------- semântica
 
   /// Os links das faixas montadas: rótulo, caixa (coordenadas do conteúdo) e
@@ -653,7 +792,7 @@ class _FragmentViewState extends State<FragmentView> {
     if (kit == null) return const [];
     final links = kit.readings.peek(shown.layout.spine)?.links;
     if (links == null || links.entries.isEmpty) return const [];
-    final of = (shown.layout, links, locale);
+    final of = (shown.layout, links, locale, _holdsLinks);
     if (_linkNodesOf != of) {
       _linkNodesOf = of;
       _stripLinks.clear();
@@ -684,16 +823,10 @@ class _FragmentViewState extends State<FragmentView> {
         continue;
       }
       FragmentView.debugLinkNodes++;
-      final rects = geometry.rectsFor(
-        DocumentPosition(0, entry.element, 0),
-        DocumentPosition(0, entry.subtreeEnd, 0),
-      );
-      if (rects.isEmpty) continue;
+      final rect = _boxOf(geometry, layout, strip, entry);
+      if (rect == null) continue;
       final label = _linkLabel(tree, entry);
       if (label.isEmpty) continue;
-      final rect = rects
-          .reduce((a, b) => a.expandToInclude(b))
-          .shift(Offset(0, layout.tops[strip] - layout.top));
       out.add(
         Positioned.fromRect(
           rect: rect,
@@ -706,6 +839,14 @@ class _FragmentViewState extends State<FragmentView> {
               kit.session.reportInteraction(InteractionKind.accessibility);
               widget.source.onLink(kit, spine, entry);
             },
+            onLongPress: _holdsLinks && kit.session.takesLink(entry)
+                ? () => _longPress(
+                    kit,
+                    spine,
+                    entry,
+                    InteractionKind.accessibility,
+                  )
+                : null,
             child: const SizedBox.expand(),
           ),
         ),
@@ -772,6 +913,18 @@ class _FragmentViewState extends State<FragmentView> {
                       context,
                     ),
                 ),
+            if (_holdsLinks)
+              LinkLongPressRecognizer<_HeldLink>:
+                  GestureRecognizerFactoryWithHandlers<
+                    LinkLongPressRecognizer<_HeldLink>
+                  >(
+                    () => LinkLongPressRecognizer(
+                      hitAt: _heldAt,
+                      alone: true,
+                      debugOwner: this,
+                    ),
+                    (recognizer) => recognizer.onHold = _onHold,
+                  ),
           },
           child: SizedBox(
             width: layout.width,
