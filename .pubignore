@@ -43,6 +43,9 @@ migrate_working_dir/
 /test/
 /.worktrees/
 doc/logo/gen.py
+# Logo anterior e as versões soltas da nova: ficam só no repositório.
+/doc/logo-antiga/
+/doc/logo/*/
 example/build/
 /benchmark/
 /corpus/
