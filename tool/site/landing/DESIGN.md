@@ -201,7 +201,15 @@ the evidence.
 ### Lettering
 The logo's "Galley" drawing, inline SVG. In the header it is one colour and the text "Galley" stays for
 screen readers. At the end of the page it is full width in the logo's colours: the letters stand on the
-edge of the field and the ribbon of the "y" hangs over the footer.
+edge of the field and the ribbon of the "y" hangs over the footer. In the footer it is small, in the
+logo's colours, beside the symbol.
+
+### Theme change
+The logo crosses the screen. Five parallel fronts on the plates' slope leave the corner of the theme
+button and reach the opposite one: ahead of the first is the old theme, behind the last the new one,
+and between them pass the three blue plates and the ribbon. The sun or moon turns in. About a second,
+same on the landing, the docs and the 404. It is a View Transition drawn in `site.css`; `copy.js` only
+starts it. Without the API, or under `prefers-reduced-motion`, the theme changes at once.
 
 ### Systems
 One block per operating system the package runs on: a one-colour logo over its name, on the palest blue
