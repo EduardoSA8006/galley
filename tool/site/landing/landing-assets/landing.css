@@ -361,8 +361,8 @@
 }
 .gallery figcaption { margin-top: 1rem; font-weight: 600; }
 
-/* Recursos, plataformas e benchmarks: título na coluna da esquerda. */
-.features, .platforms, .notice, .quick-start {
+/* Recursos, plataformas e primeiros passos: título na coluna da esquerda. */
+.features, .platforms, .quick-start {
   display: grid;
   grid-template-columns: minmax(0, 23rem) minmax(0, 1fr);
   gap: 2.5rem 4rem;
@@ -389,16 +389,8 @@
 .features li p { margin: 0; color: var(--ink-soft); }
 .features h2 { position: sticky; top: 2.5rem; }
 
-/* Benchmarks sem dados: um aviso entre fios, na mesma grade. */
-.notice {
-  margin: 0 var(--side) 7.5rem;
-  padding: 2.5rem 0;
-  border-block: 1px solid var(--line);
-}
-.notice h2 { font-size: 1.5rem; }
-.notice p { margin: 0; max-width: 38em; color: var(--ink-soft); }
-
-/* Benchmarks com dados: afirmações medidas, em texto, e a nota. */
+/* Benchmarks: só aparecem com dados (sem eles o molde sai com `hidden`).
+   Afirmações medidas, em texto, e a nota. */
 .benchmarks, .video { padding-top: 0; }
 .benchmarks h2, .video h2 { margin-bottom: 2rem; }
 .claims {
@@ -575,9 +567,8 @@
     gap: 1.5rem;
     align-items: baseline;
   }
-  .features, .platforms, .notice, .quick-start { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .features, .platforms, .quick-start { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
   .features h2, .quick-start .section-head { position: static; }
-  .notice { gap: .75rem; }
 }
 
 @media (max-width: 64rem) {
@@ -606,7 +597,6 @@
   .features ul { grid-template-columns: minmax(0, 1fr); }
   .features li { padding: 1.125rem 0 1.375rem; }
   .features li:nth-child(2) { border-top: 1px solid var(--line); padding-top: 1.125rem; }
-  .notice { margin-bottom: 4.5rem; padding: 1.75rem 0; }
   .platforms dl > div { grid-template-columns: minmax(0, 1fr); padding: 1.25rem 0; }
   .end { padding-top: 4rem; }
   .wordmark { margin-top: 1.5rem; }
