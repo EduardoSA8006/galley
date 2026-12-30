@@ -309,6 +309,17 @@ pre {
   letter-spacing: -.01em;
 }
 .brand img { display: block; }
+/* O nome à vista é o letreiro da logo (SVG); o texto fica para o leitor de
+   tela e para quem está sem CSS. */
+.brand-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.brand-word { display: block; height: 1.75rem; width: auto; fill: currentColor; }
 .brand-version {
   font: 500 .75rem/1 var(--mono);
   color: var(--link);

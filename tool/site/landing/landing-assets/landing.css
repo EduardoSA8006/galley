@@ -1,33 +1,86 @@
-/* Landing do Galley: o padrão da categoria, bem executado (direção D).
-   Primeira dobra, as seções abaixo dela e a 404. Fontes, tokens, cabeçalho,
-   rodapé e o botão de copiar ficam em site.css, carregado antes. */
+/* Landing do Galley e a 404. Fontes de texto, tokens, moldura de código,
+   cabeçalho, rodapé e botão de copiar vêm de site.css, carregado antes e
+   comum às docs; o que muda só aqui fica sob .landing.
 
-/* Primeira dobra */
-.hero {
-  padding: 3.5rem 2rem 2.5rem;
-  text-align: center;
-  overflow: hidden;
+   A ideia: a logo em tamanho gigante, feita de páginas de verdade. As placas
+   da logo têm inclinação 2:1 e sobem em degrau para a direita; a pilha do
+   topo usa a mesma projeção, com capturas do próprio Galley e a fita. */
+
+/* Archivo larga e pesada, em subconjunto latino, só para títulos. Origem e
+   licença em fonts/OFL-Archivo.txt. */
+@font-face {
+  font-family: "Archivo Display";
+  font-weight: 800;
+  font-display: swap;
+  src: url("fonts/archivo-display.woff2") format("woff2");
 }
-.hero h1 {
-  font-size: clamp(2.375rem, 1.2rem + 4.2vw, 3.75rem);
-  line-height: 1.06;
-  font-weight: 700;
-  letter-spacing: -.025em;
-  margin: 0 auto 1.25rem;
-  max-width: 18em;
+
+.landing {
+  --wrap: 75rem;
+  --side: max(var(--gutter), (100% - var(--wrap)) / 2);
+  --display: "Archivo Display", "Galley Sans", system-ui, sans-serif;
+  /* O campo de cor do topo e do fim, e o que se lê sobre ele. */
+  --field: #13b9fd;
+  --field-ink: #0f1b2a;
+  --field-chip: rgb(255 255 255 / .42);
+  /* A seção escura no meio da página. */
+  --deep: #0f1b2a;
+  --deep-soft: #b4c6d8;
+  /* As cores da logo no letreiro do fim. */
+  --plate-1: #fff;
+  --plate-2: #02569b;
+  --ribbon-logo: #e53935;
+}
+[data-theme="dark"] .landing {
+  --field: #02569b;
+  --field-ink: #fff;
+  --field-chip: rgb(255 255 255 / .16);
+  --deep: #0f1d2c;
+  --plate-1: #9adffe;
+  --plate-2: #13b9fd;
+  --ribbon-logo: #ff5a4f;
+}
+
+.landing :is(h1, h2, h3) {
+  font-family: var(--display);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -.02em;
+  margin: 0;
   text-wrap: balance;
 }
-.hero h1 span { display: block; color: var(--accent); }
-.intro {
-  font-size: clamp(1.0625rem, .95rem + .45vw, 1.25rem);
-  color: var(--ink-soft);
-  margin: 0 auto 2rem;
-  max-width: 34em;
-  text-wrap: pretty;
+
+/* Cabeçalho sobre o campo de cor. Os tokens mudam só aqui dentro, então
+   links, dicas e foco acompanham. */
+.landing .site-header, .hero, .end, .not-found {
+  --ink: var(--field-ink);
+  --ink-soft: var(--field-ink);
+  --link: var(--field-ink);
+  --accent: var(--field-ink);
+  color: var(--field-ink);
+  background: var(--field);
 }
+.landing .site-header {
+  --bg-soft: var(--field-chip);
+  --line: transparent;
+  position: relative;
+  z-index: 3;
+  max-width: none;
+  padding-inline: var(--side);
+}
+.landing .site-header nav a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+/* A placa da frente da logo é da cor do campo: um ladrilho branco a separa. */
+.landing .site-header .brand img {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: .25rem;
+  background: #fff;
+  border-radius: 9px;
+}
+
+/* Botões e comando */
 .actions {
   display: flex;
-  justify-content: center;
   flex-wrap: wrap;
   gap: .75rem;
 }
@@ -35,12 +88,12 @@
   display: inline-flex;
   align-items: center;
   gap: .625rem;
-  min-height: 3.375rem;
-  padding: .375rem .375rem .375rem 1.125rem;
+  min-height: 3.5rem;
+  padding: .375rem .375rem .375rem 1.25rem;
   color: #fff;
   background: var(--command);
   border: 1px solid var(--command-line);
-  border-radius: 10px;
+  border-radius: 12px;
   font: 500 1.0625rem/1 var(--mono);
 }
 .prompt { color: var(--prompt); }
@@ -51,232 +104,240 @@
   user-select: all;
 }
 /* Sem JS o botão fica escondido e a barra fecha no próprio comando. */
-#install:has(.copy[hidden]), .command:has(.copy[hidden]) { padding-right: 1rem; }
+#install:has(.copy[hidden]), .command:has(.copy[hidden]) { padding-right: 1.25rem; }
 .button {
   display: inline-flex;
   align-items: center;
-  min-height: 3.375rem;
-  padding: 0 1.375rem;
-  color: #fff;
-  background: var(--action);
-  border-radius: 10px;
+  gap: .625rem;
+  min-height: 3.5rem;
+  padding: 0 1.5rem;
+  color: #0f1b2a;
+  background: #fff;
+  border-radius: 12px;
   font-weight: 600;
   text-decoration: none;
-  transition: background-color .2s var(--ease-out);
+  transition: background-color .2s var(--ease-out), color .2s var(--ease-out);
 }
-.button:hover { background: var(--action-hover); }
+.button:hover { color: #fff; background: #0f1b2a; }
+.button-line {
+  color: var(--field-ink);
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--field-ink);
+}
+
+/* Primeira dobra: texto no alto à esquerda, pilha cruzando a tela na
+   diagonal. --w é a largura de uma página e --step, o degrau entre elas. */
+.hero {
+  position: relative;
+  height: clamp(41rem, 100svh - 4.5rem, 58rem);
+  padding: 3.25rem var(--side) 0;
+  overflow: hidden;
+}
+.hero-text {
+  position: relative;
+  z-index: 2;
+  max-width: 48rem;
+  pointer-events: none;
+}
+.hero-text > * { pointer-events: auto; }
+.hero h1 { font-size: clamp(2.5rem, 1.1rem + 3.3vw, 4.25rem); line-height: 1; letter-spacing: -.03em; }
+.hero h1 span { display: block; }
+.intro {
+  font-size: clamp(1.0625rem, .95rem + .4vw, 1.25rem);
+  line-height: 1.5;
+  margin: 1.375rem 0 1.75rem;
+  max-width: 27em;
+  text-wrap: pretty;
+}
 .meta {
   font-size: .875rem;
-  color: var(--ink-soft);
-  margin: 1.125rem auto 3rem;
-  max-width: 40rem;
+  margin: 1.125rem 0 0;
+  max-width: 34rem;
 }
-.meta strong { color: var(--ink); }
 
-/* Fileira de páginas reais, escalonada, saindo pela dobra e cortada
-   pelas laterais. Gira devagar, em loop: a faixa leva a lista duas vezes
-   (a segunda escondida do leitor de tela) e anda metade da própria
-   largura, então a emenda não salta. Cada lista fecha com um respiro
-   igual ao vão entre páginas, para as metades terem a mesma largura. */
-/* Cobertura do loop: uma lista mede 4 × 14,5 + 16,25 + 5 × 1,5 = 81,75rem
-   e precisa ser mais larga que a janela, senão abre um vão no fim do ciclo.
-   A janela vai até 76rem (folga de 5,75rem); no celular, lista de
-   5 × 9,5 + 5 × 0,75 = 51,25rem para janela de até 45rem. */
+/* A pilha. A fileira sobe 1:2 para a direita (skewY negativo) e cada página
+   desce 1:2 (45 graus dentro da fileira dá +0,5 no fim), como as placas da
+   logo. A página da frente é a primeira, então a ordem de empilhar é a
+   inversa da ordem do HTML.
+
+   Loop: a faixa leva a lista duas vezes (a segunda escondida do leitor de
+   tela) e anda uma lista inteira. Ela começa um degrau antes da borda, para
+   a emenda ficar fora da tela, e cobre a janela enquanto
+   5 × --step + --w >= 100vw (aqui, 4,75 × 27vw = 128vw).
+   A altura desce em telas mais estreitas para a pilha, que passa a caber
+   menos ao lado do texto, nunca cobrir a linha da versão. */
 .pages {
-  --pages-gap: 1.5rem;
-  margin: 0 auto;
-  max-width: 76rem;
-  height: 27rem;
-  overflow: hidden;
-  mask-image:
-    linear-gradient(#000 68%, transparent),
-    linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
-  mask-composite: intersect;
+  --w: 27vw;
+  --step: calc(var(--w) * .75);
+  position: absolute;
+  inset: max(1.5rem, 27rem - 21vw) 0 auto;
+  height: calc(var(--w) * 1.6);
+  transform: skewY(-26.565deg);
+  transform-origin: 100% 0;
+  animation: pages-in 1.1s var(--ease-out) both;
 }
-/* No escuro, o esmaecimento longo lava as páginas brancas de cinza: só um
-   fade curto na base; nas laterais a fileira é cortada pela borda. */
-[data-theme="dark"] .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
+@keyframes pages-in {
+  from { translate: 22vw -11vw; }
+}
 .pages-track {
   display: flex;
   width: max-content;
-  animation: pages-run 90s linear infinite;
+  margin-left: calc(var(--step) * -1);
+  animation: pages-run 80s linear infinite;
   will-change: transform;
 }
 @keyframes pages-run {
   to { transform: translateX(-50%); }
 }
-/* Pausar e retomar: caixa de seleção (escondida, focável) antes da
-   fileira e rótulo visível logo abaixo dela, com espaço próprio. Só CSS.
-   Onde há ponteiro, a fileira também pausa sob ele (ver o bloco de
-   hover); no toque, o controle é a pausa. */
+.pages ul {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  /* Seis degraus exatos: pela largura das páginas, que se sobrepõem, sobraria
+     um buraco entre as duas listas. */
+  flex: none;
+  width: calc(var(--step) * 6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pages ul + ul { z-index: 1; }
+.pages li {
+  position: relative;
+  flex: 0 0 var(--step);
+  min-width: 0;
+  z-index: calc(7 - var(--i, 1));
+  transform: skewY(45deg);
+  transform-origin: 0 0;
+}
+.pages li:nth-child(2) { --i: 2; }
+.pages li:nth-child(3) { --i: 3; }
+.pages li:nth-child(4) { --i: 4; }
+.pages li:nth-child(5) { --i: 5; }
+.pages li:nth-child(6) { --i: 6; }
+.pages img {
+  display: block;
+  width: var(--w);
+  max-width: none;
+  height: auto;
+  border: 1px solid rgb(15 27 42 / .16);
+  border-radius: 14px;
+  box-shadow: 1.25rem .5rem 2.5rem rgb(15 27 42 / .2);
+  transition: transform .5s var(--ease-out);
+}
+/* A fita da logo, na margem da página com destaques (não cobre texto). */
+.pages:not(.pages-still) li:nth-child(4)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(var(--w) * .935);
+  width: calc(var(--w) * .065);
+  height: calc(var(--w) * .62);
+  background: var(--ribbon-logo);
+  border-start-end-radius: 14px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--w) * .0325), 50% calc(100% - var(--w) * .049), 0 100%);
+  transition: transform .5s var(--ease-out);
+}
+[data-theme="dark"] .pages img, [data-theme="dark"] .gallery img { border-width: 0; }
+[data-theme="dark"] .pages .page-dark {
+  border-width: 1px;
+  border-color: var(--page-dark-line);
+}
+
+/* Pausar e tocar: caixa de seleção (escondida, focável) antes da fileira e
+   rótulo no canto. Só CSS. O texto fica para o leitor de tela (WCAG 2.5.3);
+   o ícone mostra a ação do clique. */
 .pages-pause:checked ~ .pages .pages-track { animation-play-state: paused; }
 .pages-toggle {
-  position: relative;
+  position: absolute;
+  z-index: 3;
+  right: var(--side);
+  bottom: 1.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: max-content;
-  min-width: 2.5rem;
-  min-height: 2.5rem;
-  margin: 1rem auto 0;
-  padding: .5rem;
-  color: var(--ink-soft);
-  background: var(--bg);
-  border: 1px solid var(--line);
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  color: #0f1b2a;
+  background: #fff;
   border-radius: 999px;
+  box-shadow: 0 0 0 1px rgb(15 27 42 / .16);
   cursor: pointer;
-  transition: color .2s var(--ease-out), border-color .2s var(--ease-out);
 }
-.pages-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
-/* O texto fica só para o leitor de tela (nome acessível fixo, WCAG 2.5.3); o
-   estado vai no ícone, que mostra a ação: pausar enquanto roda, tocar com a
-   caixa marcada (que o leitor de tela anuncia). */
+.pages-toggle:hover { color: #fff; background: #0f1b2a; }
+.hero .pages-toggle::after { inset: auto 0 calc(100% + .375rem) auto; transform: none; }
 .pages-toggle .icon-play,
 .pages-pause:checked ~ .pages-toggle .icon-pause { display: none; }
 .pages-pause:checked ~ .pages-toggle .icon-play { display: block; }
 .pages-pause:focus-visible ~ .pages-toggle {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--field-ink);
   outline-offset: 3px;
 }
-.pages ul {
-  list-style: none;
-  margin: 0;
-  padding: 0 var(--pages-gap) 2.5rem 0;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--pages-gap);
-}
-.pages li {
-  flex: 0 0 14.5rem;
-  padding-top: 2.5rem;
-}
-.pages li:nth-child(2), .pages li:nth-child(4) { padding-top: 1.25rem; }
-.pages li:nth-child(3) { flex-basis: 16.25rem; padding-top: 0; }
-.pages img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--page-line);
-  border-radius: 10px;
-  box-shadow: var(--page-shadow);
-  transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
-}
-/* No escuro a folha branca já se destaca do fundo marinho: só a sombra,
-   sem o fio. A página de tema escuro sumiria nele, então só ela leva um
-   fio mais claro. */
-[data-theme="dark"] .pages img, [data-theme="dark"] .gallery img { border-width: 0; }
-[data-theme="dark"] .pages .page-dark, [data-theme="dark"] .gallery .page-dark {
-  border-width: 1px;
-  border-color: var(--page-dark-line);
-}
-/* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
-  /* Folga no topo para a página erguida não ser cortada pela fileira; a
-     margem do status cede o mesmo tanto e as páginas não descem. */
-  .pages ul { padding-top: .875rem; }
-  .meta { margin-bottom: 2.125rem; }
   .pages:hover .pages-track { animation-play-state: paused; }
-  .pages:not(.pages-still) li:hover img {
-    transform: translateY(-.75rem);
-    box-shadow: var(--page-shadow-up);
-  }
+  .pages:not(.pages-still) li:hover img,
+  .pages:not(.pages-still) li:hover::after { transform: translateY(-1rem); }
 }
 
-/* Seções abaixo da dobra. Mesma grade do cabeçalho (72rem), títulos à
-   esquerda; o fundo azul-claro só na faixa do quick start. */
-.section {
-  padding: 7rem max(var(--gutter), (100% - var(--wrap)) / 2) 0;
-}
-.section h2 {
-  font-size: clamp(1.75rem, 1.15rem + 1.6vw, 2.5rem);
-  line-height: 1.15;
-  font-weight: 700;
-  letter-spacing: -.02em;
-  margin: 0 0 1.25rem;
-  text-wrap: balance;
-}
+/* Seções. Título à esquerda, conteúdo à direita, na mesma grade. */
+.section { padding: 7.5rem var(--side); }
+.section h2 { font-size: clamp(1.875rem, 1.35rem + 1.5vw, 2.5rem); }
+.section p { text-wrap: pretty; }
 .section-head p {
   color: var(--ink-soft);
   margin: 0 0 1rem;
   max-width: 34em;
-  text-wrap: pretty;
+}
+:is(.flow, .scripts) .section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1.5rem 4rem;
+  align-items: end;
+  margin-bottom: 3.5rem;
+}
+:is(.flow, .scripts) h2 { font-size: clamp(2.125rem, 1.2rem + 2.8vw, 3.5rem); }
+:is(.flow, .scripts) .section-head p:last-child { margin-bottom: 0; }
+
+/* Do arquivo ao canvas: cinco etapas numa faixa só, do azul mais claro ao
+   marinho da logo. As cores são as mesmas nos dois temas. */
+.flow ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-radius: 14px;
+  overflow: hidden;
+}
+.flow li {
+  min-height: 13.5rem;
+  padding: 1.5rem 1.5rem 1.75rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2rem;
+  color: #0f1b2a;
+  background: #d9f3ff;
+}
+.flow li:nth-child(2) { background: #9adffe; }
+.flow li:nth-child(3) { background: #13b9fd; }
+.flow li:nth-child(4) { color: #fff; background: #0175c2; }
+.flow li:nth-child(5) { color: #fff; background: #02569b; }
+.flow h3 { font-size: 1.5rem; }
+.flow li p { margin: 0; font-size: .9375rem; line-height: 1.5; }
+
+/* Escritas: as seis páginas reais, de frente e grandes, no fundo escuro. */
+.scripts {
+  --ink: #fff;
+  --ink-soft: var(--deep-soft);
+  color: var(--ink);
+  background: var(--deep);
 }
 .section-head .lead {
   color: var(--ink);
   font-size: 1.1875rem;
   font-weight: 500;
-  line-height: 1.5;
-}
-
-/* Benchmarks sem dados: aviso curto logo abaixo da fileira de páginas. */
-.notice {
-  width: min(47.5rem, 100% - 2 * var(--gutter));
-  margin: 0 auto;
-  padding: 1.375rem 1.75rem;
-  background: var(--bg-soft);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.notice h2 {
-  font-size: 1.0625rem;
-  line-height: 1.4;
-  margin: 0 0 .25rem;
-}
-.notice p { margin: 0; color: var(--ink-soft); }
-
-/* Benchmarks com dados: afirmações medidas, em texto, e a nota. */
-.benchmarks { padding-top: 4rem; }
-.claims {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 1.75rem 2.5rem;
-}
-.claims li {
-  border-top: 2px solid var(--accent);
-  padding-top: 1rem;
-  font-size: 1.1875rem;
-  font-weight: 500;
   line-height: 1.45;
-  text-wrap: pretty;
-}
-.note {
-  margin: 2rem 0 0;
-  font-size: .9375rem;
-  color: var(--ink-soft);
-}
-
-/* Vídeo lado a lado: só existe com dados; escala com a coluna. */
-.video figure { margin: 0; }
-.video video {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  background: var(--command);
-  border: 1px solid var(--page-line);
-  border-radius: 12px;
-  box-shadow: var(--page-shadow);
-}
-.video figcaption, .gallery figcaption {
-  margin-top: .875rem;
-  font-size: .9375rem;
-  color: var(--ink-soft);
-}
-
-/* Escritas: texto fixo à esquerda, as seis páginas reais à direita. */
-.scripts {
-  display: grid;
-  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-  gap: 2rem 4.5rem;
-  align-items: start;
-}
-.scripts .section-head {
-  position: sticky;
-  top: 2rem;
 }
 .gallery {
   list-style: none;
@@ -284,48 +345,106 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2.5rem 1.75rem;
+  gap: 3rem 1.75rem;
 }
 .gallery figure { margin: 0; }
 .gallery img {
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid var(--page-line);
-  border-radius: 10px;
-  box-shadow: var(--page-shadow);
+  border: 0 solid var(--page-line);
+  border-radius: 14px;
 }
-.gallery figcaption { color: var(--ink); font-weight: 500; }
+.gallery .page-dark, [data-theme="dark"] .gallery .page-dark {
+  border-width: 1px;
+  border-color: #4d7196;
+}
+.gallery figcaption { margin-top: 1rem; font-weight: 600; }
 
-/* Recursos: os oito pontos do README sob um fio, quatro por linha. */
-.features ul {
-  list-style: none;
-  margin: 2.5rem 0 0;
-  padding: 0;
+/* Recursos, plataformas e benchmarks: título na coluna da esquerda. */
+.features, .platforms, .notice, .quick-start {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 2.75rem 2rem;
-}
-.features li {
-  border-top: 2px solid var(--ink);
-  padding-top: 1.125rem;
-  color: var(--ink-soft);
-  text-wrap: pretty;
-}
-.features strong { color: var(--ink); font-weight: 600; }
-
-/* Quick start: faixa azul-clara de borda a borda; código na moldura de
-   IDE (site.css). */
-.quick-start {
-  margin-top: 7rem;
-  padding-block: 5.5rem;
-  background: var(--bg-soft);
-  border-block: 1px solid var(--line);
-  display: grid;
-  grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
-  gap: 2.5rem 4.5rem;
+  grid-template-columns: minmax(0, 23rem) minmax(0, 1fr);
+  gap: 2.5rem 4rem;
   align-items: start;
 }
+.features ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 3rem;
+}
+.features li {
+  border-top: 1px solid var(--line);
+  padding: 1.375rem 0 2.25rem;
+}
+.features li:nth-child(-n + 2) { border-top: 0; padding-top: 0; }
+.features h3 {
+  font: 600 1.1875rem/1.35 var(--sans);
+  letter-spacing: -.005em;
+  margin-bottom: .375rem;
+}
+.features li p { margin: 0; color: var(--ink-soft); }
+.features h2 { position: sticky; top: 2.5rem; }
+
+/* Benchmarks sem dados: um aviso entre fios, na mesma grade. */
+.notice {
+  margin: 0 var(--side) 7.5rem;
+  padding: 2.5rem 0;
+  border-block: 1px solid var(--line);
+}
+.notice h2 { font-size: 1.5rem; }
+.notice p { margin: 0; max-width: 38em; color: var(--ink-soft); }
+
+/* Benchmarks com dados: afirmações medidas, em texto, e a nota. */
+.benchmarks, .video { padding-top: 0; }
+.benchmarks h2, .video h2 { margin-bottom: 2rem; }
+.claims {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 1rem;
+}
+.claims li {
+  padding: 1.5rem;
+  color: #0f1b2a;
+  background: #9adffe;
+  border-radius: 14px;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+.note {
+  margin: 1.75rem 0 0;
+  font-size: .9375rem;
+  color: var(--ink-soft);
+}
+/* Vídeo lado a lado: só existe com dados; escala com a coluna. */
+.video figure { margin: 0; }
+.video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: var(--command);
+  border-radius: 14px;
+}
+.video figcaption {
+  margin-top: .875rem;
+  font-size: .9375rem;
+  color: var(--ink-soft);
+}
+
+/* Primeiros passos: faixa clara de borda a borda; código na moldura de IDE
+   (site.css). */
+.quick-start { background: var(--bg-soft); }
+.quick-start .section-head { position: sticky; top: 2.5rem; }
+.quick-start h2 { margin-bottom: 1.25rem; }
 .quick-start .command {
   margin: .25rem 0 1.75rem;
   font-size: .9375rem;
@@ -334,39 +453,79 @@
 .quick-start .section-head p:last-child { margin: 1.5rem 0 0; }
 .more { font-weight: 600; }
 
-/* Plataformas e estado: três fatos lado a lado. */
-.platforms dl {
-  margin: 2.5rem 0 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2rem 2.5rem;
-}
+/* Plataformas e estado */
+.platforms dl { margin: 0; }
 .platforms dl > div {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: .5rem 2rem;
+  padding: 1.75rem 0;
   border-top: 1px solid var(--line);
-  padding-top: 1.25rem;
 }
-.platforms dt {
-  font-weight: 600;
+.platforms dl > div:first-child { border-top: 0; padding-top: 0; }
+.platforms dt { font-weight: 600; }
+.platforms dd { margin: 0; color: var(--ink-soft); max-width: 36em; }
+.platforms dd strong {
+  display: block;
   margin-bottom: .5rem;
-}
-.platforms dd {
-  margin: 0;
-  color: var(--ink-soft);
-  text-wrap: pretty;
+  color: var(--ink);
+  font: 800 clamp(1.375rem, 1.1rem + 1vw, 2rem)/1.15 var(--display);
+  letter-spacing: -.02em;
+  text-wrap: balance;
 }
 
-/* Página 404 (molde próprio, mesma identidade): a mensagem nas duas
-   línguas, lado a lado e com o mesmo peso, e a fileira de páginas parada. */
+/* Fim: o letreiro da logo fica de pé na borda do campo de cor, e a perna do
+   "y", que é a fita, passa para o rodapé. No desenho, a linha de base está
+   a 9,5% da largura acima do fim da fita. */
+/* flow-root: a margem negativa do letreiro encurta o campo de cor em vez de
+   puxar o rodapé. */
+.end { display: flow-root; padding: 6.5rem var(--side) 0; }
+.end-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1.5rem 4rem;
+  align-items: start;
+}
+.end h2 { font-size: clamp(2.125rem, 1.2rem + 2.8vw, 3.5rem); }
+.end p { margin: .375rem 0 1.5rem; font-size: 1.1875rem; line-height: 1.5; max-width: 28em; text-wrap: pretty; }
+.wordmark {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 5rem 0 -9.5%;
+  fill: var(--field-ink);
+}
+.wordmark .plate-1 { fill: var(--plate-1); }
+.wordmark .plate-2 { fill: var(--plate-2); }
+.wordmark .ribbon { fill: var(--ribbon-logo); }
+.landing .site-footer {
+  margin-top: 0;
+  padding: calc(min(100vw, var(--wrap)) * .095 + 3.5rem) var(--side) 4rem;
+  border-top: 0;
+}
+.landing .site-footer h2 {
+  font: 600 .9375rem/1.4 var(--sans);
+  letter-spacing: 0;
+  margin: 0 0 .75rem;
+}
+
+/* 404: a mesma cor e a mesma pilha, parada; a mensagem nas duas línguas com
+   o mesmo peso. */
 .not-found {
-  padding: 4.5rem 2rem 0;
+  position: relative;
+  min-height: calc(100svh - 4.5rem);
+  padding: 3.5rem var(--side) 0;
   overflow: hidden;
 }
 .not-found-langs {
-  max-width: 60rem;
-  margin: 0 auto;
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2.5rem 4rem;
+  max-width: 62rem;
 }
 /* Subgrade: título, texto e ações alinhados entre as duas línguas. */
 .not-found-langs section {
@@ -376,26 +535,12 @@
   row-gap: 0;
   align-content: start;
 }
-.not-found-langs section + section {
-  border-left: 1px solid var(--line);
-  padding-left: 4rem;
+.not-found :is(h1, h2) {
+  font-size: clamp(2rem, 1.2rem + 2.2vw, 3rem);
+  margin-bottom: 1rem;
+  align-self: end;
 }
-.not-found h1, .not-found h2 {
-  font-size: clamp(2rem, 1.3rem + 2.4vw, 3rem);
-  line-height: 1.1;
-  font-weight: 700;
-  letter-spacing: -.025em;
-  margin: 0 0 1rem;
-  text-wrap: balance;
-}
-/* Títulos encostados embaixo: com um deles em duas linhas, o texto e as
-   ações das duas colunas seguem na mesma altura e colados ao título. */
-.not-found-langs :is(h1, h2) { align-self: end; }
-.not-found-langs p {
-  margin: 0 0 1.75rem;
-  color: var(--ink-soft);
-  text-wrap: pretty;
-}
+.not-found-langs p { margin: 0 0 1.5rem; text-wrap: pretty; }
 .not-found-links {
   display: flex;
   flex-wrap: wrap;
@@ -403,79 +548,86 @@
   align-content: flex-start;
   gap: .75rem 1.5rem;
 }
-.not-found .pages { margin-top: 4.5rem; }
-.pages-still ul { justify-content: center; padding-right: 0; }
+.not-found .pages { inset-block-start: 21rem; }
+.pages-still ul { margin-left: calc(var(--step) * -.25); }
+
+@media (max-width: 80rem) {
+  .gallery { gap: 2.5rem 1.25rem; }
+}
+
+/* Tablet e celular: a pilha sai de trás do texto e vai para baixo dele. */
+@media (max-width: 64rem) {
+  .hero { height: auto; padding-top: 2.5rem; }
+  .pages, .not-found .pages {
+    --w: clamp(13rem, 42vw, 24rem);
+    position: relative;
+    inset: auto;
+    height: calc(50vw + 13rem);
+    /* Sobe para o vazio à direita da linha da versão. */
+    margin: -5.5rem calc(var(--gutter) * -1) 0;
+  }
+  .flow ol { grid-template-columns: minmax(0, 1fr); }
+  .flow li {
+    min-height: 0;
+    padding: 1.25rem 1.5rem;
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: baseline;
+  }
+  .features, .platforms, .notice, .quick-start { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .features h2, .quick-start .section-head { position: static; }
+  .notice { gap: .75rem; }
+}
 
 @media (max-width: 64rem) {
-  .features ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scripts { grid-template-columns: minmax(0, 1fr); }
-  .scripts .section-head { position: static; }
-  .quick-start { grid-template-columns: minmax(0, 1fr); }
+  .not-found .pages { margin-top: 0; }
 }
 
 @media (max-width: 47.5rem) {
-  .hero { padding: 2rem 1rem 2.5rem; }
-  .intro { margin-bottom: 1.5rem; }
+  .section { padding-block: 4.5rem; }
+  .benchmarks, .video { padding-top: 0; }
+  .hero { padding-top: 1.75rem; }
+  .hero h1 { font-size: clamp(2rem, 9.6vw, 2.75rem); }
+  .intro { margin: 1rem 0 1.375rem; }
   #install { font-size: .9375rem; }
-  .button { min-height: 3.125rem; }
-  .meta { margin-bottom: 2rem; }
-  /* No celular a fileira vira uma tira cortada pela borda da tela. */
-  .pages {
-    --pages-gap: .75rem;
-    max-width: 45rem;
-    height: 19rem;
-    margin: 0 -1rem;
+  .pages, .not-found .pages { height: calc(50vw + 11rem); margin-top: 1.75rem; }
+  .pages-toggle { bottom: 1.25rem; }
+  :is(.flow, .scripts) .section-head, .end-text {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    margin-bottom: 2.25rem;
   }
-  .pages ul { padding-bottom: 2rem; }
-  .pages li, .pages li:nth-child(3) { flex-basis: 9.5rem; }
-  .pages li:nth-child(2), .pages li:nth-child(4) { padding-top: 1.25rem; }
-  .pages li:nth-child(odd) { padding-top: 2.25rem; }
-  .pages li:nth-child(3) { padding-top: 0; }
-  .section { padding-top: 4.5rem; }
-  .benchmarks { padding-top: 3rem; }
-  .notice { width: auto; margin: 0 var(--gutter); padding: 1.125rem 1.25rem; }
-  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
-  .gallery figcaption { font-size: .875rem; margin-top: .625rem; }
-  .features ul { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; margin-top: 1.5rem; }
-  .quick-start { margin-top: 4.5rem; padding-block: 3.5rem; }
-  .platforms dl { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; margin-top: 1.5rem; }
-  .not-found { padding: 2.5rem 1rem 0; }
-  .not-found-langs { grid-template-columns: minmax(0, 1fr); padding-inline: .25rem; }
-  .not-found-langs section + section {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-    padding: 2.5rem 0 0;
-  }
-  .not-found .pages { margin-top: 3rem; }
-  .pages-still ul { justify-content: flex-start; }
+  .flow li { grid-template-columns: minmax(0, 1fr); gap: .375rem; }
+  .flow h3 { font-size: 1.25rem; }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem .875rem; }
+  .gallery img { border-radius: 10px; }
+  .gallery figcaption { font-size: .875rem; line-height: 1.4; margin-top: .75rem; }
+  .features ul { grid-template-columns: minmax(0, 1fr); }
+  .features li { padding: 1.125rem 0 1.375rem; }
+  .features li:nth-child(2) { border-top: 1px solid var(--line); padding-top: 1.125rem; }
+  .notice { margin-bottom: 4.5rem; padding: 1.75rem 0; }
+  .platforms dl > div { grid-template-columns: minmax(0, 1fr); padding: 1.25rem 0; }
+  .end { padding-top: 4rem; }
+  .wordmark { margin-top: 1.5rem; }
+  .not-found { padding-top: 2rem; }
+  .not-found-langs { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Celular estreito (320 px): o comando e o botão cabem numa linha. */
+/* Celular estreito (320 px): o comando cabe inteiro. */
 @media (max-width: 23rem) {
-  /* A fileira precisa aparecer na primeira dobra também aqui. */
-  .hero { padding-top: 1.25rem; }
-  .hero h1 { font-size: 2.125rem; margin-bottom: .875rem; }
-  .intro { font-size: 1rem; margin-bottom: 1.25rem; }
-  .actions { gap: .5rem; }
-  .button { min-height: 2.875rem; }
-  .meta { margin: .75rem auto 1.25rem; font-size: .8125rem; }
-  .pages li, .pages li:nth-child(odd), .pages li:nth-child(2),
-  .pages li:nth-child(4) { padding-top: 1rem; }
-  .pages li:nth-child(3) { padding-top: 0; }
-  #install {
+  #install, .quick-start .command {
     gap: .5rem;
     padding-left: .75rem;
     font-size: .8125rem;
   }
-  .quick-start .command { gap: .5rem; padding-left: .75rem; font-size: .8125rem; }
+  .button { padding-inline: 1.125rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pages li:hover img { transform: none; }
-  /* Sem movimento: a fileira fica parada e centrada, só a primeira lista. */
-  .pages-track { width: auto; justify-content: center; }
-  .pages ul { padding-right: 0; }
+  .pages li:hover img, .pages li:hover::after { transform: none; }
+  /* Nada se move: a pilha fica parada, só a primeira lista e sem controle de
+     pausa (nem parada de foco invisível). */
   .pages ul[aria-hidden] { display: none; }
-  /* Nada se move: sem controle de pausa (nem parada de foco invisível). */
   .pages-pause, .pages-toggle { display: none; }
 }
