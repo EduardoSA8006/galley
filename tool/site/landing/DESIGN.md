@@ -212,8 +212,8 @@ same on the landing, the docs and the 404. It is a View Transition drawn in `sit
 starts it. Without the API, or under `prefers-reduced-motion`, the theme changes at once.
 
 ### Systems
-One block per operating system the package runs on: a one-colour logo over its name, on the palest blue
-of the strip above, same colours in both themes. Sources in `landing-assets/systems-icons-LICENSE.txt`.
+One logo per operating system the package runs on, in the text colour, straight on the page ground, with
+its name below. No tiles. Sources in `landing-assets/systems-icons-LICENSE.txt`.
 
 ### Buttons and command bar
 12px radius, 3.5rem tall. White button on the field, turning navy on hover; an outlined one for the
