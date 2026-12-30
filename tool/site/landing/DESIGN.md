@@ -156,8 +156,7 @@ scripts, features, benchmarks), pale blue (quick start), paper (platforms), sky 
 field is `field-night` and the papers are the night grounds. Light is the default; dark is the
 visitor's choice, saved as `galley-theme`, never following the system.
 
-Between two grounds of nearly the same tone (quick start in both themes, scripts in dark) the colour
-fades inside the section's padding. Between clearly different grounds the cut stays hard.
+Sections meet with a hard cut, no gradients between grounds.
 
 ## Files
 
