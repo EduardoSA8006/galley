@@ -157,7 +157,7 @@ field is `field-night` and the papers are the night grounds. Light is the defaul
 visitor's choice, saved as `galley-theme`, never following the system.
 
 Between two grounds of nearly the same tone (quick start in both themes, scripts in dark) the colour
-fades over 26rem at each end, on an eased curve. Between clearly different grounds the cut stays hard.
+fades inside the section's padding. Between clearly different grounds the cut stays hard.
 
 ## Files
 
