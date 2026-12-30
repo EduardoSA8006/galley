@@ -156,6 +156,9 @@ paper (features, benchmarks), pale blue (quick start), paper (platforms), sky fi
 field is `field-night` and the papers are the night grounds. Light is the default; dark is the
 visitor's choice, saved as `galley-theme`, never following the system.
 
+Between two grounds of nearly the same tone (quick start in both themes, scripts in dark) the colour
+fades inside the section's padding. Between clearly different grounds the cut stays hard.
+
 ## Files
 
 - `landing-assets/site.css`: base shared with the docs (text fonts, tokens, header, footer, code frame,

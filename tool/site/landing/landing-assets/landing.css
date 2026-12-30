@@ -23,7 +23,7 @@
   --field: #13b9fd;
   --field-ink: #0f1b2a;
   --field-chip: rgb(255 255 255 / .42);
-  /* A seção escura no meio da página. */
+  /* A seção escura no meio da página, no tema claro. */
   --deep: #0f1b2a;
   --deep-soft: #b4c6d8;
   /* As cores da logo no letreiro do fim. */
@@ -35,7 +35,6 @@
   --field: #02569b;
   --field-ink: #fff;
   --field-chip: rgb(255 255 255 / .16);
-  --deep: #0f1d2c;
   --plate-1: #9adffe;
   --plate-2: #13b9fd;
   --ribbon-logo: #ff5a4f;
@@ -280,7 +279,7 @@
 }
 
 /* Seções. Título à esquerda, conteúdo à direita, na mesma grade. */
-.section { padding: 7.5rem var(--side); }
+.section { --pad: 7.5rem; padding: var(--pad) var(--side); }
 .section h2 { font-size: clamp(1.875rem, 1.35rem + 1.5vw, 2.5rem); }
 .section p { text-wrap: pretty; }
 .section-head p {
@@ -442,7 +441,13 @@
 
 /* Primeiros passos: faixa clara de borda a borda; código na moldura de IDE
    (site.css). */
-.quick-start { background: var(--bg-soft); }
+/* Onde o fundo é parecido com o das vizinhas, a cor passa aos poucos, dentro
+   do respiro da seção: um corte seco entre dois tons quase iguais parece
+   defeito. No claro, a seção escura das escritas segue com corte. */
+.quick-start, [data-theme="dark"] .scripts {
+  background: linear-gradient(var(--bg), var(--bg-soft) var(--pad),
+    var(--bg-soft) calc(100% - var(--pad)), var(--bg));
+}
 .quick-start .section-head { position: sticky; top: 2.5rem; }
 .quick-start h2 { margin-bottom: 1.25rem; }
 .quick-start .command {
@@ -585,7 +590,7 @@
 }
 
 @media (max-width: 47.5rem) {
-  .section { padding-block: 4.5rem; }
+  .section { --pad: 4.5rem; }
   .benchmarks, .video { padding-top: 0; }
   .hero { padding-top: 1.75rem; }
   .hero h1 { font-size: clamp(2rem, 9.6vw, 2.75rem); }
