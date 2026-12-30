@@ -457,14 +457,31 @@
 .platforms dl > div:first-child { border-top: 0; padding-top: 0; }
 .platforms dt { font-weight: 600; }
 .platforms dd { margin: 0; color: var(--ink-soft); max-width: 36em; }
-.platforms dd strong {
-  display: block;
-  margin-bottom: .5rem;
-  color: var(--ink);
-  font: 800 clamp(1.375rem, 1.1rem + 1vw, 2rem)/1.15 var(--display);
-  letter-spacing: -.02em;
-  text-wrap: balance;
+.platforms dd:has(.systems) { max-width: none; }
+.platforms dd p { margin: 1rem 0 0; }
+/* Um bloco por sistema. As cores são as mesmas nos dois temas, como na faixa
+   das etapas: o pinguim em negativo ficaria irreconhecível. */
+.systems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .625rem;
 }
+.systems li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .75rem;
+  padding: 1.375rem .5rem 1rem;
+  color: #0f1b2a;
+  background: #d9f3ff;
+  border-radius: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.systems svg { display: block; width: 2.75rem; height: 2.75rem; }
 
 /* Fim: o letreiro da logo fica de pé na borda do campo de cor, e a perna do
    "y", que é a fita, passa para o rodapé. No desenho, a linha de base está
@@ -598,6 +615,8 @@
   .features li { padding: 1.125rem 0 1.375rem; }
   .features li:nth-child(2) { border-top: 1px solid var(--line); padding-top: 1.125rem; }
   .platforms dl > div { grid-template-columns: minmax(0, 1fr); padding: 1.25rem 0; }
+  .systems { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .platforms dt + dd > .systems { margin-top: .375rem; }
   .end { padding-top: 4rem; }
   .wordmark { margin-top: 1.5rem; }
   .not-found { padding-top: 2rem; }

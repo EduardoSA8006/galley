@@ -167,7 +167,7 @@ visitor's choice, saved as `galley-theme`, never following the system.
 ## Typography
 
 - **Archivo Display** (Archivo, width 118, weight 800, Latin subset, `fonts/OFL-Archivo.txt`): headings
-  and the platforms line. One weight only. Never for running text.
+  only. One weight. Never for running text.
 - **Galley Sans** (IBM Plex Sans, 400-700): everything else, feature titles included.
 - **Galley Mono** (IBM Plex Mono 500): the command, code and the version number, nothing else.
 - Two heading sizes besides the hero: 3.5rem max where the title opens a section with the text beside
@@ -202,6 +202,10 @@ the evidence.
 The logo's "Galley" drawing, inline SVG. In the header it is one colour and the text "Galley" stays for
 screen readers. At the end of the page it is full width in the logo's colours: the letters stand on the
 edge of the field and the ribbon of the "y" hangs over the footer.
+
+### Systems
+One block per operating system the package runs on: a one-colour logo over its name, on the palest blue
+of the strip above, same colours in both themes. Sources in `landing-assets/systems-icons-LICENSE.txt`.
 
 ### Buttons and command bar
 12px radius, 3.5rem tall. White button on the field, turning navy on hover; an outlined one for the
