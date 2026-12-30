@@ -167,7 +167,7 @@ visitor's choice, saved as `galley-theme`, never following the system.
 ## Typography
 
 - **Archivo Display** (Archivo, width 118, weight 800, Latin subset, `fonts/OFL-Archivo.txt`): headings
-  only. One weight. Never for running text.
+  and the platforms line. One weight only. Never for running text.
 - **Galley Sans** (IBM Plex Sans, 400-700): everything else, feature titles included.
 - **Galley Mono** (IBM Plex Mono 500): the command, code and the version number, nothing else.
 - Two heading sizes besides the hero: 3.5rem max where the title opens a section with the text beside
@@ -210,10 +210,6 @@ button and reach the opposite one: ahead of the first is the old theme, behind t
 and between them pass the three blue plates and the ribbon. The sun or moon turns in. About a second,
 same on the landing, the docs and the 404. It is a View Transition drawn in `site.css`; `copy.js` only
 starts it. Without the API, or under `prefers-reduced-motion`, the theme changes at once.
-
-### Systems
-One logo per operating system the package runs on, in the text colour, straight on the page ground, with
-its name below. No tiles. Sources in `landing-assets/systems-icons-LICENSE.txt`.
 
 ### Buttons and command bar
 12px radius, 3.5rem tall. White button on the field, turning navy on hover; an outlined one for the
