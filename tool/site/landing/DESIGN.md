@@ -152,7 +152,7 @@ that same stack at full width with real captures of Galley's engine. Around it: 
 logo's sky blue, very large wide headings, and sections that change ground as the page goes.
 
 The landing has these grounds, in order: sky field (hero), paper (file to canvas), navy (scripts),
-paper (features; benchmarks once measured), pale blue (quick start), paper (platforms), sky field (end). In dark the
+paper (features, benchmarks), pale blue (quick start), paper (platforms), sky field (end). In dark the
 field is `field-night` and the papers are the night grounds. Light is the default; dark is the
 visitor's choice, saved as `galley-theme`, never following the system.
 
@@ -176,8 +176,8 @@ visitor's choice, saved as `galley-theme`, never following the system.
 ## Layout
 
 A 75rem grid (`--side`). Two patterns: title left and text right above full-width content (file to
-canvas, scripts, end), or title in a 23rem column with the content beside it (features,
-quick start, platforms). 7.5rem of padding above and below each section, 4.5rem on phones.
+canvas, scripts, end), or title in a 23rem column with the content beside it (features, benchmarks
+notice, quick start, platforms). 7.5rem of padding above and below each section, 4.5rem on phones.
 Breakpoints: 64rem (the stack goes under the text, columns stack), 47.5rem and 23rem.
 
 ## Components
@@ -212,8 +212,7 @@ of the strip above, same colours in both themes. Sources in `landing-assets/syst
 secondary link. The navy command bar keeps its Copy key, whose hover is ribbon red.
 
 ### Benchmarks
-Without `results.json`, nothing shows: the pending text stays in the HTML under `hidden`, because the
-generator's tests look for it. With it, measured claims as text on pale blue
+Without `results.json`, a notice between two hairlines. With it, measured claims as text on pale blue
 blocks, the note with device, date and methodology, and the video.
 
 ### Code frame, header controls, footer
