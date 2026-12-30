@@ -151,8 +151,8 @@ The logo is three plates on a 2:1 slope, stepping up to the right, with a red ri
 that same stack at full width with real captures of Galley's engine. Around it: one full field of the
 logo's sky blue, very large wide headings, and sections that change ground as the page goes.
 
-The landing has these grounds, in order: sky field (hero), paper (file to canvas), navy (scripts),
-paper (features, benchmarks), pale blue (quick start), paper (platforms), sky field (end). In dark the
+The landing has these grounds, in order: sky field (hero), paper (file to canvas,
+scripts, features, benchmarks), pale blue (quick start), paper (platforms), sky field (end). In dark the
 field is `field-night` and the papers are the night grounds. Light is the default; dark is the
 visitor's choice, saved as `galley-theme`, never following the system.
 
@@ -198,7 +198,8 @@ also pauses under a fine pointer and does not move under `prefers-reduced-motion
 Five steps in one strip, from the palest blue to the logo's navy, same colours in both themes.
 
 ### Scripts gallery
-The six captures, whole and front-facing, on navy. Never cropped: the last line of a page is part of
+The six captures, whole and front-facing. In light, a hairline and the page shadow separate the white
+sheets from the white ground; in dark they need neither. Never cropped: the last line of a page is part of
 the evidence.
 
 ### Lettering

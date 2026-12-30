@@ -23,9 +23,6 @@
   --field: #13b9fd;
   --field-ink: #0f1b2a;
   --field-chip: rgb(255 255 255 / .42);
-  /* A seção escura no meio da página, no tema claro. */
-  --deep: #0f1b2a;
-  --deep-soft: #b4c6d8;
   /* As cores da logo no letreiro do fim. */
   --plate-1: #fff;
   --plate-2: #02569b;
@@ -325,13 +322,7 @@
 .flow h3 { font-size: 1.5rem; }
 .flow li p { margin: 0; font-size: .9375rem; line-height: 1.5; }
 
-/* Escritas: as seis páginas reais, de frente e grandes, no fundo escuro. */
-.scripts {
-  --ink: #fff;
-  --ink-soft: var(--deep-soft);
-  color: var(--ink);
-  background: var(--deep);
-}
+/* Escritas: as seis páginas reais, de frente e grandes. */
 .section-head .lead {
   color: var(--ink);
   font-size: 1.1875rem;
@@ -351,12 +342,15 @@
   display: block;
   width: 100%;
   height: auto;
-  border: 0 solid var(--page-line);
+  /* Folha branca em fundo branco: o fio e a sombra a separam da página. */
+  border: 1px solid var(--page-line);
   border-radius: 14px;
+  box-shadow: var(--page-shadow);
 }
-.gallery .page-dark, [data-theme="dark"] .gallery .page-dark {
+[data-theme="dark"] .gallery img { box-shadow: none; }
+[data-theme="dark"] .gallery .page-dark {
   border-width: 1px;
-  border-color: #4d7196;
+  border-color: var(--page-dark-line);
 }
 .gallery figcaption { margin-top: 1rem; font-weight: 600; }
 
@@ -443,7 +437,7 @@
    (site.css). */
 /* Onde o fundo é parecido com o das vizinhas, a cor passa aos poucos, dentro
    do respiro da seção: um corte seco entre dois tons quase iguais parece
-   defeito. No claro, a seção escura das escritas segue com corte. */
+   defeito. */
 .quick-start, [data-theme="dark"] .scripts {
   background: linear-gradient(var(--bg), var(--bg-soft) var(--pad),
     var(--bg-soft) calc(100% - var(--pad)), var(--bg));
