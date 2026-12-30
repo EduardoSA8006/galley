@@ -73,7 +73,7 @@ technical "why" but must not quantify it until real benchmark results exist.
 ## Brand Commitments
 
 - Name: Galley. Logo: `doc/logo/galley-logo.svg` (stacked pages in Flutter blues `#13B9FD`,
-  `#0175C2`, `#02569B`, with a red ribbon `#C62828`/`#E53935`). The page colour starts from it
+  `#0175C2`, `#02569B`, with a red ribbon `#E53935`). The page colour starts from it
   (user decision in the spec).
 - Social preview `doc/logo/galley-social-preview.png` (1280×640) is the Open Graph image.
 - Publisher on pub.dev: `dudualves.com`.
@@ -84,6 +84,9 @@ technical "why" but must not quantify it until real benchmark results exist.
   riverpod.dev, flame-engine.org, vitejs.dev (references accepted by the user with direction D).
   The product itself (real rendered pages and code) carries the page; no physical-object
   metaphor dominates it.
+- Redesign of 2026-12-29: the look now starts from the new logo (colour field, wide headings, the page
+  stack on the logo's slope). It replaces the direction above in style only; the facts, the voice and
+  "the product itself carries the page" stay. See `DESIGN.md`.
 
 ## Evidence on Hand
 
