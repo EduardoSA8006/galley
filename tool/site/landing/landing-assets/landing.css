@@ -441,12 +441,29 @@
 
 /* Primeiros passos: faixa clara de borda a borda; código na moldura de IDE
    (site.css). */
-/* Onde o fundo é parecido com o das vizinhas, a cor passa aos poucos, dentro
-   do respiro da seção: um corte seco entre dois tons quase iguais parece
-   defeito. No claro, a seção escura das escritas segue com corte. */
+/* Onde o fundo é parecido com o das vizinhas, a cor passa aos poucos: um
+   corte seco entre dois tons quase iguais parece defeito. A passagem é longa
+   (--fade, entra por baixo do conteúdo) e em curva, sem começo nem fim à
+   vista. No claro, a seção escura das escritas segue com corte. */
 .quick-start, [data-theme="dark"] .scripts {
-  background: linear-gradient(var(--bg), var(--bg-soft) var(--pad),
-    var(--bg-soft) calc(100% - var(--pad)), var(--bg));
+  --fade: 26rem;
+  --mix-1: color-mix(in srgb, var(--bg-soft) 10%, var(--bg));
+  --mix-2: color-mix(in srgb, var(--bg-soft) 35%, var(--bg));
+  --mix-3: color-mix(in srgb, var(--bg-soft) 65%, var(--bg));
+  --mix-4: color-mix(in srgb, var(--bg-soft) 90%, var(--bg));
+  background: linear-gradient(
+    var(--bg),
+    var(--mix-1) calc(var(--fade) * .2),
+    var(--mix-2) calc(var(--fade) * .4),
+    var(--mix-3) calc(var(--fade) * .6),
+    var(--mix-4) calc(var(--fade) * .8),
+    var(--bg-soft) var(--fade),
+    var(--bg-soft) calc(100% - var(--fade)),
+    var(--mix-4) calc(100% - var(--fade) * .8),
+    var(--mix-3) calc(100% - var(--fade) * .6),
+    var(--mix-2) calc(100% - var(--fade) * .4),
+    var(--mix-1) calc(100% - var(--fade) * .2),
+    var(--bg));
 }
 .quick-start .section-head { position: sticky; top: 2.5rem; }
 .quick-start h2 { margin-bottom: 1.25rem; }
