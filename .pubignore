@@ -43,6 +43,9 @@ migrate_working_dir/
 /test/
 /.worktrees/
 doc/logo/gen.py
+# Versões soltas da logo e a logo anterior: o README usa a do repositório.
+doc/logo/*/
+doc/logo-antiga/
 example/build/
 /benchmark/
 /corpus/

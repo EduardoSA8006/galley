@@ -48,7 +48,7 @@
     };
     themeToggle.hidden = false;
     syncTheme();
-    themeToggle.addEventListener('click', function () {
+    var switchTheme = function () {
       var dark = root.dataset.theme !== 'dark';
       if (dark) root.dataset.theme = 'dark';
       else delete root.dataset.theme;
@@ -56,6 +56,28 @@
       try {
         localStorage.setItem('galley-theme', dark ? 'dark' : 'light');
       } catch (e) {}
+    };
+    // A troca passa pela tela em placas inclinadas (View Transition, desenhada
+    // em site.css). Sem a API, ou para quem pediu menos movimento, é direta.
+    // Um clique no meio da passagem encerra a anterior: a classe só sai com a
+    // última.
+    var wipes = 0;
+    themeToggle.addEventListener('click', function () {
+      if (!document.startViewTransition ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        switchTheme();
+        return;
+      }
+      wipes++;
+      var done = function () {
+        if (--wipes === 0) root.classList.remove('theme-wipe');
+      };
+      // A classe entra depois da foto do tema antigo, para o ícone dele não
+      // começar a girar.
+      document.startViewTransition(function () {
+        root.classList.add('theme-wipe');
+        switchTheme();
+      }).finished.then(done, done);
     });
   }
 

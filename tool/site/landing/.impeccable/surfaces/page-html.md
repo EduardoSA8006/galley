@@ -20,6 +20,9 @@ build time in an IDE-tab frame; inline SVG icons; no heavy mandatory web font.
 
 ## Direction contract
 
+> Superseded in style by the redesign of 2026-12-29 (see `DESIGN.md`). Kept as the record of the first
+> version.
+
 THESIS: The category standard for a package site, played straight at full craft (user's choice,
 bar: riverpod.dev, flame-engine.org, vitejs.dev). The one idea it owns: the pages Galley painted
 are the hero's evidence, not a mockup or an illustration. It refuses feature-card heroes, stat
