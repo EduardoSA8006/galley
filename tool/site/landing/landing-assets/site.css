@@ -309,6 +309,17 @@ pre {
   letter-spacing: -.01em;
 }
 .brand img { display: block; }
+/* O nome à vista é o letreiro da logo (SVG); o texto fica para o leitor de
+   tela e para quem está sem CSS. */
+.brand-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.brand-word { display: block; height: 1.75rem; width: auto; fill: currentColor; }
 .brand-version {
   font: 500 .75rem/1 var(--mono);
   color: var(--link);
@@ -355,6 +366,59 @@ pre {
 [data-theme="dark"] .theme-toggle .icon-moon { display: none; }
 [data-theme="dark"] .theme-toggle .icon-sun { display: block; }
 
+/* Troca de tema: a logo passando pela tela. Cinco frentes paralelas, na
+   inclinação 2:1 das placas, saem do canto do botão e descem até o canto
+   oposto, uma logo atrás da outra. À frente da primeira ainda é o tema
+   antigo; atrás da última já é o novo; entre elas aparece o fundo da
+   transição, com as três placas e a fita. Cada frente é um número de 0 (canto
+   de cima, à direita) a 1 (canto de baixo, à esquerda). */
+@property --wipe-1 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --wipe-2 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --wipe-3 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --wipe-4 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --wipe-5 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@keyframes wipe-1 { to { --wipe-1: 1; } }
+@keyframes wipe-2 { to { --wipe-2: 1; } }
+@keyframes wipe-3 { to { --wipe-3: 1; } }
+@keyframes wipe-4 { to { --wipe-4: 1; } }
+@keyframes wipe-5 { to { --wipe-5: 1; } }
+:root.theme-wipe::view-transition {
+  /* 206,565deg é a perpendicular às placas, para baixo e para a esquerda:
+     as porcentagens do degradê coincidem com as frentes. */
+  background: linear-gradient(206.565deg,
+    #e53935 calc(var(--wipe-4) * 100%),
+    #02569b 0 calc(var(--wipe-3) * 100%),
+    #0175c2 0 calc(var(--wipe-2) * 100%),
+    #13b9fd 0);
+  animation: .9s cubic-bezier(.7, 0, .2, 1) both;
+  animation-name: wipe-1, wipe-2, wipe-3, wipe-4, wipe-5;
+  animation-delay: 0s, .045s, .09s, .135s, .155s;
+}
+:root.theme-wipe::view-transition-group(root) { animation: none; }
+:root.theme-wipe::view-transition-image-pair(root) { isolation: auto; }
+:root.theme-wipe::view-transition-old(root),
+:root.theme-wipe::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+/* A frente cruza a esquerda em y = f × (50vw + altura) − 50vw e a direita
+   50vw abaixo disso. */
+:root.theme-wipe::view-transition-old(root) {
+  clip-path: polygon(
+    0 calc(var(--wipe-1) * (50vw + 100%) - 50vw),
+    100% calc(var(--wipe-1) * (50vw + 100%)),
+    100% calc(100% + 50vw), 0 100%);
+}
+:root.theme-wipe::view-transition-new(root) {
+  clip-path: polygon(
+    0 -50vw, 100% -50vw,
+    100% calc(var(--wipe-5) * (50vw + 100%)),
+    0 calc(var(--wipe-5) * (50vw + 100%) - 50vw));
+}
+/* O sol e a lua giram ao trocar de lugar. */
+.theme-wipe .theme-toggle .icon { animation: theme-icon .7s var(--ease-out) both; }
+@keyframes theme-icon { from { rotate: -120deg; scale: .3; } }
+
 /* Botão de copiar: escondido sem JS (copy.js o mostra). */
 .copy {
   min-width: 2.75rem;
@@ -390,18 +454,39 @@ pre {
   align-items: flex-start;
   gap: .75rem;
 }
-.footer-brand img { flex: none; }
+.footer-brand img { flex: none; width: 2.25rem; height: 2.25rem; }
 .footer-brand p {
   margin: 0;
   max-width: 18rem;
   color: var(--ink-soft);
 }
+/* O letreiro da logo, nas cores dela; o texto fica para o leitor de tela. */
 .footer-name {
-  display: block;
-  color: var(--ink);
-  font-weight: 700;
-  font-size: 1.0625rem;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
+.footer-word {
+  --word-1: #13b9fd;
+  --word-2: #0175c2;
+  --word-ribbon: #e53935;
+  display: block;
+  height: 2.25rem;
+  width: auto;
+  margin-bottom: .625rem;
+  fill: var(--ink);
+}
+[data-theme="dark"] .footer-word {
+  --word-1: #9adffe;
+  --word-2: #13b9fd;
+  --word-ribbon: #ff5a4f;
+}
+.footer-word .plate-1 { fill: var(--word-1); }
+.footer-word .plate-2 { fill: var(--word-2); }
+.footer-word .ribbon { fill: var(--word-ribbon); }
 .site-footer nav {
   display: grid;
   grid-template-columns: repeat(3, auto);
