@@ -2859,7 +2859,9 @@ quebraria. Ficam de fora, por raros:
   - **Tamanho do pacote no limite do teto:** em 2026-12-28 o `size` do
     `bench-nightly` deu 3,490 MiB (`.rodata` + `.text`) para um teto de
     3,5 MiB: folga de 10 KB, que uma correção da 0.3.x pode passar. No Flutter
-    3.50.4 o mesmo código dá 3.677.248 B, 7.232 acima do teto. Medir o que
+    3.50.4 o mesmo código dá 3.677.248 B, e o teto subiu 16 KiB (3.686.400) só até
+    o `package:xml` sair: aí volta a 3.670.016. Com os lotes 1 e 2 da 0.4
+    (#188 e #189) são 3.683.376 B: folga de 3 KB. Medir o que
     cresceu desde a 0.2.5 antes de somar código; tirar o `package:xml` dos
     capítulos, na 0.4, deve ajudar, a confirmar.
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,

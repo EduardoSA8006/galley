@@ -320,7 +320,8 @@ jobs:
           retention-days: 30
 
   # Bytes que o Galley acrescenta ao libapp.so (.rodata + .text) do APK
-  # release arm64, com teto de 3,5 MiB (3,49 MiB na 0.3.0, no Flutter 3.47.5). O arquivo APK
+  # release arm64, com teto de 3.600 KiB (a 0.3.0 tem 3.591 KiB no Flutter
+  # 3.50.4). O arquivo APK
   # (anda em degraus de 64 KiB) e o download estimado (libapp.so em brotli)
   # entram no BMF só como informativos. Ver benchmark/README.md, "O modo
   # `size`".

@@ -31,7 +31,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo; e os benchmarks de **render** (`render/*`: FPS/jank, abertura, recepção de capítulos, troca de tema, RSS) | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
-| `size` | CI noturno e local | bytes que o Galley acrescenta ao `libapp.so` (`.rodata` + `.text`) do APK release arm64; APK e download (brotli) como informativos | teto de **3,5 MiB** (3.670.016 bytes) no `libapp.so`; acima disso sai com 1 |
+| `size` | CI noturno e local | bytes que o Galley acrescenta ao `libapp.so` (`.rodata` + `.text`) do APK release arm64; APK e download (brotli) como informativos | teto de **3.600 KiB** (3.686.400 bytes) no `libapp.so`; acima disso sai com 1 |
 | `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia, estiliza e pagina todos os documentos do spine (com o verificador de conservação) e conta por classe | sai com 1 se houver `crashed` (exceção que não é `GalleyException` ou erro interno: bug do Galley) ou falha de conservação |
 | `docdiff` | CI noturno e local | diferencial: em cada documento do spine do corpus público, a árvore do Galley × o DOM do `package:xml` | sai com 1 se houver **divergência** ou **erro interno** (bug do Galley); 70 se nenhum documento foi comparado |
 
@@ -587,7 +587,7 @@ Galley.
 
 A métrica do teto é a diferença do **conteúdo do `libapp.so`** (`.rodata` +
 `.text`, lidos do cabeçalho de seções do ELF), gravada como `size-bytes` em
-`size/galley-libapp-arm64`. Teto: **3,5 MiB** (3.670.016 bytes), um alarme
+`size/galley-libapp-arm64`. Teto: **3.600 KiB** (3.686.400 bytes), um alarme
 de crescimento: cada subida pede justificativa no PR. Informativos, no mesmo
 BMF: a diferença dos arquivos APK (`size/galley-delta-arm64`) e, com o
 `brotli` instalado, a do `libapp.so` comprimido com `brotli -q 11`
@@ -826,8 +826,9 @@ conteúdo era 3.277.744 bytes (3.233.216 com os wrappers no `without_galley`).
 Com os padrões de hifenização em deflate e sem os comentários dos `.tex`
 sob MIT (0.3.0), caiu para 3.005.344 bytes (2,87 MiB); o download (brotli)
 fica em ~1,04 MiB (1.088.076 bytes). No lançamento da 0.3.0 eram 3.660.896
-bytes; o mesmo código no Flutter 3.50.4 dá 3.677.248 (+16.352), 7.232 acima
-do teto.
+bytes; o mesmo código no Flutter 3.50.4 dá 3.677.248 (+16.352, do
+SDK). O teto, então de 3,5 MiB (3.670.016), subiu 16 KiB por isso, e volta
+quando o `package:xml` sair.
 
 Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
 `with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar
