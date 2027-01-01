@@ -1406,9 +1406,15 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     "Nota do autor 1:", "注1"), ou chamada que abre o parágrafo: a fala lê a
     nota, que antes era pulada, e o número da nota ainda abre o popup com o
     texto.
-  - Chamada que abre o parágrafo, ou está sozinha num `p` ou numa célula, com o
-    número da nota depois de texto: é o espelho exato de uma nota antes do
-    texto. A chamada perde o popup, e a fala cala o parágrafo dela.
+  - Chamada que abre o parágrafo, com texto depois dela, e o número da nota
+    depois de texto: é o espelho exato de uma nota antes da chamada (o caso do
+    Gutenberg). A chamada perde o popup, e a fala cala o parágrafo dela.
+    Aceito na 0.4.
+  - Link sozinho no bloco (`p`, célula, `dt`, sob uma figura): é dúvida, e o
+    popup fica. O número da nota sozinho num `dt` ou num `p`, com a chamada
+    depois de texto, ainda abre o popup com o texto. No corpus público, 2.
+  - Só os 60 primeiros nós do bloco são olhados (`_maxTextNodes`): com mais
+    elementos que isso antes dele, o link não abre o bloco.
   - Notas num parágrafo só, separadas por `<br/>`: a partir da segunda, o
     número ainda abre o popup com o texto.
 - **Nota de vários parágrafos sem marca:** o popup e a fala tomam só o bloco

@@ -288,14 +288,83 @@ void main() {
         ('<p>10 @ a nota.</p>', false),
         ('<p>O rio secou.@</p>', false),
         ('<p>${'O rio. ' * 90}@ A nota.</p>', false),
+        ('<p>${'<i/>' * 5000}@ A nota.</p>', false),
       ]) {
         final b = await notesBook({
           'cap1.xhtml': body.replaceFirst('@', '<a id="x" href="#y">1</a>'),
         });
         final tree = b.tree('cap1.xhtml');
         final x = b.byId('cap1.xhtml', 'x');
-        expect(opensBlock(tree, x, noteBlockOf(tree, x)), opens, reason: body);
+        expect(
+          opensBlock(tree, x, noteBlockOf(tree, x)),
+          opens,
+          reason: body.length > 800 ? 'muitos nós' : body,
+        );
       }
+    });
+
+    NoteCallSignals signals(DocumentTree tree, int a) =>
+        callSignals(tree, a, path: 'n', superscript: false);
+
+    test('sozinho no bloco', () async {
+      for (final (body, alone) in [
+        ('<p>@</p>', true),
+        ('<p>[@] </p>', true),
+        ('<table><tr><td>7</td><td>@</td></tr></table>', true),
+        ('<p><img src="a.png" alt=""/><br/>@</p>', true),
+        ('<p>@ A nota.</p>', false),
+        ('<p>O rio.@</p>', false),
+        ('<p>@${'<i/>' * 50}A nota.</p>', false),
+        // Texto depois do teto de nós não é visto: dúvida, o popup fica.
+        ('<p>@${'<i/>' * 5000}A nota.</p>', true),
+      ]) {
+        final b = await notesBook({
+          'cap1.xhtml': body.replaceFirst('@', '<a id="x" href="#y">1</a>'),
+        });
+        expect(
+          signals(b.tree('cap1.xhtml'), b.byId('cap1.xhtml', 'x')).alone,
+          alone,
+          reason: body.length > 800 ? 'muitos nós' : body,
+        );
+      }
+    });
+
+    test('âncora com muitos nós antes do link não é a dele', () async {
+      final b = await notesBook({
+        'cap1.xhtml':
+            '<p>Um<a id="r1">${'<i/>' * 5000}</a><a id="x" href="#y">1</a></p>',
+      });
+      final x = b.byId('cap1.xhtml', 'x');
+      expect(callIdsOf(b.tree('cap1.xhtml'), x), ['x']);
+    });
+
+    test('muitos vazios no bloco não pesam em cada link', () async {
+      // Compara tamanhos: sem o teto, 100 mil vazios custam dezenas de vezes
+      // mais que nenhum.
+      const links = 300;
+      Future<int> cost(String before, String after) async {
+        final b = await notesBook({
+          'cap1.xhtml': '<p>$before${'<a href="#y">1</a>' * links}$after</p>',
+        });
+        final tree = b.tree('cap1.xhtml');
+        final as = b.named('cap1.xhtml', 'a');
+        var best = 1 << 62;
+        for (var i = 0; i < 7; i++) {
+          final watch = Stopwatch()..start();
+          for (final a in as) {
+            signals(tree, a);
+          }
+          if (watch.elapsedMicroseconds < best) {
+            best = watch.elapsedMicroseconds;
+          }
+        }
+        return best;
+      }
+
+      final empty = '<i/>' * 100000;
+      final none = await cost('', '');
+      expect(await cost(empty, ''), lessThan(none * 10));
+      expect(await cost('', empty), lessThan(none * 10));
     });
 
     Future<NotesBook> book() => notesBook({

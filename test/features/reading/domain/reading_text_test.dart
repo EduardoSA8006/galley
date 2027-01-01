@@ -689,8 +689,30 @@ void main() {
             'chamada sozinha na célula, volta no fim',
             '${cell('<sup><a id="r1" href="#n1">a</a></sup>')}'
                 '<p id="n1">Estimado. <a href="#r1">[a]</a></p>',
+            ['n1'],
             <String>[],
+          ),
+          (
+            'chamada sozinha no parágrafo, volta no fim',
+            '<p>[<a id="r1" href="#n1">1</a>]</p>$fim'
+                '<p>Nota do autor <a id="n1" href="#r1">1</a>: a nota.</p>',
+            ['n1', 'r1'],
             <String>[],
+          ),
+          (
+            'chamada sozinha sob a figura, volta no fim',
+            '<div><img src="a.png" alt="Um rio"/>'
+                '<p><sup><a id="r1" href="#n1">1</a></sup></p></div>$fim'
+                '<p>A nota. <a id="n1" href="#r1">[1]</a></p>',
+            ['n1', 'r1'],
+            <String>[],
+          ),
+          (
+            'número com texto depois não está sozinho',
+            '<p><a id="r1" href="#n1">1</a> A nota.</p>$fim'
+                '<p>O rio secou.<a id="n1" href="#r1">1</a></p>',
+            ['r1'],
+            ['1 A nota.'],
           ),
           (
             'chamada depois do valor na célula, nota abaixo da tabela',

@@ -242,6 +242,7 @@ int anchorBefore(DocumentTree tree, int a) {
   return _isElement(tree, p) &&
           _isHtml(tree, p, const {'a'}) &&
           tree.idOf(p) != null &&
+          subtreeEnd(tree, p) - p <= _maxTextNodes &&
           _textIn(tree, p + 1, subtreeEnd(tree, p)).trim().isEmpty
       ? p
       : -1;
@@ -288,18 +289,21 @@ String textContentOf(DocumentTree tree, int node) {
   return out.toString();
 }
 
-/// Os primeiros 200 caracteres do texto dos nós `[start, end)`, direto de
-/// [DocumentTree.text], que é contínuo.
+/// Quantos nós [_textIn] visita. Sem teto, um bloco com milhares de elementos
+/// vazios e de links custaria o produto dos dois.
+const int _maxTextNodes = 60;
+
+/// O texto dos primeiros [_maxTextNodes] nós de `[start, end)`, até 200
+/// caracteres, direto de [DocumentTree.text], que é contínuo.
 String _textIn(DocumentTree tree, int start, int end) {
-  while (start < end && tree.kindOf(start) != NodeKind.text) {
-    start++;
+  var from = -1;
+  var to = 0;
+  for (var n = start; n < min(end, start + _maxTextNodes); n++) {
+    if (tree.kindOf(n) != NodeKind.text) continue;
+    if (from < 0) from = tree.textStartOf(n);
+    to = tree.textEndOf(n);
   }
-  if (start >= end) return '';
-  do {
-    end--;
-  } while (tree.kindOf(end) != NodeKind.text);
-  final from = tree.textStartOf(start);
-  return tree.text.substring(from, min(tree.textEndOf(end), from + 200));
+  return from < 0 ? '' : tree.text.substring(from, min(to, from + 200));
 }
 
 /// O primeiro nó de texto não-branco do `body` (ou do documento, sem
@@ -662,10 +666,14 @@ final RegExp _opening = RegExp(
 /// | abre     | abre       | dúvida          | sim   | não              |
 /// | não abre | não abre   | dúvida          | sim   | não              |
 ///
+/// Um link sozinho no bloco (numa célula, sob uma figura) abre, mas não é
+/// prova de número da nota: com o de volta que não abre, é dúvida.
+///
 /// Os erros não custam igual: calar o texto do livro é o pior, depois perder
 /// um popup; ler uma nota a mais é o menor. Por isso a dúvida mantém o popup
 /// e não cala nada. `class` de nota no alvo a desfaz para a fala.
 bool opensBlock(DocumentTree tree, int node, int block) {
+  if (node - block > _maxTextNodes) return false;
   final before = _textIn(tree, block + 1, node).trimLeft();
   // Quase todo link cai num destes dois, sem a [RegExp].
   if (before.isEmpty) return true;
@@ -744,6 +752,7 @@ final class NoteCallSignals {
     required this.shortText,
     required this.superscript,
     required this.opens,
+    required this.alone,
     required this.blockId,
     required this.blockParentId,
   }) : callIds = List.unmodifiable(callIds);
@@ -765,6 +774,10 @@ final class NoteCallSignals {
 
   /// O link, de texto curto e sem marca, abre o bloco dele ([opensBlock]).
   final bool opens;
+
+  /// O link é tudo o que há no bloco dele, fora colchetes e espaço (numa
+  /// célula, sob uma figura). Não prova nada: ver a tabela de [opensBlock].
+  final bool alone;
 
   /// O `id` do bloco do link e o do pai do bloco (`<li id="n1"><p>`). Um link
   /// do alvo para eles não é de volta; só serve à tabela de [opensBlock].
@@ -793,13 +806,21 @@ NoteCallSignals callSignals(
   final placed = shortText && !semanticRef;
   final block = placed ? noteBlockOf(callTree, callElement) : -1;
   final parent = placed ? callTree.parentOf(block) : -1;
+  final opens = placed && opensBlock(callTree, callElement, block);
   return NoteCallSignals(
     path: path,
     callIds: callIdsOf(callTree, callElement),
     semanticRef: semanticRef,
     shortText: shortText,
     superscript: superscript,
-    opens: placed && opensBlock(callTree, callElement, block),
+    opens: opens,
+    alone:
+        opens &&
+        _textIn(
+          callTree,
+          subtreeEnd(callTree, callElement),
+          subtreeEnd(callTree, block),
+        ).replaceAll(_labelNoise, '').isEmpty,
     blockId: placed ? callTree.idOf(block) : null,
     blockParentId: _isElement(callTree, parent) ? callTree.idOf(parent) : null,
   );
@@ -825,12 +846,11 @@ NoteSignals targetSignals(
 }) {
   final block = noteBlockOf(targetTree, targetElement);
   final blockEnd = subtreeEnd(targetTree, block);
-  final fits = _collapsedLengthAtMost(
-    targetTree,
-    block,
-    blockEnd,
-    maxTargetChars,
-  );
+  // Mais nós que caracteres permitidos: não é uma nota pequena, e contar os
+  // vazios a cada link custaria o produto dos dois.
+  final fits =
+      blockEnd - block <= maxTargetChars &&
+      _collapsedLengthAtMost(targetTree, block, blockEnd, maxTargetChars);
 
   // O link do bloco do alvo de volta para a chamada ou, sem ele, para o
   // bloco dela. Um alvo grande não é nota: não procura (um parágrafo com
@@ -868,7 +888,7 @@ NoteSignals targetSignals(
       final backOpens = opensBlock(targetTree, back, block);
       if ((call.opens || !backOpens) &&
           isNoteRefText(textContentOf(targetTree, back))) {
-        number = !backOpens && call.opens;
+        number = !backOpens && !call.alone && call.opens;
         ambiguous = !number;
       }
     }
