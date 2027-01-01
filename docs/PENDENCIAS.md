@@ -1392,9 +1392,20 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   livro fecha e `searchHits` ordenados.
 
 **Pendências novas**
-- **Chamada só heurística, sem sobrescrito, é lida:** o TTS pula a chamada
-  semântica ou a que a classificação do popup reconhece; uma chamada
-  reconhecida só pela heurística e sem sobrescrito continua lida.
+- **Chamada sem sobrescrito para nota em outro arquivo é lida:** no mesmo
+  arquivo, o TTS e a busca já pulam a que a classificação do popup
+  reconhece. Com a nota em outro arquivo, o texto do capítulo é montado sem o
+  documento do alvo, e faltam a marca, o link de volta e o tamanho da nota.
+- **Chamada sem sobrescrito, erros conhecidos da forma:** "ver nota [3]" e
+  "注3" são pulados; a francesa ("innocence 6") e a que vem depois de número e
+  ponto ("em 1628.1") são lidas.
+- **Chamada do Gutenberg com `<a id/>` vazio logo antes do link (lote 3 da
+  0.4):** `callIdsOf` (`notes.dart`) não olha o irmão, o link de volta não casa,
+  e nem o popup a reconhece. São 1.491 das 1.524 "[n]" ainda lidas no corpus
+  público (medição da revisão do lote 2).
+- **Nota antes da chamada, com as duas se apontando (lote 3 da 0.4):** o
+  parágrafo de texto da chamada vira `noteBody`, e a fala o pula inteiro. É
+  anterior ao lote 2.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
   um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
   final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes
@@ -1458,9 +1469,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **`closed.then` por leitor de frases:** cada `SentenceReader` deixa uma
   closure viva até o livro fechar (depois do `dispose` sobra só o objeto
   pequeno). Apertar play muitas vezes no mesmo livro as acumula.
-- **`SearchHit` sem `href`:** o resultado guarda `spineIndex` e posições,
-  não o `href` do capítulo. O `showSearchHit` não precisa dele, mas quem
-  for persistir um resultado (entre aberturas ou edições do livro) precisa.
 - **`_withoutHighlightColors` reconstrói o `ReaderTheme` campo a campo**
   (`galley_controller.dart`): um campo novo do tema seria descartado sem
   aviso antes de ir ao worker. Um teste que falhe quando o `ReaderTheme`
@@ -2031,15 +2039,6 @@ Annotation, `@experimental`) feitos.
   qualquer ponto da faixa e pode montar e esperar uma faixa que não
   aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
   que a faixa (a conta usa a altura da página).
-
-### #50
-
-- **`<a id>` vazio no fim da seção pousa no topo da última faixa:** sem
-  conteúdo depois dele no capítulo, o salto não acha linha e cai no topo da
-  última faixa. O `resumePosition` já fica no lugar pedido (#88); falta o
-  pouso. Ideia: tratar "depois de todo o conteúdo do capítulo" em
-  `_landing` (`galley_scroll_view.dart`), como o caso de antes de todo o
-  conteúdo.
 
 ### #52
 

@@ -178,6 +178,122 @@ void main() {
     expect(await reader.next(), isNull);
   });
 
+  test('chamada de nota sem sobrescrito: pulada, salvo com '
+      'skipNotes: false; a bibliografia é lida', () async {
+    final h = await _open(
+      await readerBook(
+        chapters: 1,
+        body: (_) =>
+            '<p>O rio secou<a id="r1" href="#n1">[1]</a> ontem.</p>'
+            '<p>Como diz o autor<a href="#b2">[2]</a> do livro.</p>'
+            '<div id="n1"><p><a href="#r1">[1]</a> A nota do rio.</p></div>'
+            '<p id="b2">Autor, Obra.</p>',
+      ),
+    );
+    Future<List<String>> read(SpeechOptions options) async => [
+      for (final s in await _drain(
+        await h.controller.sentencesFrom(
+          const DocumentPosition(0, 0, 0),
+          options: options,
+        ),
+      ))
+        s.text,
+    ];
+    expect(await read(const SpeechOptions()), [
+      'O rio secou ontem.',
+      'Como diz o autor[2] do livro.',
+      'Autor, Obra.',
+    ]);
+    expect(
+      (await read(const SpeechOptions(skipNotes: false))).first,
+      'O rio secou[1] ontem.',
+    );
+  });
+
+  test('chamada curta para nota marcada, sem marca nem sobrescrito: a fala a '
+      'pula e a busca a atravessa', () async {
+    final h = await _open(
+      await readerBook(
+        chapters: 1,
+        body: (_) =>
+            '<p>O rio secou<a href="#n1">[1]</a> ontem.</p>'
+            '<p>Veja <a href="#n1">a nota do rio</a>.</p>'
+            '<aside epub:type="footnote" id="n1"><p>Choveu pouco.</p></aside>',
+      ),
+    );
+    final reader = await h.controller.sentencesFrom(
+      const DocumentPosition(0, 0, 0),
+    );
+    expect(
+      [for (final s in await _drain(reader)) s.text],
+      ['O rio secou ontem.', 'Veja a nota do rio.'],
+    );
+    final hits = await h.controller.search('secou ontem').results.toList();
+    expect(hits, hasLength(1));
+  });
+
+  test('número solto para uma nota é lido e achado; colado, pulado', () async {
+    const marked =
+        '<div epub:type="footnote" id="n1"><p>Choveu pouco.</p></div>';
+    const back =
+        '<p id="n1">Choveu. <a href="#a">voltar</a> <a href="#b">voltar</a></p>';
+    String a(String text, [String id = 'a']) =>
+        '<a id="$id" href="#n1">$text</a>';
+    for (final (body, note, spoken, query) in [
+      (
+        'Como dito, ver nota ${a('3')}.',
+        marked,
+        ['Como dito, ver nota 3.'],
+        'nota 3.',
+      ),
+      (
+        'Ver notas ${a('3')} e ${a('4', 'b')}.',
+        marked,
+        ['Ver notas 3 e 4.'],
+        'notas 3 e 4',
+      ),
+      (
+        'Ver notas ${a('3')}-${a('4', 'b')}.',
+        marked,
+        ['Ver notas 3-4.'],
+        'notas 3-4',
+      ),
+      ('Ver nota ${a('A')}.', marked, ['Ver nota A.'], 'nota A.'),
+      (
+        'Partes: ${a('I')} ${a('II', 'b')}',
+        back,
+        ['Partes: I II'],
+        'partes: i ii',
+      ),
+      (
+        'Sumário<br/>${a('I')}<br/>${a('II', 'b')}',
+        back,
+        ['Sumário', 'I', 'II'],
+        'ii',
+      ),
+      (
+        'O rio ${a('[1]')} secou.${a('2', 'b')} Depois choveu.',
+        marked,
+        ['O rio secou.', 'Depois choveu.'],
+        'rio secou. depois',
+      ),
+    ]) {
+      final h = await _open(
+        await readerBook(
+          chapters: 1,
+          body: (_) => '<p>Abertura.</p><p>$body</p><p>Meio.</p>$note',
+        ),
+      );
+      final reader = await h.controller.sentencesFrom(
+        const DocumentPosition(0, 0, 0),
+      );
+      final sentences = [for (final s in await _drain(reader)) s.text];
+      expect(sentences.skip(1).take(spoken.length), spoken, reason: body);
+      final hits = await h.controller.search(query).results.toList();
+      expect(hits, hasLength(1), reason: '$body: $query');
+    }
+  });
+
   test('opções: notas lidas com skipNotes: false', () async {
     final book = await readerBook(
       chapters: 1,
