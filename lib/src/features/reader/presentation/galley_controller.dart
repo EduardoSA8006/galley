@@ -1379,8 +1379,9 @@ class GalleyController extends ChangeNotifier
   /// only provides the sentences.
   ///
   /// The first sentence starts at the beginning of the word at [position] (in
-  /// CJK text, at the character itself), and the reader continues across
-  /// chapters to the end of the book. [options] says what to skip (by default,
+  /// CJK text, at the character itself; in a word with hyphens or apostrophes
+  /// split between two pages, at the part on the page of [position]), and the
+  /// reader continues across chapters to the end of the book. [options] says what to skip (by default,
   /// note calls and note bodies and ruby annotations; back links are never
   /// read).
   ///
@@ -1440,7 +1441,14 @@ class GalleyController extends ChangeNotifier
     final p = tree == null ? position : normalizeElementOffset(position, tree);
     final text = reading.text;
     final start = clampToChapter(p, p, text).start;
-    return readerAt(speechStartOffset(text.text, text.offsetOf(start)));
+    final top = b.session.viewStartOf(start);
+    return readerAt(
+      speechStartOffset(
+        text.text,
+        text.offsetOf(start),
+        limit: top == null ? 0 : text.offsetOf(top),
+      ),
+    );
   }
 
   /// Draws the spoken range `[start, end)` with its own style, under the text

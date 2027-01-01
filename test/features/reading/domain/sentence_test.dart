@@ -481,7 +481,37 @@ void main() {
       expect(speechStartOffset(s, 39), 39 - 32);
       expect(speechStartOffset(s, 40), 40);
       final compound = 'ab-' * 20;
-      expect(speechStartOffset(compound, 58), 58 - 32);
+      // No hífen do teto, começa na parte seguinte.
+      expect(speechStartOffset(compound, 58), 58 - 32 + 1);
+    });
+
+    test(
+      'o hífen só é atravessado até o limite; as letras seguidas, sempre',
+      () {
+        const s = 'O bem-te-vi';
+        for (final (offset, limit, start) in [
+          (10, 9, 9), // a página começa em "vi"
+          (10, 6, 6), // em "te"
+          (10, 7, 9), // no meio de "te": nunca meia palavra
+          (10, 2, 2),
+          (10, 0, 2),
+          (7, 7, 6), // palavra partida pela hifenização: a parte inteira
+          (8, 6, 6), // do próprio hífen
+          (8, 7, 8),
+        ]) {
+          expect(
+            speechStartOffset(s, offset, limit: limit),
+            start,
+            reason: '$offset, $limit',
+          );
+        }
+      },
+    );
+
+    test('hífen opcional (U+00AD) dentro da palavra é atravessado', () {
+      expect(speechStartOffset('O guarda\u00ADchuva', 11), 2);
+      expect(speechStartOffset('O guarda\u00ADchuva', 11, limit: 9), 9);
+      expect(speechStartOffset('O \u00ADchuva', 5), 3);
     });
   });
 }

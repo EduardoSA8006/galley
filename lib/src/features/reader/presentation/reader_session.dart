@@ -1400,6 +1400,27 @@ final class ReaderSession {
     return false;
   }
 
+  /// O início da página que mostra [p] (a da tela, se é uma delas); na
+  /// rolagem, o topo visível. `null` se não se sabe, ou se não é do capítulo de
+  /// [p] ou vem depois dela.
+  DocumentPosition? viewStartOf(DocumentPosition p) {
+    DocumentPosition? start;
+    if (_paginator.config.mode == ReadingMode.scroll) {
+      start = _scrollTop;
+    } else {
+      for (final vp in visiblePages) {
+        if (vp.key.spine == p.spineIndex && vp.start <= p && p < vp.end) {
+          return vp.start;
+        }
+      }
+      final n = _paused ? null : _paginator.pageOf(p);
+      if (n != null) start = _paginator.positionOf(n);
+    }
+    return start != null && start.spineIndex == p.spineIndex && start <= p
+        ? start
+        : null;
+  }
+
   /// A união das caixas de `[start, end)` nas páginas na tela, em
   /// coordenadas da área do `GalleyReader` ([rectsFor]); [ui.Rect.zero] se
   /// nada do intervalo está na tela. Nunca lança.
