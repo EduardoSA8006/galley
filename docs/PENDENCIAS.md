@@ -1410,6 +1410,9 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     depois de texto: é o espelho exato de uma nota antes da chamada (o caso do
     Gutenberg). A chamada perde o popup, e a fala cala o parágrafo dela.
     Aceito na 0.4.
+  - Sumário com âncora vazia antes do link (`<a id/><a href="#c1">I</a>`) e
+    título num `<p>` só com o número, que volta ao sumário: os dois links
+    emitem `NoteTapped`. Escapam o título em `h1`–`h6` e o alvo na navegação.
   - Link sozinho no bloco (`p`, célula, `dt`, sob uma figura): é dúvida, e o
     popup fica. O número da nota sozinho num `dt` ou num `p`, com a chamada
     depois de texto, ainda abre o popup com o texto. No corpus público, 2.

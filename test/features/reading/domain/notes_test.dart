@@ -365,7 +365,7 @@ void main() {
       final none = await cost('', '');
       expect(await cost(empty, ''), lessThan(none * 10));
       expect(await cost('', empty), lessThan(none * 10));
-    });
+    }, tags: 'timing');
 
     Future<NotesBook> book() => notesBook({
       'cap1.xhtml':
