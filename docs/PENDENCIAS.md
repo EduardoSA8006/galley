@@ -1455,9 +1455,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   `nextSentence` precisaria confirmar que a frase quebra ali (abreviações,
   fechamentos), e o caso é raro.
   Efeito colateral aceito: depois da última frase de uma vista cortada, `SpeechScanner.offset` (e o `next` de `sentenceFrom`) aponta para o `\n` do corte, não para o primeiro branco da corrida; a frase seguinte sai igual e nenhum código de produção lê `offset`.
-- **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
-  apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
-  começa no meio da palavra composta. Segue a regra "letras e dígitos".
 - **`closed.then` por leitor de frases:** cada `SentenceReader` deixa uma
   closure viva até o livro fechar (depois do `dispose` sobra só o objeto
   pequeno). Apertar play muitas vezes no mesmo livro as acumula.
@@ -2700,13 +2697,6 @@ ruby e sem chamada) já entraram.
 - **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
   guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
   invalidação provada por teste.
-- **`goTo` e `open` com o mesmo arquivo duas vezes no spine**:
-  `resolveSavedPosition` procura o `href` com `indexOf` e volta à primeira
-  ocorrência, mesmo com o índice da segunda. `spineIndexOf` já prefere o
-  índice da posição; falta usá-lo lá.
-- **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
-  (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
-  vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 

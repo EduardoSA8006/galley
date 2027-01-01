@@ -233,7 +233,8 @@ final class MemoryWindow {
   int get _anchorChapter {
     final p = _anchorPosition;
     if (p == null) return _anchorSpine;
-    return p.spineIndex.clamp(0, _index.chapterCount - 1);
+    // Spine vazio: 0, um capítulo que não existe e não guarda páginas.
+    return p.spineIndex.clamp(0, math.max(0, _index.chapterCount - 1));
   }
 
   /// Parágrafos distintos nas páginas guardadas e nos capítulos presos.

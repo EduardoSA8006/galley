@@ -192,6 +192,10 @@ void main() {
         await _reopen(tester, h, await _book(tester, [0]));
         expect(h.state.status, isA<ReaderReady>());
         expect(_ends(h), hasLength(1));
+        // Nem um item no spine.
+        await _reopen(tester, h, await _book(tester, []));
+        expect(h.state.status, isA<ReaderReady>());
+        expect(_ends(h), hasLength(1));
         await _reopen(tester, h, await _book(tester, [4]));
         expect(_ends(h), hasLength(2));
         await _close(tester, h);

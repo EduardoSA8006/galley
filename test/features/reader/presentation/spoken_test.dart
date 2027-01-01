@@ -10,8 +10,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -35,13 +37,17 @@ Future<ControllerHarness> _openView(
   GalleyLayout layout = const GalleyLayout(),
   ReaderPreferences preferences = ReaderPreferences.none,
   double width = _w,
+  TextMeasurer? measurer,
 }) async {
   tester.view
     ..physicalSize = Size(width, _h)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final h = ControllerHarness(layout: layout, preferences: preferences)
-    ..settler = tester.pump;
+  final h = ControllerHarness(
+    layout: layout,
+    preferences: preferences,
+    measurer: measurer,
+  )..settler = tester.pump;
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
@@ -500,6 +506,99 @@ void main() {
     expect(h.engine.session!.marks.spoken, isNotNull);
     expect(h.controller.rectsFor(start, _plus(start, 8)), isNotEmpty);
     await _close(tester, h);
+  });
+
+  group('partida no meio de uma palavra composta', () {
+    // O medidor de verdade: o falso não quebra a linha depois do hífen. Com
+    // 22 caracteres por linha, elas começam ora em "guarda", ora em "chuva";
+    // a primeira, à parte, põe "chuva" no topo das páginas.
+    const word = 'guarda-chuva';
+    Future<ControllerHarness> open(
+      WidgetTester tester,
+      ReadingMode mode,
+    ) async {
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: 'body{margin:0} p{margin:0}',
+          body: (_) => '<p>Um.</p><p>${List.filled(1500, word).join(' ')}</p>',
+        ),
+      ))!;
+      return _openView(
+        tester,
+        book,
+        layout: GalleyLayout(mode: mode),
+        width: mode == ReadingMode.spread ? 800 : 400,
+        measurer: const FlutterTextMeasurer(),
+      );
+    }
+
+    /// Onde a posição [p] está na palavra dela.
+    int within(DocumentPosition p) => p.offset % (word.length + 1);
+
+    Future<DocumentPosition> spokenFrom(
+      ControllerHarness h,
+      DocumentPosition p,
+    ) async => (await _sentences(h, p, count: 1)).single.start;
+
+    for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+      testWidgets('${mode.name}: não passa do início da página', (
+        tester,
+      ) async {
+        final h = await open(tester, mode);
+        final pages = readerPaginatorOf(h.controller)!.index.length;
+        final cut = [
+          for (var n = 1; n < pages; n++)
+            if (within(_pageStart(h, n)) == 7) n,
+        ];
+        expect(cut, isNotEmpty, reason: 'alguma página começa em "chuva"');
+        for (final n in cut) {
+          final top = _pageStart(h, n);
+          // Com a página fora da tela e com ela na tela.
+          expect(await spokenFrom(h, top), top);
+          await h.run(() => h.controller.goTo(top));
+          await _settle(tester, h);
+          final page = h.state.page;
+          for (final p in [top, _plus(top, 3)]) {
+            final start = await spokenFrom(h, p);
+            expect(start, top);
+            await _speak(tester, h, start, _plus(start, 5));
+            expect(h.state.page, page);
+          }
+          // Mais adiante na página, a palavra inteira.
+          expect(await spokenFrom(h, _plus(top, 6 + 9)), _plus(top, 6));
+        }
+        expect(_speech(h), isEmpty);
+        await _close(tester, h);
+      });
+    }
+
+    testWidgets('rolagem: não passa do topo visível', (tester) async {
+      final h = await open(tester, ReadingMode.scroll);
+      final scroll = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      var found = 0;
+      for (var i = 0; i < 40; i++) {
+        scroll.jumpTo(scroll.pixels + 20);
+        await _settle(tester, h);
+        final top = h.state.position!;
+        if (within(top) != 7) continue;
+        found++;
+        final pixels = scroll.pixels;
+        final start = await spokenFrom(h, top);
+        expect(start, top);
+        await _speak(tester, h, start, _plus(start, 5));
+        expect(scroll.pixels, pixels);
+        expect(await spokenFrom(h, _plus(top, 6 + 9)), _plus(top, 6));
+      }
+      expect(found, greaterThan(0));
+      // Acima do topo visível, nada limita: a palavra inteira.
+      final top = h.state.position!;
+      final above = _plus(top, 9 - within(top) - 2 * (word.length + 1));
+      expect(await spokenFrom(h, above), _plus(above, -9));
+      await _close(tester, h);
+    });
   });
 
   group('rolagem', () {

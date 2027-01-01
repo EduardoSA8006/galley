@@ -428,6 +428,47 @@ void main() {
       expect(speechStartOffset('Ação já', 2), 0);
     });
 
+    test('recua até o início da palavra com hífen ou apóstrofo', () {
+      for (final word in [
+        'guarda-chuva',
+        "don't",
+        'don’t',
+        "d'água",
+        'd’água',
+        'bem-te-vi',
+        "pau-d'arco",
+        'guarda\u2011chuva',
+        '2026-12-31',
+      ]) {
+        final text = 'O $word.';
+        for (var i = 0; i < word.length; i++) {
+          expect(speechStartOffset(text, 2 + i), 2, reason: '$word, $i');
+        }
+        // O ponto depois da palavra não é dela.
+        expect(speechStartOffset(text, 2 + word.length), 2 + word.length);
+      }
+    });
+
+    test('hífen ou apóstrofo sem letra ou dígito dos dois lados não é da '
+        'palavra', () {
+      for (final (text, offset, start) in [
+        ("disse 'olá'", 9, 7), // aspa que abre
+        ("'olá' sim", 4, 4), // aspa que fecha
+        ('-fala', 3, 1),
+        ('fim- já', 6, 5),
+        ('sim -não', 7, 5),
+        ('um--dois', 6, 4),
+        ("os livros' capa", 12, 11),
+        ('sim—não', 5, 4), // travessão
+        ('a.b', 2, 2),
+        ("'", 0, 0),
+        ('a-', 1, 1),
+        ('今-日', 2, 2), // sem espaço entre palavras
+      ]) {
+        expect(speechStartOffset(text, offset), start, reason: text);
+      }
+    });
+
     test('CJK começa no próprio caractere', () {
       const s = '今日は晴れ。明日は雨';
       final ming = s.indexOf('明');
@@ -439,6 +480,38 @@ void main() {
       final s = 'a' * 40;
       expect(speechStartOffset(s, 39), 39 - 32);
       expect(speechStartOffset(s, 40), 40);
+      final compound = 'ab-' * 20;
+      // No hífen do teto, começa na parte seguinte.
+      expect(speechStartOffset(compound, 58), 58 - 32 + 1);
+    });
+
+    test(
+      'o hífen só é atravessado até o limite; as letras seguidas, sempre',
+      () {
+        const s = 'O bem-te-vi';
+        for (final (offset, limit, start) in [
+          (10, 9, 9), // a página começa em "vi"
+          (10, 6, 6), // em "te"
+          (10, 7, 9), // no meio de "te": nunca meia palavra
+          (10, 2, 2),
+          (10, 0, 2),
+          (7, 7, 6), // palavra partida pela hifenização: a parte inteira
+          (8, 6, 6), // do próprio hífen
+          (8, 7, 8),
+        ]) {
+          expect(
+            speechStartOffset(s, offset, limit: limit),
+            start,
+            reason: '$offset, $limit',
+          );
+        }
+      },
+    );
+
+    test('hífen opcional (U+00AD) dentro da palavra é atravessado', () {
+      expect(speechStartOffset('O guarda\u00ADchuva', 11), 2);
+      expect(speechStartOffset('O guarda\u00ADchuva', 11, limit: 9), 9);
+      expect(speechStartOffset('O \u00ADchuva', 5), 3);
     });
   });
 }

@@ -1400,6 +1400,27 @@ final class ReaderSession {
     return false;
   }
 
+  /// O início da página que mostra [p] (a da tela, se é uma delas); na
+  /// rolagem, o topo visível. `null` se não se sabe, ou se não é do capítulo de
+  /// [p] ou vem depois dela.
+  DocumentPosition? viewStartOf(DocumentPosition p) {
+    DocumentPosition? start;
+    if (_paginator.config.mode == ReadingMode.scroll) {
+      start = _scrollTop;
+    } else {
+      for (final vp in visiblePages) {
+        if (vp.key.spine == p.spineIndex && vp.start <= p && p < vp.end) {
+          return vp.start;
+        }
+      }
+      final n = _paused ? null : _paginator.pageOf(p);
+      if (n != null) start = _paginator.positionOf(n);
+    }
+    return start != null && start.spineIndex == p.spineIndex && start <= p
+        ? start
+        : null;
+  }
+
   /// A união das caixas de `[start, end)` nas páginas na tela, em
   /// coordenadas da área do `GalleyReader` ([rectsFor]); [ui.Rect.zero] se
   /// nada do intervalo está na tela. Nunca lança.
@@ -3704,7 +3725,12 @@ final class ReaderSession {
     final visible = _visiblePosition();
     final count = _paginator.chapterCount;
     final spine = count > 0 ? visible.spineIndex.clamp(0, count - 1) : null;
-    final complete = !_paused && _paginator.complete;
+    final current = _current;
+    // Até a página da paginação nova chegar, a da tela é a antiga, e o total
+    // publicado é o dela.
+    final stale =
+        _paused || (current != null && current.generation != _generation);
+    final complete = !stale && _paginator.complete;
     var state = _state.copyWith(
       status: _status,
       position: _started ? visible : null,
@@ -3712,12 +3738,14 @@ final class ReaderSession {
       // (pedido, virada, rolagem); as repaginações a preservam.
       resumePosition: _started ? _anchor : null,
       clearResumePosition: !_started,
-      estimatedTotalPages: _paused
+      estimatedTotalPages: stale
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,
       layoutComplete: complete,
       pageIsEstimate: !complete,
-      progress: _paused
+      // O progresso é o da posição, que na rolagem anda com o texto antigo. Sem
+      // a estimativa ainda, a conta recomeçaria do zero: fica o de antes.
+      progress: _paused || (stale && !_paginator.progressKnown)
           ? _state.progress
           : (_started ? _paginator.progressOf(visible) : 0),
       isRepaginating: _repaginating,
@@ -3728,7 +3756,6 @@ final class ReaderSession {
         state = state.copyWith(chapter: chapterOf(spine));
       }
     }
-    final current = _current;
     if (_empty && _status is ReaderReady) {
       return state.copyWith(
         clearPage: true,
@@ -3737,9 +3764,7 @@ final class ReaderSession {
         isLastPage: true,
       );
     }
-    if (_paused || current == null || current.generation != _generation) {
-      return state;
-    }
+    if (stale || current == null) return state;
     final n = _globalOf(current);
     if (n == null) return state;
     final last = _view.isEmpty ? current : _view.last;
