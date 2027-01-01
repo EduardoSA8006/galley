@@ -232,6 +232,68 @@ void main() {
     expect(hits, hasLength(1));
   });
 
+  test('número solto para uma nota é lido e achado; colado, pulado', () async {
+    const marked =
+        '<div epub:type="footnote" id="n1"><p>Choveu pouco.</p></div>';
+    const back =
+        '<p id="n1">Choveu. <a href="#a">voltar</a> <a href="#b">voltar</a></p>';
+    String a(String text, [String id = 'a']) =>
+        '<a id="$id" href="#n1">$text</a>';
+    for (final (body, note, spoken, query) in [
+      (
+        'Como dito, ver nota ${a('3')}.',
+        marked,
+        ['Como dito, ver nota 3.'],
+        'nota 3.',
+      ),
+      (
+        'Ver notas ${a('3')} e ${a('4', 'b')}.',
+        marked,
+        ['Ver notas 3 e 4.'],
+        'notas 3 e 4',
+      ),
+      (
+        'Ver notas ${a('3')}-${a('4', 'b')}.',
+        marked,
+        ['Ver notas 3-4.'],
+        'notas 3-4',
+      ),
+      ('Ver nota ${a('A')}.', marked, ['Ver nota A.'], 'nota A.'),
+      (
+        'Partes: ${a('I')} ${a('II', 'b')}',
+        back,
+        ['Partes: I II'],
+        'partes: i ii',
+      ),
+      (
+        'Sumário<br/>${a('I')}<br/>${a('II', 'b')}',
+        back,
+        ['Sumário', 'I', 'II'],
+        'ii',
+      ),
+      (
+        'O rio ${a('[1]')} secou.${a('2', 'b')} Depois choveu.',
+        marked,
+        ['O rio secou.', 'Depois choveu.'],
+        'rio secou. depois',
+      ),
+    ]) {
+      final h = await _open(
+        await readerBook(
+          chapters: 1,
+          body: (_) => '<p>Abertura.</p><p>$body</p><p>Meio.</p>$note',
+        ),
+      );
+      final reader = await h.controller.sentencesFrom(
+        const DocumentPosition(0, 0, 0),
+      );
+      final sentences = [for (final s in await _drain(reader)) s.text];
+      expect(sentences.skip(1).take(spoken.length), spoken, reason: body);
+      final hits = await h.controller.search(query).results.toList();
+      expect(hits, hasLength(1), reason: '$body: $query');
+    }
+  });
+
   test('opções: notas lidas com skipNotes: false', () async {
     final book = await readerBook(
       chapters: 1,

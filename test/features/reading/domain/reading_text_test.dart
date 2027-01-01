@@ -541,6 +541,113 @@ void main() {
         }
       });
 
+      // Alvo marcado e, sem marca, com link de volta para cada chamada.
+      Iterable<ReadingText> both(String before, String link, String after) => [
+        text(
+          '<p>$before<a href="#n1">$link</a>$after</p>$fim'
+          '<div epub:type="footnote" id="n1"><p>A nota.</p></div>',
+        ),
+        text(
+          '<p>$before<a id="r1" href="#n1">$link</a>$after</p>$fim'
+          '<p id="n1">A nota. <a href="#r1">voltar</a></p>',
+        ),
+      ];
+
+      test('pulada: entre colchetes, símbolo ou colada ao texto', () {
+        for (final (before, link) in [
+          ('O rio secou ', '[1]'),
+          ('O rio secou ', '(a)'),
+          ('O rio secou ', ' [iv] '),
+          ('O rio secou ', '*'),
+          ('O rio secou&#xA0;', '†'),
+          ('O rio secou ', '‡'),
+          ('O rio secou', '1'),
+          ('O rio secou', 'a'),
+          ('O rio secou', 'iv'),
+          ('O rio <i>secou</i>', '1'),
+          ('O rio secou.', '1'),
+          ('O rio secou,', '1'),
+          ('O rio secou;', '1'),
+          ('O rio secou!', '1'),
+          ('O rio secou…', '1'),
+          ('O rio secou”', '1'),
+          ('O rio “secou.”', '1'),
+          ('O rio "secou"', '1'),
+          ('O rio «secou»', '1'),
+          ('O rio secou (1990)', '1'),
+          ('O rio secou em “1990”', '1'),
+          ('Cafe&#x301;', '1'),
+          ('ver nota ', '[3]'),
+          ('注', '3'),
+        ]) {
+          for (final t in both(before, link, ' ontem.')) {
+            expect(
+              [for (final r in _rolesText(t, TextRole.noteRef)) r.trim()],
+              [link.trim()],
+              reason: '$before<$link>',
+            );
+          }
+        }
+      });
+
+      test('lida: solta, em intervalo ou depois de número', () {
+        for (final (before, link) in [
+          ('Como dito, ver nota ', '3'),
+          ('Como dito, ver nota', ' 3'),
+          ('Como dito, ver nota&#xA0;', '3'),
+          ('ver nota ', 'A'),
+          ('ver notas 3 e ', '4'),
+          ('ver notas 3-', '4'),
+          ('ver notas 3–', '4'),
+          ('ver notas 3—', '4'),
+          ('ver notas 3/', '4'),
+          ('ver notas 3,', '4'),
+          ('ver notas 3.', '4'),
+          ('ver notas 3:', '4'),
+          ('ver nota [', '3'),
+          ('ver nota (', '3'),
+          ('ver nota "', '3'),
+          ('ver nota “', '3'),
+          ('ver nota »', '3'),
+          ('ver nota ("', '3'),
+          ('Sumário<br/>', 'II'),
+          ('Partes: I ', 'II'),
+          ('innocence ', '6'),
+          ('<img src="m.png" alt="x"/>', '1'),
+          ('O texto <img src="m.png" alt="x"/>', '1'),
+        ]) {
+          for (final t in both(before, link, ' fim.')) {
+            expect(
+              _rolesText(t, TextRole.noteRef),
+              isEmpty,
+              reason: '$before<$link>',
+            );
+          }
+        }
+      });
+
+      test('§ e ¶: só com a nota marcada, como no popup', () {
+        for (final symbol in ['§', '¶']) {
+          final [marked, back] = both('O rio secou ', symbol, '.').toList();
+          expect(_rolesText(marked, TextRole.noteRef), [symbol]);
+          expect(_rolesText(back, TextRole.noteRef), isEmpty);
+        }
+      });
+
+      test('com sobrescrito ou marca própria, também a solta', () {
+        for (final call in [
+          '<sup><a href="#n1">3</a></sup>',
+          '<a epub:type="noteref" href="#n1">3</a>',
+          '<a role="doc-noteref" href="#n1">3</a>',
+        ]) {
+          final t = text(
+            '<p>O rio secou $call ontem.</p>$fim'
+            '<div epub:type="endnote" id="n1"><p>A nota.</p></div>',
+          );
+          expect(_rolesText(t, TextRole.noteRef), ['3'], reason: call);
+        }
+      });
+
       test('alvo da navegação segue link', () {
         final matched = matchSource(
           '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
