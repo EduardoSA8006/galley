@@ -1,7 +1,8 @@
 # Leitor de XML próprio, parte B: capítulos e XML quebrado (0.4)
 
 Data: 2027-01-01. Base: `main` em f625ea9f. Estado: abordagem e divisão em PRs
-**aprovadas** pelo usuário; o resto **aguarda revisão**. O que está marcado
+**aprovadas** pelo usuário; revisado uma vez, com os furos corrigidos; o resto
+**aguarda o usuário**. O que está marcado
 **(decisão minha)** foi escolhido por quem escreveu o spec e não passou pelo
 usuário.
 
@@ -33,9 +34,14 @@ foram pesquisados relatos públicos.
 
 ## O que fica igual
 
-- **Capítulo bem formado:** mesma árvore, mesmos ids de nó, mesmos diagnósticos.
-  Quem passa na leitura estrita nunca entra nos reparos. Vale até onde o
-  navegador faria outra coisa em text/html (`<p>a<center>b</center></p>`).
+- **Capítulo XHTML ou SVG bem formado:** mesma árvore, mesmos ids de nó, mesmos
+  diagnósticos. Quem passa na leitura estrita nunca entra nos reparos. Vale até
+  onde o navegador faria outra coisa em text/html
+  (`<p>a<center>b</center></p>`).
+- **O que é bem formado** também não muda: hoje, um doctype ou `<?xml?>` dentro
+  de um elemento é só descartado, sem tornar o capítulo malformado.
+- **`text/html` é exceção:** vai sempre direto para a leitura tolerante, mesmo
+  sem defeito. Ver "Capítulos `text/html`".
 - **`galley-cf1`:** depende do OPF e dos itens do manifest, não do conteúdo
   interpretado dos capítulos. Nenhum reparo novo chega ao OPF.
 - **Limites** de tamanho do capítulo e de nós; contrato "nunca lança" de
@@ -61,7 +67,9 @@ da mensagem do `document.recovered`. A parte A aceitou a mesma mudança.
 
 Um port descartável provou a troca: 7.814 capítulos de 360 livros e 43.630
 versões estragadas, com 0 árvores e 0 diagnósticos diferentes, fora o texto do
-erro.
+erro. A revisão achou nele uma regra errada (recusava doctype dentro de
+elemento), que esse sorteio não pegava. Corrigida, 600.000 sequências de
+marcações completas também deram 0 diferenças; o sorteio delas entra no PR 1.
 
 ## Coleção
 
@@ -86,7 +94,21 @@ PR 1) e as entradas hostis da seção própria.
 
 ## Consertos
 
-Todos só na leitura tolerante.
+Todos só na leitura tolerante: capítulo malformado ou `text/html`.
+
+### Capítulos `text/html`
+
+São os itens declarados assim e os `.html` com tipo errado e sem `<?xml`. Não há
+"bem formado" para separar: HTML correto pode deixar `<p>` e `<li>` sem fechar.
+Por isso as regras novas valem neles, e é onde o navegador é referência exata.
+
+- Um capítulo desses só muda se uma regra nova agir. Lidos como `text/html`,
+  1.050 capítulos XHTML bem formados do corpus deram **a mesma árvore** com as
+  regras de hoje e as novas. Isso não cobre HTML com fechamentos omitidos; o
+  corpus não tem nenhum item `text/html`.
+- Proteção: esse teste entra no PR 3 e roda até o 6. Mudança só é aceita com a
+  regra que a causou na coleção.
+- As posições neles são protegidas do mesmo jeito que nos malformados.
 
 **PR 3, tags e atributos.** Um leitor tolerante de marcação substitui o preparo
 do texto (`_Preparer`) e o "falhar e reler":
@@ -175,52 +197,171 @@ das colunas.
 
 ### Desenho **(decisão minha, a confirmar com o usuário)**
 
-Opção (a), com (d) de reserva.
+Duas partes: gravar nas posições novas **de onde no arquivo** elas saíram, e
+traduzir as antigas por um tempo limitado.
 
-- **Marca na posição:** `DocumentPosition` ganha `treeVersion` (1 = regras até a
-  0.3.x; 2 = 0.4). No JSON, campo opcional `tree`; ausente quer dizer 1. O
-  `v` continua 1. Como o `href`, não entra em `==`, `hashCode` nem `compareTo`.
-- **Versões antigas do pacote** ignoram chaves que não conhecem: leem a posição
-  nova normalmente, e só em capítulo malformado ela pode cair fora do lugar.
-- **App com formato próprio** (só `spine`, `node`, `offset`): o construtor
-  assume a versão atual, para não traduzir de novo a cada abertura. Quem guardou
-  números antes da 0.4 passa `treeVersion: 1` ao ler esses registros; o guia de
-  migração explica. Sem isso, a posição se comporta como "sem fazer nada".
-- **Tradução só sob pedido:** o worker relê com as regras antigas apenas se o
-  capítulo saiu `recovered` **e** há posição de versão 1 apontando para ele
-  (abertura, `goTo`, marcação, âncora). Devolve uma tabela ordenada de trechos;
-  a busca é binária. Nos outros casos não há releitura.
-- **Antes de o capítulo carregar**, métodos síncronos como `progressOf` usam o
-  número antigo sem traduzir, como estimativa.
-- **O que o Galley emite** sai com a versão atual. Uma marcação antiga continua
-  marcada como 1 até o app gravá-la de novo, e segue traduzida.
-- **`TextAnchor`** leva a marca junto, no início e no fim; a busca pela citação
-  continua como segunda defesa.
-- **PR 6:** um capítulo lido na codificação errada era ilegível, então a posição
-  antiga nele usa a proporção.
-- **Posições da 0.1 à 0.2.4** contam como versão 1. O leitor tolerante da 0.2.5
-  e da 0.3.0 é idêntico ao de hoje; entre a 0.2.0 e a 0.2.5 houve mudanças nele,
-  e não medimos se alguma muda árvore.
+**1. Origem no arquivo.** Só em capítulo lido pela tolerante, a posição que o
+Galley entrega leva `src: [início do trecho no arquivo, deslocamento dentro
+dele]` no JSON. Conta em unidades do texto decodificado, com quebras de linha
+normalizadas.
+- Ao abrir, `src` manda e `node`/`offset` são reserva. Qualquer versão futura
+  acha o lugar com as regras **dela**, sem carregar as da 0.4.
+- Medido relendo com outras regras: de 99,9% a 100,0% nos livros estragados e
+  88,6% dos 140 pontos comparáveis dos casos isolados, onde entidade e marcação
+  que era texto pesam mais.
+- Não há campo de versão. Em capítulo tolerante, JSON sem `src` é de antes da
+  0.4; em capítulo bem formado, o JSON é idêntico ao de hoje.
+- `v` continua 1. As versões antigas ignoram a chave.
 
-### Custo medido
+**2. Posições sem `src`.** Lidas de JSON e apontando para capítulo tolerante,
+são traduzidas pela opção (a), com (d) de reserva.
+- O worker relê com as regras antigas **só quando alguém pede** essa tradução, e
+  guarda uma tabela por capítulo. Livro sem posição antiga não paga, nem em
+  `text/html`.
+- **App com formato próprio** (só os três números): posição feita pelo
+  construtor vale como está, sem tradução, porque não se sabe de quando é. Para
+  os registros de antes da 0.4, o guia manda montar o mapa `{'v': 1, 'spine': …,
+  'node': …, 'offset': …}` e usar `fromJson`. Daqui em diante, guardar o JSON.
+- Posições da 0.1 à 0.2.4 entram aqui. O leitor tolerante da 0.2.5 e da 0.3.0 é
+  idêntico ao de hoje; entre a 0.2.0 e a 0.2.5 ele mudou, e não medimos se
+  alguma árvore mudou junto.
+- Capítulo que só o PR 6 passa a decodificar direito era ilegível: usa a
+  proporção.
 
-- Tamanho: **+16.656 bytes** por manter as regras antigas e a tradução.
-- Capítulo bom: +0,07% e +0,17% de instruções sobre o port, com checksums
-  iguais. O desenho não executa nada a mais nele.
-- Capítulo malformado com posição antiga: a leitura inteira (regras novas mais
-  releitura e tabela) fez 463 M de instruções, contra 254 M hoje e 182 M no port
-  sem consertos. É leitura única por abertura do capítulo.
+**API pública:** nenhum método novo. A origem e a marca de "veio de JSON" são
+`@internal` em `DocumentPosition`.
 
-Vale o custo: o ganho é de ~47% para ~100% das posições nos livros estragados,
-por 0,5% do tamanho do pacote. Sem isso, o plano continua de pé com o aviso no
-CHANGELOG.
+### App que volta para a 0.3 ou sincroniza aparelhos
+
+A 0.3 não conhece `src` e, ao regravar, o perde. Há dois casos:
+- **A 0.3 gerou a posição** (o leitor abriu e andou): é uma posição antiga de
+  verdade, e traduzir está certo.
+- **A 0.3 só leu e regravou** uma posição feita pela 0.4, como uma marcação
+  sincronizada: o número é novo, mas parece antigo.
+
+O segundo não tem detecção completa. `fromJson` da 0.3 só guarda `spine`, `href`,
+`node` e `offset`, e esconder um sinal neles quebraria a abertura na própria 0.3.
+Dá para detectar parte: se o número não cabe na árvore antiga (nó que não existe,
+ou deslocamento além do fim do nó), ele não é antigo e fica como está. Uma
+posição antiga verdadeira nunca é recusada por isso.
+
+| livros estragados | número que não cabe na árvore antiga | certas no fim | até 800 caracteres, entre as que cabem |
+|---|---:|---:|---:|
+| 1 defeito | 28,5% | 90,4% | 95,9% |
+| 3 defeitos | 34,0% | 89,8% | 95,0% |
+| 10 defeitos | 55,7% | 86,0% | 86,0% |
+
+O dano, então: só em capítulo tolerante, só em posição que passou pela 0.3 sem
+ser refeita, de 10% a 14% caem fora do texto certo, e a pior andou 25.972
+caracteres. A conta recusa também deslocamento 0 em nó que na árvore antiga é
+elemento, o que na prática pode ser válido: o resultado real é um pouco pior.
+`TextAnchor` escapa pela citação. A documentação recomenda não misturar versões.
+
+### Cópias, comparação e ordem
+
+Origem e marca não entram em `==`, `hashCode` nem `compareTo`, como o `href`.
+Daí duas regras.
+
+**Cópia com o mesmo nó e deslocamento leva origem e marca**; com número mudado,
+leva só a marca, e a saída recalcula a origem. Um teste por ponto:
+- mesma posição: `resolveSavedPosition` (`saved_position.dart:58`) e `withHref`
+  (`document_position.dart:66`), e as pontas do `TextAnchor`, no JSON e nas
+  consultas que vão ao worker;
+- número que pode mudar: `normalizeElementOffset` (`document_position.dart:160`)
+  e `chapter_reading.dart:103`, sempre **depois** de traduzir; no corte de
+  `HighlightIndex` (`highlight.dart:196`) só a ponta final é refeita;
+- internas, que só recebem posição já traduzida: `reader_session.dart:1272`,
+  `:1282` e `:1382`, `scroll_line.dart:36` e `:240`, `selection_gestures.dart:530`.
+  `progressOf` (`reader_session.dart:1369`) recebe a do app e traduz antes, se a
+  tabela já existe.
+
+A origem entra nas saídas: `_withHref` da sessão (`reader_session.dart:3527`) e
+os `withHref` de `galley_controller.dart` (1214, 1215, 1276, 1289 e 1293),
+`galley_search.dart` (189 e 190) e `anchor_resolver.dart` (296 e 297).
+
+**Só se compara depois de traduzir.**
+- Sessão: a tradução fica em `_resolve`, junto de `normalizeElementOffset`. Ali
+  ela vem antes de `_toward`, que chama `_aimOnSamePage`
+  (`reader_session.dart:3024`), e do teste "nó além do capítulo". O mesmo teste
+  em `book_paginator.dart:1227` também passa a esperar a tradução.
+- `HighlightIndex.adjust` traduz, corta e reordena; antes disso a ordem não é
+  usada, porque nada é desenhado. `_Entry._with` compara com `==`: está certo, já
+  que só decide se guarda a marcação original.
+- `TextAnchor`: início e fim nascem juntos, da mesma árvore, e a conferência
+  `start <= end` vale. A conferência exata no worker traduz antes.
+- `ReaderState`, `TextAnchor` e `AnchorResolution` passam a comparar também a
+  origem no `==`, como já fazem com o `href`. Sem isso, uma posição que só ganhou
+  `src` não chega a quem ouve o controller.
+- Métodos síncronos (`progressOf`, `rectsFor`) usam a tabela se ela já existe;
+  senão, o número como está. O app que compara uma posição antiga com uma nova no
+  mesmo capítulo tolerante pode errar a ordem, e a documentação avisa.
+
+### Quando a tradução chega
+
+- **Marcações:** nada é desenhado no lugar errado. `MarksPainter` já não desenha
+  capítulo por ajustar (`isAdjusted`) e pede o texto; com posição sem `src` em
+  capítulo tolerante, o ajuste espera também a tabela. As marcações aparecem
+  juntas, um pouco depois do texto.
+- **Uma tabela por capítulo**, pedida uma vez, seja uma marcação ou mil. Fica
+  guardada enquanto o texto do capítulo ficar.
+- **Abertura e `goTo`:** o pedido espera a tabela como já espera o capítulo.
+- **`resumePosition`** é a posição antiga, sem mudança, até a página pousar, e a
+  traduzida, com `src`, dali em diante. Fechar antes disso não perde nada.
+- **Falha na releitura:** usa o número como está, sem derrubar o capítulo.
+
+### O que fica congelado, e até quando
+
+Traduzir exige ler hoje como a 0.3 lia. Ficam presos até as regras antigas
+saírem:
+- os ramos antigos de `TolerantRepairPolicy` e o `_Preparer`;
+- a retomada do `XmlTokenizer` depois de erro;
+- as entidades sem as formas sem `;`;
+- a escolha de codificação de `decodeText` e a normalização de quebras;
+- a troca de caractere proibido sem mudar o comprimento;
+- a fusão de textos e a pré-ordem do `TreeBuilder`.
+
+O leitor congelado do PR 1 confere isso em todo CI. O PR 7 (um preparo só) espera.
+
+**Prazo proposto:** manter na 0.4 e sair na primeira versão menor lançada 12
+meses ou mais depois dela, com aviso no CHANGELOG desde a 0.4. Até lá,
+`resumePosition` se renova sozinha quando o leitor abre o livro. Marcações só se
+o app as regravar: `anchorBetween(início, fim)` devolve as pontas atuais.
+Depois do prazo, posição sem `src` vale como está. De permanente ficam só `src` e
+a definição dele: texto decodificado, com quebras normalizadas.
+
+### Custo
+
+| parte | bytes | medido? |
+|---|---:|---|
+| regras antigas, `_Preparer`, rastro e tabela | 16.656 | sim |
+| `src`, JSON, busca e uso na abertura e nos intervalos | 3.280 | sim, protótipo mínimo |
+| pedido ao worker, espera das marcações, busca e âncoras | — | não; palpite de 1 a 3 KB |
+| decodificação antiga (PR 6) | — | não |
+
+São **19.936 bytes medidos**, ou ~21 a 23 KB com o resto. Os 16,7 KB saem com as
+regras antigas, no fim do prazo.
+
+- Capítulo bem formado: nada além de um teste. Com as duas leituras no pacote,
+  +0,07% e +0,17% de instruções, com checksums iguais.
+- Capítulo tolerante: o rastro acrescenta 12 bytes por nó ou trecho de texto. O
+  tempo dele não foi medido sozinho; o gate de `document/build-tolerant` o cobre.
+- Só com posição antiga: a releitura. Leitura inteira com ela, 463 M de
+  instruções, contra 254 M hoje e 182 M no port sem consertos.
+
+### Recomendação
+
+Fazer as duas partes. A primeira é barata, permanente e evita repetir este
+problema. A segunda leva de ~47% para ~100% as posições certas em livro estragado
+na única atualização que precisa dela. **Se o usuário achar 17 KB demais por um
+caso que não apareceu em 7.856 capítulos, a primeira sozinha é uma saída
+honesta:** as posições antigas andam uma vez, com aviso, e nunca mais.
 
 ### Para não repetir o problema
 
-- Um teste congela as árvores da coleção por versão: mudar uma delas falha até
-  alguém subir `treeVersion` e guardar as regras anteriores.
+- Um teste congela as árvores da coleção: mudar uma delas só passa com a
+  mudança registrada no CHANGELOG.
 - Outro fixa as árvores dos capítulos bem formados, que nunca mudam.
-- Antes de uma terceira versão, rever se ainda vale carregar a primeira.
+- Um terceiro relê posições com `src` depois de cada mudança de regra.
 
 ## Limites contra arquivo hostil
 
@@ -232,6 +373,11 @@ O capítulo é entrada não confiável.
   `<!x`×n, `<?x `×n e `</p `×n.
 - No protótipo, 14 entradas desse tipo com 4× o tamanho levaram de 2,2× a 5,7× o
   tempo. Foi uma corrida só, com a máquina ocupada: indica, não prova.
+- **Memória:** o `XmlTokenizer` guarda hoje 8 bytes por caractere, mais a lista
+  do percurso, quando o doctype tem subconjunto. Um capítulo de 64 MB chegava a
+  +1.856 MiB. O PR 2 guarda uma posição a cada 64 unidades de trabalho: +34 MiB
+  no mesmo caso e +139 MiB no pior achado, com os mesmos tokens em 400 mil
+  doctypes sorteados.
 - A reabertura cria nós: o teto de 8 limita o crescimento, e o teto de nós do
   capítulo continua valendo.
 - Nada recursivo no leitor nem na política. Entidades de DTD e DTD externa
@@ -248,7 +394,7 @@ O capítulo é entrada não confiável.
 | troca, tabela de entidades em `Map` const | 3.544.720 | 125.296 |
 | troca, tabela compactada | 3.525.632 | 144.384 |
 | compactada + consertos (sem o PR 6) | 3.533.728 | 136.288 |
-| compactada + consertos + tradução | 3.550.384 | 119.632 |
+| compactada + consertos + posições (protótipo) | 3.553.664 | 116.352 |
 
 Usar a tabela compactada **(decisão minha)**: 19 KB a menos, montada no primeiro
 uso de uma entidade incomum (315 µs em JIT, uma corrida; falta medir em AOT). As
@@ -271,17 +417,18 @@ PR 4 acrescenta um benchmark de tabela e formatação quebradas.
 |---|---|---|
 | 1 | coleção, cópia congelada do leitor atual e diferencial | não, só testes |
 | 2 | troca do leitor; `xml` vira dependência de teste; teto do `size` volta | só o texto do erro |
-| 3 | tags e atributos tolerantes | só malformados |
-| 4 | estrutura | só malformados |
-| 5 | formatação reaberta | só malformados |
+| 3 | tags e atributos tolerantes | só malformados e `text/html` |
+| 4 | estrutura | só malformados e `text/html` |
+| 5 | formatação reaberta | só malformados e `text/html` |
 | 6 | UTF-16 sem BOM e `<meta charset>` | só nesses |
-| P | posições: marca, regras antigas, tradução, docs | só posições de malformados |
+| P | posições: `src`, tradução das antigas, docs | só posições desses capítulos |
 | 7 | opcional: um preparo só para container e capítulos | não pode: afeta `galley-cf1` |
 
 - A ordem é 1 → 2 → 3 → 4 → 5 → P; o 6 entra a qualquer momento depois do 2.
 - O **PR P é acréscimo meu** à divisão aprovada **(decisão minha)**. Desde o
   PR 3, as regras antigas ficam no código atrás de uma opção interna, sem quem a
   use, para o P não precisar ressuscitá-las.
+- As posições não seguram os PRs 1 e 2, que não mudam árvore.
 - 3 a 6 e P saem na mesma versão: as árvores mudam uma vez só.
 - Cada PR deixa a `main` publicável **se** nenhum lançamento sair entre o 3 e o
   P. Um conserto urgente nesse intervalo sai de um ramo a partir da última tag.
@@ -290,7 +437,8 @@ PR 4 acrescenta um benchmark de tabela e formatação quebradas.
 
 CHANGELOG em inglês; `reading-position.md` e `stability.md` nos dois idiomas;
 guia de migração da 0.3 para a 0.4 com o caso do formato próprio. Ao fim do
-PR 2, `docs/PENDENCIAS.md` e a nota do pana (o limiar passa de 10 para 0 se a
+PR 2, o aviso da tabela de entidades em `third_party_notices.dart` e no `NOTICE`
+(WHATWG, BSD 3-Clause no que entra em código), `docs/PENDENCIAS.md` e a nota do pana (o limiar passa de 10 para 0 se a
 medição confirmar).
 
 ## Fora do escopo
@@ -301,7 +449,7 @@ entidades de DTD; traduzir posições entre edições diferentes do livro.
 
 ## Em aberto
 
-1. Confirmar o desenho das posições: a API nova (`treeVersion`) e os 16,6 KB.
+1. O usuário escolher: as duas partes das posições (recomendado) ou só a `src`.
+   E confirmar o prazo de 12 meses.
 2. Frequência de capítulos malformados em livros reais.
 3. Medir em aparelho o primeiro uso da tabela compactada e a releitura.
-4. Licença do `entities.json` da WHATWG, fonte da tabela: conferir no PR 2.
