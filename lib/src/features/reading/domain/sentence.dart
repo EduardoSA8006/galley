@@ -444,9 +444,11 @@ final class SpeechScanner {
 ///
 /// Só recua de dentro de uma palavra, e só sobre letras, marcas e dígitos de escritas com espaço entre
 /// palavras (latino, grego, cirílico, árabe, hebraico), parando em branco,
-/// pontuação ou `\n`, com teto de 32 unidades. Em Han, Kana, Hangul e
-/// tailandês (sem espaço entre palavras) começa no próprio caractere: o
-/// recuo nunca vai ao início do parágrafo. Não depende da geometria.
+/// pontuação ou `\n`, com teto de 32 unidades. Hífen e apóstrofo entre duas
+/// letras ou dígitos são da palavra (`guarda-chuva`, `d'água`). Em Han,
+/// Kana, Hangul e tailandês (sem espaço entre palavras) começa no próprio
+/// caractere: o recuo nunca vai ao início do parágrafo. Não depende da
+/// geometria.
 @internal
 int speechStartOffset(String text, int offset) {
   RangeError.checkValueInInterval(offset, 0, text.length, 'offset');
@@ -460,16 +462,29 @@ int speechStartOffset(String text, int offset) {
   // Fora de uma palavra (branco, pontuação, fim) ou em escrita sem
   // espaço: começa ali mesmo.
   if (o >= text.length) return o;
-  final here = text.codeUnitAt(o);
-  if (_isUnspaced(_codePointAt(text, o)) || !_isSpacedWordUnit(here)) {
-    return o;
-  }
+  if (_isUnspaced(_codePointAt(text, o)) || !_isInWord(text, o)) return o;
   final floor = o - 32 < 0 ? 0 : o - 32;
   var b = o;
-  while (b > floor && _isSpacedWordUnit(text.codeUnitAt(b - 1))) {
+  while (b > floor && _isInWord(text, b - 1)) {
     b--;
   }
   return b;
+}
+
+/// A unidade [i] é de uma palavra: letra, marca ou dígito, ou o hífen ou
+/// apóstrofo entre dois deles.
+bool _isInWord(String text, int i) {
+  final c = text.codeUnitAt(i);
+  if (_isSpacedWordUnit(c)) return true;
+  return (c == 0x2D || // -
+          c == 0x27 || // '
+          c == 0x2019 || // ’
+          c == 0x2010 || // hífen
+          c == 0x2011) && // hífen que não quebra
+      i > 0 &&
+      i + 1 < text.length &&
+      _isSpacedWordUnit(text.codeUnitAt(i - 1)) &&
+      _isSpacedWordUnit(text.codeUnitAt(i + 1));
 }
 
 bool _isHigh(int c) => c >= 0xD800 && c <= 0xDBFF;
