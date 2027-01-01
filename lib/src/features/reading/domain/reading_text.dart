@@ -490,7 +490,10 @@ final class NoteContext {
 ///   uma chamada reconhecida (do mesmo documento ou de
 ///   [NoteContext.incoming]);
 /// - `noteRef` para a chamada semântica ou com texto curto
-///   ([isNoteRefText]) em sobrescrito ([callIsSuperscript]);
+///   ([isNoteRefText]) em sobrescrito ([callIsSuperscript]) e, com [notes],
+///   para a que a heurística do popup reconhece no mesmo documento, com
+///   texto antes dela no bloco (o número que abre a linha de um sumário não
+///   é chamada);
 /// - `noteBody` para elemento com marca de nota ([hasNoteMark]) que fica
 ///   no fluxo e, com [notes], para os blocos ([extractNote]) das notas que
 ///   a classificação do popup ([targetSignals]) reconhece: as dos links
@@ -565,6 +568,7 @@ List<({int start, int end, TextRole role})> _roles(
   // do mesmo documento, as chamadas recebidas (`caminho\0id`) e os blocos
   // de nota já marcados.
   final callIds = <String>{};
+  final calls = <int>{};
   final incomingCalls = <String>{};
   if (notes != null) {
     final bodies = <int>{};
@@ -613,6 +617,10 @@ List<({int start, int end, TextRole role})> _roles(
       );
       if (signals.detection == null) continue;
       callIds.addAll(call.callIds);
+      if (signals.detection == NoteDetection.heuristic &&
+          _hasTextBefore(tree, a)) {
+        calls.add(a);
+      }
       // Alvo com marca: o elemento marcado já é `noteBody` (abaixo).
       if (!signals.semanticTarget) addBody(target, call.callIds);
     }
@@ -671,6 +679,7 @@ List<({int start, int end, TextRole role})> _roles(
         isBacklinkSubtree(tree, a)) {
       role = TextRole.backlink;
     } else if (entry.semanticRef ||
+        calls.contains(a) ||
         (internal &&
             isNoteRefText(textContentOf(tree, a)) &&
             callIsSuperscript(tree, styled, a))) {
@@ -743,9 +752,12 @@ bool _isCallBackTo(
       }
     }
   }
-  if (!link) return false;
-  final block = noteBlockOf(tree, target);
-  for (var n = block + 1; n < target; n++) {
+  return link && _hasTextBefore(tree, target);
+}
+
+/// `true` se há texto antes de [node] no bloco dele ([noteBlockOf]).
+bool _hasTextBefore(DocumentTree tree, int node) {
+  for (var n = noteBlockOf(tree, node) + 1; n < node; n++) {
     if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).trim().isNotEmpty) {
       return true;
     }

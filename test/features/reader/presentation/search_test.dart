@@ -690,6 +690,32 @@ void main() {
       }
     });
 
+    test(
+      'chamada sem sobrescrito: a busca a atravessa, como as outras',
+      () async {
+        final h = await _openPlain(
+          await readerBook(
+            chapters: 1,
+            body: (_) =>
+                '<p>O rio secou<a id="r1" href="#n1">[1]</a> ontem.</p>'
+                '<p>Meio.</p>'
+                '<p id="n1"><a href="#r1">[1]</a> A nota do rio.</p>',
+          ),
+        );
+        final (hits, _) = await _all(h.controller.search('secou ontem'));
+        final hit = hits.single;
+        expect(
+          hit.excerpt.substring(hit.matchStart, hit.matchEnd),
+          'secou[1] ontem',
+        );
+        // O corpo da nota continua buscável.
+        expect(
+          (await _all(h.controller.search('nota do rio'))).$1,
+          hasLength(1),
+        );
+      },
+    );
+
     test('sem highlightAll: searchHits fica vazio', () async {
       final h = await _openPlain(await _wordBook());
       await _all(h.controller.search('palavra'));

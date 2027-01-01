@@ -453,6 +453,86 @@ void main() {
       });
     });
 
+    group('chamada sem sobrescrito', () {
+      const fim = '<p>Outro texto qualquer.</p>';
+      ReadingText text(String body) => _build(body, notes: true).text;
+
+      test('com link de volta na nota é noteRef', () {
+        final t = text(
+          '<p>O rio secou<a id="r1" href="#n1">[1]</a> ontem.</p>$fim'
+          '<div id="n1"><p><a href="#r1">[1]</a> A nota do rio.</p></div>',
+        );
+        expect(_rolesText(t, TextRole.noteRef), ['[1]']);
+        expect(_rolesText(t, TextRole.backlink), ['[1]']);
+        expect(_rolesText(t, TextRole.noteBody), ['[1] A nota do rio.']);
+        expect(_rolesText(t, TextRole.link), isEmpty);
+      });
+
+      test('chamada e número da nota apontam um para o outro', () {
+        final t = text(
+          '<p>O rio secou<a id="r1" href="#n1">1</a> ontem.</p>$fim'
+          '<p><a id="n1" href="#r1">1</a> A nota do rio.</p>',
+        );
+        expect(_rolesText(t, TextRole.noteRef), ['1']);
+        expect(_rolesText(t, TextRole.backlink), ['1']);
+      });
+
+      test('não é nota: segue link', () {
+        for (final (name, body, label) in [
+          (
+            'bibliografia sem volta',
+            '<p>Como diz<a id="r1" href="#b1">[1]</a> o autor.</p>$fim'
+                '<p id="b1">[1] Autor, Obra.</p>',
+            '[1]',
+          ),
+          (
+            'palavra',
+            '<p>Veja <a id="r1" href="#n1">aqui</a> o resto.</p>$fim'
+                '<p id="n1">O resto. <a href="#r1">voltar</a></p>',
+            'aqui',
+          ),
+          (
+            'sumário que aponta para o título, com volta',
+            '<p>Capítulo <a id="r1" href="#c1">1</a></p>$fim'
+                '<h2 id="c1"><a href="#r1">Um</a></h2><p>Texto.</p>',
+            '1',
+          ),
+          (
+            'número que abre a linha do sumário, com volta',
+            '<p>Sumário</p>'
+                '<p><a id="r1" href="#c1">1</a> O começo</p>$fim'
+                '<p id="c1"><a href="#r1">Um</a></p><p>Texto.</p>',
+            '1',
+          ),
+        ]) {
+          final t = text(body);
+          expect(_rolesText(t, TextRole.noteRef), isEmpty, reason: name);
+          expect(_rolesText(t, TextRole.link), contains(label), reason: name);
+        }
+      });
+
+      test('alvo da navegação segue link', () {
+        final matched = matchSource(
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+          '<p>Parte <a id="r1" href="#c1">1</a></p>$fim'
+          '<p id="c1"><a href="#r1">Um</a></p></body></html>',
+          defaultSheet: true,
+        );
+        final t = buildReadingText(
+          _spine,
+          matched.tree,
+          restyleChecked(matched, ReaderPreferences.none),
+          linkPass(matched.tree, path: matched.path),
+          notes: NoteContext(
+            path: matched.path,
+            isNavTarget: (_, id) => id == 'c1',
+          ),
+        );
+        expect(_rolesText(t, TextRole.noteRef), isEmpty);
+        expect(_rolesText(t, TextRole.link), contains('1'));
+      });
+    });
+
     test('textBetween entre capítulos → ArgumentError', () {
       final t = _build('<p>a</p>').text;
       expect(

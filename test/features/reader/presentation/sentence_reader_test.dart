@@ -178,6 +178,38 @@ void main() {
     expect(await reader.next(), isNull);
   });
 
+  test('chamada de nota sem sobrescrito: pulada, salvo com '
+      'skipNotes: false; a bibliografia é lida', () async {
+    final h = await _open(
+      await readerBook(
+        chapters: 1,
+        body: (_) =>
+            '<p>O rio secou<a id="r1" href="#n1">[1]</a> ontem.</p>'
+            '<p>Como diz o autor<a href="#b2">[2]</a> do livro.</p>'
+            '<div id="n1"><p><a href="#r1">[1]</a> A nota do rio.</p></div>'
+            '<p id="b2">Autor, Obra.</p>',
+      ),
+    );
+    Future<List<String>> read(SpeechOptions options) async => [
+      for (final s in await _drain(
+        await h.controller.sentencesFrom(
+          const DocumentPosition(0, 0, 0),
+          options: options,
+        ),
+      ))
+        s.text,
+    ];
+    expect(await read(const SpeechOptions()), [
+      'O rio secou ontem.',
+      'Como diz o autor[2] do livro.',
+      'Autor, Obra.',
+    ]);
+    expect(
+      (await read(const SpeechOptions(skipNotes: false))).first,
+      'O rio secou[1] ontem.',
+    );
+  });
+
   test('opções: notas lidas com skipNotes: false', () async {
     final book = await readerBook(
       chapters: 1,

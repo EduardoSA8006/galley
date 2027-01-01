@@ -7,6 +7,7 @@
 * Fixed a saved position opening at the wrong place in a book that lists the same file more than once in its reading order: `open` and `goTo` went to the first occurrence, not to the one that was saved.
 * Fixed an uncaught `ArgumentError` after opening a book with nothing in its reading order. The reader is ready and empty, as with a book with no visible content.
 * Fixed an anchor (`resolveAnchor`, `resolveAnchors`) made in a file that the book lists more than once in its reading order resolving to the first occurrence, as `relocated`. It now resolves to the one where it was made, as `exact`.
+* Fixed speech reading a note number that is not superscript ("The river dried up[1] yesterday"), when the note is in the same file and links back to it. Search also matches across it now, as with the other note numbers: `dried up yesterday` finds that text, and `up[1]` no longer does.
 
 ## 0.3.0
 
