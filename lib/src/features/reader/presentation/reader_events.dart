@@ -227,7 +227,10 @@ final class NoteTapped extends ReaderEvent {
       'fromTable: $fromTable)';
 }
 
-/// A tap on an internal link that is not a note.
+/// A tap on an internal link that is not a note call.
+///
+/// This includes the number of a note that leads back to the text, with the
+/// place of the call as the [target].
 final class InternalLinkTapped extends ReaderEvent {
   /// Creates the event.
   const InternalLinkTapped({

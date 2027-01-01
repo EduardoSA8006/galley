@@ -248,7 +248,7 @@ final subscription = controller.events.listen((event) {
 
 - `HighlightTapped`: the `ids` of every highlight under the tap, topmost first, and an `anchorRect` for a menu.
 - `NoteTapped`: a note call, with the `ReaderNote`.
-- `InternalLinkTapped`: a link to another place in the book; call `goTo` if you want to follow it.
+- `InternalLinkTapped`: a link to another place in the book; call `goTo` if you want to follow it. The number of a note that leads back to the text also arrives this way.
 - `ExternalLinkTapped`: a link out of the book.
 
 Events that come from inside an open note have `fromNote: true`, and those from an enlarged table (see [Reading](reading.md#tables)) have `fromTable: true`. A tap while a selection is active only clears the selection.
