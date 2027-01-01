@@ -1393,10 +1393,9 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 
 **Pendências novas**
 - **Chamada sem sobrescrito para nota em outro arquivo é lida:** no mesmo
-  arquivo, o TTS e a busca já pulam a que a heurística do popup reconhece. Com
-  a nota em outro arquivo, o texto do capítulo é montado sem o documento do
-  alvo, e faltam o link de volta e o tamanho da nota. Também é lida a chamada
-  curta sem sobrescrito nem marca cujo alvo é que tem a marca de nota.
+  arquivo, o TTS e a busca já pulam a que a classificação do popup
+  reconhece. Com a nota em outro arquivo, o texto do capítulo é montado sem o
+  documento do alvo, e faltam a marca, o link de volta e o tamanho da nota.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
   um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
   final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes

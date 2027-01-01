@@ -511,6 +511,36 @@ void main() {
         }
       });
 
+      test('alvo com marca de nota, sem link de volta: noteRef se o texto é '
+          'curto', () {
+        for (final mark in [
+          'epub:type="footnote"',
+          'epub:type="endnote"',
+          'role="doc-footnote"',
+        ]) {
+          final t = text(
+            '<p>O rio secou<a href="#n1">[1]</a> ontem, e '
+            '<a href="#n1">a nota conta por quê</a>.</p>$fim'
+            '<div $mark id="n1"><p>A nota do rio.</p></div>',
+          );
+          expect(_rolesText(t, TextRole.noteRef), ['[1]'], reason: mark);
+          expect(_rolesText(t, TextRole.link), [
+            'a nota conta por quê',
+          ], reason: mark);
+        }
+        // Sem texto antes no bloco, e sem marca nem link de volta.
+        for (final body in [
+          '<p><a href="#n1">1</a> O rio</p>$fim'
+              '<div epub:type="endnote" id="n1"><p>A nota do rio.</p></div>',
+          '<p>O rio<a href="#n1">1</a></p>$fim'
+              '<div id="n1"><p>A nota do rio.</p></div>',
+        ]) {
+          final t = text(body);
+          expect(_rolesText(t, TextRole.noteRef), isEmpty, reason: body);
+          expect(_rolesText(t, TextRole.link), ['1'], reason: body);
+        }
+      });
+
       test('alvo da navegação segue link', () {
         final matched = matchSource(
           '<html xmlns="http://www.w3.org/1999/xhtml"><body>'

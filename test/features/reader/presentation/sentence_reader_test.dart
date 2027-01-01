@@ -210,6 +210,28 @@ void main() {
     );
   });
 
+  test('chamada curta para nota marcada, sem marca nem sobrescrito: a fala a '
+      'pula e a busca a atravessa', () async {
+    final h = await _open(
+      await readerBook(
+        chapters: 1,
+        body: (_) =>
+            '<p>O rio secou<a href="#n1">[1]</a> ontem.</p>'
+            '<p>Veja <a href="#n1">a nota do rio</a>.</p>'
+            '<aside epub:type="footnote" id="n1"><p>Choveu pouco.</p></aside>',
+      ),
+    );
+    final reader = await h.controller.sentencesFrom(
+      const DocumentPosition(0, 0, 0),
+    );
+    expect(
+      [for (final s in await _drain(reader)) s.text],
+      ['O rio secou ontem.', 'Veja a nota do rio.'],
+    );
+    final hits = await h.controller.search('secou ontem').results.toList();
+    expect(hits, hasLength(1));
+  });
+
   test('opções: notas lidas com skipNotes: false', () async {
     final book = await readerBook(
       chapters: 1,

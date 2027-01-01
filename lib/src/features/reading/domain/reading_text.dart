@@ -491,9 +491,9 @@ final class NoteContext {
 ///   [NoteContext.incoming]);
 /// - `noteRef` para a chamada semântica ou com texto curto
 ///   ([isNoteRefText]) em sobrescrito ([callIsSuperscript]) e, com [notes],
-///   para a que a heurística do popup reconhece no mesmo documento, com
-///   texto antes dela no bloco (o número que abre a linha de um sumário não
-///   é chamada);
+///   para a de texto curto que a classificação do popup reconhece no mesmo
+///   documento, com texto antes dela no bloco (o número que abre a linha de
+///   um sumário não é chamada);
 /// - `noteBody` para elemento com marca de nota ([hasNoteMark]) que fica
 ///   no fluxo e, com [notes], para os blocos ([extractNote]) das notas que
 ///   a classificação do popup ([targetSignals]) reconhece: as dos links
@@ -617,10 +617,7 @@ List<({int start, int end, TextRole role})> _roles(
       );
       if (signals.detection == null) continue;
       callIds.addAll(call.callIds);
-      if (signals.detection == NoteDetection.heuristic &&
-          _hasTextBefore(tree, a)) {
-        calls.add(a);
-      }
+      if (call.shortText && _hasTextBefore(tree, a)) calls.add(a);
       // Alvo com marca: o elemento marcado já é `noteBody` (abaixo).
       if (!signals.semanticTarget) addBody(target, call.callIds);
     }
