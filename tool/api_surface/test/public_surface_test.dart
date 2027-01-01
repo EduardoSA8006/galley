@@ -7,11 +7,12 @@
 // - nenhum elemento exportado é anotado `@internal`/`@visibleForTesting`;
 // - todo tipo que aparece numa assinatura pública (construtores, campos,
 //   getters, métodos, parâmetros, supertipos) é exportado ou vem de `dart:`,
-//   `package:flutter` ou `package:meta`. Membros anotados `@internal` ou
+//   `package:flutter` (e o `package:listen`, que ele reexporta) ou
+//   `package:meta`. Membros anotados `@internal` ou
 //   `@visibleForTesting` não são API e ficam de fora da conferência.
 //
 // Resolve pelo `package_config.json` do pacote raiz (exige `flutter pub get`
-// na raiz antes); roda só no job 3.47.5 do CI.
+// na raiz antes); roda só no job `flutter-fixo` do CI.
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
@@ -107,8 +108,9 @@ const _forbidden = <String>{
 bool _allowedExternal(Uri uri) =>
     uri.scheme == 'dart' ||
     (uri.scheme == 'package' &&
-        (uri.pathSegments.first == 'flutter' ||
-            uri.pathSegments.first == 'meta'));
+        // `listen`: desde o 3.50, `ChangeNotifier`, `Listenable` e
+        // `ValueListenable` moram nele, e o `foundation.dart` os reexporta.
+        const {'flutter', 'listen', 'meta'}.contains(uri.pathSegments.first));
 
 bool _hidden(Element e) {
   final m = e.metadata;
