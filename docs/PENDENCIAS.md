@@ -2697,9 +2697,6 @@ ruby e sem chamada) já entraram.
 - **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
   guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
   invalidação provada por teste.
-- **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
-  (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
-  vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 

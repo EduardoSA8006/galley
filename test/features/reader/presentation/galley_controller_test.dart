@@ -1884,6 +1884,48 @@ void main() {
       },
     );
 
+    for (final mode in ReadingMode.values) {
+      test(
+        '${mode.name}: spine vazio → pronto, vazio, sem erro solto',
+        () async {
+          final h = ControllerHarness(layout: GalleyLayout(mode: mode));
+          addTearDown(h.close);
+          void expectEmpty() {
+            expect(h.state.status, isA<ReaderReady>());
+            expect(h.state.page, isNull);
+            expect(h.state.estimatedTotalPages, 0);
+            expect(h.state.isFirstPage && h.state.isLastPage, isTrue);
+            expect(h.state.isRepaginating, isFalse);
+            expect(h.currentPage, isNull);
+          }
+
+          await h.openReady(
+            await _spineBook([]),
+            at: const DocumentPosition(2, 3, 1),
+          );
+          await h.drain();
+          expectEmpty();
+          // Mexer no leitor vazio também não solta erro.
+          await h.run(h.controller.next);
+          await h.run(h.controller.previous);
+          await h.run(() => h.controller.goTo(const DocumentPosition(1, 0, 0)));
+          h.controller.preferences = const ReaderPreferences(
+            fontSize: Preference(2),
+          );
+          await h.drain();
+          h.controller.engineAttach(600, 800);
+          await h.drain();
+          expectEmpty();
+          expect(h.pageChanges, isEmpty);
+          // O mesmo controller abre outro livro depois.
+          await h.openReady(await _spineBook([0, 1]));
+          await h.drain();
+          expect(h.state.page, 1);
+          expect(h.state.estimatedTotalPages, greaterThan(1));
+        },
+      );
+    }
+
     test('capítulo de 0 páginas no meio: next atravessa', () async {
       final book = await _book(
         chapters: 3,

@@ -5,6 +5,7 @@
 * Fixed the page number going past the total ("page 71 of 24") for a moment after a smaller font, or any other change that lays the book out again. Until the new page is on screen, `estimatedTotalPages` and `progress` stay those of the page shown, and `layoutComplete` stays `false`.
 * Fixed speech starting in the middle of a word with a hyphen or an apostrophe (`mother-in-law`, `don't`) when it starts from a position inside it. It now starts at the beginning of the whole word.
 * Fixed a saved position opening at the wrong place in a book that lists the same file more than once in its reading order: `open` and `goTo` went to the first occurrence, not to the one that was saved.
+* Fixed an uncaught `ArgumentError` after opening a book with nothing in its reading order. The reader is ready and empty, as with a book with no visible content.
 
 ## 0.3.0
 
