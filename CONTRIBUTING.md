@@ -15,11 +15,11 @@ flutter pub get
 ```sh
 flutter test --exclude-tags heavy,golden,timing   # everyday run
 flutter test --tags heavy                         # slow tests
-flutter test --tags golden                        # Linux only, Flutter 3.47.5
+flutter test --tags golden                        # Linux only, Flutter 3.50.4
 flutter test --tags timing                        # scroll smoothness harness
 ```
 
-Golden images are only stable on Linux with Flutter 3.47.5; do not regenerate them elsewhere.
+Golden images are only stable on Linux with Flutter 3.50.4; do not regenerate them elsewhere.
 
 Before sending a pull request, also run:
 
@@ -30,7 +30,7 @@ dart format --output=none --set-exit-if-changed .
 
 ## Public API surface
 
-`tool/api_surface` guards the public API. It only runs on Flutter 3.47.5. If your change alters the public API on purpose, update the `CHANGELOG.md` in the same pull request.
+`tool/api_surface` guards the public API. CI runs it only on Flutter 3.50.4. If your change alters the public API on purpose, update the `CHANGELOG.md` in the same pull request.
 
 ## Benchmarks and gates
 

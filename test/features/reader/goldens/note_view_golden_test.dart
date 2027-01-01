@@ -4,7 +4,7 @@
 // (spec §8.5): o fragmento sai do worker com o estilo do capítulo e é
 // pintado pelo mesmo `GalleyPage` das páginas.
 //
-// Gerado e conferido só no Linux com o Flutter 3.47.5 (como os do pintor).
+// Gerado e conferido só no Linux com o Flutter 3.50.4 (como os do pintor).
 // Para regerar, conferindo a imagem a olho:
 //
 //   flutter test --tags golden --update-goldens \

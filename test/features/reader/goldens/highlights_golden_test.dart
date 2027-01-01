@@ -3,7 +3,7 @@
 // `<img>` — na ordem do `RenderGalleyPage`: fundo da página → fundos das
 // marcações → `Picture` da página → sublinhados.
 //
-// Gerados e conferidos só no Linux com o Flutter 3.47.5 (como os do
+// Gerados e conferidos só no Linux com o Flutter 3.50.4 (como os do
 // pintor). Para regerar, conferindo cada imagem a olho:
 //
 //   flutter test --tags golden --update-goldens \

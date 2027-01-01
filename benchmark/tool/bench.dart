@@ -61,7 +61,7 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 /// - `size`: compila os apps de `benchmark/size/` (release, split por ABI,
 ///   arm64) com e sem o Galley e mede a diferença do conteúdo do
 ///   `libapp.so` (`.rodata` + `.text`; APK e brotli informativos). Aceita
-///   `--out` (BMF). Sai com 1 se passar de 3,5 MiB e com 70 se a compilação
+///   `--out` (BMF). Sai com 1 se passar de 3.600 KiB e com 70 se a compilação
 ///   ou a leitura falha.
 ///
 /// - `wide`: robustez no corpus amplo do Project Gutenberg

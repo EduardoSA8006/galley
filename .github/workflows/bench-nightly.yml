@@ -31,8 +31,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.13.4).
-  FLUTTER_VERSION: '3.47.5'
+  # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.14.4).
+  FLUTTER_VERSION: '3.50.4'
 
 jobs:
   # Instruções do head (histórico da main) e, se a tag existir, a regressão
@@ -320,7 +320,8 @@ jobs:
           retention-days: 30
 
   # Bytes que o Galley acrescenta ao libapp.so (.rodata + .text) do APK
-  # release arm64, com teto de 3,5 MiB (~2,87 MiB na 0.3.0). O arquivo APK
+  # release arm64, com teto de 3.600 KiB (a 0.3.0 tem 3.591 KiB no Flutter
+  # 3.50.4). O arquivo APK
   # (anda em degraus de 64 KiB) e o download estimado (libapp.so em brotli)
   # entram no BMF só como informativos. Ver benchmark/README.md, "O modo
   # `size`".

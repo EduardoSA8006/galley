@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Última estável com número fixo: goldens, superfície da API e integração.
+  # A mesma dos `bench-*.yml`; sobe num PR próprio a cada estável nova
+  # (benchmark/README.md, "Trocar o Flutter do CI").
+  FLUTTER_VERSION: '3.50.4'
+
 jobs:
   analyze-test:
     runs-on: ubuntu-latest
@@ -35,11 +41,6 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
       - run: flutter test --exclude-tags heavy,golden,timing
-      # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
-      # versões do Flutter, então só na versão em que foram gerados.
-      - name: Goldens (só no 3.47.5)
-        if: matrix.name == '3.47.5'
-        run: flutter test --tags golden
       # O exemplo é o único consumidor real da API pública: os testes de
       # widget dele (example/test) não são alcançados pelo `flutter test` da
       # raiz.
@@ -49,15 +50,6 @@ jobs:
           flutter pub get
           flutter analyze --fatal-infos
           flutter test
-      # Superfície da API pública (analyzer): pacote próprio, para o
-      # analyzer não entrar na resolução do pacote raiz; usa o
-      # package_config da raiz (`flutter pub get` acima).
-      - name: Teste de superfície da API pública (só no 3.47.5)
-        if: matrix.name == '3.47.5'
-        working-directory: tool/api_surface
-        run: |
-          dart pub get
-          dart test
       - name: Analisar e testar o pacote de benchmark
         working-directory: benchmark
         run: |
@@ -80,6 +72,35 @@ jobs:
         run: |
           dart pub get
           dart analyze --fatal-infos
+          dart test
+
+  # O que depende da versão exata do Flutter e por isso não roda na matriz
+  # acima: os goldens e a superfície da API, na estável fixada.
+  flutter-fixo:
+    name: goldens e API (Flutter fixo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
+      # versões do Flutter, então só na versão em que foram gerados.
+      - name: Goldens
+        run: flutter test --tags golden
+      # Superfície da API pública (analyzer): pacote próprio, para o
+      # analyzer não entrar na resolução do pacote raiz; usa o
+      # package_config da raiz (`flutter pub get` acima).
+      - name: Teste de superfície da API pública
+        working-directory: tool/api_surface
+        run: |
+          dart pub get
           dart test
 
   # Prontidão para o pub.dev: o `dry-run` do publish e a pontuação do pana.
@@ -233,7 +254,7 @@ jobs:
           persist-credentials: false
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
-          flutter-version: '3.47.5'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - run: flutter pub get
 
@@ -336,8 +357,8 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
             !~/.gradle/caches/modules-2/*.lock
-          key: gradle-android-flutter-3.47.5-${{ hashFiles('example/pubspec.lock', 'example/android/**/*.gradle.kts', 'example/android/gradle.properties', 'example/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-android-flutter-3.47.5-
+          key: gradle-android-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('example/pubspec.lock', 'example/android/**/*.gradle.kts', 'example/android/gradle.properties', 'example/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-android-flutter-${{ env.FLUTTER_VERSION }}-
       - name: Pré-aquecer o build Android (com novas tentativas)
         if: matrix.platform == 'android'
         run: |

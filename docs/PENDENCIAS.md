@@ -56,7 +56,8 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **Contorno do crash do compilador AOT** (`benchmark/bin/bench_runner.dart`, laço `for` no lugar de
   `where(...).length`): o Dart 3.14.0 (Flutter 3.50.1) quebra no `linearscan.cc` com closure capturando
   variável atribuída num `try` cujo `catch` aguarda um `Future<Never>` (dart-lang/sdk#64917, corrigido
-  no 3.14.1). Remover quando o Flutter estável trouxer Dart ≥ 3.14.1.
+  no 3.14.1). O Flutter fixo do CI (3.50.4) já traz o 3.14.4, mas o job da versão mínima também compila
+  o `bench_runner` (`runner_test.dart`), no Dart 3.13.4. Remover quando a mínima trouxer Dart ≥ 3.14.1.
 
 - **Remover o contorno do hífen (SP5)** — linha hifenizada remontada como `Paragraph` próprio com `-` e
   justificada por `wordSpacing`: o Flutter 3.50 desenha o hífen do U+00AD sem contar a largura (estoura a
@@ -1836,9 +1837,7 @@ Pendências da branch `chore/beta-0.1.0` (spec
   marcações… < 50 ms" e `block_layout` "3.000 listas" falham com carga alta e
   passam isolados (mesma família do `description_text` "200 KiB", acima).
   Afrouxar os tetos ou levar as medidas para o benchmark.
-- **`tool/api_surface`:** `public_surface_test` só passa no Flutter 3.47.5
-  (`ChangeNotifier`/`ValueListenable` no 3.50.1); a CI roda o passo só no
-  3.47.5. Unificar a resolução de `lib/galley.dart` entre
+- **`tool/api_surface`:** unificar a resolução de `lib/galley.dart` entre
   `public_surface_test.dart` e `support/public_docs.dart` (duplicada de
   propósito na beta, ruling A6).
 - **`integration (android)` e a rede (2026-12-18):** o cache do Gradle e o
@@ -2832,14 +2831,14 @@ quebraria. Ficam de fora, por raros:
 
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
-- **Primeira tarefa depois da 0.3.0: Flutter do CI** (aprovado em
-  2026-12-28). Desempenho, goldens, API pública e integração passam do 3.47.5
-  para a última estável, com número fixo (hoje a 3.50.4), num PR próprio a
-  cada estável nova. Os testes principais seguem na mínima e na última
-  estável. Cuidar de: base nova das medições, goldens que mudarem,
-  `public_surface_test` no 3.50, chave do cache do Gradle, e a mínima do
-  `pubspec.yaml` (3.47.0), que não é a testada (3.47.5). Atualizar também o
-  Flutter local.
+- **Flutter do CI, a cada estável nova:** desempenho, goldens, API pública e
+  integração usam a última estável com número fixo (3.50.4 desde 2027-01-01),
+  trocada num PR próprio (passos em `benchmark/README.md`, "Trocar o Flutter
+  do CI"). Os testes principais seguem na mínima e na última estável. Em
+  aberto: a mínima do `pubspec.yaml` (3.47.0) não é a testada (3.47.5);
+  atualizar o Flutter local; e a integração (Android, iOS e desktop) já não
+  compila na mínima: um plugin, AGP ou Gradle incompatível só com ela passa
+  sem aviso, porque ali só rodam a análise e os testes de widget.
 
 - **CI e testes, depois da 0.3.0** (medido em 2026-12-28 nos PRs #179 e #180):
   33 jobs somam 240 min; o PR leva 37 a 51 min de relógio, e o job mais longo,
@@ -2859,7 +2858,10 @@ quebraria. Ficam de fora, por raros:
     sozinho só o caso reprovado, noutra máquina, e reprovar se acusar de novo.
   - **Tamanho do pacote no limite do teto:** em 2026-12-28 o `size` do
     `bench-nightly` deu 3,490 MiB (`.rodata` + `.text`) para um teto de
-    3,5 MiB: folga de 10 KB, que uma correção da 0.3.x pode passar. Medir o que
+    3,5 MiB: folga de 10 KB, que uma correção da 0.3.x pode passar. No Flutter
+    3.50.4 o mesmo código dá 3.677.248 B, e o teto subiu 16 KiB (3.686.400) só até
+    o `package:xml` sair: aí volta a 3.670.016. Com os lotes 1 e 2 da 0.4
+    (#188 e #189) são 3.683.376 B: folga de 3 KB. Medir o que
     cresceu desde a 0.2.5 antes de somar código; tirar o `package:xml` dos
     capítulos, na 0.4, deve ajudar, a confirmar.
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,

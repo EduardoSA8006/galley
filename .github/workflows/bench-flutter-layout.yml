@@ -27,8 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.13.4).
-  FLUTTER_VERSION: '3.47.5'
+  # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.14.4).
+  FLUTTER_VERSION: '3.50.4'
 
 jobs:
   flutter-layout:

@@ -7,11 +7,12 @@
 // - nenhum elemento exportado é anotado `@internal`/`@visibleForTesting`;
 // - todo tipo que aparece numa assinatura pública (construtores, campos,
 //   getters, métodos, parâmetros, supertipos) é exportado ou vem de `dart:`,
-//   `package:flutter` ou `package:meta`. Membros anotados `@internal` ou
+//   `package:flutter` (e o `package:listen`, que ele reexporta) ou
+//   `package:meta`. Membros anotados `@internal` ou
 //   `@visibleForTesting` não são API e ficam de fora da conferência.
 //
 // Resolve pelo `package_config.json` do pacote raiz (exige `flutter pub get`
-// na raiz antes); roda só no job 3.47.5 do CI.
+// na raiz antes); roda só no job `flutter-fixo` do CI.
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
@@ -103,12 +104,24 @@ const _forbidden = <String>{
   'pageGeometryOf',
 };
 
-/// Bibliotecas de fora do pacote cujos tipos podem aparecer na API.
-bool _allowedExternal(Uri uri) =>
+/// O que o `foundation.dart` reexporta do `package:listen`, onde estes tipos
+/// moram desde o 3.50. Só eles: o resto do pacote não chega ao app.
+const _listenExports = {
+  'ChangeNotifier',
+  'Listenable',
+  'ValueListenable',
+  'ValueNotifier',
+};
+
+/// Tipos de fora do pacote que podem aparecer na API.
+bool _allowedExternal(Uri uri, String? name) =>
     uri.scheme == 'dart' ||
     (uri.scheme == 'package' &&
-        (uri.pathSegments.first == 'flutter' ||
-            uri.pathSegments.first == 'meta'));
+        switch (uri.pathSegments.first) {
+          'flutter' || 'meta' => true,
+          'listen' => _listenExports.contains(name),
+          _ => false,
+        });
 
 bool _hidden(Element e) {
   final m = e.metadata;
@@ -463,7 +476,7 @@ void main() {
       if (e is TypeParameterElement) return true;
       if (exportedElements.contains(e)) return true;
       final uri = e.library?.uri;
-      return uri != null && _allowedExternal(uri);
+      return uri != null && _allowedExternal(uri, e.name);
     }
 
     void checkType(DartType? t, String where) {

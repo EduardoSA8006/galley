@@ -2,9 +2,9 @@
 // `BookPaginator` real (medidor real, fontes de `test/fixtures/fonts/`),
 // com os parágrafos de pintura montados e gravadas por `paintPage`.
 //
-// Gerados e conferidos só no Linux com o Flutter 3.47.5 (a entrada
-// `3.47.5` do CI; a rasterização de texto muda entre versões e sistemas).
-// Para regerar (no Linux, Flutter 3.47.5), conferindo cada imagem a olho:
+// Gerados e conferidos só no Linux com o Flutter 3.50.4 (o job
+// `flutter-fixo` do CI; a rasterização de texto muda entre versões e sistemas).
+// Para regerar (no Linux, Flutter 3.50.4), conferindo cada imagem a olho:
 //
 //   flutter test --tags golden --update-goldens test/features/reader/goldens/
 @Tags(['golden'])
