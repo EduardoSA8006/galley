@@ -23,6 +23,7 @@ import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/windows_1252_encode.dart';
 import '../../../support/worker_faults.dart';
@@ -679,6 +680,66 @@ void _resolverTests() {
       );
       expect(r.status, AnchorStatus.relocated);
       expect(h.source.matchQuotesCalls.single.keys, [2]);
+    });
+
+    test('arquivo repetido no spine: a dica é o item da âncora', () async {
+      const item = 'media-type="application/xhtml+xml"';
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          readerChapterPath(0): readerChapter('<p>$_unique</p>'),
+          readerChapterPath(1): readerChapter('<p>Outro capítulo.</p>'),
+          'OEBPS/content.opf': opf3(
+            manifest:
+                '<item id="c0" href="ch0.xhtml" $item/>'
+                '<item id="c1" href="ch1.xhtml" $item/>',
+            spine: [
+              for (final i in [0, 1, 1, 1, 0]) '<itemref idref="c$i"/>',
+            ].join(),
+          ),
+        }),
+      );
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(book);
+      for (final spine in [0, 4]) {
+        final saved = await _anchorOf(h, spine, _unique);
+        final r = await _resolve(h, saved);
+        expect(r.status, AnchorStatus.exact, reason: 'item $spine');
+        expect(r.start, saved.start);
+        expect(r.end, saved.end);
+        // Sem posições, só com as dicas.
+        final quote = await _resolve(
+          h,
+          TextAnchor.fromQuote(
+            saved.quote,
+            href: saved.href,
+            spineIndex: spine,
+          ),
+        );
+        expect(quote.start!.spineIndex, spine);
+      }
+      // O índice de outro arquivo, ou nenhum: a primeira vez do `href`.
+      for (final spine in [1, null]) {
+        final r = await _resolve(
+          h,
+          TextAnchor.fromQuote(
+            TextQuote(_unique),
+            href: readerChapterPath(0),
+            spineIndex: spine,
+          ),
+        );
+        expect(r.start!.spineIndex, 0, reason: 'índice $spine');
+      }
+      // `href` que não é do livro: vale o índice.
+      final renamed = await _resolve(
+        h,
+        TextAnchor.fromQuote(
+          TextQuote(_unique),
+          href: 'OEBPS/renomeado.xhtml',
+          spineIndex: 4,
+        ),
+      );
+      expect(renamed.start!.spineIndex, 4);
     });
 
     test('critério de aceite: prefixo de 160 + positionAfter(start, 400) '

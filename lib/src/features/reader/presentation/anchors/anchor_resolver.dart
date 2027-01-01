@@ -8,7 +8,9 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:meta/meta.dart';
@@ -26,17 +28,18 @@ final class _Pending {
   final int? hint;
 }
 
-/// O capítulo da dica de [anchor]: o índice do `href` em [spineHrefs], se
-/// achado; senão o `spineIndex`, se está no intervalo; senão `null`.
+/// O capítulo da dica de [anchor]: o do `href` em [spineHrefs], se achado
+/// ([spineIndexOf]: com o arquivo repetido no spine, o do `spineIndex`);
+/// senão o `spineIndex`, se está no intervalo; senão `null`.
 int? _hintOf(TextAnchor anchor, List<String> spineHrefs) {
-  final href = anchor.href;
-  if (href != null) {
-    final i = spineHrefs.indexOf(href);
-    if (i >= 0) return i;
-  }
-  final spine = anchor.spineIndex;
-  if (spine != null && spine >= 0 && spine < spineHrefs.length) return spine;
-  return null;
+  final hint = DocumentPosition(
+    anchor.spineIndex ?? -1,
+    0,
+    0,
+    href: anchor.href,
+  );
+  return spineIndexOf(hint, spineHrefs) ??
+      spineIndexOf(hint.withHref(null), spineHrefs);
 }
 
 /// Os capítulos da etapa [stage] (0 = A, 1 = B) de uma âncora com dica

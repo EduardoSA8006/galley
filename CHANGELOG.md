@@ -6,6 +6,7 @@
 * Fixed speech starting in the middle of a word with a hyphen or an apostrophe (`mother-in-law`, `don't`) when it starts from a position inside it. It now starts at the beginning of the whole word, or at the part on the current page when the word is split between two pages.
 * Fixed a saved position opening at the wrong place in a book that lists the same file more than once in its reading order: `open` and `goTo` went to the first occurrence, not to the one that was saved.
 * Fixed an uncaught `ArgumentError` after opening a book with nothing in its reading order. The reader is ready and empty, as with a book with no visible content.
+* Fixed an anchor (`resolveAnchor`, `resolveAnchors`) made in a file that the book lists more than once in its reading order resolving to the first occurrence, as `relocated`. It now resolves to the one where it was made, as `exact`.
 
 ## 0.3.0
 
