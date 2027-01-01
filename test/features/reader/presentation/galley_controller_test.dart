@@ -31,6 +31,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
@@ -55,6 +56,25 @@ Future<EpubBook> _book({
   linesPerChapter: lines,
   css: css,
   body: body,
+);
+
+/// Livro de dois arquivos (60 linhas cada) com os itens [spine], em ordem:
+/// um arquivo pode repetir, e o spine pode ser vazio.
+Future<EpubBook> _spineBook(List<int> spine) => EpubBook.fromBytes(
+  buildEpub({
+    readerStylePath: kRigCss,
+    for (var i = 0; i < 2; i++)
+      readerChapterPath(i): readerChapter('<p>${wordsForLines(60)}</p>'),
+    'OEBPS/content.opf': opf3(
+      manifest:
+          '<item id="css" href="style.css" media-type="text/css"/>'
+          '<item id="c0" href="ch0.xhtml" '
+          'media-type="application/xhtml+xml"/>'
+          '<item id="c1" href="ch1.xhtml" '
+          'media-type="application/xhtml+xml"/>',
+      spine: [for (final i in spine) '<itemref idref="c$i"/>'].join(),
+    ),
+  }),
 );
 
 ControllerHarness _harness({
@@ -1833,6 +1853,36 @@ void main() {
       await h.drain();
       expect(h.engine.paintContext.fallbackBackground, _dark.background);
     });
+
+    test(
+      'arquivo repetido no spine: open e goTo voltam ao item salvo',
+      () async {
+        final book = await _spineBook([0, 1, 0]);
+        final h = _harness();
+        await h.openReady(book);
+        await h.run(() => h.controller.goToSpine(2));
+        await h.run(h.controller.next);
+        final saved = h.state.resumePosition!;
+        expect(saved.spineIndex, 2);
+        expect(saved.node + saved.offset, greaterThan(0));
+
+        final again = _harness();
+        await again.openReady(book, at: saved);
+        await again.drain();
+        expect(again.state.resumePosition, saved);
+        expect(again.currentPage!.spine, 2);
+        expect(again.state.page, h.state.page);
+
+        await again.run(() => again.controller.goToSpine(0));
+        await again.run(() => again.controller.goTo(saved));
+        expect(again.state.resumePosition, saved);
+        expect(again.currentPage!.spine, 2);
+        expect(
+          again.diagnostics(DiagnosticCodes.readerPositionMismatch),
+          isEmpty,
+        );
+      },
+    );
 
     test('capítulo de 0 páginas no meio: next atravessa', () async {
       final book = await _book(

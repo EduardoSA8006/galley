@@ -2697,10 +2697,6 @@ ruby e sem chamada) já entraram.
 - **Somas acumuladas por capítulo**: cada `progressOf` soma os capítulos, sem
   guardar nada. Só vale guardar se uma medição de listas longas pedir, com a
   invalidação provada por teste.
-- **`goTo` e `open` com o mesmo arquivo duas vezes no spine**:
-  `resolveSavedPosition` procura o `href` com `indexOf` e volta à primeira
-  ocorrência, mesmo com o índice da segunda. `spineIndexOf` já prefere o
-  índice da posição; falta usá-lo lá.
 - **Livro com spine vazio**: a fatia do agendador lança `ArgumentError`
   (`MemoryWindow._anchorChapter`, `clamp(0, -1)`); o leitor fica pronto e
   vazio, mas o erro sobe a cada fatia. Já era assim antes da #39.
