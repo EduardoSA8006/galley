@@ -1400,14 +1400,20 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Chamada sem sobrescrito, erros conhecidos da forma:** "ver nota [3]" e
   "注3" são pulados; a francesa ("innocence 6") e a que vem depois de número e
   ponto ("em 1628.1") são lidas.
-- **Quem é a nota, na dúvida (`noteSideOf`):** se chamada e nota abrem o
-  parágrafo (ou ficam no meio, ou no fim) e nenhuma tem `id` no bloco nem
-  `class` de nota, a fala lê as duas, e o número da nota ainda abre o popup
-  com o texto. O rótulo antes do número é uma palavra só, com espaço: "Nota do
-  autor 1" e "注1" contam como texto. No corpus público, 6 notas são lidas.
+- **Quem é a nota (`opensBlock`, tabela em `notes.dart`):** só o lugar dos dois
+  números separa a nota do texto, e a dúvida custa uma leitura a mais. Limites:
+  - Nota sem marca nem `class` e com o número no fim ou no meio ("A nota. [1]",
+    "Nota do autor 1:", "注1"), ou chamada que abre o parágrafo: a fala lê a
+    nota, que antes era pulada, e o número da nota ainda abre o popup com o
+    texto.
+  - Chamada que abre o parágrafo, ou está sozinha num `p` ou numa célula, com o
+    número da nota depois de texto: é o espelho exato de uma nota antes do
+    texto. A chamada perde o popup, e a fala cala o parágrafo dela.
+  - Notas num parágrafo só, separadas por `<br/>`: a partir da segunda, o
+    número ainda abre o popup com o texto.
 - **Nota de vários parágrafos sem marca:** o popup e a fala tomam só o bloco
   do alvo (o primeiro `p` de um `<div class="footnote">`); o resto só aparece
-  saltando para a nota. No corpus público, 633 das 8.393 notas do popup.
+  saltando para a nota. No corpus público, 633 das 8.395 notas do popup.
 - **Nota que começa por "1." com o número como link de volta:** o popup mostra
   ". Texto": `extractNote` tira o link, não o ponto. No corpus público, 812.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
