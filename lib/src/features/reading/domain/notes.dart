@@ -226,6 +226,42 @@ bool isSemanticNoteRef(DocumentTree tree, int a) {
   return false;
 }
 
+/// `true` se há texto antes de [node] no bloco dele ([noteBlockOf]).
+bool hasTextBefore(DocumentTree tree, int node) {
+  // O caso comum, sem procurar o bloco: texto logo antes, com ou sem um
+  // `<sup>` em volta de [node].
+  var el = node;
+  var previous = tree.previousSiblingOf(el);
+  if (previous < 0) {
+    el = tree.parentOf(el);
+    if (_isElement(tree, el) && _isHtml(tree, el, const {'sup'})) {
+      previous = tree.previousSiblingOf(el);
+    }
+  }
+  if (previous >= 0 && _isInkText(tree, previous)) return true;
+  return _hasTextIn(tree, noteBlockOf(tree, node) + 1, node);
+}
+
+/// `true` se há texto em `[start, end)`.
+bool _hasTextIn(DocumentTree tree, int start, int end) {
+  for (var n = start; n < end; n++) {
+    if (_isInkText(tree, n)) return true;
+  }
+  return false;
+}
+
+/// `true` se [n] é um nó de texto não-branco (sem copiar o texto: roda em
+/// todo link).
+bool _isInkText(DocumentTree tree, int n) {
+  if (tree.kindOf(n) != NodeKind.text) return false;
+  final text = tree.text;
+  final end = tree.textEndOf(n);
+  for (var i = tree.textStartOf(n); i < end; i++) {
+    if (!_isRegExpSpace(text.codeUnitAt(i))) return true;
+  }
+  return false;
+}
+
 /// Os `id`s que identificam a chamada [call]: o dela, os dos ancestrais
 /// até o bloco (`<sup id="r1"><a>`) e os dos descendentes.
 List<String> callIdsOf(DocumentTree tree, int call) {
@@ -247,6 +283,8 @@ List<String> callIdsOf(DocumentTree tree, int call) {
 /// O `id` principal da chamada [call] (o primeiro de [callIdsOf]), ou
 /// `null`.
 String? callIdOf(DocumentTree tree, int call) {
+  final own = tree.idOf(call);
+  if (own != null) return own;
   final ids = callIdsOf(tree, call);
   return ids.isEmpty ? null : ids.first;
 }
@@ -612,6 +650,7 @@ final class NoteSignals {
     required this.backlink,
     required this.smallTarget,
     required this.noteClass,
+    required this.ambiguous,
   });
 
   /// A chamada tem `noteref`/`doc-noteref` ([isSemanticNoteRef]).
@@ -631,14 +670,20 @@ final class NoteSignals {
   /// forte).
   final bool backlink;
 
-  /// O bloco do alvo é pequeno, não é título, não é o início do capítulo
-  /// nem alvo da navegação; obrigatório na heurística.
+  /// O bloco do alvo é pequeno, não é título, não é o início do capítulo,
+  /// nem alvo da navegação, nem o texto da própria chamada (o link é o
+  /// número que abre a nota); obrigatório na heurística.
   final bool smallTarget;
 
   /// `class` com `note` (inclui `footnote`/`endnote`) na chamada ou no
   /// alvo. Sinal fraco, registrado mas sem peso na decisão até a
   /// calibração no corpus.
   final bool noteClass;
+
+  /// A chamada sem marca e o número do alvo apontam um para o outro, e a
+  /// posição não diz qual é a nota: os dois abrem o bloco deles, ou nenhum.
+  /// Não pesa na decisão; a fala não pula o alvo.
+  final bool ambiguous;
 
   /// A decisão: semântica se há marca; heurística se o texto é curto, o
   /// alvo é pequeno e há ao menos um sinal forte; senão `null`.
@@ -662,6 +707,7 @@ final class NoteCallSignals {
     required this.semanticRef,
     required this.shortText,
     required this.superscript,
+    required this.textBefore,
   }) : callIds = List.unmodifiable(callIds);
 
   /// Caminho no zip do documento da chamada.
@@ -678,6 +724,11 @@ final class NoteCallSignals {
 
   /// A chamada está em sobrescrito ([NoteSignals.superscript]).
   final bool superscript;
+
+  /// Há texto antes da chamada no bloco dela ([hasTextBefore]): é o que a
+  /// separa do número que abre a nota, quando uma aponta para a outra. Só é
+  /// conferido com [shortText], algum id e sem [semanticRef] (senão, `true`).
+  final bool textBefore;
 }
 
 /// Os sinais da chamada [callElement] (em [callTree], do documento
@@ -689,16 +740,26 @@ NoteCallSignals callSignals(
   required String path,
   required bool superscript,
   int maxRefChars = kNoteMaxRefChars,
-}) => NoteCallSignals(
-  path: path,
-  callIds: callIdsOf(callTree, callElement),
-  semanticRef: isSemanticNoteRef(callTree, callElement),
-  shortText: isNoteRefText(
+}) {
+  final callIds = callIdsOf(callTree, callElement);
+  final semanticRef = isSemanticNoteRef(callTree, callElement);
+  final shortText = isNoteRefText(
     textContentOf(callTree, callElement),
     maxChars: maxRefChars,
-  ),
-  superscript: superscript,
-);
+  );
+  return NoteCallSignals(
+    path: path,
+    callIds: callIds,
+    semanticRef: semanticRef,
+    shortText: shortText,
+    superscript: superscript,
+    textBefore:
+        semanticRef ||
+        !shortText ||
+        callIds.isEmpty ||
+        hasTextBefore(callTree, callElement),
+  );
+}
 
 /// Os sinais de nota da chamada [call] para o alvo [targetElement] (em
 /// [targetTree]).
@@ -723,6 +784,9 @@ NoteSignals targetSignals(
   final callIds = call.callIds;
 
   var backlink = false;
+  // O alvo é o texto da chamada, e [call] o número que abre a nota.
+  var reversed = false;
+  var ambiguous = false;
   if (callIds.isNotEmpty) {
     final as = targetTree.elementsNamed(Namespaces.xhtml, 'a');
     for (var i = _lowerBound(as, block); i < as.length; i++) {
@@ -734,12 +798,24 @@ NoteSignals targetSignals(
       if (fragment == null || !callIds.contains(fragment)) continue;
       if (sameDocument || href.indexOf('#') > 0) {
         backlink = true;
+        if (call.semanticRef) break;
+        final textBefore =
+            _hasTextIn(targetTree, block + 1, a) &&
+            hasTextBefore(targetTree, a);
+        // Texto antes só da chamada, ou a seta de volta: é uma nota.
+        if ((!call.textBefore || textBefore) &&
+            !isBacklinkSubtree(targetTree, a) &&
+            isNoteRefText(textContentOf(targetTree, a))) {
+          reversed = !call.textBefore && textBefore;
+          ambiguous = call.textBefore == textBefore;
+        }
         break;
       }
     }
   }
 
   final smallTarget =
+      !reversed &&
       !targetIsNavTarget &&
       !_isHtml(targetTree, block, _headingNames) &&
       _collapsedLengthAtMost(targetTree, block, blockEnd, maxTargetChars) &&
@@ -755,6 +831,7 @@ NoteSignals targetSignals(
     noteClass:
         _hasNoteClass(targetTree, targetElement) ||
         _hasNoteClass(targetTree, block),
+    ambiguous: ambiguous,
   );
 }
 
@@ -885,6 +962,7 @@ NoteSignals noteSignals({
     backlink: target.backlink,
     smallTarget: target.smallTarget,
     noteClass: true,
+    ambiguous: target.ambiguous,
   );
 }
 

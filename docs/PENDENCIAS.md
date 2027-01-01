@@ -1404,9 +1404,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   0.4):** `callIdsOf` (`notes.dart`) não olha o irmão, o link de volta não casa,
   e nem o popup a reconhece. São 1.491 das 1.524 "[n]" ainda lidas no corpus
   público (medição da revisão do lote 2).
-- **Nota antes da chamada, com as duas se apontando (lote 3 da 0.4):** o
-  parágrafo de texto da chamada vira `noteBody`, e a fala o pula inteiro. É
-  anterior ao lote 2.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
   um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
   final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes

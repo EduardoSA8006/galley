@@ -477,6 +477,40 @@ void main() {
         expect(_rolesText(t, TextRole.backlink), ['1']);
       });
 
+      test('nota antes da chamada, uma apontando para a outra: só a nota é '
+          'corpo', () {
+        for (final (open, close) in [('', ''), ('<sup>', '</sup>')]) {
+          final t = text(
+            '<h2>Título</h2>'
+            '<p>$open<a id="n1" href="#r1">[1]</a>$close A nota do rio.</p>'
+            '$fim'
+            '<p>O rio secou$open<a id="r1" href="#n1">[1]</a>$close ontem.</p>',
+          );
+          expect(_rolesText(t, TextRole.noteBody), ['[1] A nota do rio.']);
+          expect(_rolesText(t, TextRole.noteRef), ['[1]']);
+          expect(_rolesText(t, TextRole.backlink), ['[1]']);
+        }
+      });
+
+      test('na dúvida entre a nota e o texto da chamada, nada é corpo', () {
+        const um = '<a id="n1" href="#r1">[1]</a>';
+        const dois = '<a id="r1" href="#n1">[1]</a>';
+        for (final (a, b) in [
+          // Os dois abrem o bloco, ou nenhum abre.
+          ('$um O rio.', '$dois A nota.'),
+          ('Nota $um: o rio.', 'O rio secou$dois ontem.'),
+        ]) {
+          final t = text('<h2>Título</h2><p>$a</p>$fim<p>$b</p>');
+          expect(_rolesText(t, TextRole.noteBody), isEmpty, reason: a);
+        }
+        // A `class` de nota no alvo desfaz a dúvida.
+        final t = text(
+          '<h2>Título</h2><p>$dois O rio.</p>$fim'
+          '<p class="footnote">$um A nota.</p>',
+        );
+        expect(_rolesText(t, TextRole.noteBody), ['[1] A nota.']);
+      });
+
       test('não é nota: segue link', () {
         for (final (name, body, label) in [
           (

@@ -573,7 +573,12 @@ List<({int start, int end, TextRole role})> _roles(
   final incomingCalls = <String>{};
   if (notes != null) {
     final bodies = <int>{};
-    void addBody(int target, List<String> ids) {
+    void addBody(NoteSignals signals, int target, List<String> ids) {
+      // Alvo com marca: o elemento marcado já é `noteBody` (abaixo). Na
+      // dúvida entre a nota e o texto da chamada, nada é calado.
+      if (signals.semanticTarget || (signals.ambiguous && !signals.noteClass)) {
+        return;
+      }
       if (!bodies.add(noteBlockOf(tree, target))) return;
       final note = extractNote(
         tree,
@@ -620,11 +625,10 @@ List<({int start, int end, TextRole role})> _roles(
       callIds.addAll(call.callIds);
       if (!call.superscript &&
           _looksLikeCall(text, a, entry.subtreeEnd, short: call.shortText) &&
-          _hasTextBefore(tree, a)) {
+          hasTextBefore(tree, a)) {
         calls.add(a);
       }
-      // Alvo com marca: o elemento marcado já é `noteBody` (abaixo).
-      if (!signals.semanticTarget) addBody(target, call.callIds);
+      addBody(signals, target, call.callIds);
     }
     for (final MapEntry(key: id, value: calls) in notes.incoming.entries) {
       final target = tree.elementById(id);
@@ -649,7 +653,7 @@ List<({int start, int end, TextRole role})> _roles(
         for (final c in call.callIds) {
           incomingCalls.add('${call.path}\u0000$c');
         }
-        if (!signals.semanticTarget) addBody(target, call.callIds);
+        addBody(signals, target, call.callIds);
       }
     }
   }
@@ -754,7 +758,7 @@ bool _isCallBackTo(
       }
     }
   }
-  return link && _hasTextBefore(tree, target);
+  return link && hasTextBefore(tree, target);
 }
 
 final RegExp _bracketedCall = RegExp(r'^(\[[^\[\]()]+\]|\([^\[\]()]+\))$');
@@ -796,16 +800,6 @@ bool _looksLikeCall(
   // Com o espaço de antes dentro do link, não está colado.
   return _bareCall.hasMatch(link.trimRight()) &&
       _callAnchor.hasMatch(text.text.substring(from < 4 ? 0 : from - 4, from));
-}
-
-/// `true` se há texto antes de [node] no bloco dele ([noteBlockOf]).
-bool _hasTextBefore(DocumentTree tree, int node) {
-  for (var n = noteBlockOf(tree, node) + 1; n < node; n++) {
-    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).trim().isNotEmpty) {
-      return true;
-    }
-  }
-  return false;
 }
 
 bool _isCollapsible(int c) =>

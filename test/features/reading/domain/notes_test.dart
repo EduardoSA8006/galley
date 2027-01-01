@@ -247,6 +247,27 @@ void main() {
     });
   });
 
+  group('chamada e nota que apontam uma para a outra', () {
+    Future<NotesBook> book() => notesBook({
+      'cap1.xhtml':
+          '<h1>Um</h1><p>O rio<sup><a id="r1" href="#n1">1</a></sup> secou'
+          '<a id="r2" href="#n2">2</a>.</p>'
+          '<p><sup><a id="n1" href="#r1">1</a></sup> Nota um.</p>'
+          '<p>Nota dois. <a id="n2" href="#r2">↩</a></p>',
+    }, epub2: true);
+
+    test('o número que abre a nota não é chamada do texto', () async {
+      final b = await book();
+      for (final sup in [false, true]) {
+        NoteDetection? classify(String call, String target) =>
+            _classify(b, callId: call, targetId: target, superscript: sup);
+        expect(classify('r1', 'n1'), NoteDetection.heuristic);
+        expect(classify('n1', 'r1'), isNull);
+        expect(classify('r2', 'n2'), NoteDetection.heuristic);
+      }
+    });
+  });
+
   group('classifyNote', () {
     test(
       'regressão: a mesma classificação e os mesmos sinais nas fixtures',
