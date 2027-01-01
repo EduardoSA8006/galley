@@ -1381,9 +1381,9 @@ class GalleyController extends ChangeNotifier
   /// The first sentence starts at the beginning of the word at [position] (in
   /// CJK text, at the character itself; in a word with hyphens or apostrophes
   /// split between two pages, at the part on the page of [position]), and the
-  /// reader continues across chapters to the end of the book. [options] says what to skip (by default,
-  /// note calls and note bodies and ruby annotations; back links are never
-  /// read).
+  /// reader continues across chapters to the end of the book. [options] says
+  /// what to skip (by default, note calls and note bodies and ruby
+  /// annotations; back links are never read).
   ///
   /// - [position] in a chapter outside the spine: fails with
   ///   [InvalidPositionException].
