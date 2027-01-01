@@ -3704,7 +3704,12 @@ final class ReaderSession {
     final visible = _visiblePosition();
     final count = _paginator.chapterCount;
     final spine = count > 0 ? visible.spineIndex.clamp(0, count - 1) : null;
-    final complete = !_paused && _paginator.complete;
+    final current = _current;
+    // Até a página da paginação nova chegar, a da tela é a antiga: os números
+    // publicados seguem os dela, todos juntos.
+    final stale =
+        _paused || (current != null && current.generation != _generation);
+    final complete = !stale && _paginator.complete;
     var state = _state.copyWith(
       status: _status,
       position: _started ? visible : null,
@@ -3712,12 +3717,12 @@ final class ReaderSession {
       // (pedido, virada, rolagem); as repaginações a preservam.
       resumePosition: _started ? _anchor : null,
       clearResumePosition: !_started,
-      estimatedTotalPages: _paused
+      estimatedTotalPages: stale
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,
       layoutComplete: complete,
       pageIsEstimate: !complete,
-      progress: _paused
+      progress: stale
           ? _state.progress
           : (_started ? _paginator.progressOf(visible) : 0),
       isRepaginating: _repaginating,
@@ -3728,7 +3733,6 @@ final class ReaderSession {
         state = state.copyWith(chapter: chapterOf(spine));
       }
     }
-    final current = _current;
     if (_empty && _status is ReaderReady) {
       return state.copyWith(
         clearPage: true,
@@ -3737,9 +3741,7 @@ final class ReaderSession {
         isLastPage: true,
       );
     }
-    if (_paused || current == null || current.generation != _generation) {
-      return state;
-    }
+    if (stale || current == null) return state;
     final n = _globalOf(current);
     if (n == null) return state;
     final last = _view.isEmpty ? current : _view.last;

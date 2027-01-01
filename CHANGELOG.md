@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed the page number going past the total ("page 71 of 24") for a moment after a smaller font, or any other change that lays the book out again. Until the new page is on screen, `estimatedTotalPages` and `progress` stay those of the page shown, and `layoutComplete` stays `false`.
+
 ## 0.3.0
 
 What readers will notice most:

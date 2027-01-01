@@ -1957,6 +1957,65 @@ void main() {
     });
   });
 
+  group('números publicados durante a repaginação', () {
+    for (final mode in ReadingMode.values) {
+      test('${mode.name}: com a página antiga na tela, total, progresso e '
+          'estimativa são os dela', () async {
+        final h = ControllerHarness(layout: GalleyLayout(mode: mode));
+        addTearDown(h.close);
+        await h.openReady(await _book(chapters: 6, lines: 400));
+        await h.run(() => h.controller.goToSpine(5));
+        await h.run(h.controller.next);
+        await h.run(h.controller.next);
+        final before = h.state;
+        expect(before.layoutComplete, isTrue);
+        expect(before.page, greaterThan(before.estimatedTotalPages ~/ 2));
+
+        for (final size in [0.5, 1.0]) {
+          final old = h.state;
+          final generation = h.currentPage!.generation;
+          // Conferidos depois: o controller engole o erro de um ouvinte.
+          final waiting = <ReaderState>[];
+          final all = <ReaderState>[];
+          void collect() {
+            all.add(h.state);
+            if (h.currentPage!.generation == generation) waiting.add(h.state);
+          }
+
+          h.controller.addListener(collect);
+          h.controller.preferences = ReaderPreferences(
+            fontSize: Preference(size),
+          );
+          await h.drain();
+          h.controller.removeListener(collect);
+          for (final s in all) {
+            expect(s.page, lessThanOrEqualTo(s.estimatedTotalPages));
+          }
+          expect(waiting, isNotEmpty, reason: 'fonte $size');
+          for (final s in waiting) {
+            expect(s.page, old.page);
+            expect(s.estimatedTotalPages, old.estimatedTotalPages);
+            expect(s.progress, old.progress);
+            expect(s.layoutComplete, isFalse);
+            expect(s.pageIsEstimate, isTrue);
+          }
+          // Com a página nova, os números são os da paginação nova.
+          expect(h.currentPage!.generation, isNot(generation));
+          expect(h.state.layoutComplete, isTrue);
+          expect(h.state.pageIsEstimate, isFalse);
+          expect(
+            h.state.estimatedTotalPages,
+            readerPaginatorOf(h.controller)!.index.length,
+          );
+          expect(h.state.estimatedTotalPages, isNot(old.estimatedTotalPages));
+          expect(h.state.progress, h.controller.progressOf(h.state.position!));
+        }
+        // Ida e volta: os mesmos números do começo.
+        expect(h.state.estimatedTotalPages, before.estimatedTotalPages);
+      });
+    }
+  });
+
   group('#37: layoutComplete publicado', () {
     /// Capítulos curtos (3 parágrafos de uma linha): o último capítulo
     /// termina numa fatia sem página nova.
