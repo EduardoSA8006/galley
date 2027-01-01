@@ -3705,8 +3705,8 @@ final class ReaderSession {
     final count = _paginator.chapterCount;
     final spine = count > 0 ? visible.spineIndex.clamp(0, count - 1) : null;
     final current = _current;
-    // Até a página da paginação nova chegar, a da tela é a antiga: os números
-    // publicados seguem os dela, todos juntos.
+    // Até a página da paginação nova chegar, a da tela é a antiga, e o total
+    // publicado é o dela.
     final stale =
         _paused || (current != null && current.generation != _generation);
     final complete = !stale && _paginator.complete;
@@ -3722,7 +3722,9 @@ final class ReaderSession {
           : _paginator.estimatedTotalPages,
       layoutComplete: complete,
       pageIsEstimate: !complete,
-      progress: stale
+      // O progresso é o da posição, que na rolagem anda com o texto antigo. Sem
+      // a estimativa ainda, a conta recomeçaria do zero: fica o de antes.
+      progress: _paused || (stale && !_paginator.progressKnown)
           ? _state.progress
           : (_started ? _paginator.progressOf(visible) : 0),
       isRepaginating: _repaginating,

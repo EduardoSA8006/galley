@@ -2051,8 +2051,8 @@ void main() {
 
   group('números publicados durante a repaginação', () {
     for (final mode in ReadingMode.values) {
-      test('${mode.name}: com a página antiga na tela, total, progresso e '
-          'estimativa são os dela', () async {
+      test('${mode.name}: com a página antiga na tela, o total é o dela, '
+          'e o progresso, o da posição', () async {
         final h = ControllerHarness(layout: GalleyLayout(mode: mode));
         addTearDown(h.close);
         await h.openReady(await _book(chapters: 6, lines: 400));
@@ -2069,7 +2069,13 @@ void main() {
           // Conferidos depois: o controller engole o erro de um ouvinte.
           final waiting = <ReaderState>[];
           final all = <ReaderState>[];
+          final progress = <(double, double?)>[];
           void collect() {
+            final s = h.state;
+            // Na pausa do paginador não há conta a fazer: fica o de antes.
+            if (!h.engine.session!.paused) {
+              progress.add((s.progress, h.controller.progressOf(s.position!)));
+            }
             all.add(h.state);
             if (h.currentPage!.generation == generation) waiting.add(h.state);
           }
@@ -2087,9 +2093,12 @@ void main() {
           for (final s in waiting) {
             expect(s.page, old.page);
             expect(s.estimatedTotalPages, old.estimatedTotalPages);
-            expect(s.progress, old.progress);
             expect(s.layoutComplete, isFalse);
             expect(s.pageIsEstimate, isTrue);
+          }
+          expect(progress, isNotEmpty);
+          for (final (published, answer) in progress) {
+            expect(published, answer);
           }
           // Com a página nova, os números são os da paginação nova.
           expect(h.currentPage!.generation, isNot(generation));
@@ -2106,6 +2115,78 @@ void main() {
         expect(h.state.estimatedTotalPages, before.estimatedTotalPages);
       });
     }
+
+    test('rolagem: rolar o texto antigo na espera leva o progresso junto, e o '
+        'total fica', () async {
+      final h = ControllerHarness(
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      );
+      addTearDown(h.close);
+      await h.openReady(await _book(chapters: 6, lines: 400));
+      await h.run(() => h.controller.goToSpine(5));
+      final session = h.engine.session!;
+      final total = h.state.estimatedTotalPages;
+      final page = h.state.page;
+      final strip = h.currentPage!;
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(0.5),
+      );
+      await h.until(
+        () => !session.paused && session.generation != strip.generation,
+      );
+      expect(h.currentPage, strip, reason: 'a faixa antiga está na tela');
+      final before = h.state.progress;
+
+      session.followScroll(
+        const DocumentPosition(1, 0, 0),
+        PageKey(1, 0, strip.generation),
+        PageChangeOrigin.gesture,
+      );
+      expect(h.currentPage, strip);
+      expect(h.state.resumePosition, const DocumentPosition(1, 0, 0));
+      expect(h.state.chapter!.spineIndex, 1);
+      expect(h.state.progress, lessThan(before));
+      expect(h.state.progress, h.controller.progressOf(h.state.position!));
+      expect(h.state.estimatedTotalPages, total);
+      expect(h.state.page, page);
+    });
+
+    test('sem a estimativa do livro, o progresso de antes fica até a página '
+        'nova', () async {
+      final stats = Completer<void>();
+      final h = ControllerHarness(
+        wrap: (inner) => ProbeChapterSource(inner)..holdStats = stats,
+      );
+      addTearDown(h.close);
+      await h.openReady(
+        await _book(chapters: 3, lines: 400),
+        at: const DocumentPosition(1, 0, 0),
+      );
+      await h.run(h.controller.next);
+      await h.run(h.controller.next);
+      final old = h.state;
+      final generation = h.currentPage!.generation;
+      final waiting = <(double, double?)>[];
+      h.controller.addListener(() {
+        if (h.currentPage!.generation != generation) return;
+        waiting.add((
+          h.state.progress,
+          h.controller.progressOf(h.state.position!),
+        ));
+      });
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(2),
+      );
+      await h.until(() => h.currentPage!.generation != generation);
+      expect(waiting, isNotEmpty);
+      for (final (published, answer) in waiting) {
+        expect(answer, isNull, reason: 'sem estimativa não há resposta');
+        expect(published, old.progress);
+      }
+      stats.complete();
+      await h.drain();
+      expect(h.state.progress, h.controller.progressOf(h.state.position!));
+    });
   });
 
   group('#37: layoutComplete publicado', () {
