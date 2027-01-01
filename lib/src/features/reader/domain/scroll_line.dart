@@ -63,6 +63,26 @@ List<LayoutRect> scrollLineRects(
   return (top: top, height: bottom - top);
 }
 
+/// A última linha de [page], com [p] depois de todo o conteúdo dela (um
+/// `<a id>` vazio no fim do capítulo); `null` se há conteúdo depois de [p] ou
+/// se ele é de outro capítulo.
+({double top, double height})? _lineBefore(
+  PageContent page,
+  DocumentPosition p,
+) {
+  final spine = page.start.spineIndex;
+  if (p.spineIndex != spine) return null;
+  PositionSpan? last;
+  for (final s in page.positions) {
+    if (!spanShownOnPage(s, page)) continue;
+    if (p < DocumentPosition(spine, s.node, s.end)) return null;
+    if (last == null || s.rect.bottom > last.rect.bottom) last = s;
+  }
+  return last == null
+      ? null
+      : scrollLineOf(page, DocumentPosition(spine, last.node, last.start));
+}
+
 /// [p] vem antes de todo o conteúdo de [page] e é dela ([shownHere]: a faixa
 /// que mostra [p] é esta): o começo da seção (nós sem texto antes do primeiro)
 /// ou um elemento no vão entre esta faixa e a anterior. Não vale para uma
@@ -107,7 +127,8 @@ HeldLine? heldLineAt(
 }
 
 /// O pouso ([scrollLanding]) de um salto para [p] na faixa [page], a partir do
-/// topo dela: o da linha de [p] ou, sem linha, o topo da faixa. Com [p] antes
+/// topo dela: o da linha de [p] ou, sem linha, o topo da faixa. Com [p] depois
+/// de todo o conteúdo do capítulo, a última linha dele. Com [p] antes
 /// de todo o conteúdo ([leadsStrip]), também o topo da faixa, com a margem de
 /// cima; com alinhamento, a primeira linha dela. Num bloco de aviso, que não
 /// tem linhas, sempre o topo.
@@ -129,7 +150,7 @@ double scrollTargetLanding(
   final leads = leadsStrip(page, p, shownHere: shownHere);
   final line = page.unavailable || leads && alignment == 0 && held == null
       ? null
-      : scrollLineOf(page, p, lead: leads);
+      : scrollLineOf(page, p, lead: leads) ?? _lineBefore(page, p);
   if (line == null) return scrollLanding(0, insets);
   if (held != null) {
     final free = viewport - insets.top - insets.bottom;

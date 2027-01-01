@@ -9,6 +9,7 @@
 * Fixed an anchor (`resolveAnchor`, `resolveAnchors`) made in a file that the book lists more than once in its reading order resolving to the first occurrence, as `relocated`. It now resolves to the one where it was made, as `exact`.
 * Fixed speech reading a note number that is not superscript ("The river dried up[1] yesterday"), when the note is in the same file and links back to it. Search also matches across it now, as with the other note numbers: `dried up yesterday` finds that text, and `up[1]` no longer does.
 * Fixed `SearchHit.start` and `SearchHit.end` coming without the `href` of the chapter, unlike the other positions. A search result can now be saved like a bookmark. Equality does not change: positions are compared without the `href`.
+* Fixed, in scroll mode, a link to an empty anchor at the very end of a chapter (`<a id="end"></a>` with nothing after it) landing up to one screen before it. It now lands on the last line of the chapter.
 
 ## 0.3.0
 

@@ -165,6 +165,63 @@ void main() {
     expect(land(line.top - 5, 0), 5 - 10);
   });
 
+  group('pouso sem conteúdo depois do alvo', () {
+    double land(PageContent page, DocumentPosition p, {double alignment = 0}) =>
+        scrollTargetLanding(
+          page,
+          p,
+          ScrollInsets(top: 10),
+          shownHere: true,
+          place: LinePlace.aligned(alignment),
+          viewport: 624,
+          chapterTop: -10000,
+        );
+
+    test('<a id> vazio no fim do capítulo: a última linha', () {
+      final r = _layout('<p>${wordsForLines(6)}</p><p><a id="fim"></a></p>');
+      final page = r.pages.single;
+      final anchor = _at(r.tree.elementById('fim')!, 0);
+      final last = page.positions.last.rect;
+      expect(scrollLineOf(page, anchor), isNull, reason: 'o cenário');
+      expect(last.top, greaterThan(page.positions.first.rect.top));
+      expect(land(page, anchor), closeTo(last.top - 10, 1e-9));
+      expect(
+        land(page, anchor, alignment: 1),
+        closeTo(last.bottom - 624, 1e-9),
+      );
+      // O fim do capítulo, também.
+      expect(
+        land(page, _at(r.tree.nodeCount, 0)),
+        closeTo(last.top - 10, 1e-9),
+      );
+    });
+
+    test('capítulo que acaba numa tabela: a última linha dela', () {
+      final r = _layout(
+        '<p>${wordsForLines(3)}</p><table><tr><td>a</td><td>b</td></tr>'
+        '<tr><td>c</td><td>d</td></tr></table><a id="fim"></a>',
+      );
+      final page = r.pages.single;
+      final c = page.positions.firstWhere(
+        (s) => r.tree.textOf(s.node).startsWith('c'),
+      );
+      expect(
+        land(page, _at(r.tree.elementById('fim')!, 0)),
+        closeTo(c.rect.top - 10, 1e-9),
+      );
+    });
+
+    test('com conteúdo depois, ou de outro capítulo: o topo da faixa', () {
+      final r = _layout('<p>${wordsForLines(3)}</p><p>${wordsForLines(3)}</p>');
+      final page = r.pages.single;
+      // O fim do primeiro parágrafo não tem linha, mas não é o fim de tudo.
+      final end = _at(page.start.node, 1 << 20);
+      expect(scrollLineOf(page, end), isNull, reason: 'o cenário');
+      expect(land(page, end), -10);
+      expect(land(page, const DocumentPosition(_spine + 1, 0, 0)), -10);
+    });
+  });
+
   test('topo no começo do livro: a linha acima do recuo fica', () {
     final page = _layout('<p>${wordsForLines(5)}</p>').pages.single;
     final keep = _at(page.start.node, 0);

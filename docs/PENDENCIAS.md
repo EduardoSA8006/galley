@@ -2031,15 +2031,6 @@ Annotation, `@experimental`) feitos.
   aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
   que a faixa (a conta usa a altura da página).
 
-### #50
-
-- **`<a id>` vazio no fim da seção pousa no topo da última faixa:** sem
-  conteúdo depois dele no capítulo, o salto não acha linha e cai no topo da
-  última faixa. O `resumePosition` já fica no lugar pedido (#88); falta o
-  pouso. Ideia: tratar "depois de todo o conteúdo do capítulo" em
-  `_landing` (`galley_scroll_view.dart`), como o caso de antes de todo o
-  conteúdo.
-
 ### #52
 
 - **Arremesso rumo à borda de um capítulo longo:** antes das faixas parciais
