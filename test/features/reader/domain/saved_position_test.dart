@@ -105,6 +105,30 @@ void main() {
     }
   });
 
+  test('arquivo repetido no spine: o item salvo, se é dele; senão, o '
+      'primeiro com o href', () {
+    const twice = ['a.xhtml', 'b.xhtml', 'a.xhtml'];
+    for (final (saved, index) in [(2, 2), (0, 0), (1, 0), (9, 0), (-1, 0)]) {
+      final r = resolveSavedPosition(
+        DocumentPosition(saved, 9, 4, href: 'a.xhtml'),
+        twice,
+        sink: sink,
+      );
+      expect(r.position, DocumentPosition(index, 9, 4), reason: '$saved');
+      expect(r.position.href, 'a.xhtml');
+      expect(r.exact, isTrue);
+    }
+    expectMismatch(0);
+    // Nó negativo: o início do item salvo, não do primeiro.
+    final r = resolveSavedPosition(
+      const DocumentPosition(2, -1, 0, href: 'a.xhtml'),
+      twice,
+      sink: sink,
+    );
+    expect(r.position, const DocumentPosition(2, 0, 0));
+    expectMismatch(1);
+  });
+
   test('sink é opcional', () {
     expect(
       resolveSavedPosition(const DocumentPosition(5, 1, 1), spine).exact,

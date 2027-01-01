@@ -442,13 +442,18 @@ final class SpeechScanner {
 /// Onde começar a fala a partir do índice [offset] de [text] ([U 12-03],
 /// I5): o início da palavra.
 ///
-/// Só recua de dentro de uma palavra, e só sobre letras, marcas e dígitos de escritas com espaço entre
-/// palavras (latino, grego, cirílico, árabe, hebraico), parando em branco,
-/// pontuação ou `\n`, com teto de 32 unidades. Em Han, Kana, Hangul e
-/// tailandês (sem espaço entre palavras) começa no próprio caractere: o
-/// recuo nunca vai ao início do parágrafo. Não depende da geometria.
+/// Só recua de dentro de uma palavra, e só sobre letras, marcas e dígitos de
+/// escritas com espaço entre palavras (latino, grego, cirílico, árabe,
+/// hebraico), parando em branco, pontuação ou `\n`, com teto de 32 unidades.
+/// Em Han, Kana, Hangul e tailandês (sem espaço entre palavras) começa no
+/// próprio caractere: o recuo nunca vai ao início do parágrafo.
+///
+/// Hífen e apóstrofo entre duas letras ou dígitos são da palavra
+/// (`guarda-chuva`, `d'água`), mas só são atravessados se a parte antes deles
+/// começa em [limit] ou depois: o início da página, para a fala não voltar à
+/// anterior.
 @internal
-int speechStartOffset(String text, int offset) {
+int speechStartOffset(String text, int offset, {int limit = 0}) {
   RangeError.checkValueInInterval(offset, 0, text.length, 'offset');
   var o = offset;
   if (o > 0 &&
@@ -460,16 +465,42 @@ int speechStartOffset(String text, int offset) {
   // Fora de uma palavra (branco, pontuação, fim) ou em escrita sem
   // espaço: começa ali mesmo.
   if (o >= text.length) return o;
-  final here = text.codeUnitAt(o);
-  if (_isUnspaced(_codePointAt(text, o)) || !_isSpacedWordUnit(here)) {
+  final letter = _isSpacedWordUnit(text.codeUnitAt(o));
+  if (_isUnspaced(_codePointAt(text, o)) || !letter && !_isJoiner(text, o)) {
     return o;
   }
   final floor = o - 32 < 0 ? 0 : o - 32;
-  var b = o;
-  while (b > floor && _isSpacedWordUnit(text.codeUnitAt(b - 1))) {
-    b--;
+  int back(int from) {
+    var b = from;
+    while (b > floor && _isSpacedWordUnit(text.codeUnitAt(b - 1))) {
+      b--;
+    }
+    return b;
+  }
+
+  var b = letter ? back(o) : o;
+  for (var j = letter ? b - 1 : o; j > floor && _isJoiner(text, j); j = b - 1) {
+    final part = back(j);
+    if (part < limit) break;
+    b = part;
   }
   return b;
+}
+
+/// A unidade [i] liga duas partes de uma palavra: hífen (também o opcional)
+/// ou apóstrofo entre duas letras ou dígitos.
+bool _isJoiner(String text, int i) {
+  final c = text.codeUnitAt(i);
+  return (c == 0x2D || // -
+          c == 0x27 || // '
+          c == 0x2019 || // ’
+          c == 0xAD || // hífen opcional
+          c == 0x2010 || // hífen
+          c == 0x2011) && // hífen que não quebra
+      i > 0 &&
+      i + 1 < text.length &&
+      _isSpacedWordUnit(text.codeUnitAt(i - 1)) &&
+      _isSpacedWordUnit(text.codeUnitAt(i + 1));
 }
 
 bool _isHigh(int c) => c >= 0xD800 && c <= 0xDBFF;

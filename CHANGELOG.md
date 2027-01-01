@@ -1,3 +1,16 @@
+## Unreleased
+
+### Fixed
+
+* Fixed the page number going past the total ("page 71 of 24") for a moment after a smaller font, or any other change that lays the book out again. Until the new page is on screen, `estimatedTotalPages` stays the one of the page shown, and `layoutComplete` stays `false`. `progress` follows `position`; if the page estimate of the book has not arrived yet, it keeps its last value instead of dropping to 0.
+* Fixed speech starting in the middle of a word with a hyphen or an apostrophe (`mother-in-law`, `don't`) when it starts from a position inside it. It now starts at the beginning of the whole word, or at the part on the current page when the word is split between two pages.
+* Fixed a saved position opening at the wrong place in a book that lists the same file more than once in its reading order: `open` and `goTo` went to the first occurrence, not to the one that was saved.
+* Fixed an uncaught `ArgumentError` after opening a book with nothing in its reading order. The reader is ready and empty, as with a book with no visible content.
+* Fixed an anchor (`resolveAnchor`, `resolveAnchors`) made in a file that the book lists more than once in its reading order resolving to the first occurrence, as `relocated`. It now resolves to the one where it was made, as `exact`.
+* Fixed speech reading a note number that is not superscript ("The river dried up[1] yesterday"), when the note is in the same file and either has note markup (`epub:type="footnote"` and similar) or links back to the number. There must be text before the number in its paragraph, and the number must be in brackets inside the link, be a symbol such as `*` or `†`, or come right after a letter or closing punctuation. A number that stands alone is still read, as in "see note 3" or "notes 3-4". Search also matches across it now, as with the other note numbers: `dried up yesterday` finds that text, and `up[1]` no longer does.
+* Fixed `SearchHit.start` and `SearchHit.end` coming without the `href` of the chapter, unlike the other positions. A search result can now be saved like a bookmark. Equality does not change: positions are compared without the `href`.
+* Fixed, in scroll mode, a link to an empty anchor at the very end of a chapter (`<a id="end"></a>` with nothing after it) landing up to one screen before it. It now lands on the last line of the chapter.
+
 ## 0.3.0
 
 What readers will notice most:

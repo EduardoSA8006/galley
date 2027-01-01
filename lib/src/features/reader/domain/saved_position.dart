@@ -9,7 +9,9 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 
 /// Resolve [saved] contra [spineHrefs] (os hrefs do spine, em ordem).
 ///
-/// - `href` achado: usa aquele índice, com o nó e o deslocamento salvos.
+/// - `href` achado: usa aquele índice, com o nó e o deslocamento salvos. Com
+///   o mesmo arquivo mais de uma vez no spine, o índice salvo, se é um deles
+///   ([spineIndexOf]).
 /// - `href` que não existe no livro, ou índice fora do intervalo: cai no
 ///   início `(i, 0, 0)` do capítulo mais próximo (índice limitado) e reporta
 ///   um `reader.positionMismatch` em [sink]; `exact` é `false`.
@@ -43,20 +45,14 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
   }
 
   final href = saved.href;
-  int? index;
-  if (href != null) {
-    final found = spineHrefs.indexOf(href);
-    if (found >= 0) {
-      index = found;
-    } else {
-      mismatch('missing item "$href"');
-    }
-  } else if (saved.spineIndex >= 0 && saved.spineIndex < spineHrefs.length) {
-    index = saved.spineIndex;
+  final index = spineIndexOf(saved, spineHrefs);
+  if (index == null) {
+    mismatch(
+      href != null
+          ? 'missing item "$href"'
+          : 'index ${saved.spineIndex} outside the spine',
+    );
   } else {
-    mismatch('index ${saved.spineIndex} outside the spine');
-  }
-  if (index != null) {
     if (saved.node >= 0 && saved.offset >= 0) {
       return (
         position: DocumentPosition(

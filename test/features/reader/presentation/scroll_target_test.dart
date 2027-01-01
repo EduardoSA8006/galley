@@ -250,6 +250,46 @@ void main() {
       await r.close();
     });
 
+    testWidgets('<a id> vazio no fim do capítulo: a última linha dele no '
+        'topo, também com outra letra', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        body: (_) => '<p>${wordsForLines(100)}</p><p><a id="fim"></a></p>',
+      );
+      final target = DocumentPosition(
+        0,
+        r.paginator.treeOf(0)!.elementById('fim')!,
+        0,
+      );
+      // As linhas do capítulo à vista, até o alvo: só uma, a do topo.
+      void expectLastLine(String reason) {
+        expect(r.state.resumePosition, target, reason: reason);
+        final top = r.state.position!;
+        expect(top.spineIndex, 0, reason: reason);
+        final lines = {for (final l in r.c.rectsFor(top, target)) l.top};
+        expect(lines, hasLength(1), reason: reason);
+        expect(lines.single, closeTo(0, 0.5), reason: reason);
+        expect(r.blankStrips, isEmpty, reason: reason);
+      }
+
+      await r.goTo(target);
+      expectLastLine('salto');
+      await r.goTo(target);
+      expectLastLine('de novo');
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(1.3));
+      await r.settle();
+      expectLastLine('letra maior');
+      expect(r.h.settles, hasLength(1));
+      // Em páginas, a última do capítulo.
+      r.c.layout = _layout(mode: ReadingMode.singlePage);
+      await r.settle();
+      await r.goTo(const DocumentPosition(1, 0, 0));
+      await r.goTo(target);
+      expect(r.h.currentPage!.spine, 0);
+      expect(r.state.pagesLeftInChapter, 0);
+      await r.close();
+    });
+
     testWidgets('altura da tela, ida e volta', (tester) async {
       final r = await _Rig.open(tester);
       final target = await r.goToLast();
