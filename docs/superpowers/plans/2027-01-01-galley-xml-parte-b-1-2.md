@@ -14,11 +14,11 @@
 
 - Sem dependência nova nem API pública nova: `tool/api_surface` sem diferença.
 - Mesma árvore (ids, atributos, texto, `virtual`), mesmo `recovered`, mesmos diagnósticos: código, severidade, local e ordem. Só pode mudar o **texto** do erro de XML dentro da mensagem de `document.recovered` e `document.unparseable`.
-- Expectativa de teste existente que precise mudar, fora as listadas na Task 5, é divergência: parar e explicar.
+- Expectativa de teste existente que precise mudar, fora as listadas na Task 6, é divergência: parar e explicar.
 - `galley-cf1` e a abertura não mudam.
 - Nada recursivo nem estado global mutável em `core/xml`. A tabela de entidades é um `final` preguiçoso, imutável depois de montado. Tempo linear em entrada forjada.
 - Não copiar código GPL/AGPL. Não propor `xml` 7.x.
-- O port descartável (`.superpowers/release-0.4.0/xml-sonda/port.patch`, no checkout principal) serve de consulta. O código do produto é escrito de novo, com o teste antes.
+- O port descartável (`.superpowers/release-0.4.0/xml-sonda/port.patch`, no checkout principal) serve de consulta, **menos** nas regras de doctype e declaração do `_runStrict`, que estão erradas nele (Review Focus 1). O código do produto é escrito de novo, com o teste antes.
 - Gates do CI: instruções até +0,5% e checksum igual em todo benchmark; `ab` até 5%. Não usar `perf-regression-accepted`.
 - Testes locais focados: `nice -n 19 flutter test --concurrency=1 <arquivos>` ("rodar", abaixo). Suíte completa só no CI. Corrida pesada: uma por vez, com `flock` na fila do checkout principal. Nunca `pkill`.
 - Livros do corpus são só leitura e não confiáveis. Falha de teste não imprime trecho de livro nem caminho.
@@ -29,21 +29,22 @@
 
 Entradas que nenhum caso da coleção cobre; cada uma tem teste na tarefa indicada.
 
-1. Declaração ou doctype **dentro** de elemento: erro sem posição, e a linha do `document.recovered` vem do primeiro reparo (Task 5).
-2. Texto antes da raiz, segunda raiz e documento vazio, estritos e tolerantes (Task 5).
-3. CR sozinho e CRLF antes do defeito: a linha é a mesma de hoje (Task 5).
-4. SVG solto como capítulo e `image_header`, que também chamam `parseDocumentBytes` (Task 2, pelos tipos de mídia do diferencial).
-5. Entidade com dois caracteres (`&bne;`), fora do BMP (`&Afr;`), numérica inválida, e `&` sem `;` em sequência longa (Task 4).
+1. Declaração ou doctype **dentro** de elemento: o capítulo continua **bem formado**, como hoje, e a marcação é só descartada e contada. O `XmlAnnotator` do `xml` 6.6.1 valida doctype e declaração apenas com a pilha de elementos vazia. Quem os recusa ali é o `XmlDocument.parse`, que `xml_parser.dart` imita; os capítulos usam o `parseEvents` (Tasks 2 e 6).
+2. Texto antes da raiz, segunda raiz e documento vazio, estritos e tolerantes (Tasks 2 e 6).
+3. CR sozinho e CRLF antes do defeito: a linha é a mesma de hoje (Task 2).
+4. SVG solto como capítulo e `image_header`, que também chamam `parseDocumentBytes` (Task 2, sem depender do corpus).
+5. Entidade com dois caracteres (`&bne;`), fora do BMP (`&Afr;`), numérica inválida, e `&` sem `;` em sequência longa (Task 5).
+6. Doctype com subconjunto enorme ou sem fim num capítulo de 64 MB: memória perto da de hoje (Task 3).
 
 ## PRs, em ordem de merge
 
 | PR | Branch | Tarefas | Arquivos de `lib/` |
 |---|---|---|---|
 | 1 | `test/xml-colecao` | 1–2 | nenhum |
-| 2 | `perf/xml-capitulos` | 3–7 | `core/xml/linear_html5_entities.dart`, `core/xml/html5_entity_table.dart` (novo), `document/data/{event_adapter,recovery,parse_document}.dart` |
+| 2 | `perf/xml-capitulos` | 3–8 | `core/xml/{xml_tokenizer,linear_html5_entities}.dart`, `core/xml/html5_entity_table.dart` (novo), `core/licenses/third_party_notices.dart`, `document/data/{event_adapter,recovery,parse_document}.dart` |
 
 - O PR 2 começa sobre o 1. Cada um deixa a `main` verde e publicável.
-- Modelos: implementação `opus` nas Tasks 4 e 5; `sonnet` nas demais. Revisão `opus`; na Task 6, `sonnet`. Revisão final de cada PR: `opus`.
+- Modelos: implementação `opus` nas Tasks 3, 5 e 6; `sonnet` nas demais. Revisão `opus`; na Task 7, `sonnet`. Revisão final de cada PR: `opus`.
 
 ---
 
@@ -160,13 +161,22 @@ ParsedDocument frozenParseDocumentBytes(Uint8List bytes,
 /// Falha se as duas leituras diferem; [name] identifica a entrada.
 /// [show] = false não imprime a entrada (livros).
 void expectSameDocument(String name, Uint8List bytes,
-    {required String mediaType, bool show = true});
+    {required String mediaType, int? maxNodes, bool show = true});
+/// Uma linha por nó, em pré-ordem: pai, tipo, `virtual`, namespace, nome,
+/// atributos **na ordem da árvore** (namespace, nome, valor) e texto.
+List<String> exactTree(DocumentTree tree);
+/// Documentos montados com marcações completas, sem `<` solto.
+Iterable<String> completeMarkup({required int seed, required int count});
+/// (nome, entrada, local do `document.recovered` ou null se é bem formada).
+const List<(String, String, String?)> orderCases;
 // xml_samples.dart
 /// Itens do spine de cada EPUB público; nome é só número.
 Iterable<(String name, String mediaType, Uint8List bytes)> corpusChapters();
 ```
 - A cópia congelada é o texto de `event_adapter.dart`, `recovery.dart`, `parse_document.dart` e `linear_html5_entities.dart` em f625ea9f. Mudam só os imports (relativos → `package:galley/…`, e entre si dentro da pasta), o nome da função pública e o cabeçalho, no modelo de `tolerant_xml_legacy.dart` ("Cópia congelada… Não usar fora dos testes"). Montador, árvore, nomes e `extractHead` continuam os de `lib/`.
-- `expectSameDocument` compara `dumpTree` (de `document_dump.dart`), `nodeCount`, `recovered`, `internalError` e `shortDiagnostics`. Na mensagem de `document.unparseable`, compara só o código.
+- `expectSameDocument` compara `exactTree`, `recovered`, `internalError` e `shortDiagnostics`. O `dumpTree` de `document_dump.dart` não serve: ele ordena os atributos. Na mensagem de `document.unparseable`, compara só o código.
+- Uma das leituras lançar `ArchiveLimitExceededException` é resultado, não falha: a outra tem de lançar também, com o mesmo `toString()`. Qualquer outra exceção reprova.
+- **Por que marcações completas:** os estragos de `mutateXml` quase nunca deixam um `<!DOCTYPE …>` ou `<?xml …?>` inteiro dentro de um elemento bem fechado. 200 mil estragos mais o corpus não pegaram a regra errada do port; sequências de marcações completas pegam.
 - Um item por vez: `corpusChapters` abre um livro, entrega os itens `application/xhtml+xml`, `text/html` e `image/svg+xml` do spine e passa ao próximo, com o mesmo `SyncZip` de `corpusSamples`.
 
 - [ ] **Step 1: escrever o teste.**
@@ -183,6 +193,56 @@ void main() {
       }
     });
   }
+
+  for (final (name, xml, location) in orderCases) {
+    test('ordem: $name', () {
+      final bytes = utf8.encode(xml);
+      for (final t in [...types, 'image/svg+xml']) {
+        expectSameDocument(name, bytes, mediaType: t);
+      }
+      final d = parseDocumentBytes(bytes, path: 'x');
+      final recovered = d.diagnostics.where((e) => e.code == 'document.recovered');
+      expect(recovered.map((e) => e.location), [?location]);
+    });
+  }
+
+  test('marcações completas sorteadas', () {
+    var strict = 0;
+    for (final (i, xml) in completeMarkup(seed: 11, count: count * 100).indexed) {
+      final bytes = utf8.encode(xml);
+      expectSameDocument('completas $i', bytes,
+          mediaType: [...types, 'image/svg+xml'][i % 3]);
+      if (!parseDocumentBytes(bytes, path: 'x').recovered) strict++;
+    }
+    expect(strict, greaterThan(count)); // o caminho estrito é exercitado
+  });
+
+  test('teto de nós: as duas leituras param no mesmo ponto', () {
+    for (final c in brokenCases()) {
+      for (final maxNodes in [1, 3, 5, 8]) {
+        expectSameDocument('${c.id} $maxNodes', c.bytes,
+            mediaType: types.first, maxNodes: maxNodes);
+      }
+    }
+  });
+
+  test('SVG: capítulo e imagem', () {
+    const ns = 'xmlns="http://www.w3.org/2000/svg"';
+    for (final xml in [
+      '<svg $ns width="10" height="20"><g><path d="M0 0"/></g></svg>',
+      '<?xml version="1.0"?><!DOCTYPE svg PUBLIC "a" "b"><svg $ns viewBox="0 0 3 4"/>',
+      '<svg width="10"><linearGradient id="a"/>', // sem xmlns e sem fim
+      '<svg $ns width=10 height=20>',
+      '<svg $ns><!DOCTYPE svg></svg>',
+      '<svg $ns width="10" height="20"><text>cortado no me',
+      '<html><svg $ns width="1" height="1"/></html>',
+    ]) {
+      final bytes = utf8.encode(xml);
+      expectSameDocument(xml, bytes, mediaType: 'image/svg+xml');
+      expect(readImageSize(bytes, mediaType: 'image/svg+xml'),
+          _frozenSvgSize(bytes), reason: xml);
+    }
+  });
 
   test('coleção estragada por sorteio', () {
     var recovered = 0;
@@ -215,8 +275,40 @@ void main() {
   });
 }
 ```
+  `completeMarkup` sorteia de 1 a 9 peças entre doctype com e sem subconjunto, `<?xml version="1.0"?>`, `<?xml?>`, `<?p q?>`, comentário, CDATA, aberturas e fechamentos de `html`, `body`, `p`, `b` com dois atributos e `svg`, `<br/>`, texto, espaço, `\n`, `\r`, `&amp;` e `&eacute;`. Um terço sai dentro de `<html><body>…</body></html>`.
+  `_frozenSvgSize` aplica `svgElementSize` à raiz da leitura congelada, como o `_svg` de `image_header.dart`.
+  `orderCases`, com o local conferido na base (nulo: sem `document.recovered`):
+
+```dart
+const orderCases = [
+  ('doctype dentro', '<html><body>\n<!DOCTYPE html></body></html>', null),
+  ('declaração dentro', '<html><body>\n<?xml version="1.0"?></body></html>', null),
+  ('os dois dentro, repetidos', '<html><!DOCTYPE a><?xml?><body><!DOCTYPE b><?xml?></body></html>', null),
+  ('doctype fora e dentro', '<!DOCTYPE html><html><body><!DOCTYPE html></body></html>', null),
+  ('doctype repetido', '<!DOCTYPE html>\n<!DOCTYPE html><html><body/></html>', 'x:2'),
+  ('doctype depois da raiz', '<html><body/></html>\n<!DOCTYPE html>', 'x:2'),
+  ('declaração repetida', '<?xml version="1.0"?>\n<?xml version="1.0"?><html><body/></html>', 'x:2'),
+  ('declaração depois do doctype', '<!DOCTYPE html>\n<?xml version="1.0"?><html><body/></html>', 'x:2'),
+  ('declaração depois da raiz', '<html><body/></html>\n<?xml version="1.0"?>', 'x:2'),
+  ('fechamento trocado', '<html><body>\n<p><b>x</p></body></html>', 'x:2'),
+  ('CR sozinho', '<html>\r\r<body><b></body></html>', 'x:3'),
+  ('CRLF', '<html>\r\n\r\n<body><b></body></html>', 'x:3'),
+  ('sem fechar', '<html><body>\n<p>x\n', 'x:3'),
+  ('segunda raiz', '<html><body/></html>\n<p/>', 'x:2'),
+  ('texto depois da raiz', '<html><body/></html>\nx', 'x:1'),
+  ('texto antes da raiz', 'x\n<html><body/></html>', 'x'),
+  ('tag inválida', '<html><body>\n<p a=></p></body></html>', 'x:2'),
+  ('comentário sem fim', '<html><body>\n<!-- x</body></html>', 'x:2'),
+  ('vazio', '', null),
+  ('só espaço', ' \n ', null),
+];
+```
+  Os 20 foram conferidos no leitor da `main`. Os dois últimos dão `document.unparseable`, sem `document.recovered`.
 - [ ] **Step 2: rodar**; falha por falta dos arquivos de apoio. Escrever os dois e rodar de novo: passa, pois os dois leitores são iguais.
-- [ ] **Step 3: provar que morde.** Em `lib/`, tirar `'table'` de `paragraphClosers` (em `recovery.dart`); o teste tem de falhar. Desfazer e conferir `git diff lib/` vazio.
+- [ ] **Step 3: provar que morde**, com três defeitos em `lib/`, um por vez; cada um tem de reprovar. Conferir `git diff lib/` vazio no fim.
+  1. Tirar `'table'` de `paragraphClosers`, em `recovery.dart`.
+  2. Inverter a ordem dos atributos em `EventAdapter._attributes`.
+  3. No `_runStrict`, lançar `XmlParserException('x')` num `XmlDoctypeEvent` com elemento aberto. É o erro do port: reprovam a lista de ordem **e** o sorteio de marcações completas.
 - [ ] **Step 4: rodar com o corpus**, na fila: `GALLEY_PUBLIC_CORPUS=<checkout principal>/.corpus-cache`. Anotar no PR quantos documentos.
 - [ ] **Step 5: commit e PR 1.** `git commit -m "test(document): leitor congelado e diferencial dos capítulos"`. O PR não toca `lib/` nem o CHANGELOG.
 
@@ -224,7 +316,53 @@ void main() {
 
 ## PR 2 — Troca do leitor
 
-### Task 3: Testes que usam o mapeamento do pacote deixam de importá-lo de `lib/`
+### Task 3: Subconjunto do doctype sem lista por caractere
+
+`_subsetEnds` e `_declarationEnds` são `Int32List(source.length)`, e `_memoized` ainda junta uma lista com toda posição percorrida. Na abertura, só o OPF e vizinhos passavam por ali; com a Task 6 passam capítulos de até 64 MB.
+
+**Files:**
+- Modify: `lib/src/core/xml/xml_tokenizer.dart`
+- Create: `test/support/frozen_xml_tokenizer.dart` (cópia congelada do atual)
+- Test: `test/core/xml/xml_tokenizer_subset_test.dart`
+
+**Interfaces — Produces:** nenhuma pública; `@internal int get debugMarks` (posições guardadas), ao lado de `debugSteps`.
+
+**Desenho** (provado em sonda: 400 mil doctypes sorteados, mesmos tokens e erros):
+- Os dois viram `Map<int, int>` vazios, e só **uma posição a cada 64 unidades de trabalho** é guardada, não cada uma.
+- Continua linear: dois percursos que chegam à mesma posição andam juntos dali em diante. O segundo acha uma posição guardada em no máximo 64 unidades.
+- "Trabalho" é o que o passo examinou, não a distância: cada passo informa em `_cost` o nome lido, os espaços, a busca da aspa e o percurso da declaração de dentro. Sem isso, muitos doctypes antes de um `<?aaaa…` longo releriam o nome inteiro cada um.
+
+- [ ] **Step 1: escrever o teste.** Mesmos tokens, posições e erros que a cópia congelada em 20.000 sequências das peças `<!DOCTYPE x [`, `<!DOCTYPE x SYSTEM "a" [`, `]>`, `]`, `>`, `<!ENTITY a "`, `<!ENTITY`, `<!ELEMENT`, `"`, `'`, `<!--`, `-->`, `<?a `, `<?`, `?>`, `x`, ` `, `<a>`, `<` e um `y` repetido 80 vezes; 1 em cada 20 com até 200 peças. E trabalho e memória, com n = 4.000 e 64.000:
+
+```dart
+final hostile = <String, String Function(int)>{
+  'sem fim': (n) => '<!DOCTYPE html [${'x' * n}',
+  'doctypes': (n) => '<!DOCTYPE x [' * (n ~/ 13),
+  'declarações': (n) => '<!DOCTYPE x [${'<!ENTITY' * (n ~/ 8)}',
+  'doctypes e declarações': (n) =>
+      '${'<!DOCTYPE x [' * (n ~/ 26)}${'<!ENTITY' * (n ~/ 16)}',
+  'nome longo': (n) => '${'<!DOCTYPE x [' * (n ~/ 26)}<?${'a' * (n ~/ 2)}!?>',
+  'espaços longos': (n) => '${'<!DOCTYPE x [' * (n ~/ 26)}]${' ' * (n ~/ 2)}',
+  'aspas': (n) => '<!DOCTYPE x [<!ENTITY "' * (n ~/ 23),
+  'aspa longa': (n) =>
+      '${'<!DOCTYPE x [<!ENTITY ' * (n ~/ 44)}"${'a' * (n ~/ 2)}"',
+  'comentários': (n) => '${'<!DOCTYPE x [<!--' * (n ~/ 17)}-->',
+};
+// para cada um: debugSteps <= 12 * tamanho e debugMarks <= tamanho ~/ 10
+```
+- [ ] **Step 2: rodar**; falha no `debugMarks`, que não existe. Com ele devolvendo o tamanho das listas de hoje, falha no teto.
+- [ ] **Step 3: implementar** `_memoized` com os mapas e o `_cost`. Rodar `test/core/xml` e `test/features/container/data/parsers`.
+- [ ] **Step 4: medir em AOT**, com um executável descartável, um processo por medida: 64 MB de `<!DOCTYPE html [xxx…` e de `<!DOCTYPE x [<!ENTITY<!ENTITY…`. Anotar no PR o RSS a mais e o tempo. Referência da sonda, só o tokenizador e com a máquina ocupada:
+
+| 64 MB | RSS hoje | RSS novo | tempo hoje | tempo novo |
+|---|---:|---:|---:|---:|
+| `xxx…` | +1.856 MiB | +34 MiB | 4,2 s | 1,6 s |
+| `<!ENTITY…` | +1.986 MiB | +139 MiB | 8,2 s | 32,5 s |
+
+  O segundo caso fica mais lento, mas linear. Medir os dois também no leitor de capítulos da `main` (o do `package:xml`): se o novo passar do dobro do tempo dele, trazer o número antes de seguir.
+- [ ] **Step 5: commit.** `git commit -m "fix(xml): subconjunto do doctype sem lista por caractere"`
+
+### Task 4: Testes que usam o mapeamento do pacote deixam de importá-lo de `lib/`
 
 `LinearHtml5EntityMapping` é, hoje, uma subclasse de tipo do `package:xml`; vai deixar de ser. Os oráculos precisam do tipo do pacote.
 
@@ -234,12 +372,12 @@ void main() {
 - [ ] **Step 2: rodar** `test/core/xml test/features/container/data test/features/container/domain/metadata`. Passa sem mudar expectativa: os dois mapeamentos decodificam igual. Se um teste de entrada longa com `&` sem `;` ficar lento, usar nele o `entities.dart` congelado da Task 2.
 - [ ] **Step 3: commit.** `git commit -m "test(xml): oráculos usam o mapeamento do package:xml direto"`
 
-### Task 4: Entidades e escape próprios
+### Task 5: Entidades e escape próprios
 
 **Files:**
 - Create: `tool/html5_entities/generate_entity_table.dart`, `lib/src/core/xml/html5_entity_table.dart` (gerado)
-- Modify: `lib/src/core/xml/linear_html5_entities.dart`, `test/architecture/public_messages_language_test.dart`
-- Test: `test/core/xml/html5_entities_test.dart`, `test/tool/generate_entity_table_test.dart`
+- Modify: `lib/src/core/xml/linear_html5_entities.dart`, `lib/src/core/licenses/third_party_notices.dart`, `NOTICE`, `test/architecture/public_messages_language_test.dart`
+- Test: `test/core/xml/html5_entities_test.dart`, `test/tool/generate_entity_table_test.dart`, `test/core/licenses/third_party_notices_test.dart`, `test/features/reader/presentation/third_party_licenses_test.dart`
 
 **Interfaces — Produces:**
 ```dart
@@ -260,7 +398,8 @@ String renderEntityTable(String entitiesJson);
 - `Html5Entities` mantém o nome da constante: `xml_tokenizer`, `description_text` e `cover_page_scanner` não mudam.
 - Formato compactado: entradas em ordem, separadas por `;`. Cada uma é uma letra com quantos caracteres do nome anterior aproveitar (`a` = 0), o resto do nome e os code units em hexadecimal, separados por espaço: `aAElig c6;bMP 26`. Nenhum nome aproveita mais de 25: o gerador limita a isso.
 - `amp lt gt quot apos nbsp` saem de um `switch`, sem montar a tabela.
-- Fonte: `https://html.spec.whatwg.org/entities.json` (2.231 nomes; ficam os 2.125 com `;`). **Conferir a licença do arquivo antes**, e, se ela pedir aviso, acrescentá-lo a `third_party_notices.dart`. O JSON não entra no repositório; o cabeçalho gerado traz o SHA-1, como em `generate_fold_table.dart`.
+- Fonte: `https://html.spec.whatwg.org/entities.json` (2.231 nomes; ficam os 2.125 com `;`). O JSON não entra no repositório; o cabeçalho gerado traz o SHA-1, como em `generate_fold_table.dart`.
+- **Licença:** o repositório `whatwg/html` é CC BY 4.0, e BSD 3-Clause nas partes incorporadas em código-fonte. A tabela é código: vai o aviso com o texto BSD copiado **literalmente** do `LICENSE` dele, mais a origem e o que mudamos (só os nomes com `;`, compactados). É o 8º aviso; já existe um da WHATWG, da folha de estilo, que fica como está.
 
 - [ ] **Step 1: escrever os testes.**
 
@@ -311,19 +450,19 @@ test('escape igual ao do XmlWriter, em todo code unit até U+00FF', () {
 });
 ```
   `entityNames()` é um ajudante do próprio teste que desfaz a compactação de `packedHtml5Entities`, para não expor a tabela em `lib/`. O teste do gerador segue `generate_fold_table_test.dart`: um trecho de JSON embutido, a formatação estável e, com `GALLEY_ENTITIES_JSON`, a regeneração idêntica.
-- [ ] **Step 2: rodar**; falha por falta da tabela e dos tipos.
-- [ ] **Step 3: implementar** gerador, tabela e classe. `decode` mantém o laço de hoje. `encodeXmlText` escapa `<`, `&`, o `>` de `]]>` e os controles que o pacote escapa. `encodeXmlAttribute` escapa `<`, `&`, a aspa em uso, TAB, LF, CR e os mesmos controles.
+  Nos dois testes de licença, 7 passa a 8, e um `expect` confere que algum título contém `named character references`. O `NOTICE` da raiz é a saída de `renderNoticeFile()`, e o teste existente já compara os dois.
+- [ ] **Step 2: rodar**; falha por falta da tabela, dos tipos e do aviso.
+- [ ] **Step 3: implementar** gerador, tabela, classe e aviso, e regenerar o `NOTICE`. `decode` mantém o laço de hoje. `encodeXmlText` escapa `<`, `&`, o `>` de `]]>` e os controles que o pacote escapa. `encodeXmlAttribute` escapa `<`, `&`, a aspa em uso, TAB, LF, CR e os mesmos controles.
 - [ ] **Step 4:** acrescentar `html5_entity_table.dart` a `_allowedFiles` de `public_messages_language_test.dart`, com o motivo `'tabela'` (há uma entidade chamada `para`).
-- [ ] **Step 5: o `EventAdapter` ainda usa o pacote.** Até a Task 5, `EventAdapter.entities` passa a `const XmlDefaultEntityMapping.html5()`. Esse `decode` é quadrático em `&` sem `;`: por isso as Tasks 4 e 5 entram no mesmo PR, e o `timing` só é cobrado depois da 5.
-- [ ] **Step 6: rodar** `test/core/xml test/tool/generate_entity_table_test.dart test/architecture test/features/container test/features/document`. Passa, com exceção possível do item "core/xml só importa o permitido", que a Task 6 aperta.
+- [ ] **Step 5: o `EventAdapter` ainda usa o pacote.** Até a Task 6, `EventAdapter.entities` passa a `const XmlDefaultEntityMapping.html5()`. Esse `decode` é quadrático em `&` sem `;`: por isso as Tasks 5 e 6 entram no mesmo PR, e o `timing` só é cobrado depois da 6.
+- [ ] **Step 6: rodar** `test/core/xml test/tool/generate_entity_table_test.dart test/architecture test/features/container test/features/document`. Passa, com exceção possível do item "core/xml só importa o permitido", que a Task 7 aperta.
 - [ ] **Step 7: commit.** `git commit -m "perf(xml): tabela de entidades e escape próprios"`
 
-### Task 5: Capítulos no `XmlTokenizer`
+### Task 6: Capítulos no `XmlTokenizer`
 
 **Files:**
 - Modify: `lib/src/features/document/data/{event_adapter,recovery,parse_document}.dart`
 - Modify (expectativas): `test/features/document/data/internal_error_test.dart` e os testes de `recovery_test.dart` que constroem tipos do pacote
-- Test: `test/features/document/data/document_error_position_test.dart`
 
 **Interfaces — Produces:**
 ```dart
@@ -339,47 +478,20 @@ final class StartTag {
 //   XmlException errorHere(String message)  // no início do token em curso
 ```
 
-- [ ] **Step 1: escrever o teste de posição.** Cada linha é (nome, entrada, local esperado do `document.recovered`). O local esperado vem do leitor congelado, e é fixado à mão para o teste sobreviver a ele:
-
-```dart
-for (final (name, xml) in [
-  ('fechamento trocado', '<html><body>\n<p><b>x</p></body></html>'),
-  ('CR sozinho', '<html>\r\r<body><b></body></html>'),
-  ('CRLF', '<html>\r\n\r\n<body><b></body></html>'),
-  ('sem fechar', '<html><body>\n<p>x\n'),
-  ('segunda raiz', '<html><body/></html>\n<p/>'),
-  ('texto depois da raiz', '<html><body/></html>\nx'),
-  ('texto antes da raiz', 'x\n<html><body/></html>'),
-  ('doctype dentro', '<html><body>\n<!DOCTYPE html></body></html>'),
-  ('doctype repetido', '<!DOCTYPE html>\n<!DOCTYPE html><html><body/></html>'),
-  ('doctype depois da raiz', '<html><body/></html>\n<!DOCTYPE html>'),
-  ('declaração dentro', '<html><body>\n<?xml version="1.0"?></body></html>'),
-  ('declaração repetida', '<?xml version="1.0"?>\n<?xml version="1.0"?><html><body/></html>'),
-  ('declaração depois do doctype', '<!DOCTYPE html>\n<?xml version="1.0"?><html><body/></html>'),
-  ('tag inválida', '<html><body>\n<p a=></p></body></html>'),
-  ('comentário sem fim', '<html><body>\n<!-- x</body></html>'),
-  ('vazio', ''),
-  ('só espaço', ' \n '),
-]) {
-  test(name, () => expectSameDocument(name, utf8.encode(xml),
-      mediaType: 'application/xhtml+xml'));
-}
-```
-  Completar cada linha com o `location` impresso pela base e um `expect` sobre ele.
-- [ ] **Step 2: rodar** antes de tocar em `lib/`: passa, e fica como rede. Este passo é caracterização; o teste que falha primeiro é o do Step 3.
-- [ ] **Step 3: teste que falha.** Em `internal_error_test.dart`, `guardParse` passa a lançar a `XmlException` de `core/xml` e continua esperando `internalError` nulo. Rodar: falha, porque o `catch` ainda é o do pacote.
-- [ ] **Step 4: implementar.**
-  - `_runStrict`: laço de `XmlTokenizer.moveNext()`. O tokenizador não valida ordem; o adaptador recusa doctype e declaração fora do lugar. Dentro de elemento, o erro sai **sem** `source` nem `offset`; repetido ou depois da raiz, no início do token (`errorHere`). São as regras de `xml_parser.dart`.
+- [ ] **Step 1: a rede já existe:** `orderCases` e as marcações completas da Task 2. Rodar o diferencial antes de tocar em `lib/`.
+- [ ] **Step 2: teste que falha.** Em `internal_error_test.dart`, `guardParse` passa a lançar a `XmlException` de `core/xml` e continua esperando `internalError` nulo. Rodar: falha, porque o `catch` ainda é o do pacote.
+- [ ] **Step 3: implementar.**
+  - `_runStrict`: laço de `XmlTokenizer.moveNext()`. O tokenizador não valida ordem; o adaptador faz o mesmo que o `XmlAnnotator`. **Só sem elemento aberto**, são erro no início do token (`errorHere`): doctype repetido ou depois da raiz; declaração repetida, depois de doctype ou depois da raiz. Dentro de elemento não há erro: o doctype é contado e a declaração, ignorada. Não copiar as regras de `xml_parser.dart`.
   - Política estrita: texto fora da raiz, sem posição; segunda raiz e fechamento trocado, `errorHere`; fim sem raiz ou com elementos abertos, em `source.length`.
   - `_runTolerant`: depois de um erro, a posição é `tokens.start`, e a própria retomada do tokenizador faz o avanço de um caractere. `_failedReach` lê `failure.offset`.
   - `recovery.dart`: `_lowercased` cria `StartTag` e `XmlTokenAttribute`, guardando `singleQuoted`. Nenhuma regra muda.
   - `parse_document.dart`: `_lineOf` some; usar `failure.line`.
   - Atualizar os comentários que citam o `package:xml` como leitor.
-- [ ] **Step 5: rodar** `test/features/document test/core/xml test/architecture test/features/container`. Inclui a coleção e o diferencial, que têm de passar **sem** mudar expectativa.
-- [ ] **Step 6: diferencial grande e tempo**, na fila: `GALLEY_XML_FUZZ=2000` com `GALLEY_PUBLIC_CORPUS`, e `flutter test --tags timing test/features/document/data/recovery_linear_test.dart`. Referência da sonda: 0 diferenças em 7.814 documentos e 43.630 estragados.
-- [ ] **Step 7: commit.** `git commit -m "perf(document): capítulos lidos pelo leitor de XML próprio"`
+- [ ] **Step 4: rodar** `test/features/document test/core/xml test/architecture test/features/container`. Inclui a coleção e o diferencial, que têm de passar **sem** mudar expectativa.
+- [ ] **Step 5: diferencial grande e tempo**, na fila: `GALLEY_XML_FUZZ=2000` com `GALLEY_PUBLIC_CORPUS`, e `flutter test --tags timing test/features/document/data/recovery_linear_test.dart`. Referência da sonda: 0 diferenças em 7.814 documentos, 43.630 estragados e, com a regra de doctype corrigida, 600.000 sequências de marcações completas.
+- [ ] **Step 6: commit.** `git commit -m "perf(document): capítulos lidos pelo leitor de XML próprio"`
 
-### Task 6: `package:xml` fora das dependências
+### Task 7: `package:xml` fora das dependências
 
 **Files:** Modify: `pubspec.yaml`, `test/architecture/xml_isolation_test.dart`, os `pubspec.lock` versionados que mudarem (`benchmark/`, `benchmark/flutter_layout/`, `benchmark/size/with_galley/`, `example/`, `tool/showcase/`), `.github/actions/publish-check/action.yml`, `tool/release/test/workflows_test.dart`.
 
@@ -389,7 +501,7 @@ for (final (name, xml) in [
 - [ ] **Step 4: rodar** `test/architecture`, `flutter analyze --fatal-infos`, `flutter pub publish --dry-run`, e `dart test` em `tool/release`.
 - [ ] **Step 5: commit.** `git commit -m "build: package:xml passa a ser só dos testes"`
 
-### Task 7: Teto de tamanho, medições e documentação
+### Task 8: Teto de tamanho, medições e documentação
 
 **Files:** Modify: `benchmark/lib/src/modes/size.dart`, `benchmark/test/modes/size_test.dart`, `benchmark/README.md` (2 pontos), `benchmark/tool/bench.dart` (comentário), `.github/workflows/bench-nightly.yml` (comentário), `CHANGELOG.md`, `docs/PENDENCIAS.md`.
 
@@ -407,7 +519,7 @@ for (final (name, xml) in [
 | Risco | Sinal | Resposta |
 |---|---|---|
 | Diferença que nem a coleção nem o sorteio pegam | relato depois do lançamento | o leitor congelado fica nos testes: reproduzir nele primeiro |
-| Entre as Tasks 4 e 5, `&` sem `;` fica quadrático nos capítulos | teste `timing` | as duas no mesmo PR; nunca mesclar só a 4 |
+| Entre as Tasks 5 e 6, `&` sem `;` fica quadrático nos capítulos | teste `timing` | as duas no mesmo PR; nunca mesclar só a 5 |
 | `package:xml` continua no app por outro caminho | tamanho acima do esperado | `flutter pub deps` em `benchmark/size/with_galley` |
-| Licença da tabela | conferência na Task 4 | sem licença compatível, gerar a tabela a partir do `xml` (MIT) e levar o aviso dele |
+| Licença da tabela | conferência na Task 5 | sem licença compatível, gerar a tabela a partir do `xml` (MIT) e levar o aviso dele |
 | Conflito com o lote 3 da 0.4 | ele mexe em notas, não em `document/data` | rebasear antes do merge e repetir o diferencial |
