@@ -104,13 +104,24 @@ const _forbidden = <String>{
   'pageGeometryOf',
 };
 
-/// Bibliotecas de fora do pacote cujos tipos podem aparecer na API.
-bool _allowedExternal(Uri uri) =>
+/// O que o `foundation.dart` reexporta do `package:listen`, onde estes tipos
+/// moram desde o 3.50. Só eles: o resto do pacote não chega ao app.
+const _listenExports = {
+  'ChangeNotifier',
+  'Listenable',
+  'ValueListenable',
+  'ValueNotifier',
+};
+
+/// Tipos de fora do pacote que podem aparecer na API.
+bool _allowedExternal(Uri uri, String? name) =>
     uri.scheme == 'dart' ||
     (uri.scheme == 'package' &&
-        // `listen`: desde o 3.50, `ChangeNotifier`, `Listenable` e
-        // `ValueListenable` moram nele, e o `foundation.dart` os reexporta.
-        const {'flutter', 'listen', 'meta'}.contains(uri.pathSegments.first));
+        switch (uri.pathSegments.first) {
+          'flutter' || 'meta' => true,
+          'listen' => _listenExports.contains(name),
+          _ => false,
+        });
 
 bool _hidden(Element e) {
   final m = e.metadata;
@@ -465,7 +476,7 @@ void main() {
       if (e is TypeParameterElement) return true;
       if (exportedElements.contains(e)) return true;
       final uri = e.library?.uri;
-      return uri != null && _allowedExternal(uri);
+      return uri != null && _allowedExternal(uri, e.name);
     }
 
     void checkType(DartType? t, String where) {

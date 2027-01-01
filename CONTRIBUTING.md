@@ -30,7 +30,7 @@ dart format --output=none --set-exit-if-changed .
 
 ## Public API surface
 
-`tool/api_surface` guards the public API. It only runs on Flutter 3.50.4. If your change alters the public API on purpose, update the `CHANGELOG.md` in the same pull request.
+`tool/api_surface` guards the public API. CI runs it only on Flutter 3.50.4. If your change alters the public API on purpose, update the `CHANGELOG.md` in the same pull request.
 
 ## Benchmarks and gates
 

@@ -2846,8 +2846,10 @@ quebraria. Ficam de fora, por raros:
   integração usam a última estável com número fixo (3.50.4 desde 2027-01-01),
   trocada num PR próprio (passos em `benchmark/README.md`, "Trocar o Flutter
   do CI"). Os testes principais seguem na mínima e na última estável. Em
-  aberto: a mínima do `pubspec.yaml` (3.47.0) não é a testada (3.47.5), e
-  atualizar o Flutter local.
+  aberto: a mínima do `pubspec.yaml` (3.47.0) não é a testada (3.47.5);
+  atualizar o Flutter local; e a integração (Android, iOS e desktop) já não
+  compila na mínima: um plugin, AGP ou Gradle incompatível só com ela passa
+  sem aviso, porque ali só rodam a análise e os testes de widget.
 
 - **CI e testes, depois da 0.3.0** (medido em 2026-12-28 nos PRs #179 e #180):
   33 jobs somam 240 min; o PR leva 37 a 51 min de relógio, e o job mais longo,
