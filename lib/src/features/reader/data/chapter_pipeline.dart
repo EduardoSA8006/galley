@@ -702,7 +702,7 @@ final class ChapterPipeline {
         a,
         path: path,
         superscript: callIsSuperscript(tree, styled, a),
-      )..detach();
+      );
       ((_incoming[target] ??= {})[id] ??= []).add(call);
       changed.add(target);
     }

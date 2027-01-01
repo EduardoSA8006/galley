@@ -625,7 +625,7 @@ List<({int start, int end, TextRole role})> _roles(
       callIds.addAll(call.callIds);
       if (!call.superscript &&
           _looksLikeCall(text, a, entry.subtreeEnd, short: call.shortText) &&
-          hasTextBefore(tree, a)) {
+          !call.opens) {
         calls.add(a);
       }
       addBody(signals, target, call.callIds);
@@ -758,7 +758,7 @@ bool _isCallBackTo(
       }
     }
   }
-  return link && linkPlaceOf(tree, target) != LinkPlace.opens;
+  return link && !opensBlock(tree, target, noteBlockOf(tree, target));
 }
 
 final RegExp _bracketedCall = RegExp(r'^(\[[^\[\]()]+\]|\([^\[\]()]+\))$');

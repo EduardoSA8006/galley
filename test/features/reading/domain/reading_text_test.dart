@@ -89,6 +89,30 @@ int _textNode(DocumentTree tree, String prefix) {
 DocumentPosition _p(int node, int offset) =>
     DocumentPosition(_spine, node, offset);
 
+/// Os alvos dos links de [c] que abrem o popup, na ordem do texto.
+List<String> _popups(
+  ({
+    DocumentTree tree,
+    StyledDocument styled,
+    ChapterLinks links,
+    ReadingText text,
+  })
+  c,
+) => [
+  for (final e in c.links.entries)
+    if (classifyNote(
+          callTree: c.tree,
+          callElement: e.element,
+          callSuperscript: callIsSuperscript(c.tree, c.styled, e.element),
+          targetTree: c.tree,
+          targetElement: c.tree.elementById(e.targetId!)!,
+          targetIsNavTarget: false,
+          sameDocument: true,
+        ) !=
+        null)
+      e.targetId!,
+];
+
 List<String> _rolesText(ReadingText t, TextRole role) => [
   for (final r in t.roles)
     if (r.role == role) t.text.substring(r.start, r.end),
@@ -629,21 +653,21 @@ void main() {
             'volta no fim, id no bloco',
             '${txt(c1)}<p id="n1">A nota. <a href="#r1">[1]</a></p>',
             ['n1'],
-            ['A nota. [1]'],
+            <String>[],
           ),
           (
             'volta no fim, id no link',
             '${txt(c1)}<p>A nota. <a id="n1" href="#r1">[1]</a></p>',
-            // O número no fim não prova que é nota: o popup dele fica.
+            // Nenhum abre: dúvida. O popup fica nos dois, e a fala os lê.
             ['n1', 'r1'],
-            ['A nota. [1]'],
+            <String>[],
           ),
           (
-            'volta no fim, chamada no fim do parágrafo',
-            '<p>O rio secou.$c1</p>$fim'
-                '<p id="n1">A nota. <a href="#r1">[1]</a></p>',
-            ['n1'],
-            ['A nota. [1]'],
+            'parágrafo que volta pelo id dele',
+            '<p id="p12">O rio secou$c1 ontem.</p>$fim'
+                '<p>A nota. <a id="n1" href="#p12">[1]</a></p>',
+            ['n1', 'p12'],
+            <String>[],
           ),
           (
             'várias voltas (Wikipedia)',
@@ -658,22 +682,15 @@ void main() {
             'chamada sozinha na célula, nota com rótulo',
             '${cell('<a id="r1" href="#n1">a</a>')}'
                 '<p>Nota <a id="n1" href="#r1">a</a>: estimado.</p>',
-            ['n1'],
-            ['Nota a: estimado.'],
-          ),
-          (
-            'chamada sozinha num p da célula',
-            '${cell('<p><a id="r1" href="#n1">a</a></p>')}'
-                '<p><a id="n1" href="#r1">a</a> Estimado.</p>',
-            ['n1'],
-            ['a Estimado.'],
+            ['n1', 'r1'],
+            <String>[],
           ),
           (
             'chamada sozinha na célula, volta no fim',
             '${cell('<sup><a id="r1" href="#n1">a</a></sup>')}'
                 '<p id="n1">Estimado. <a href="#r1">[a]</a></p>',
-            ['n1'],
-            ['Estimado. [a]'],
+            <String>[],
+            <String>[],
           ),
           (
             'chamada depois do valor na célula, nota abaixo da tabela',
@@ -736,38 +753,58 @@ void main() {
             'notas num parágrafo só, com br',
             '${txt(c1)}${txt(c2)}'
                 '<p>$volta Nota um.<br/><a id="n2" href="#r2">2</a> Dois.</p>',
-            ['n1', 'n2'],
+            ['n1', 'n2', 'r2'],
             ['1 Nota um.\n2 Dois.'],
           ),
           (
             'sumário com romano, título em p',
             '<p><a id="t1"/><a href="#c1">I</a> A partida</p>$fim'
                 '<p><a id="c1"/><a href="#t1">I</a></p>$fim',
-            <String>[],
+            ['c1', 't1'],
             <String>[],
           ),
         ]) {
           final c = _build('<h2>Título</h2>$fim$body', notes: true);
-          final opens = [
-            for (final e in c.links.entries)
-              if (classifyNote(
-                    callTree: c.tree,
-                    callElement: e.element,
-                    callSuperscript: callIsSuperscript(
-                      c.tree,
-                      c.styled,
-                      e.element,
-                    ),
-                    targetTree: c.tree,
-                    targetElement: c.tree.elementById(e.targetId!)!,
-                    targetIsNavTarget: false,
-                    sameDocument: true,
-                  ) !=
-                  null)
-                e.targetId!,
-          ];
-          expect(opens, popup, reason: '$name: popup');
+          expect(_popups(c), popup, reason: '$name: popup');
           expect(_rolesText(c.text, TextRole.noteBody), muted, reason: name);
+        }
+      });
+
+      test('chamada depois de texto: o popup dela fica e o texto é lido, '
+          'seja qual for a nota', () {
+        for (final before in ['O rio secou', 'Assim ', '— Não! ', 'Um.<br/>']) {
+          for (final (note, number) in [
+            ('@ A nota.', true),
+            ('Nota @: a nota.', true),
+            ('A nota. @', false),
+            ('Nota do autor @: a nota.', false),
+            ('注@ A nota.', false),
+          ]) {
+            for (final onBlock in [false, true]) {
+              final id = onBlock ? ' id="n1"' : '';
+              final p =
+                  '<p>$before<a id="r1" href="#n1">[1]</a> — disse ele.</p>';
+              final n = note.replaceFirst(
+                '@',
+                '<a${onBlock ? '' : ' id="n1"'} href="#r1">[1]</a>',
+              );
+              for (final body in ['$p$fim<p$id>$n</p>', '<p$id>$n</p>$fim$p']) {
+                final c = _build('<h2>Título</h2>$fim$body', notes: true);
+                final reason = '$before | $note | $onBlock';
+                expect(
+                  _popups(c)..sort(),
+                  // Sem id no link, o número da nota já não abria o popup.
+                  number || onBlock ? ['n1'] : ['n1', 'r1'],
+                  reason: reason,
+                );
+                expect(
+                  _rolesText(c.text, TextRole.noteBody),
+                  number ? [note.replaceFirst('@', '[1]')] : isEmpty,
+                  reason: reason,
+                );
+              }
+            }
+          }
         }
       });
 
