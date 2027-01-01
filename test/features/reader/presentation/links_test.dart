@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -132,6 +133,23 @@ Future<NotesBook> _noteThenChapter() => notesBook({
       '<aside epub:type="footnote" id="n1"><p>1. Uma nota.</p></aside>',
   'cap2.xhtml': '<p>${List.generate(400, (i) => 'palavra$i').join(' ')}</p>',
 });
+
+/// O padrão do Project Gutenberg: o `id` da chamada e o da nota ficam numa
+/// âncora vazia logo antes do link. A nota vem depois, ou antes com
+/// [noteFirst].
+Future<NotesBook> _gutenberg({bool noteFirst = false}) {
+  const call =
+      '<p>O rio secou<a id="FNanchor_1"/><a href="#Footnote_1" '
+      'class="call">[1]</a> ontem.</p>';
+  const note =
+      '<div class="footnote"><p><a id="Footnote_1"/><a href="#FNanchor_1" '
+      'class="label">[1]</a> A nota do rio.</p></div>';
+  return notesBook({
+    'cap1.xhtml':
+        '<h1>Capítulo 1</h1>'
+        '${noteFirst ? '$note$call' : '$call<p>Outro.</p>$note'}',
+  }, epub2: true);
+}
 
 /// Link para um arquivo que não está no spine.
 Future<NotesBook> _outsideSpine() => notesBook({
@@ -265,6 +283,35 @@ void main() {
     expect(r.taps, isEmpty);
     await r.close();
   });
+
+  for (final noteFirst in [false, true]) {
+    testWidgets('âncora vazia antes do link (Gutenberg), nota '
+        '${noteFirst ? 'antes' : 'depois'}: a chamada abre a nota e o número '
+        'da nota volta ao texto', (tester) async {
+      final r = await _open(tester, () => _gutenberg(noteFirst: noteFirst));
+      int link(String href) => r
+          .tree(0)
+          .elementsNamed(Namespaces.xhtml, 'a')
+          .firstWhere(
+            (a) => r.tree(0).attribute(a, Namespaces.none, 'href') == href,
+          );
+      await tester.tapAt(r.linkRect(0, link('#Footnote_1')).center);
+      await r.settle();
+      final note = r.events<NoteTapped>().single.note;
+      expect(note.detection, NoteDetection.heuristic);
+      expect(note.target, DocumentPosition(0, r.byId(0, 'Footnote_1'), 0));
+      expect(r.events<InternalLinkTapped>(), isEmpty);
+
+      await tester.tapAt(r.linkRect(0, link('#FNanchor_1')).center);
+      await r.settle();
+      expect(
+        r.events<InternalLinkTapped>().single.target,
+        DocumentPosition(0, r.byId(0, 'FNanchor_1'), 0),
+      );
+      expect(r.events<NoteTapped>(), hasLength(1));
+      await r.close();
+    });
+  }
 
   testWidgets('sumário interno → InternalLinkTapped, sem saltar', (
     tester,

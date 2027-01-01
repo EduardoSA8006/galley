@@ -262,8 +262,25 @@ bool _isInkText(DocumentTree tree, int n) {
   return false;
 }
 
+/// A âncora com `id` e sem texto logo antes do link [a], só com espaço
+/// entre os dois (`<a id="r1"/><a href="#n1">`, o padrão do Project Gutenberg), ou
+/// −1.
+int anchorBefore(DocumentTree tree, int a) {
+  var p = tree.previousSiblingOf(a);
+  if (p >= 0 && tree.kindOf(p) == NodeKind.text && !_isInkText(tree, p)) {
+    p = tree.previousSiblingOf(p);
+  }
+  return _isElement(tree, p) &&
+          _isHtml(tree, p, const {'a'}) &&
+          tree.idOf(p) != null &&
+          !_hasTextIn(tree, p + 1, subtreeEnd(tree, p))
+      ? p
+      : -1;
+}
+
 /// Os `id`s que identificam a chamada [call]: o dela, os dos ancestrais
-/// até o bloco (`<sup id="r1"><a>`) e os dos descendentes.
+/// até o bloco (`<sup id="r1"><a>`), os dos descendentes e o da âncora
+/// vazia logo antes dela ([anchorBefore]).
 List<String> callIdsOf(DocumentTree tree, int call) {
   final ids = <String>[];
   for (var el = call; _isElement(tree, el); el = tree.parentOf(el)) {
@@ -277,6 +294,8 @@ List<String> callIdsOf(DocumentTree tree, int call) {
     final id = tree.idOf(n);
     if (id != null) ids.add(id);
   }
+  final anchor = anchorBefore(tree, call);
+  if (anchor >= 0) ids.add(tree.idOf(anchor)!);
   return ids;
 }
 

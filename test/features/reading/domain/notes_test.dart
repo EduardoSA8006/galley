@@ -179,6 +179,26 @@ void main() {
     });
   });
 
+  test('callIdsOf: a âncora sem texto logo antes do link', () async {
+    for (final (before, ids) in [
+      ('<a id="a"/>', ['x', 'a']),
+      ('<a id="a"> </a> ', ['x', 'a']),
+      ('<a id="b"/><a id="a"/>', ['x', 'a']),
+      ('<a id="a"/>, ', ['x']),
+      ('<a id="a">texto</a>', ['x']),
+      ('<a/>', ['x']),
+      ('<span id="a"/>', ['x']),
+      ('', ['x']),
+    ]) {
+      final book = await notesBook({
+        'cap1.xhtml': '<p>O rio$before<a id="x" href="#n">1</a></p>',
+      });
+      final tree = book.tree('cap1.xhtml');
+      final call = book.byId('cap1.xhtml', 'x');
+      expect(callIdsOf(tree, call), ids, reason: before);
+    }
+  });
+
   group('callSignals / targetSignals', () {
     test('sinais da chamada', () async {
       final book = await notesSemanticAside();

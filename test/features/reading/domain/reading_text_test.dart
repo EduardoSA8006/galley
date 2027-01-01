@@ -511,6 +511,78 @@ void main() {
         expect(_rolesText(t, TextRole.noteBody), ['[1] A nota.']);
       });
 
+      test('âncora vazia logo antes do link (Gutenberg) é o id da chamada', () {
+        for (final gap in ['', ' ', '\n']) {
+          final t = text(
+            '<p>O rio secou<a id="r1"/>$gap<a href="#n1">[1]</a> ontem.</p>'
+            '$fim<div><p><a id="n1"/>$gap<a href="#r1">[1]</a> A nota do rio.'
+            '</p></div>',
+          );
+          expect(_rolesText(t, TextRole.noteRef), ['[1]']);
+          expect(_rolesText(t, TextRole.backlink), ['[1]']);
+          expect(_rolesText(t, TextRole.noteBody), ['[1] A nota do rio.']);
+        }
+      });
+
+      test('âncora que não é a do link: segue link', () {
+        for (final anchor in [
+          '<a id="r1"/> e ',
+          '<a id="r1">secou</a>',
+          '<span id="r1"/>',
+          '<b><a id="r1"/></b>',
+        ]) {
+          final t = text(
+            '<p>O rio$anchor<a href="#n1">[1]</a> ontem.</p>$fim'
+            '<p id="n1"><a href="#r1">[1]</a> A nota do rio.</p>',
+          );
+          expect(_rolesText(t, TextRole.noteRef), isEmpty, reason: anchor);
+          expect(_rolesText(t, TextRole.noteBody), isEmpty, reason: anchor);
+        }
+      });
+
+      test('âncora vazia antes do link, nota antes da chamada ou noutro '
+          'arquivo: o texto da chamada não é corpo', () async {
+        const call =
+            '<p>O rio secou<a id="r1"/><a href="#n1">[1]</a> ontem.'
+            '</p>';
+        const note = '<p><a id="n1"/><a href="#r1">[1]</a> A nota do rio.</p>';
+        final t = text('<h2>Título</h2>$note$fim$call');
+        expect(_rolesText(t, TextRole.noteBody), ['[1] A nota do rio.']);
+        expect(_rolesText(t, TextRole.noteRef), ['[1]']);
+
+        final book = await notesBook({
+          'cap1.xhtml':
+              '<h1>Um</h1>${call.replaceAll('#n1', 'notas.xhtml#n1')}',
+          'notas.xhtml':
+              '<h1>Notas</h1>${note.replaceAll('#r1', 'cap1.xhtml#r1')}',
+        }, epub2: true);
+        Future<List<String>> bodies(String file, String from, String id) async {
+          final c = await _buildFromBook(
+            book,
+            file,
+            notes: NoteContext(
+              path: notesPath(file),
+              incoming: {
+                id: [
+                  callSignals(
+                    book.tree(from),
+                    book.named(from, 'a').last,
+                    path: notesPath(from),
+                    superscript: false,
+                  ),
+                ],
+              },
+            ),
+          );
+          return _rolesText(c.text, TextRole.noteBody);
+        }
+
+        expect(await bodies('notas.xhtml', 'cap1.xhtml', 'n1'), [
+          '[1] A nota do rio.',
+        ]);
+        expect(await bodies('cap1.xhtml', 'notas.xhtml', 'r1'), isEmpty);
+      });
+
       test('não é nota: segue link', () {
         for (final (name, body, label) in [
           (

@@ -1400,10 +1400,11 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Chamada sem sobrescrito, erros conhecidos da forma:** "ver nota [3]" e
   "注3" são pulados; a francesa ("innocence 6") e a que vem depois de número e
   ponto ("em 1628.1") são lidas.
-- **Chamada do Gutenberg com `<a id/>` vazio logo antes do link (lote 3 da
-  0.4):** `callIdsOf` (`notes.dart`) não olha o irmão, o link de volta não casa,
-  e nem o popup a reconhece. São 1.491 das 1.524 "[n]" ainda lidas no corpus
-  público (medição da revisão do lote 2).
+- **Nota de vários parágrafos sem marca:** o popup e a fala tomam só o bloco
+  do alvo (o primeiro `p` de um `<div class="footnote">`); o resto só aparece
+  saltando para a nota. No corpus público, 633 das 8.393 notas do popup.
+- **Nota que começa por "1." com o número como link de volta:** o popup mostra
+  ". Texto": `extractNote` tira o link, não o ponto. No corpus público, 812.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
   um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
   final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes
