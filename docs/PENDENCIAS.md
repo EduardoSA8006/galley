@@ -1400,13 +1400,31 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Chamada sem sobrescrito, erros conhecidos da forma:** "ver nota [3]" e
   "注3" são pulados; a francesa ("innocence 6") e a que vem depois de número e
   ponto ("em 1628.1") são lidas.
-- **Chamada do Gutenberg com `<a id/>` vazio logo antes do link (lote 3 da
-  0.4):** `callIdsOf` (`notes.dart`) não olha o irmão, o link de volta não casa,
-  e nem o popup a reconhece. São 1.491 das 1.524 "[n]" ainda lidas no corpus
-  público (medição da revisão do lote 2).
-- **Nota antes da chamada, com as duas se apontando (lote 3 da 0.4):** o
-  parágrafo de texto da chamada vira `noteBody`, e a fala o pula inteiro. É
-  anterior ao lote 2.
+- **Quem é a nota (`opensBlock`, tabela em `notes.dart`):** só o lugar dos dois
+  números separa a nota do texto, e a dúvida custa uma leitura a mais. Limites:
+  - Nota sem marca nem `class` e com o número no fim ou no meio ("A nota. [1]",
+    "Nota do autor 1:", "注1"), ou chamada que abre o parágrafo: a fala lê a
+    nota, que antes era pulada, e o número da nota ainda abre o popup com o
+    texto.
+  - Chamada que abre o parágrafo, com texto depois dela, e o número da nota
+    depois de texto: é o espelho exato de uma nota antes da chamada (o caso do
+    Gutenberg). A chamada perde o popup, e a fala cala o parágrafo dela.
+    Aceito na 0.4.
+  - Sumário com âncora vazia antes do link (`<a id/><a href="#c1">I</a>`) e
+    título num `<p>` só com o número, que volta ao sumário: os dois links
+    emitem `NoteTapped`. Escapam o título em `h1`–`h6` e o alvo na navegação.
+  - Link sozinho no bloco (`p`, célula, `dt`, sob uma figura): é dúvida, e o
+    popup fica. O número da nota sozinho num `dt` ou num `p`, com a chamada
+    depois de texto, ainda abre o popup com o texto. No corpus público, 2.
+  - Só os 60 primeiros nós do bloco são olhados (`_maxTextNodes`): com mais
+    elementos que isso antes dele, o link não abre o bloco.
+  - Notas num parágrafo só, separadas por `<br/>`: a partir da segunda, o
+    número ainda abre o popup com o texto.
+- **Nota de vários parágrafos sem marca:** o popup e a fala tomam só o bloco
+  do alvo (o primeiro `p` de um `<div class="footnote">`); o resto só aparece
+  saltando para a nota. No corpus público, 633 das 8.395 notas do popup.
+- **Nota que começa por "1." com o número como link de volta:** o popup mostra
+  ". Texto": `extractNote` tira o link, não o ponto. No corpus público, 812.
 - **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
   um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
   final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes

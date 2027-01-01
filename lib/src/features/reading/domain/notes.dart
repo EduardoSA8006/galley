@@ -7,6 +7,8 @@
 /// (`callSuperscript`).
 library;
 
+import 'dart:math' show min;
+
 import '../../document/domain/document_tree.dart';
 import '../../document/domain/names.dart';
 
@@ -155,8 +157,9 @@ bool _hasMark(
   Set<String> types,
   Set<String> roles,
 ) =>
-    tree.epubTypesOf(el).any(types.contains) ||
-    _roles(tree, el).any(roles.contains);
+    tree.attributeCountOf(el) > 0 &&
+    (tree.epubTypesOf(el).any(types.contains) ||
+        _roles(tree, el).any(roles.contains));
 
 /// `true` se [el] tem marca de nota: `footnote`/`endnote`/`rearnote`/`note`
 /// em `epub:type` ou `doc-footnote`/`doc-endnote` em `role` (com
@@ -226,8 +229,28 @@ bool isSemanticNoteRef(DocumentTree tree, int a) {
   return false;
 }
 
+/// A âncora com `id` e sem texto logo antes do link [a], só com espaço
+/// entre os dois (`<a id="r1"/><a href="#n1">`, o padrão do Project Gutenberg), ou
+/// −1.
+int anchorBefore(DocumentTree tree, int a) {
+  var p = tree.previousSiblingOf(a);
+  if (p >= 0 &&
+      tree.kindOf(p) == NodeKind.text &&
+      _textIn(tree, p, p + 1).trim().isEmpty) {
+    p = tree.previousSiblingOf(p);
+  }
+  return _isElement(tree, p) &&
+          _isHtml(tree, p, const {'a'}) &&
+          tree.idOf(p) != null &&
+          subtreeEnd(tree, p) - p <= _maxTextNodes &&
+          _textIn(tree, p + 1, subtreeEnd(tree, p)).trim().isEmpty
+      ? p
+      : -1;
+}
+
 /// Os `id`s que identificam a chamada [call]: o dela, os dos ancestrais
-/// até o bloco (`<sup id="r1"><a>`) e os dos descendentes.
+/// até o bloco (`<sup id="r1"><a>`), os dos descendentes e o da âncora
+/// vazia logo antes dela ([anchorBefore]).
 List<String> callIdsOf(DocumentTree tree, int call) {
   final ids = <String>[];
   for (var el = call; _isElement(tree, el); el = tree.parentOf(el)) {
@@ -241,12 +264,16 @@ List<String> callIdsOf(DocumentTree tree, int call) {
     final id = tree.idOf(n);
     if (id != null) ids.add(id);
   }
+  final anchor = anchorBefore(tree, call);
+  if (anchor >= 0) ids.add(tree.idOf(anchor)!);
   return ids;
 }
 
 /// O `id` principal da chamada [call] (o primeiro de [callIdsOf]), ou
 /// `null`.
 String? callIdOf(DocumentTree tree, int call) {
+  final own = tree.idOf(call);
+  if (own != null) return own;
   final ids = callIdsOf(tree, call);
   return ids.isEmpty ? null : ids.first;
 }
@@ -260,6 +287,23 @@ String textContentOf(DocumentTree tree, int node) {
     if (tree.kindOf(n) == NodeKind.text) out.write(tree.textOf(n));
   }
   return out.toString();
+}
+
+/// Quantos nós [_textIn] visita. Sem teto, um bloco com milhares de elementos
+/// vazios e de links custaria o produto dos dois.
+const int _maxTextNodes = 60;
+
+/// O texto dos primeiros [_maxTextNodes] nós de `[start, end)`, até 200
+/// caracteres, direto de [DocumentTree.text], que é contínuo.
+String _textIn(DocumentTree tree, int start, int end) {
+  var from = -1;
+  var to = 0;
+  for (var n = start; n < min(end, start + _maxTextNodes); n++) {
+    if (tree.kindOf(n) != NodeKind.text) continue;
+    if (from < 0) from = tree.textStartOf(n);
+    to = tree.textEndOf(n);
+  }
+  return from < 0 ? '' : tree.text.substring(from, min(to, from + 200));
 }
 
 /// O primeiro nó de texto não-branco do `body` (ou do documento, sem
@@ -599,6 +643,45 @@ List<int> _blocksOf(DocumentTree tree, int block) {
   return children.isEmpty ? [block] : children;
 }
 
+// --------------------------------------------------- quem é a nota
+
+/// O começo de um bloco aberto pelo número da nota (o U+0000): antes dele só
+/// pontuação ou, com `:` ou `.` depois, um rótulo de uma palavra (`Nota 1:`).
+final RegExp _opening = RegExp(
+  r'^[^\p{L}\p{N}]*(\x00|\p{L}+\.?\s[^\p{L}\p{N}\x00]*\x00[\])]?\s?[:.])',
+  unicode: true,
+);
+
+/// `true` se [node] (um link, ou o que o envolve) abre o [block] dele
+/// ([noteBlockOf]), como o número de uma nota: sem palavra antes, ou só com
+/// um rótulo, seguido de `:` ou `.` depois do número (`Nota 1: …`).
+///
+/// Chamada e número da nota são iguais na marcação, e cada um aponta para o
+/// outro. O lugar dos dois é a única prova:
+///
+/// | o link   | o de volta | o link é        | popup | fala cala o alvo |
+/// |----------|------------|-----------------|-------|------------------|
+/// | abre     | não abre   | número da nota  | não   | não              |
+/// | não abre | abre       | chamada         | sim   | sim              |
+/// | abre     | abre       | dúvida          | sim   | não              |
+/// | não abre | não abre   | dúvida          | sim   | não              |
+///
+/// Um link sozinho no bloco (numa célula, sob uma figura) abre, mas não é
+/// prova de número da nota: com o de volta que não abre, é dúvida.
+///
+/// Os erros não custam igual: calar o texto do livro é o pior, depois perder
+/// um popup; ler uma nota a mais é o menor. Por isso a dúvida mantém o popup
+/// e não cala nada. `class` de nota no alvo a desfaz para a fala.
+bool opensBlock(DocumentTree tree, int node, int block) {
+  if (node - block > _maxTextNodes) return false;
+  final before = _textIn(tree, block + 1, node).trimLeft();
+  // Quase todo link cai num destes dois, sem a [RegExp].
+  if (before.isEmpty) return true;
+  if (before.length > 40) return false;
+  final after = _textIn(tree, subtreeEnd(tree, node), subtreeEnd(tree, block));
+  return _opening.hasMatch('$before\u0000$after');
+}
+
 // --------------------------------------------------------- classificação
 
 /// Os sinais que decidem se uma chamada é nota (ver [classifyNote]).
@@ -612,6 +695,7 @@ final class NoteSignals {
     required this.backlink,
     required this.smallTarget,
     required this.noteClass,
+    required this.ambiguous,
   });
 
   /// A chamada tem `noteref`/`doc-noteref` ([isSemanticNoteRef]).
@@ -631,14 +715,19 @@ final class NoteSignals {
   /// forte).
   final bool backlink;
 
-  /// O bloco do alvo é pequeno, não é título, não é o início do capítulo
-  /// nem alvo da navegação; obrigatório na heurística.
+  /// O bloco do alvo é pequeno, não é título, não é o início do capítulo,
+  /// nem alvo da navegação, nem o texto da chamada (o link é o número da
+  /// nota: [opensBlock]); obrigatório na heurística.
   final bool smallTarget;
 
   /// `class` com `note` (inclui `footnote`/`endnote`) na chamada ou no
   /// alvo. Sinal fraco, registrado mas sem peso na decisão até a
   /// calibração no corpus.
   final bool noteClass;
+
+  /// Não há prova de que o alvo é a nota, e não o texto da chamada
+  /// ([opensBlock]). Não pesa na decisão; a fala não cala o alvo.
+  final bool ambiguous;
 
   /// A decisão: semântica se há marca; heurística se o texto é curto, o
   /// alvo é pequeno e há ao menos um sinal forte; senão `null`.
@@ -662,6 +751,10 @@ final class NoteCallSignals {
     required this.semanticRef,
     required this.shortText,
     required this.superscript,
+    required this.opens,
+    required this.alone,
+    required this.blockId,
+    required this.blockParentId,
   }) : callIds = List.unmodifiable(callIds);
 
   /// Caminho no zip do documento da chamada.
@@ -678,6 +771,20 @@ final class NoteCallSignals {
 
   /// A chamada está em sobrescrito ([NoteSignals.superscript]).
   final bool superscript;
+
+  /// O link, de texto curto e sem marca, abre o bloco dele ([opensBlock]).
+  final bool opens;
+
+  /// O link é tudo o que há no bloco dele, fora colchetes e espaço (numa
+  /// célula, sob uma figura). Não prova nada: ver a tabela de [opensBlock].
+  final bool alone;
+
+  /// O `id` do bloco do link e o do pai do bloco (`<li id="n1"><p>`). Um link
+  /// do alvo para eles não é de volta; só serve à tabela de [opensBlock].
+  final String? blockId;
+
+  /// Ver [blockId].
+  final String? blockParentId;
 }
 
 /// Os sinais da chamada [callElement] (em [callTree], do documento
@@ -689,16 +796,35 @@ NoteCallSignals callSignals(
   required String path,
   required bool superscript,
   int maxRefChars = kNoteMaxRefChars,
-}) => NoteCallSignals(
-  path: path,
-  callIds: callIdsOf(callTree, callElement),
-  semanticRef: isSemanticNoteRef(callTree, callElement),
-  shortText: isNoteRefText(
+}) {
+  final shortText = isNoteRefText(
     textContentOf(callTree, callElement),
     maxChars: maxRefChars,
-  ),
-  superscript: superscript,
-);
+  );
+  final semanticRef = isSemanticNoteRef(callTree, callElement);
+  // O lugar só pesa na heurística.
+  final placed = shortText && !semanticRef;
+  final block = placed ? noteBlockOf(callTree, callElement) : -1;
+  final parent = placed ? callTree.parentOf(block) : -1;
+  final opens = placed && opensBlock(callTree, callElement, block);
+  return NoteCallSignals(
+    path: path,
+    callIds: callIdsOf(callTree, callElement),
+    semanticRef: semanticRef,
+    shortText: shortText,
+    superscript: superscript,
+    opens: opens,
+    alone:
+        opens &&
+        _textIn(
+          callTree,
+          subtreeEnd(callTree, callElement),
+          subtreeEnd(callTree, block),
+        ).replaceAll(_labelNoise, '').isEmpty,
+    blockId: placed ? callTree.idOf(block) : null,
+    blockParentId: _isElement(callTree, parent) ? callTree.idOf(parent) : null,
+  );
+}
 
 /// Os sinais de nota da chamada [call] para o alvo [targetElement] (em
 /// [targetTree]).
@@ -720,29 +846,59 @@ NoteSignals targetSignals(
 }) {
   final block = noteBlockOf(targetTree, targetElement);
   final blockEnd = subtreeEnd(targetTree, block);
-  final callIds = call.callIds;
+  // Mais nós que caracteres permitidos: não é uma nota pequena, e contar os
+  // vazios a cada link custaria o produto dos dois.
+  final fits =
+      blockEnd - block <= maxTargetChars &&
+      _collapsedLengthAtMost(targetTree, block, blockEnd, maxTargetChars);
 
+  // O link do bloco do alvo de volta para a chamada ou, sem ele, para o
+  // bloco dela. Um alvo grande não é nota: não procura (um parágrafo com
+  // todas as notas do livro custaria o quadrado delas).
   var backlink = false;
-  if (callIds.isNotEmpty) {
+  var back = -1;
+  if (fits) {
     final as = targetTree.elementsNamed(Namespaces.xhtml, 'a');
     for (var i = _lowerBound(as, block); i < as.length; i++) {
       final a = as[i];
       if (a >= blockEnd) break;
       final href = targetTree.attribute(a, Namespaces.none, 'href');
-      if (href == null) continue;
+      if (href == null || (!sameDocument && href.indexOf('#') <= 0)) continue;
       final fragment = _fragmentOf(href);
-      if (fragment == null || !callIds.contains(fragment)) continue;
-      if (sameDocument || href.indexOf('#') > 0) {
+      if (fragment == null) continue;
+      if (call.callIds.contains(fragment)) {
         backlink = true;
+        back = a;
         break;
+      }
+      if (back < 0 &&
+          (fragment == call.blockId || fragment == call.blockParentId)) {
+        back = a;
+      }
+    }
+  }
+
+  // A tabela de [opensBlock]. Uma seta ou palavra de volta não deixa dúvida.
+  var number = false;
+  var ambiguous = false;
+  if (call.shortText && !call.semanticRef) {
+    if (back < 0) {
+      ambiguous = call.opens;
+    } else {
+      final backOpens = opensBlock(targetTree, back, block);
+      if ((call.opens || !backOpens) &&
+          isNoteRefText(textContentOf(targetTree, back))) {
+        number = !backOpens && !call.alone && call.opens;
+        ambiguous = !number;
       }
     }
   }
 
   final smallTarget =
+      !number &&
+      fits &&
       !targetIsNavTarget &&
       !_isHtml(targetTree, block, _headingNames) &&
-      _collapsedLengthAtMost(targetTree, block, blockEnd, maxTargetChars) &&
       !_startsChapter(targetTree, block, blockEnd);
 
   return NoteSignals(
@@ -755,6 +911,7 @@ NoteSignals targetSignals(
     noteClass:
         _hasNoteClass(targetTree, targetElement) ||
         _hasNoteClass(targetTree, block),
+    ambiguous: ambiguous,
   );
 }
 
@@ -885,6 +1042,7 @@ NoteSignals noteSignals({
     backlink: target.backlink,
     smallTarget: target.smallTarget,
     noteClass: true,
+    ambiguous: target.ambiguous,
   );
 }
 
