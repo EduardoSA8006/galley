@@ -1400,6 +1400,11 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Chamada sem sobrescrito, erros conhecidos da forma:** "ver nota [3]" e
   "注3" são pulados; a francesa ("innocence 6") e a que vem depois de número e
   ponto ("em 1628.1") são lidas.
+- **Quem é a nota, na dúvida (`noteSideOf`):** se chamada e nota abrem o
+  parágrafo (ou ficam no meio, ou no fim) e nenhuma tem `id` no bloco nem
+  `class` de nota, a fala lê as duas, e o número da nota ainda abre o popup
+  com o texto. O rótulo antes do número é uma palavra só, com espaço: "Nota do
+  autor 1" e "注1" contam como texto. No corpus público, 6 notas são lidas.
 - **Nota de vários parágrafos sem marca:** o popup e a fala tomam só o bloco
   do alvo (o primeiro `p` de um `<div class="footnote">`); o resto só aparece
   saltando para a nota. No corpus público, 633 das 8.393 notas do popup.

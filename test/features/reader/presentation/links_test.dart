@@ -313,6 +313,31 @@ void main() {
     });
   }
 
+  testWidgets('id da nota no parágrafo: o número dela volta ao texto', (
+    tester,
+  ) async {
+    final r = await _open(
+      tester,
+      () => notesBook({
+        'cap1.xhtml':
+            '<h1>Capítulo 1</h1>'
+            '<p>O rio secou<sup><a id="r1" href="#n1">1</a></sup> ontem.</p>'
+            '<p id="n1"><sup id="v1"><a href="#r1">1</a></sup> A nota.</p>',
+      }, epub2: true),
+    );
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await r.settle();
+    expect(r.events<NoteTapped>(), hasLength(1));
+    await tester.tapAt(r.linkCenter(0, 'v1'));
+    await r.settle();
+    expect(
+      r.events<InternalLinkTapped>().single.target,
+      DocumentPosition(0, r.byId(0, 'r1'), 0),
+    );
+    expect(r.events<NoteTapped>(), hasLength(1));
+    await r.close();
+  });
+
   testWidgets('sumário interno → InternalLinkTapped, sem saltar', (
     tester,
   ) async {

@@ -268,6 +268,110 @@ void main() {
   });
 
   group('chamada e nota que apontam uma para a outra', () {
+    test('sinais guardados sem a árvore (detach) dão o mesmo', () async {
+      for (final call in [
+        '<a id="r1" href="n.xhtml#n1">1</a>',
+        '<a href="n.xhtml#n1">1</a>',
+        '<a id="r1" href="n.xhtml#n1">uma palavra</a>',
+        '<a id="r1" epub:type="noteref" href="n.xhtml#n1">1</a>',
+      ]) {
+        for (final (open, note) in [
+          ('<p>', 'A nota.'),
+          ('<p>', '<a href="cap1.xhtml#r1">1</a> A nota.'),
+          ('<p id="p1">', '<a href="cap1.xhtml#p1">1</a> A nota.'),
+        ]) {
+          final b = await notesBook({
+            'cap1.xhtml': '$open O rio secou$call.</p>',
+            'n.xhtml': '<p>Notas.</p><p id="n1">$note</p>',
+          });
+          final tree = b.tree('cap1.xhtml');
+          List<Object?> signals({required bool detached}) {
+            final c = callSignals(
+              tree,
+              _linkTo(b, 'cap1.xhtml', 'n.xhtml#n1'),
+              path: notesPath('cap1.xhtml'),
+              superscript: true,
+            );
+            if (detached) c.detach();
+            final t = targetSignals(
+              c,
+              b.tree('n.xhtml'),
+              b.byId('n.xhtml', 'n1'),
+              targetIsNavTarget: false,
+              sameDocument: false,
+            );
+            return [t.detection, t.backlink, t.smallTarget, t.ambiguous];
+          }
+
+          expect(
+            signals(detached: true),
+            signals(detached: false),
+            reason: '$call $note',
+          );
+        }
+      }
+    });
+
+    test('linkPlaceOf', () async {
+      for (final (body, place) in [
+        ('<p>@ A nota.</p>', LinkPlace.opens),
+        ('<p>[@] A nota.</p>', LinkPlace.opens),
+        ('<p>^ <a href="#a">a</a> @ A nota.</p>', LinkPlace.opens),
+        ('<p>Nota @: a nota.</p>', LinkPlace.opens),
+        ('<p>Fußnote @. A nota.</p>', LinkPlace.opens),
+        ('<p>Um.<br/>@ A nota.</p>', LinkPlace.opens),
+        ('<p>Nota@ a nota.</p>', LinkPlace.middle),
+        ('<p>Ver nota @: a nota.</p>', LinkPlace.middle),
+        ('<p>Paralelepipedos @ a nota.</p>', LinkPlace.middle),
+        ('<p>10 @ a nota.</p>', LinkPlace.middle),
+        ('<p>O rio@ secou.</p>', LinkPlace.middle),
+        ('<p>O rio secou.@</p>', LinkPlace.ends),
+        ('<p>O rio secou (@).</p>', LinkPlace.ends),
+        ('<p>Total @</p>', LinkPlace.ends),
+        ('<p>Um.<br/>@</p>', LinkPlace.ends),
+        ('<p>@</p>', LinkPlace.alone),
+        ('<dl><dt>[@]</dt><dd>A nota.</dd></dl>', LinkPlace.alone),
+        ('<table><tr><td>@</td><td>1</td></tr></table>', LinkPlace.cell),
+        ('<table><tr><td><p>@</p></td></tr></table>', LinkPlace.cell),
+        ('<p>${'<i/>' * 5000}@ A nota.</p>', LinkPlace.middle),
+      ]) {
+        final b = await notesBook({
+          'cap1.xhtml': body.replaceFirst('@', '<a id="x" href="#y">1</a>'),
+        });
+        expect(
+          linkPlaceOf(b.tree('cap1.xhtml'), b.byId('cap1.xhtml', 'x')),
+          place,
+          reason: body.length > 80 ? 'muitos nós' : body,
+        );
+      }
+    });
+
+    test('noteSideOf: a tabela, e o id que desempata', () {
+      const t = NoteSide.target;
+      const c = NoteSide.call;
+      const u = NoteSide.unknown;
+      // Linhas e colunas na ordem de LinkPlace: opens, alone, cell, middle,
+      // ends.
+      const table = [
+        [u, c, c, c, c],
+        [c, u, u, c, c],
+        [t, u, u, c, u],
+        [t, t, t, u, t],
+        [t, u, u, u, u],
+      ];
+      for (final call in LinkPlace.values) {
+        for (final back in LinkPlace.values) {
+          NoteSide side(bool target, bool block) =>
+              noteSideOf(call, back, targetIsBlock: target, backToBlock: block);
+          final place = table[call.index][back.index];
+          expect(side(false, false), place, reason: '$call $back');
+          expect(side(true, true), place, reason: '$call $back');
+          expect(side(true, false), place == c ? u : t);
+          expect(side(false, true), place == t ? u : c);
+        }
+      }
+    });
+
     Future<NotesBook> book() => notesBook({
       'cap1.xhtml':
           '<h1>Um</h1><p>O rio<sup><a id="r1" href="#n1">1</a></sup> secou'
@@ -772,11 +876,11 @@ const Map<String, String> _regressionTable = {
   'a cap1.xhtml:0': 's1110110 s1111110 s1110100 s1111100',
   'a cap1.xhtml:1': 's1110110 s1111110 s1110100 s1111100',
   'a cap1.xhtml:2': '-0000010 -0001010 -0000000 -0001000',
-  'a cap1.xhtml:3': '-0010010 h0011010 -0010000 -0011000',
+  'a cap1.xhtml:3': '-0010000 -0011000 -0010000 -0011000',
   'b cap1.xhtml:0': 's0110110 s0111110 s0110100 s0111100',
   'b notas.xhtml:0': '-0000010 -0001010 -0000000 -0001000',
   'c cap1.xhtml:0': 'h0010110 h0011110 -0010100 -0011100',
-  'c cap1.xhtml:1': '-0010010 h0011010 -0010000 -0011000',
+  'c cap1.xhtml:1': '-0010000 -0011000 -0010000 -0011000',
   'c cap1.xhtml:2': '-0000010 -0001010 -0000000 -0001000',
   'd cap1.xhtml:0': 'h0010110 h0011110 -0010100 -0011100',
   'd cap1.xhtml:1': '-0010010 h0011010 -0010000 -0011000',

@@ -498,7 +498,7 @@ void main() {
         for (final (a, b) in [
           // Os dois abrem o bloco, ou nenhum abre.
           ('$um O rio.', '$dois A nota.'),
-          ('Nota $um: o rio.', 'O rio secou$dois ontem.'),
+          ('O rio$um secou.', 'A nota$dois do rio.'),
         ]) {
           final t = text('<h2>Título</h2><p>$a</p>$fim<p>$b</p>');
           expect(_rolesText(t, TextRole.noteBody), isEmpty, reason: a);
@@ -550,37 +550,225 @@ void main() {
         expect(_rolesText(t, TextRole.noteBody), ['[1] A nota do rio.']);
         expect(_rolesText(t, TextRole.noteRef), ['[1]']);
 
-        final book = await notesBook({
-          'cap1.xhtml':
-              '<h1>Um</h1>${call.replaceAll('#n1', 'notas.xhtml#n1')}',
-          'notas.xhtml':
-              '<h1>Notas</h1>${note.replaceAll('#r1', 'cap1.xhtml#r1')}',
-        }, epub2: true);
-        Future<List<String>> bodies(String file, String from, String id) async {
-          final c = await _buildFromBook(
-            book,
-            file,
-            notes: NoteContext(
-              path: notesPath(file),
-              incoming: {
-                id: [
-                  callSignals(
-                    book.tree(from),
-                    book.named(from, 'a').last,
-                    path: notesPath(from),
-                    superscript: false,
-                  ),
-                ],
-              },
-            ),
-          );
-          return _rolesText(c.text, TextRole.noteBody);
-        }
+        for (final (open, close) in [('', ''), ('[', ']')]) {
+          final book = await notesBook({
+            'cap1.xhtml':
+                '<h1>Um</h1>${call.replaceAll('#n1', 'notas.xhtml#n1')}',
+            'notas.xhtml':
+                '<h1>Notas</h1>${note.replaceAll('#r1', 'cap1.xhtml#r1')}'
+                    .replaceAll('<p><a id="n1"/>', '<p>$open<a id="n1"/>')
+                    .replaceAll('</a> A nota', '</a>$close A nota'),
+          }, epub2: true);
+          Future<List<String>> bodies(
+            String file,
+            String from,
+            String id,
+          ) async {
+            final c = await _buildFromBook(
+              book,
+              file,
+              notes: NoteContext(
+                path: notesPath(file),
+                incoming: {
+                  id: [
+                    callSignals(
+                      book.tree(from),
+                      book.named(from, 'a').last,
+                      path: notesPath(from),
+                      superscript: false,
+                    ),
+                  ],
+                },
+              ),
+            );
+            return _rolesText(c.text, TextRole.noteBody);
+          }
 
-        expect(await bodies('notas.xhtml', 'cap1.xhtml', 'n1'), [
-          '[1] A nota do rio.',
-        ]);
-        expect(await bodies('cap1.xhtml', 'notas.xhtml', 'r1'), isEmpty);
+          expect(await bodies('notas.xhtml', 'cap1.xhtml', 'n1'), [
+            '$open[1]$close A nota do rio.',
+          ]);
+          expect(await bodies('cap1.xhtml', 'notas.xhtml', 'r1'), isEmpty);
+        }
+      });
+
+      test('quem é a nota: popup e fala', () {
+        String txt(String call) => '<p>O rio secou$call ontem.</p>$fim';
+        String cell(String call) =>
+            '<table><tr><td>10</td><td>$call</td></tr></table>';
+        const c1 = '<sup><a id="r1" href="#n1">1</a></sup>';
+        const c2 = '<sup><a id="r2" href="#n2">2</a></sup>';
+        const volta = '<a id="n1" href="#r1">1</a>';
+        // (caso, corpo, alvos dos links que abrem o popup, textos calados).
+        for (final (name, body, popup, muted) in [
+          (
+            'colchete fora do link, nos dois',
+            '${txt('[<a id="r1" href="#n1">1</a>]')}<p>[$volta] A nota.</p>',
+            ['n1'],
+            ['[1] A nota.'],
+          ),
+          (
+            'colchete fora do link, na nota',
+            '${txt(c1)}<p>[$volta] A nota.</p>',
+            ['n1'],
+            ['[1] A nota.'],
+          ),
+          (
+            'rótulo antes do número',
+            '${txt(c1)}<p>Nota $volta: a nota.</p>',
+            ['n1'],
+            ['Nota 1: a nota.'],
+          ),
+          (
+            'palavra colada não é rótulo',
+            '<p>Poemas.$volta Artigos.</p>$fim'
+                '<p><a id="r1" href="#n1">1</a> Por permissão.</p>',
+            ['r1'],
+            ['1 Por permissão.'],
+          ),
+          (
+            'volta no fim, id no bloco',
+            '${txt(c1)}<p id="n1">A nota. <a href="#r1">[1]</a></p>',
+            ['n1'],
+            ['A nota. [1]'],
+          ),
+          (
+            'volta no fim, id no link',
+            '${txt(c1)}<p>A nota. <a id="n1" href="#r1">[1]</a></p>',
+            // O número no fim não prova que é nota: o popup dele fica.
+            ['n1', 'r1'],
+            ['A nota. [1]'],
+          ),
+          (
+            'volta no fim, chamada no fim do parágrafo',
+            '<p>O rio secou.$c1</p>$fim'
+                '<p id="n1">A nota. <a href="#r1">[1]</a></p>',
+            ['n1'],
+            ['A nota. [1]'],
+          ),
+          (
+            'várias voltas (Wikipedia)',
+            '<p>O rio<sup><a id="r1" href="#n1">[1]</a></sup> secou'
+                '<sup><a id="r2" href="#n1">[1]</a></sup>.</p>$fim'
+                '<ol><li id="n1">^ <a href="#r1">a</a> <a href="#r2">b</a> '
+                'A nota.</li></ol>',
+            ['n1', 'n1'],
+            ['^ a b A nota.'],
+          ),
+          (
+            'chamada sozinha na célula, nota com rótulo',
+            '${cell('<a id="r1" href="#n1">a</a>')}'
+                '<p>Nota <a id="n1" href="#r1">a</a>: estimado.</p>',
+            ['n1'],
+            ['Nota a: estimado.'],
+          ),
+          (
+            'chamada sozinha num p da célula',
+            '${cell('<p><a id="r1" href="#n1">a</a></p>')}'
+                '<p><a id="n1" href="#r1">a</a> Estimado.</p>',
+            ['n1'],
+            ['a Estimado.'],
+          ),
+          (
+            'chamada sozinha na célula, volta no fim',
+            '${cell('<sup><a id="r1" href="#n1">a</a></sup>')}'
+                '<p id="n1">Estimado. <a href="#r1">[a]</a></p>',
+            ['n1'],
+            ['Estimado. [a]'],
+          ),
+          (
+            'chamada depois do valor na célula, nota abaixo da tabela',
+            '${cell('7<sup><a id="r1" href="#n1">a</a></sup>')}'
+                '<p><a id="n1" href="#r1">a</a> Estimado.</p>',
+            ['n1'],
+            ['a Estimado.'],
+          ),
+          (
+            'id da nota no p',
+            '${txt(c1)}<p id="n1"><sup><a href="#r1">1</a></sup> A nota.</p>',
+            ['n1'],
+            ['1 A nota.'],
+          ),
+          (
+            'id da nota no p, antes do texto',
+            '<p id="n1"><sup><a href="#r1">1</a></sup> A nota.</p>$fim'
+                '${txt(c1)}',
+            ['n1'],
+            ['1 A nota.'],
+          ),
+          (
+            'id da nota no li, com p dentro',
+            '<ol><li id="n1"><p><sup><a href="#r1">1</a></sup> A nota.</p>'
+                '</li></ol>$fim${txt(c1)}',
+            ['n1'],
+            ['1 A nota.'],
+          ),
+          (
+            'id nos dois parágrafos: o do texto não vira id da chamada',
+            '<p id="r1">O rio secou<sup><a href="#n1">1</a></sup> ontem.</p>'
+                '$fim<p id="n1"><sup><a href="#r1">1</a></sup> A nota.</p>',
+            ['n1'],
+            ['1 A nota.'],
+          ),
+          (
+            'link comum para o parágrafo da chamada não é volta',
+            '<p id="p1">O rio secou<a href="#n1">1</a> ontem.</p>$fim'
+                '<p id="n1">A nota, de <a href="#p1">1</a> e outros.</p>',
+            <String>[],
+            <String>[],
+          ),
+          (
+            'nota que cita outra',
+            '${txt(c1)}${txt(c2)}'
+                '<p>$volta Nota um; ver <a href="#n2">2</a>.</p>'
+                '<p><a id="n2" href="#r2">2</a> Nota dois; ver '
+                '<a href="#n1">1</a>.</p>',
+            ['n1', 'n2'],
+            ['1 Nota um; ver 2.', '2 Nota dois; ver 1.'],
+          ),
+          (
+            'duas chamadas, uma nota',
+            '${txt(c1)}${txt('<sup><a id="r2" href="#n1">1</a></sup>')}'
+                '<p>$volta A nota.</p>',
+            ['n1', 'n1'],
+            ['1 A nota.'],
+          ),
+          (
+            'notas num parágrafo só, com br',
+            '${txt(c1)}${txt(c2)}'
+                '<p>$volta Nota um.<br/><a id="n2" href="#r2">2</a> Dois.</p>',
+            ['n1', 'n2'],
+            ['1 Nota um.\n2 Dois.'],
+          ),
+          (
+            'sumário com romano, título em p',
+            '<p><a id="t1"/><a href="#c1">I</a> A partida</p>$fim'
+                '<p><a id="c1"/><a href="#t1">I</a></p>$fim',
+            <String>[],
+            <String>[],
+          ),
+        ]) {
+          final c = _build('<h2>Título</h2>$fim$body', notes: true);
+          final opens = [
+            for (final e in c.links.entries)
+              if (classifyNote(
+                    callTree: c.tree,
+                    callElement: e.element,
+                    callSuperscript: callIsSuperscript(
+                      c.tree,
+                      c.styled,
+                      e.element,
+                    ),
+                    targetTree: c.tree,
+                    targetElement: c.tree.elementById(e.targetId!)!,
+                    targetIsNavTarget: false,
+                    sameDocument: true,
+                  ) !=
+                  null)
+                e.targetId!,
+          ];
+          expect(opens, popup, reason: '$name: popup');
+          expect(_rolesText(c.text, TextRole.noteBody), muted, reason: name);
+        }
       });
 
       test('não é nota: segue link', () {

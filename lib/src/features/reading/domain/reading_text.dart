@@ -758,7 +758,7 @@ bool _isCallBackTo(
       }
     }
   }
-  return link && hasTextBefore(tree, target);
+  return link && linkPlaceOf(tree, target) != LinkPlace.opens;
 }
 
 final RegExp _bracketedCall = RegExp(r'^(\[[^\[\]()]+\]|\([^\[\]()]+\))$');
