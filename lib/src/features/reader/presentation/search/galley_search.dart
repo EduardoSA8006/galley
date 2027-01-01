@@ -182,12 +182,14 @@ SearchRun startSearch({
         break;
       }
       search._found++;
+      final chapter = chapterOf(spine);
+      final href = chapter.item.item.path;
       hits.add(
         SearchHit(
-          start: m.start,
-          end: m.end,
+          start: m.start.withHref(href),
+          end: m.end.withHref(href),
           spineIndex: spine,
-          chapter: chapterOf(spine),
+          chapter: chapter,
           excerpt: m.excerpt,
           matchStart: m.matchStart,
           matchEnd: m.matchEnd,

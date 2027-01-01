@@ -1460,9 +1460,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **`closed.then` por leitor de frases:** cada `SentenceReader` deixa uma
   closure viva até o livro fechar (depois do `dispose` sobra só o objeto
   pequeno). Apertar play muitas vezes no mesmo livro as acumula.
-- **`SearchHit` sem `href`:** o resultado guarda `spineIndex` e posições,
-  não o `href` do capítulo. O `showSearchHit` não precisa dele, mas quem
-  for persistir um resultado (entre aberturas ou edições do livro) precisa.
 - **`_withoutHighlightColors` reconstrói o `ReaderTheme` campo a campo**
   (`galley_controller.dart`): um campo novo do tema seria descartado sem
   aviso antes de ir ao worker. Um teste que falhe quando o `ReaderTheme`

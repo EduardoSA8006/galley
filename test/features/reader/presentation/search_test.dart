@@ -716,6 +716,32 @@ void main() {
       },
     );
 
+    test(
+      'start e end levam o href do capítulo; a igualdade não o olha',
+      () async {
+        final book = await _wordBook();
+        final h = await _openPlain(book);
+        final (hits, _) = await _all(h.controller.search('palavra'));
+        expect(hits, hasLength(9));
+        for (final hit in hits) {
+          final href = book.spine.items[hit.spineIndex].item.path;
+          expect(hit.start.href, href);
+          expect(hit.end.href, href);
+          final bare = SearchHit(
+            start: hit.start.withHref(null),
+            end: hit.end.withHref(null),
+            spineIndex: hit.spineIndex,
+            chapter: hit.chapter,
+            excerpt: hit.excerpt,
+            matchStart: hit.matchStart,
+            matchEnd: hit.matchEnd,
+          );
+          expect(hit, bare);
+          expect(hit.hashCode, bare.hashCode);
+        }
+      },
+    );
+
     test('sem highlightAll: searchHits fica vazio', () async {
       final h = await _openPlain(await _wordBook());
       await _all(h.controller.search('palavra'));
