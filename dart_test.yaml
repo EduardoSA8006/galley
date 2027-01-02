@@ -18,7 +18,8 @@ tags:
   # (`--exclude-tags heavy,golden,timing`); rodam no job `timing` do CI
   # (`--tags timing`): os de fluidez da rolagem (o harness do arremesso, com
   # centenas de quadros por caso; três deles no tempo real) e os
-  # de tempo linear do modo tolerante dos capítulos (`recovery_linear_test`,
-  # que declaram o próprio limite). Nos de fluidez, vale este.
+  # de tempo linear do modo tolerante dos capítulos (`recovery_linear_test`)
+  # e da página de capa malformada (`cover_page_scanner_test`), que declaram
+  # o próprio limite. Nos de fluidez, vale este.
   timing:
     timeout: 10m

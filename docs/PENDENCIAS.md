@@ -2869,10 +2869,13 @@ quebraria. Ficam de fora, por raros:
     `@supports` em `stylesheet_builder`), linhas e células anônimas de tabela
     (`box_builder`), erro interno no meio da paginação (`book_paginator`) e
     `clearSemantics` da rolagem. O resto é sobretudo `toString` e `hashCode`.
-  - **Guardas de tempo na suíte comum** (`expectScalesLinearly`): o
-    `cover_page_scanner_test` falhou com a máquina carregada e a cobertura
-    ligada, e passou sozinho. Trocar por contagem de trabalho, como no XML 7,
-    ou levar para o job `timing`.
+  - **Guardas de tempo na suíte comum** (`expectScalesLinearly`): seguem por
+    relógio, e podem oscilar com a máquina carregada, em
+    `encryption_parser_test`, `recovery_test`, `parse_strict_test`,
+    `description_text_test`, `table_layout_test`, `property_parser_test` e
+    `highlight_index_test`. Nenhum tem contador de trabalho que veja o custo
+    guardado: contar pede um novo em `lib/`, ou vão para o job `timing`, como
+    os da página de capa (a suíte comum não vê mais um regex quadrático ali).
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.

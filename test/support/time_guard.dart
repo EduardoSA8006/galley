@@ -8,6 +8,10 @@
 /// da folga dada ao linear.
 library;
 
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 
 /// Menor tempo, em µs, de [runs] execuções de [body].
@@ -21,6 +25,40 @@ int bestMicros(void Function() body, {int runs = 3}) {
     body();
     watch.stop();
     final t = watch.elapsedMicroseconds;
+    if (best < 0 || t < best) best = t;
+  }
+  return best;
+}
+
+@Native<Int Function(Int, Pointer<Int64>)>(
+  symbol: 'clock_gettime',
+  isLeaf: true,
+)
+external int _clockGettime(int clock, Pointer<Int64> time);
+
+/// Tempo de CPU da thread atual, em µs (`CLOCK_THREAD_CPUTIME_ID`), ou `null`
+/// onde não há (Windows). Não anda enquanto outro processo está na CPU.
+int? threadCpuMicros() {
+  final clock = switch (Platform.operatingSystem) {
+    'linux' || 'android' => 3,
+    'macos' || 'ios' => 16,
+    _ => null,
+  };
+  if (clock == null) return null;
+  final time = Int64List(2);
+  if (_clockGettime(clock, time.address) != 0) return null;
+  return time[0] * 1000000 + time[1] ~/ 1000;
+}
+
+/// Menor tempo de CPU, em µs, de [runs] execuções de [body], síncrono; de
+/// parede, onde não há o de CPU ([threadCpuMicros]).
+int bestCpuMicros(void Function() body, {int runs = 3}) {
+  if (threadCpuMicros() == null) return bestMicros(body, runs: runs);
+  var best = -1;
+  for (var i = 0; i < runs; i++) {
+    final start = threadCpuMicros()!;
+    body();
+    final t = threadCpuMicros()! - start;
     if (best < 0 || t < best) best = t;
   }
   return best;
@@ -81,8 +119,13 @@ void expectScalesLinearly(
 /// Confere que [run] é linear pela razão `t(16n)/t(n) < 64` (linear ≈ 16,
 /// quadrático ≈ 256: margem de 4× para os dois lados).
 ///
+/// Mede o tempo de CPU da thread, não o de parede: com a CPU disputada, uma
+/// medida curta cabe inteira na vez do processo e a longa não, e a razão de
+/// um caso linear passava de 64 sem defeito nenhum.
+///
 /// n começa em [start] e dobra até `t(n)` passar de 10 ms (abaixo disso, o
-/// ruído domina a razão). As medidas de n e 16n são intercaladas (uma
+/// ruído domina a razão) ou n chegar a [maxN]: numa máquina rápida, sem esse
+/// teto, 16n pode passar do que o motor de regex aguenta na pilha. As medidas de n e 16n são intercaladas (uma
 /// rajada de carga atinge as duas), com o mínimo de 3 de cada; se a razão
 /// passar do limite, mede de novo até 2 vezes: um caso quadrático falha
 /// sempre, um pico de carga raramente se repete três vezes.
@@ -90,23 +133,24 @@ void expectSixteenfoldLinear(
   String Function(int n) build,
   void Function(String input) run, {
   int start = 1000,
+  int maxN = 1 << 20,
 }) {
   var n = start;
   var small = build(n);
   run(small); // aquece
-  var tn = bestMicros(() => run(small));
-  while (tn < 10000 && n < (1 << 20)) {
+  var tn = bestCpuMicros(() => run(small));
+  while (tn < 10000 && n < maxN) {
     n *= 2;
     small = build(n);
-    tn = bestMicros(() => run(small));
+    tn = bestCpuMicros(() => run(small));
   }
   final big = build(16 * n);
   for (var attempt = 0; ; attempt++) {
     var tSmall = -1;
     var tBig = -1;
     for (var i = 0; i < 3; i++) {
-      final s = bestMicros(() => run(small), runs: 1);
-      final b = bestMicros(() => run(big), runs: 1);
+      final s = bestCpuMicros(() => run(small), runs: 1);
+      final b = bestCpuMicros(() => run(big), runs: 1);
       if (tSmall < 0 || s < tSmall) tSmall = s;
       if (tBig < 0 || b < tBig) tBig = b;
     }
