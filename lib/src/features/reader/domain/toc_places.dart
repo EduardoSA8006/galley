@@ -113,43 +113,30 @@ String? _anchorOf(NavPoint p) {
 Int32List placeToc(TocEntries toc, int spine, {DocumentTree? tree}) {
   final entries = toc.entriesOf(spine);
   if (entries.isEmpty) return Int32List(0);
-  // As entradas com lugar e o nó de cada uma, na mesma ordem.
-  final nodes = Int32List(entries.length);
-  final placed = Int32List(entries.length);
+  // `nó << 32 | entrada` das que têm lugar: ordenar os inteiros ordena pelo nó
+  // e, no mesmo nó, pelo sumário. (O pacote não roda na web.)
+  final found = Int64List(entries.length);
   var count = 0;
   var sorted = true;
+  var deepest = entries.first;
   for (final entry in entries) {
+    if (toc.depthOf(entry) > toc.depthOf(deepest)) deepest = entry;
     final id = _anchorOf(toc.pointAt(entry));
     final node = id == null ? 0 : tree?.elementById(id);
     if (node == null) continue;
-    if (count > 0 && node < nodes[count - 1]) sorted = false;
-    nodes[count] = node;
-    placed[count++] = entry;
+    final key = node << 32 | entry;
+    if (count > 0 && key < found[count - 1]) sorted = false;
+    found[count++] = key;
   }
-  if (count == 0) {
-    var best = entries.first;
-    for (final entry in entries) {
-      if (toc.depthOf(entry) > toc.depthOf(best)) best = entry;
-    }
-    return Int32List(2)..[1] = best;
-  }
-  if (!sorted) {
-    final order = [for (var i = 0; i < count; i++) (nodes[i], placed[i])]
-      ..sort((a, b) {
-        final byNode = a.$1.compareTo(b.$1);
-        return byNode != 0 ? byNode : a.$2.compareTo(b.$2);
-      });
-    for (final (i, (node, entry)) in order.indexed) {
-      nodes[i] = node;
-      placed[i] = entry;
-    }
-  }
+  if (count == 0) found[count++] = deepest;
+  if (!sorted) Int64List.sublistView(found, 0, count).sort();
   final out = Int32List(2 * count);
   var length = 0;
   // Até onde já se olhou: cada nó do arquivo é visto uma vez no máximo.
   var from = -1;
   for (var i = 0; i < count; i++) {
-    final node = nodes[i];
+    final node = found[i] >> 32;
+    final entry = found[i] & 0xFFFFFFFF;
     var apart = false;
     if (node > 0 && tree != null) {
       if (from < 0) from = _contentStart(tree);
@@ -158,9 +145,9 @@ Int32List placeToc(TocEntries toc, int spine, {DocumentTree? tree}) {
     }
     if (apart || length == 0) {
       out[length++] = apart ? node : 0;
-      out[length++] = placed[i];
-    } else if (toc.depthOf(placed[i]) > toc.depthOf(out[length - 1])) {
-      out[length - 1] = placed[i];
+      out[length++] = entry;
+    } else if (toc.depthOf(entry) > toc.depthOf(out[length - 1])) {
+      out[length - 1] = entry;
     }
   }
   return length == out.length ? out : out.sublist(0, length);
@@ -186,7 +173,8 @@ bool _hasContent(DocumentTree tree, int from, int to) {
       case NodeKind.element:
         if (_contentElements.contains(tree.localNameOf(n))) return true;
       case NodeKind.text:
-        if (_hasText(tree.text, tree.textStartOf(n), tree.textEndOf(n))) {
+        if (_hasText(tree.text, tree.textStartOf(n), tree.textEndOf(n)) &&
+            !_isCode(tree, tree.parentOf(n))) {
           return true;
         }
     }
@@ -194,10 +182,19 @@ bool _hasContent(DocumentTree tree, int from, int to) {
   return false;
 }
 
-/// Há algo além de espaço em `[start, end)` de [text].
+/// O texto de `style` e `script` nunca aparece.
+bool _isCode(DocumentTree tree, int n) {
+  if (tree.kindOf(n) != NodeKind.element) return false;
+  final name = tree.localNameOf(n);
+  return name == 'style' || name == 'script';
+}
+
+/// Há algo que se veja em `[start, end)` de [text]: nem espaço, nem o de
+/// largura zero (U+200B), nem o hífen opcional (U+00AD).
 bool _hasText(String text, int start, int end) {
   for (var i = start; i < end; i++) {
-    if (!isRegExpSpace(text.codeUnitAt(i))) return true;
+    final c = text.codeUnitAt(i);
+    if (!isRegExpSpace(c) && c != 0x200B && c != 0xAD) return true;
   }
   return false;
 }

@@ -67,6 +67,9 @@ void main() {
         '<p> \n </p>',
         '<a id="z"></a>',
         '<hr/>',
+        '<style>p { color: red }</style>',
+        '<script>var a = 1;</script>',
+        '<p>&#x200B;&#xAD; </p>',
         '',
       ]) {
         expect(_places(abc, _tree('$before$three')).first, (
