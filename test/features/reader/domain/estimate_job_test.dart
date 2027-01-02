@@ -99,6 +99,7 @@ void main() {
     TextMeasurer? measurer,
     FontContext? fonts,
     void Function()? onEstimate,
+    void Function()? onStatsDone,
   }) => EstimateJob(
     source: rig.source,
     paginator: rig.paginator,
@@ -107,6 +108,7 @@ void main() {
     fonts: () => fonts ?? const FontContext(),
     schedule: rig.scheduler.addIdleWork,
     onEstimate: onEstimate,
+    onStatsDone: onStatsDone,
   );
 
   test('estimativa antes da primeira página: total > 0 com o capítulo-alvo '
@@ -291,6 +293,49 @@ void main() {
     );
     j.restart(recollectStats: false);
     expect(rig.paginator.estimatedTotalPages, greaterThan(before * 2));
+  });
+
+  group('onStatsDone', () {
+    test('uma vez por coleta, antes da estimativa; refazer só a conta não o '
+        'chama', () async {
+      rig = await Rig.open();
+      final calls = <String>[];
+      final j = job(
+        onStatsDone: () => calls.add('fim'),
+        onEstimate: () => calls.add('estimativa'),
+      );
+      await j.start();
+      expect(calls, ['fim', 'estimativa']);
+      j.restart(recollectStats: false);
+      expect(calls, ['fim', 'estimativa', 'estimativa']);
+      j.restart(recollectStats: true);
+      await j.idle;
+      expect(calls.where((c) => c == 'fim'), hasLength(2));
+    });
+
+    test('a coleta superada não o chama; a nova, sim', () async {
+      rig = await Rig.open();
+      final hold = rig.source.holdStats = Completer<void>();
+      var done = 0;
+      final j = job(onStatsDone: () => done++);
+      final first = j.start();
+      j.restart(recollectStats: true);
+      hold.complete();
+      await first;
+      await j.idle;
+      expect(rig.source.statsCalls, 2);
+      expect(done, 1);
+    });
+
+    test('com o worker fechado, não é chamado', () async {
+      rig = await Rig.open();
+      var done = 0;
+      var applies = 0;
+      final j = job(onStatsDone: () => done++, onEstimate: () => applies++);
+      await rig.inner.dispose();
+      await j.start();
+      expect((done, applies), (0, 0));
+    });
   });
 
   group('calibrationStyleOf', () {

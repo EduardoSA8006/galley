@@ -627,6 +627,7 @@ class GalleyController extends ChangeNotifier
       paintContext: _engine.paintContext,
       devicePixelRatio: _dpr,
     );
+    late final ReaderSession session;
     final estimate = EstimateJob(
       source: source,
       paginator: paginator,
@@ -635,9 +636,10 @@ class GalleyController extends ChangeNotifier
       fonts: () => paginator.config.fonts,
       schedule: scheduler.addIdleWork,
       onEstimate: scheduler.estimatesChanged,
+      onStatsDone: () => session.tocStatsDone(),
     );
     final readings = ReadingCache(source);
-    final session = ReaderSession(
+    session = ReaderSession(
       paginator: paginator,
       scheduler: scheduler,
       pages: store,

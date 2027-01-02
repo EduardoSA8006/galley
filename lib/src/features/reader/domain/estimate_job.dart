@@ -72,6 +72,8 @@ final class EstimateJob {
   /// [calibrationSlice] é registrado sempre que há chave a medir. Cada
   /// `setEstimates` avisa [onEstimate] (em geral
   /// `LayoutScheduler.estimatesChanged`, que emite em `changes`).
+  /// [onStatsDone] sai no fim de cada coleta que não foi superada nem falhou,
+  /// antes da estimativa dela: o worker já passou por todos os arquivos.
   EstimateJob({
     required this._source,
     required this._paginator,
@@ -80,6 +82,7 @@ final class EstimateJob {
     required this._fonts,
     this._schedule,
     this._onEstimate,
+    this._onStatsDone,
   });
 
   final ChapterSource _source;
@@ -89,6 +92,7 @@ final class EstimateJob {
   final FontContext Function() _fonts;
   final void Function(FrameWork work)? _schedule;
   final void Function()? _onEstimate;
+  final void Function()? _onStatsDone;
 
   /// Estatísticas por capítulo (`null` até chegarem).
   List<ChapterStats>? _stats;
@@ -211,6 +215,7 @@ final class EstimateJob {
         _pending.add(key);
       }
     }
+    _onStatsDone?.call();
     _apply();
     final schedule = _schedule;
     if (_pending.isNotEmpty && schedule != null && !_sliceScheduled) {

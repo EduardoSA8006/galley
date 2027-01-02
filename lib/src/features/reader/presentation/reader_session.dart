@@ -41,6 +41,8 @@ import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_line.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
+import 'package:galley/src/features/reader/domain/toc_table.dart';
 import 'package:galley/src/features/reader/presentation/activation/activation_target.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_link.dart';
@@ -283,6 +285,7 @@ final class ReaderSession {
        _spineOfPath = spineIndexByPath(spine, manifest),
        _sink = sink ?? const NullDiagnosticSink() {
     _toc = _deepestTocEntries(_spineOfPath, toc);
+    tocTable = TocTable(TocEntries(toc, _spineOfPath));
     _subscriptions = [
       scheduler.changes.listen((_) => _evaluate()),
       pages.changes.listen((_) {
@@ -291,6 +294,9 @@ final class ReaderSession {
         _queueSelectionAnchor();
       }),
       if (readings != null) readings.arrived.listen(_onReadingArrived),
+      // Síncrono e antes do primeiro pedido de capítulo: quando um capítulo
+      // chega, os lugares dele já estão na tabela.
+      ?_chapters?.tocPlaces.listen(tocTable.put),
       // O texto de um capítulo chegou: os links dele entram na semântica
       // (só se ele ficou conferido: senão a semântica pediria de novo).
       if (readings != null)
@@ -389,6 +395,10 @@ final class ReaderSession {
   /// The spine item of each path (with the fallback documents, #34).
   final Map<String, int> _spineOfPath;
   late final Map<int, NavPoint> _toc;
+
+  /// Onde começa cada entrada do sumário, como o worker as acha.
+  @visibleForTesting
+  late final TocTable tocTable;
   final void Function()? _onStateChanged;
   final void Function()? _onProgressKnown;
   final void Function()? _onViewChanged;
@@ -2840,6 +2850,10 @@ final class ReaderSession {
     _forgetNotes();
     unawaited(_events.close());
   }
+
+  /// A estatística do livro terminou: todo arquivo que se lê já mandou os
+  /// lugares do sumário, e os que faltam ficam no começo do arquivo deles.
+  void tocStatsDone() => tocTable.finish();
 
   // ------------------------------------------------------------ resolução
 
