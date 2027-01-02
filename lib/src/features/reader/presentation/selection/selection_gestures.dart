@@ -35,13 +35,17 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
-import 'package:meta/meta.dart' show internal;
+import 'package:meta/meta.dart' show internal, visibleForTesting;
 
 /// Distância (px) da borda lateral em que a alça segura vira a página.
 const double kHandleEdgeBand = 24;
 
 /// Quanto a alça fica na faixa da borda antes de a página virar.
 const Duration kHandleEdgeDwell = Duration(milliseconds: 500);
+
+/// De quanto em quanto tempo a alça na borda tenta de novo a virada que não
+/// pôde acontecer no fim de [kHandleEdgeDwell].
+const Duration kHandleEdgeRetry = Duration(milliseconds: 50);
 
 /// Distância (px) do topo ou do fim da área em que a alça faz rolar.
 const double kAutoScrollZone = 48;
@@ -52,11 +56,15 @@ const double kAutoScrollMaxSpeed = 1500;
 /// Um arraste de alça em curso.
 final class _HandleDrag {
   _HandleDrag({
+    required this.session,
     required this.fixed,
     required this.moving,
     required this.delta,
     required this.point,
   });
+
+  /// A sessão da seleção arrastada.
+  final ReaderSession session;
 
   /// A ponta que fica.
   final DocumentPosition fixed;
@@ -161,6 +169,19 @@ final class SelectionGestures extends ChangeNotifier {
   /// Uma alça está sendo arrastada.
   bool get dragging => _drag != null;
 
+  /// A alça na borda lateral espera para virar a página.
+  @visibleForTesting
+  bool get waitingAtEdge => _dwell != null;
+
+  /// A sessão do arraste em curso; `null` se a seleção dele acabou (limpa, ou
+  /// de outro livro) e a alça ainda não saiu da árvore.
+  ReaderSession? get _dragSession {
+    final s = _drag?.session;
+    return s != null && identical(s, _session) && s.selection.isActive
+        ? s
+        : null;
+  }
+
   /// As alças ficam escondidas: long-press em curso, virada de página ou
   /// repaginação.
   bool get handlesHidden =>
@@ -219,6 +240,7 @@ final class SelectionGestures extends ChangeNotifier {
     final rect = isStart ? carets.start : carets.end;
     final caret = rect == null ? local : _grabPoint(s, rect, isStart ? a : b);
     _drag = _HandleDrag(
+      session: s,
       fixed: isStart ? b : a,
       moving: isStart ? a : b,
       delta: caret - local,
@@ -266,14 +288,15 @@ final class SelectionGestures extends ChangeNotifier {
     _stopTraversal();
     _drag = null;
     _unlisten();
-    _settle();
-    notifyListeners();
+    drag.session.settleSelection();
+    // O leitor pode ter saído da árvore junto com a alça.
+    if (!_disposed) notifyListeners();
   }
 
   /// A ponta arrastada segue o cursor (a posição sob ele, presa ao capítulo
   /// da outra ponta).
   void _follow() {
-    final s = _session;
+    final s = _dragSession;
     final drag = _drag;
     if (s == null || drag == null || _viewMoving) return;
     final spine = drag.fixed.spineIndex;
@@ -354,13 +377,7 @@ final class SelectionGestures extends ChangeNotifier {
       return;
     }
     _stopScroll();
-    final rtl = _engine().direction == PageProgressionDirection.rtl;
-    var direction = 0;
-    if (p.dx > area.width - kHandleEdgeBand) {
-      direction = rtl ? -1 : 1;
-    } else if (p.dx < kHandleEdgeBand) {
-      direction = rtl ? 1 : -1;
-    }
+    final direction = _edgeAt(p, area);
     if (direction == 0 || direction != _pinned) _pinned = 0;
     if (direction == 0) {
       _cancelDwell();
@@ -374,6 +391,15 @@ final class SelectionGestures extends ChangeNotifier {
     _dwell = Timer(kHandleEdgeDwell, () => _dwellFired(direction));
   }
 
+  /// A borda lateral em que [p] está, em ordem de leitura (1: a de avançar);
+  /// 0 fora delas.
+  int _edgeAt(ui.Offset p, ui.Size area) {
+    final rtl = _engine().direction == PageProgressionDirection.rtl;
+    if (p.dx > area.width - kHandleEdgeBand) return rtl ? -1 : 1;
+    if (p.dx < kHandleEdgeBand) return rtl ? 1 : -1;
+    return 0;
+  }
+
   /// `1500 × (1 − d / 48)` px/s, com [d] a distância até a borda.
   static double _speed(double d) {
     final t = d.isFinite ? d.clamp(0.0, kAutoScrollZone) : kAutoScrollZone;
@@ -383,11 +409,25 @@ final class SelectionGestures extends ChangeNotifier {
   /// A alça ficou [kHandleEdgeDwell] na borda: vira a página no sentido
   /// [direction] (em ordem de leitura) ou, na borda do capítulo, prende a
   /// ponta nela.
+  ///
+  /// Só na página que fica: com outra configuração pedida ou uma página a
+  /// caminho, a espera continua ([kHandleEdgeRetry]), e acaba sem virar se o que
+  /// chega é a rolagem ou se o dedo já não está na borda (rotação).
   void _dwellFired(int direction) {
     _dwell = null;
-    final s = _session;
+    if (_scrollMode) return;
+    final s = _dragSession;
     final drag = _drag;
     if (_disposed || s == null || drag == null) return;
+    if (_edgeAt(drag.finger, _area()) != direction) return;
+    // Parado no erro: a página pedida nunca chega.
+    if (s.state.status is ReaderFailed) return;
+    final engine = _engine();
+    if (engine.targetLayoutConfig != engine.shownLayoutConfig ||
+        s.hasPendingRequest) {
+      _retryDwell(direction);
+      return;
+    }
     final spine = drag.fixed.spineIndex;
     final current = s.currentPage;
     final state = s.state;
@@ -396,11 +436,18 @@ final class SelectionGestures extends ChangeNotifier {
         ? inChapter && !s.atFileEnd && !state.isLastPage
         : inChapter && current.local > 0;
     if (canTurn) {
-      unawaited(s.turn(direction, PageChangeOrigin.gesture));
+      if (!s.turnNow(direction, PageChangeOrigin.gesture)) {
+        _retryDwell(direction);
+      }
       return;
     }
     _pinned = direction;
     _follow();
+  }
+
+  void _retryDwell(int direction) {
+    _dwellDirection = direction;
+    _dwell = Timer(kHandleEdgeRetry, () => _dwellFired(direction));
   }
 
   void _cancelDwell() {
@@ -429,7 +476,7 @@ final class SelectionGestures extends ChangeNotifier {
     _lastTick = elapsed;
     final position = scrollPosition;
     final drag = _drag;
-    final s = _session;
+    final s = _dragSession;
     final v = _scrollVelocity;
     if (position == null ||
         drag == null ||

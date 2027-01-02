@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
@@ -29,6 +30,7 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -63,6 +65,9 @@ final class _Rig {
 
   GalleyController get c => h.controller;
   ReaderSession get session => h.engine.session!;
+
+  SelectionGestures get gestures =>
+      tester.widget<SelectionHandles>(find.byType(SelectionHandles)).gestures;
 
   static Future<_Rig> open(
     WidgetTester tester, {
@@ -209,6 +214,23 @@ final class _HeldReadings extends ProbeChapterSource {
     final r = await super.reading(spine, priority: priority);
     await release?.future;
     return r;
+  }
+}
+
+/// Fonte cujo `restyle` espera [hold]: a mudança pedida ainda não chegou ao
+/// paginador.
+final class _HeldRestyle extends ProbeChapterSource {
+  _HeldRestyle(super.inner);
+
+  Completer<void>? hold;
+
+  @override
+  Future<RestyleKind> restyle(
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) async {
+    await hold?.future;
+    return super.restyle(preferences, environment);
   }
 }
 
@@ -1105,6 +1127,442 @@ void main() {
       await r.close();
     });
 
+    group('troca de modo com a alça parada na borda lateral', () {
+      const pages = GalleyLayout();
+
+      Future<EpubBook> bookOf(WidgetTester tester, {required bool rtl}) async =>
+          (await tester.runAsync(
+            () => readerBook(
+              linesPerChapter: 70,
+              css: kRigCss,
+              spineAttrs: rtl ? ' page-progression-direction="rtl"' : '',
+            ),
+          ))!;
+
+      int turns(_Rig r) => r.h.pageChanges
+          .where((e) => e.origin == PageChangeOrigin.gesture)
+          .length;
+
+      /// Troca para [layout] e espera a página nova, sem gastar a espera da
+      /// borda.
+      Future<void> switchTo(_Rig r, GalleyLayout layout) async {
+        r.c.layout = layout;
+        for (var i = 0; i < 10; i++) {
+          await r.tester.pump(const Duration(milliseconds: 1));
+          await r.h.drain();
+        }
+        expect(r.h.state.isRepaginating, isFalse);
+      }
+
+      for (final (name, from, rtl) in [
+        ('páginas', pages, false),
+        ('lado a lado', _spread, false),
+        ('páginas da direita para a esquerda', pages, true),
+      ]) {
+        for (final local in [0, 2]) {
+          for (final wait in [50, 400]) {
+            testWidgets(
+              '$name → rolagem, da página $local, depois de $wait ms: '
+              'o texto não salta nem a seleção cresce; o arrasto continua',
+              (tester) async {
+                final r = await _Rig.open(
+                  tester,
+                  book: await bookOf(tester, rtl: rtl),
+                  layout: from,
+                );
+                while (r.h.currentPage!.local < local) {
+                  await r.h.run(r.c.next);
+                  await r.settle();
+                }
+                expect(r.h.currentPage!.local, local);
+                final n = r.textNode(0);
+                final top = r.h.state.position!.offset;
+                await r.longPress(r.word(n, top));
+                // A borda por onde se avança.
+                final g = await r.grab(
+                  isStart: false,
+                  to: Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy),
+                );
+                await r.frames(Duration(milliseconds: wait));
+                expect(turns(r), 0);
+                await switchTo(r, _scroll);
+                final position = tester
+                    .state<ScrollableState>(find.byType(Scrollable))
+                    .position;
+                final pixels = position.pixels;
+                final selection = r.c.selection.value!;
+                expect(selection.isAdjusting, isTrue);
+
+                await r.frames(const Duration(seconds: 1));
+                await r.h.drain();
+                expect(position.pixels, pixels);
+                expect(turns(r), 0);
+                expect(r.c.selection.value!.start, selection.start);
+                expect(r.c.selection.value!.end, selection.end);
+
+                // A mesma alça, sem soltar: segue o dedo e rola na base.
+                await g.moveTo(const Offset(_w / 2, _h - 10));
+                await r.frames(const Duration(milliseconds: 300));
+                expect(r.c.selection.value!.end > selection.end, isTrue);
+                if (local == 0) expect(position.pixels, greaterThan(pixels));
+                await g.up();
+                await tester.pumpAndSettle();
+                expect(r.c.selection.value!.isAdjusting, isFalse);
+                expect(r.c.selection.value!.start, selection.start);
+                await r.close();
+              },
+            );
+          }
+        }
+      }
+
+      for (final (name, to, rtl) in [
+        ('páginas', pages, false),
+        ('lado a lado', _spread, false),
+        ('páginas da direita para a esquerda', pages, true),
+      ]) {
+        testWidgets('rolagem → $name: parada não vira; ao se mexer na borda, '
+            'vira', (tester) async {
+          final r = await _Rig.open(
+            tester,
+            book: await bookOf(tester, rtl: rtl),
+            layout: _scroll,
+          );
+          final n = r.textNode(0);
+          await r.longPress(r.word(n, 10));
+          final edge = Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy);
+          final g = await r.grab(isStart: false, to: edge);
+          await r.frames(const Duration(milliseconds: 400));
+          await switchTo(r, to);
+          final selection = r.c.selection.value!;
+          await r.frames(const Duration(seconds: 1));
+          expect(r.h.currentPage!.local, 0);
+          expect(turns(r), 0);
+          expect(r.c.selection.value!.end, selection.end);
+
+          await g.moveTo(edge + const Offset(0, 2));
+          await r.frames(const Duration(milliseconds: 600));
+          expect(turns(r), 1);
+          expect(r.h.currentPage!.local, greaterThan(0));
+          await r.frames(const Duration(milliseconds: 300));
+          await g.up();
+          await tester.pumpAndSettle();
+          expect(r.c.selection.value!.start, selection.start);
+          await r.close();
+        });
+      }
+
+      testWidgets('a espera da borda acaba antes de a rolagem chegar: a '
+          'virada não fica para depois', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        r.c.layout = _scroll;
+        await r.frames(const Duration(milliseconds: 800));
+        expect(r.h.state.isRepaginating, isTrue);
+        expect(
+          r.h.engine.shownLayoutConfig!.mode,
+          ReadingMode.singlePage,
+          reason: 'a página antiga ainda está na tela',
+        );
+        await r.h.drain();
+        await r.frames(const Duration(milliseconds: 600));
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.pixels, 0);
+        expect(turns(r), 0);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      /// Alça de fim parada na borda por onde se avança.
+      Future<(_Rig, TestGesture)> held(
+        WidgetTester tester, {
+        bool rtl = false,
+        GalleyLayout layout = pages,
+        ProbeChapterSource Function(ChapterSource inner)? wrap,
+      }) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: rtl),
+          layout: layout,
+          wrap: wrap,
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy),
+        );
+        return (r, g);
+      }
+
+      /// Na rolagem, no começo do livro, e assim fica com a alça parada.
+      Future<void> expectStill(_Rig r) async {
+        final position = r.tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        final end = r.c.selection.value!.end;
+        expect(end.offset, lessThan(200));
+        for (var i = 0; i < 2; i++) {
+          expect(position.pixels, 0);
+          expect(turns(r), 0);
+          expect(r.c.selection.value!.end, end);
+          await r.frames(const Duration(seconds: 1));
+          await r.settle();
+        }
+      }
+
+      const bigger = ReaderPreferences(fontSize: Preference(1.25));
+      void rotate(_Rig r) => r.tester.view.physicalSize = const Size(_h, _w);
+
+      for (final rtl in [false, true]) {
+        final side = rtl
+            ? 'direita para a esquerda'
+            : 'esquerda para a direita';
+        for (final (name, from, change)
+            in <(String, GalleyLayout, void Function(_Rig))>[
+              ('lado a lado', _spread, (_) {}),
+              ('com a letra', pages, (r) => r.c.preferences = bigger),
+              ('com rotação', pages, rotate),
+            ]) {
+          testWidgets('$side, $name → rolagem: a espera acaba antes de a '
+              'mudança chegar ao paginador', (tester) async {
+            late _HeldRestyle source;
+            final (r, g) = await held(
+              tester,
+              rtl: rtl,
+              layout: from,
+              wrap: (inner) => source = _HeldRestyle(inner),
+            );
+            final hold = source.hold = Completer<void>();
+            change(r);
+            // A rotação só chega ao leitor no quadro seguinte.
+            if (name == 'com rotação') await tester.pump();
+            r.c.layout = _scroll;
+            await r.frames(const Duration(seconds: 1));
+            expect(r.h.engine.layoutConfig!.mode, from.mode);
+            expect(turns(r), 0);
+            source.hold = null;
+            hold.complete();
+            await r.settle();
+            await expectStill(r);
+            await g.up();
+            await tester.pumpAndSettle();
+            await r.close();
+          });
+        }
+
+        for (final (name, change) in <(String, void Function(_Rig))>[
+          ('letra', (r) => r.c.preferences = bigger),
+          ('rotação', rotate),
+        ]) {
+          testWidgets('$side: a espera acaba na troca de $name, e depois o app '
+              'pede a rolagem', (tester) async {
+            final (r, g) = await held(tester, rtl: rtl);
+            change(r);
+            await r.frames(const Duration(milliseconds: 800));
+            expect(r.session.layoutPending, isTrue);
+            r.c.layout = _scroll;
+            await r.settle();
+            await expectStill(r);
+            await g.up();
+            await tester.pumpAndSettle();
+            await r.close();
+          });
+        }
+
+        testWidgets('$side: troca só de letra; a borda vira quando a página '
+            'nova chega', (tester) async {
+          final (r, g) = await held(tester, rtl: rtl);
+          r.c.preferences = bigger;
+          await r.frames(const Duration(milliseconds: 800));
+          expect(turns(r), 0);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump();
+            await r.h.drain();
+          }
+          await r.frames(const Duration(milliseconds: 100));
+          expect(turns(r), 1);
+          expect(r.h.currentPage!.local, 1);
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        });
+      }
+
+      testWidgets(
+        'rotação em páginas: o dedo já não está na borda e nada vira',
+        (tester) async {
+          final (r, g) = await held(tester);
+          await r.frames(const Duration(milliseconds: 200));
+          rotate(r);
+          await r.settle();
+          await r.frames(const Duration(seconds: 1));
+          expect(turns(r), 0);
+          expect(r.h.currentPage!.local, 0);
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        },
+      );
+
+      testWidgets('na última página, com a letra por chegar, a ponta não vai '
+          'ao fim do capítulo', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        while (!r.session.atFileEnd) {
+          await r.h.run(r.c.next);
+          await r.settle();
+        }
+        final top = r.h.state.position!.offset;
+        await r.longPress(r.word(r.textNode(0), top));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        final end = r.c.selection.value!.end;
+        r.c.preferences = bigger;
+        await r.frames(const Duration(milliseconds: 800));
+        expect(r.session.layoutPending, isTrue);
+        expect(r.c.selection.value!.end, end);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      test('turnNow: com a vizinha por montar não vira nem deixa pedido; '
+          'montada, vira na hora', () async {
+        final h = ControllerHarness(layout: pages);
+        addTearDown(h.controller.dispose);
+        await h.openReady(await readerBook(css: kRigCss));
+        final session = h.engine.session!;
+        bool ready() =>
+            h.engine.pages!.snapshotOf(
+              PageKey(0, 1, h.currentPage!.generation),
+            ) !=
+            null;
+        expect(h.currentPage!.local, 0);
+        expect(ready(), isFalse);
+        expect(session.turnNow(1, PageChangeOrigin.gesture), isFalse);
+        expect(session.hasPendingRequest, isFalse);
+        await h.drain();
+        expect(ready(), isTrue);
+        expect(h.currentPage!.local, 0);
+        expect(session.turnNow(1, PageChangeOrigin.gesture), isTrue);
+        expect(h.currentPage!.local, 1);
+        expect(session.turnNow(-1, PageChangeOrigin.gesture), isTrue);
+        expect(h.currentPage!.local, 0);
+        // No começo do livro não há para onde voltar.
+        await h.drain();
+        expect(session.turnNow(-1, PageChangeOrigin.gesture), isFalse);
+        expect(session.hasPendingRequest, isFalse);
+      });
+
+      testWidgets('a virada que o app pediu na espera não se perde', (
+        tester,
+      ) async {
+        final (r, g) = await held(tester);
+        // O `next()` fica na fila, com a letra nova por chegar.
+        r.c.preferences = bigger;
+        await r.frames(const Duration(milliseconds: 100));
+        unawaited(r.c.next());
+        await r.frames(const Duration(milliseconds: 800));
+        r.c.layout = _scroll;
+        await r.settle();
+        expect(turns(r), 0);
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.pixels, greaterThan(300));
+        expect(position.pixels, lessThan(_h * 1.5), reason: 'uma página só');
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      testWidgets('rolagem na tela com páginas já pedidas: a espera armada '
+          'antes acaba ali', (tester) async {
+        late _HeldRestyle source;
+        final (r, g) = await held(
+          tester,
+          wrap: (inner) => source = _HeldRestyle(inner),
+        );
+        await r.frames(const Duration(milliseconds: 200));
+        await switchTo(r, _scroll);
+        final hold = source.hold = Completer<void>();
+        r.c
+          ..preferences = bigger
+          ..layout = pages;
+        await r.frames(const Duration(milliseconds: 600));
+        expect(r.h.engine.shownLayoutConfig!.mode, ReadingMode.scroll);
+        source.hold = null;
+        hold.complete();
+        await r.settle();
+        await r.frames(const Duration(seconds: 1));
+        expect(r.h.engine.shownLayoutConfig!.mode, ReadingMode.singlePage);
+        expect(turns(r), 0);
+        expect(r.h.currentPage!.local, 0);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      testWidgets('ida e volta: a borda vira uma vez só', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        await switchTo(r, _scroll);
+        await switchTo(r, pages);
+        await g.moveBy(const Offset(0, 2));
+        await r.frames(const Duration(milliseconds: 900));
+        expect(turns(r), 1);
+        expect(r.h.currentPage!.local, 1);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+    });
+
+    testWidgets('da direita para a esquerda: a borda esquerda avança e a '
+        'direita volta', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        book: (await tester.runAsync(
+          () => readerBook(
+            css: kRigCss,
+            spineAttrs: ' page-progression-direction="rtl"',
+          ),
+        ))!,
+      );
+      await r.longPress(r.word(r.textNode(0), 10));
+      final y = r.handle(isStart: false).dy;
+      final g = await r.grab(isStart: false, to: Offset(10, y));
+      await r.frames(const Duration(milliseconds: 600));
+      expect(r.h.currentPage!.local, 1);
+      await g.moveTo(Offset(_w - 10, y));
+      await r.frames(const Duration(milliseconds: 900));
+      expect(r.h.currentPage!.local, 0);
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
     testWidgets('lado a lado: alça da página da esquerda para a da direita '
         'sem virar', (tester) async {
       final r = await _Rig.open(tester, layout: _spread);
@@ -1244,6 +1702,246 @@ void main() {
       expect(s.end.spineIndex, 0);
       expect(s.end, r.text(0).end);
       expect(s.text.length, greaterThan(1000));
+      await r.close();
+    });
+  });
+
+  group('a seleção acaba com a alça segura', () {
+    Future<EpubBook> other(WidgetTester tester) async =>
+        (await tester.runAsync(() => readerBook(chapters: 1, css: kRigCss)))!;
+
+    Widget reader(GalleyController c, {bool enableSelection = true}) =>
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: c, enableSelection: enableSelection),
+        );
+
+    Future<TestGesture> hold(_Rig r) async {
+      await r.longPress(r.word(r.textNode(0), 10));
+      final g = await r.grab(isStart: false, to: const Offset(_w / 2, _h / 3));
+      expect(r.gestures.dragging, isTrue);
+      expect(r.c.selection.value!.isAdjusting, isTrue);
+      return g;
+    }
+
+    /// O dedo antigo não faz mais nada, e uma seleção nova se arrasta.
+    Future<void> expectNextDrag(_Rig r, TestGesture old) async {
+      expect(r.tester.takeException(), isNull);
+      expect(r.gestures.dragging, isFalse);
+      expect(r.c.selection.value, isNull);
+      await old.moveTo(const Offset(_w / 2, _h / 2));
+      await r.frames(const Duration(milliseconds: 100));
+      await old.up();
+      await r.tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+
+      await r.longPress(r.word(r.textNode(0), 10));
+      final end = r.c.selection.value!.end;
+      final g = await r.grab(isStart: false, to: const Offset(_w / 2, _h / 2));
+      expect(r.c.selection.value!.end, greaterThan(end));
+      await g.up();
+      await r.tester.pumpAndSettle();
+      expect(r.c.selection.value!.isAdjusting, isFalse);
+      expect(r.handles, findsNWidgets(2));
+      expect(r.tester.takeException(), isNull);
+    }
+
+    for (final (mode, layout) in [
+      ('páginas', const GalleyLayout()),
+      ('rolagem', _scroll),
+    ]) {
+      testWidgets('$mode: limpar', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        r.c.clearSelection();
+        await tester.pump();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: limpar, e o dedo anda antes do quadro', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        r.c.clearSelection();
+        await g.moveTo(const Offset(_w / 2, _h / 2));
+        expect(r.c.selection.value, isNull);
+        await tester.pump();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: trocar de livro', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final book = await other(tester);
+        final g = await hold(r);
+        await r.h.openReady(book);
+        await r.settle();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: fechar o livro', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final book = await other(tester);
+        final g = await hold(r);
+        r.c.dispose();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final h = ControllerHarness(layout: layout)..settler = tester.pump;
+        await tester.pumpWidget(reader(h.controller));
+        await h.openReady(book);
+        final next = _Rig(tester, h, []);
+        await next.settle();
+        await expectNextDrag(next, g);
+        await next.close();
+      });
+
+      testWidgets('$mode: o leitor sai da árvore; a seleção assenta', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        final end = r.c.selection.value!.end;
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+        expect(r.c.selection.value!.end, end);
+        expect(r.c.selection.value!.isAdjusting, isFalse);
+        await g.up();
+        await r.close();
+      });
+
+      testWidgets('$mode: seleção desligada', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        await tester.pumpWidget(reader(r.c, enableSelection: false));
+        expect(tester.takeException(), isNull);
+        expect(r.gestures.dragging, isFalse);
+        expect(r.c.selection.value!.isAdjusting, isFalse);
+        await g.up();
+        await r.close();
+      });
+    }
+  });
+
+  testWidgets('leitor falhou com a alça na borda: nada mais é tentado', (
+    tester,
+  ) async {
+    final r = await _Rig.open(tester);
+    await r.longPress(r.word(r.textNode(0), 10));
+    final g = await r.grab(
+      isStart: false,
+      to: Offset(_w - 10, r.handle(isStart: false).dy),
+    );
+    r.session.fail(WorkerFailedException('caiu'));
+    await r.frames(const Duration(seconds: 1));
+    expect(r.h.state.status, isA<ReaderFailed>());
+    expect(r.gestures.waitingAtEdge, isFalse);
+    await g.up();
+    await tester.pumpAndSettle();
+    await r.close();
+  });
+
+  group('a vista sai no meio da virada', () {
+    Future<_Rig> turning(WidgetTester tester) async {
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await r.frames(const Duration(milliseconds: 80));
+      expect(r.gestures.viewMoving, isTrue);
+      return r;
+    }
+
+    Future<void> expectSelects(_Rig r) async {
+      expect(r.gestures.viewMoving, isFalse);
+      await r.longPress(_center);
+      expect(r.c.selection.value!.text, 'aaaa');
+      expect(r.handles, findsNWidgets(2));
+    }
+
+    testWidgets('troca para rolagem: o toque longo ainda seleciona', (
+      tester,
+    ) async {
+      final r = await turning(tester);
+      r.c.layout = _scroll;
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('troca para rolagem com a alça segura: ela continua', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.longPress(r.word(r.textNode(0), 12 * 50 + 10));
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 560));
+      expect(r.gestures.viewMoving, isTrue);
+      r.c.layout = _scroll;
+      await r.settle();
+      final end = r.c.selection.value!.end;
+      await g.moveTo(const Offset(_w / 2, _h / 4));
+      await r.frames(const Duration(milliseconds: 100));
+      expect(r.c.selection.value!.end, isNot(end));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.handles, findsWidgets);
+      await r.close();
+    });
+
+    testWidgets('outro livro', (tester) async {
+      final r = await turning(tester);
+      final other = (await tester.runAsync(
+        () => readerBook(chapters: 1, css: kRigCss),
+      ))!;
+      await r.h.openReady(other);
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('outro livro já em rolagem', (tester) async {
+      final r = await turning(tester);
+      final other = (await tester.runAsync(
+        () => readerBook(chapters: 1, css: kRigCss),
+      ))!;
+      r.c.layout = _scroll;
+      await r.h.openReady(other);
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('fora da árvore e de volta', (tester) async {
+      final r = await turning(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: r.c),
+        ),
+      );
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('movimento reduzido', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await tester.pump();
+      r.c.layout = _scroll;
+      await r.settle();
+      await expectSelects(r);
       await r.close();
     });
   });

@@ -28,6 +28,9 @@
 * Fixed a crafted chapter with thousands of unterminated `<!ENTITY` declarations taking time that grew with the square of their number, which could keep it from opening. The time is now proportional to the size of the file.
 * Fixed, in scroll mode, `goTo` with an `alignment` to a position that the book no longer has applying that height to the start of the chapter, which hid part of a large space above its first line. The chapter now shows from its start.
 * Fixed the chapter name staying the same through a whole file in books that put several chapters in one file, as most Project Gutenberg books do. `ReaderState.chapter`, `chapterOf` and search results now give the table-of-contents entry of the place: in paged modes, the first one that starts on the page, or else the last one passed; in scroll mode, the last one that reached the top of the screen. After `goToTocEntry` it is the entry asked for, until the reader moves. A file with no entry keeps the previous one.
+* Fixed the text jumping and the selection growing when the app changes from pages to scroll mode while a selection handle is held still at the left or right edge of the screen.
+* Fixed long press and the selection handles no longer working after the app changes from pages to scroll mode in the middle of a page turn.
+* Fixed a "widget tree was locked" error when the selection is cleared, the book is changed or closed, or `enableSelection` is turned off while a selection handle is being dragged. A cleared selection also no longer comes back if the finger moves right after.
 
 ## 0.3.0
 

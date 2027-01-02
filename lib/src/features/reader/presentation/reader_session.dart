@@ -705,6 +705,25 @@ final class ReaderSession {
     return completer.future;
   }
 
+  /// Anda uma vista no sentido [step] só se a troca acontece já: nada espera
+  /// por ela na fila, onde uma repaginação a levaria para outro texto. Devolve
+  /// `false` se não deu; a vizinha por montar passa a ser urgente.
+  @internal
+  bool turnNow(int step, PageChangeOrigin origin) {
+    if (_disposed || _paused || _request != null || _status is! ReaderReady) {
+      return false;
+    }
+    final keys = step > 0 ? _nextView : _previousView;
+    if (keys.isEmpty ||
+        _viewKeys(keys.first) == null ||
+        keys.any((k) => _pages.snapshotOf(k) == null)) {
+      urgeNeighbor(forward: step > 0);
+      return false;
+    }
+    unawaited(turn(step, origin));
+    return true;
+  }
+
   /// Um arrasto começou a puxar a vista vizinha (a seguinte se [forward];
   /// senão a anterior): se ela ainda não tem snapshot, passa a ser montada
   /// em fatias urgentes, como a vista na tela. As vizinhas são montadas no
@@ -3866,7 +3885,9 @@ final class ReaderSession {
               1 -
               (_topUnknown ? current : last).local
         : null;
-    _atFileEnd = leftInFile == 0;
+    // Na rolagem, o arquivo do topo pode acabar na tela, antes da última faixa.
+    _atFileEnd =
+        leftInFile == 0 || (!_topUnknown && current.spine < last.spine);
     final left = _pagesLeft(visible, _topUnknown ? current : last);
     return state.copyWith(
       // Número exibido: base 1 ("página X de Y").
