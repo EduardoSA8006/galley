@@ -172,6 +172,33 @@ void main() {
     expect(m['upper_value'], greaterThanOrEqualTo(m['value'] as num));
   });
 
+  group('timedRun', () {
+    // O executável devolve no checksum o tamanho das flags que recebeu.
+    Future<int> flagsLength(String id) async {
+      final tmp = await Directory.systemTemp.createTemp('galley-ab-test-');
+      try {
+        final exe = File('${tmp.path}/runner')
+          ..writeAsStringSync(
+            '#!/bin/sh\n'
+            'echo ns=1\n'
+            'echo "checksum=\${#DART_VM_OPTIONS}"\n',
+          );
+        await Process.run('chmod', ['+x', exe.path]);
+        final r = await timedRun(exe, id, 2, tmp, const Duration(seconds: 30));
+        return r.checksum;
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    }
+
+    test('as flags de abVmOptions chegam ao processo medido', () async {
+      for (final e in abVmOptions.entries) {
+        expect(await flagsLength(e.key), e.value.length, reason: e.key);
+      }
+      expect(await flagsLength('layout/table-large'), 0);
+    }, testOn: '!windows');
+  });
+
   group('baseSupportsTiming', () {
     late Directory tmp;
     setUp(() async => tmp = await Directory.systemTemp.createTemp('ab-fake-'));

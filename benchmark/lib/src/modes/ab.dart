@@ -360,7 +360,8 @@ Map<String, String> abBenchEnvironment(String id) => {
   'DART_VM_OPTIONS': ?abVmOptions[id],
 };
 
-Future<TimedRun> _timed(
+/// Uma execução medida de [id] em [exe], com as flags de [abBenchEnvironment].
+Future<TimedRun> timedRun(
   File exe,
   String id,
   int iterations,
@@ -511,7 +512,7 @@ Future<int> runAb({
     final head = <String, AbSamples>{};
     for (final id in v.headIds) {
       logSink.writeln('ab  $id');
-      final probe = await _timed(
+      final probe = await timedRun(
         v.headExe,
         id,
         _calibrationIterations,
@@ -528,9 +529,9 @@ Future<int> runAb({
       int? baseSum;
       int? headSum;
       // Aquecimento da base (simétrico à calibração do head), descartado.
-      if (onBase) await _timed(baseExes.first, id, k, v.baseWorkDir, timeout);
+      if (onBase) await timedRun(baseExes.first, id, k, v.baseWorkDir, timeout);
       Future<void> sampleBase(int variant) async {
-        final r = await _timed(
+        final r = await timedRun(
           baseExes![variant],
           id,
           k,
@@ -543,7 +544,7 @@ Future<int> runAb({
       }
 
       Future<void> sampleHead(int variant) async {
-        final r = await _timed(
+        final r = await timedRun(
           v.headExes[variant],
           id,
           k,

@@ -5,7 +5,9 @@
 /// AOT"). Para o gate não confundir isso com regressão, base e head são
 /// compilados nos **mesmos** deslocamentos, que cobrem todos os restos
 /// módulo 64 (linha de cache) dos endereços do código: o efeito de
-/// alinhamento entra igual nos dois lados e se cancela por construção.
+/// alinhamento à linha entra igual nos dois lados e se cancela. A distância
+/// entre funções não é igual nos dois lados; ela só varia entre as variantes
+/// ([layoutScatterSteps]).
 ///
 /// Todas as variantes têm o mesmo programa de enchimento (mesmas classes,
 /// mesmos métodos, mesmo grafo de chamadas), que nunca roda; muda apenas o
@@ -13,9 +15,9 @@
 /// com `nm` na variante 0; ver [layoutPaddingSource]) cresce
 /// [layoutPadStepBytes] × `v` bytes na variante `v`; os da segunda classe,
 /// espalhados pelo código, e uma função estática crescem linhas de cache
-/// inteiras ([layoutScatterSteps]). Assim a ordem do código não muda, e todas as outras
-/// funções deslocam [layoutPadStepBytes] × `v` bytes mais um múltiplo de 64. O AOT alinha cada
-/// função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
+/// inteiras ([layoutScatterSteps]). Assim a ordem do código não muda, e todas
+/// as outras funções deslocam [layoutPadStepBytes] × `v` bytes mais um
+/// múltiplo de 64. O AOT alinha cada função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
 /// as variantes 0 a 15 caem nos 16 restos módulo 64.
 library;
 
@@ -56,7 +58,8 @@ const int layoutScatterBytes = 64;
 /// semente fixa (os mesmos na base e no head).
 ///
 /// Os métodos de enchimento ficam espalhados pelo código, então cada variante
-/// muda a distância entre as funções quentes. Deslocar tudo junto não basta:
+/// muda a distância entre funções que tenham um deles no meio (as de um mesmo
+/// trecho continuam juntas; ver [checkLayoutShifts]). Deslocar tudo junto não basta:
 /// a L1 de instruções e a cache de micro-operações escolhem o conjunto pelo
 /// endereço módulo 4 KB, e duas funções que disputam um conjunto continuam
 /// disputando em qualquer deslocamento comum. Foi assim que
@@ -83,11 +86,19 @@ const List<String> kLayoutHotSymbols = [
   'ListIterator.moveNext',
   'StringBuffer.writeCharCode',
   '_StringBase.substring',
+  'DocumentTree.elementById',
+  'allocateOneByteString',
+  'String.hashCode',
 ];
 
 /// Fração máxima de funções (fora as do enchimento) que pode não deslocar
 /// `12 × v` sem o `ab` falhar.
 const double layoutMaxUnshiftedFraction = 0.005;
+
+/// Fração máxima de funções (fora as do enchimento) num mesmo trecho: com
+/// mais que isso, os enchimentos se juntaram e quase nada muda de distância
+/// (no Dart 3.14.4 o maior trecho tem ~27%).
+const double layoutMaxSegmentFraction = 0.5;
 
 /// Argumento do `bench_runner` que executaria o enchimento. Nunca é passado:
 /// o ramo existe só para o compilador não poder provar que o enchimento é
@@ -366,6 +377,8 @@ typedef LayoutShiftCheck = ({
   int total,
   List<String> hot,
   List<String> missing,
+  int segments,
+  List<List<String>> together,
 });
 
 /// Confere, com os símbolos de cada variante ([byVariant], índice =
@@ -376,6 +389,14 @@ typedef LayoutShiftCheck = ({
 /// `_kDartSnapshotText`) com no máximo [layoutMaxUnshiftedFraction] de
 /// exceções. `problem` é `null` se passou; `shifted`/`total` contam a pior
 /// variante; `hot` lista os símbolos quentes conferidos.
+///
+/// Confere também que as distâncias mudam. Um trecho é o conjunto de funções
+/// sem enchimento que cresce entre elas: deslocam o mesmo em todas as
+/// variantes, então a distância entre duas do mesmo trecho nunca muda. Falha
+/// se todas as de [hot] estão num trecho só ou se algum trecho tem mais de
+/// [layoutMaxSegmentFraction] das funções. `segments` é o número de trechos;
+/// `together`, os grupos de símbolos quentes que dividem um trecho (o limite
+/// conhecido do desenho; ver o README).
 LayoutShiftCheck checkLayoutShifts(
   List<Map<String, int>> byVariant, {
   List<String> hot = kLayoutHotSymbols,
@@ -406,6 +427,8 @@ LayoutShiftCheck checkLayoutShifts(
           total: 0,
           hot: present,
           missing: missing,
+          segments: 0,
+          together: const [],
         );
       }
     }
@@ -436,6 +459,8 @@ LayoutShiftCheck checkLayoutShifts(
         total: total,
         hot: present,
         missing: missing,
+        segments: 0,
+        together: const [],
       );
     }
     if (worstFraction == null || fraction > worstFraction) {
@@ -444,11 +469,51 @@ LayoutShiftCheck checkLayoutShifts(
       worstTotal = total;
     }
   }
+  final segments = _layoutSegments(byVariant);
+  final hotGroups = [
+    for (final s in segments)
+      [
+        for (final h in present)
+          if (s.contains(h)) h,
+      ],
+  ].where((g) => g.isNotEmpty).toList();
+  final largest = segments.fold(0, (m, s) => max(m, s.length));
+  final all = segments.fold(0, (m, s) => m + s.length);
+  String? problem;
+  if (byVariant.length > 1) {
+    if (present.length > 1 && hotGroups.length < 2) {
+      problem =
+          'a distância entre as funções quentes (${present.join(', ')}) é a '
+          'mesma em todas as variantes';
+    } else if (largest > layoutMaxSegmentFraction * all) {
+      problem =
+          '$largest de $all funções ficam no mesmo trecho, sem enchimento que '
+          'cresça entre elas';
+    }
+  }
   return (
-    problem: null,
+    problem: problem,
     shifted: worstShifted,
     total: worstTotal,
     hot: present,
     missing: missing,
+    segments: segments.length,
+    together: hotGroups.where((g) => g.length > 1).toList(),
   );
+}
+
+/// Trechos do código (ver [checkLayoutShifts]): as funções presentes em todas
+/// as variantes de [byVariant], fora o enchimento e o cabeçalho, agrupadas
+/// pelos deslocamentos desde a variante 0.
+List<Set<String>> _layoutSegments(List<Map<String, int>> byVariant) {
+  final groups = <String, Set<String>>{};
+  for (final e in byVariant.first.entries) {
+    if (e.key == '_kDartSnapshotText' || e.key.startsWith('GalleyLayoutPad')) {
+      continue;
+    }
+    if (byVariant.any((s) => !s.containsKey(e.key))) continue;
+    final shifts = [for (final s in byVariant) s[e.key]! - e.value].join(',');
+    (groups[shifts] ??= {}).add(e.key);
+  }
+  return groups.values.toList();
 }

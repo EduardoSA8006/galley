@@ -179,9 +179,12 @@ void main() {
     Map<String, int> variant(int v, {int hotShift = 12, int others = 200}) => {
       '_kDartSnapshotText': 0x160000,
       'GalleyLayoutPad0.addAll': 0x160080,
-      '_pairIndexOf': 0x170000 + hotShift * v,
+      // Um espaço de 3 linhas por variante separa `_pairIndexOf` e metade
+      // das outras do resto.
+      '_pairIndexOf': 0x170000 + hotShift * v + 192 * v,
       'new Uint8List.fromList': 0x170100 + 12 * v,
-      for (var i = 0; i < others; i++) 'f$i': 0x180000 + 64 * i + 12 * v,
+      for (var i = 0; i < others; i++)
+        'f$i': 0x180000 + 64 * i + 12 * v + (i.isEven ? 192 * v : 0),
     };
     test('tudo deslocando 12 × v passa', () {
       final r = checkLayoutShifts([for (var v = 0; v < 16; v++) variant(v)]);
@@ -196,6 +199,35 @@ void main() {
       ];
       expect(checkLayoutShifts(vs(192)).problem, isNull);
       expect(checkLayoutShifts(vs(32)).problem, contains('_pairIndexOf'));
+    });
+    test('distância igual entre as quentes em toda variante falha', () {
+      // O `_pairIndexOf` anda junto com o `fromList`; as outras, não.
+      final r = checkLayoutShifts([
+        for (var v = 0; v < 16; v++)
+          variant(v)..update('_pairIndexOf', (a) => a - 192 * v),
+      ]);
+      expect(r.problem, contains('distância entre as funções quentes'));
+    });
+    test('enchimentos juntos: quase todo o código num trecho só falha', () {
+      final r = checkLayoutShifts([
+        for (var v = 0; v < 16; v++)
+          {
+            ...variant(v),
+            for (var i = 0; i < 200; i++) 'f$i': 0x180000 + 64 * i + 12 * v,
+          },
+      ]);
+      expect(r.problem, contains('mesmo trecho'));
+    });
+    test('conta os trechos e lista as quentes que nunca se separam', () {
+      final r = checkLayoutShifts([
+        for (var v = 0; v < 16; v++)
+          variant(v, others: 201)..['_Utf8Decoder.decode8'] = 0x170200 + 12 * v,
+      ]);
+      expect(r.problem, isNull);
+      expect(r.segments, 2);
+      expect(r.together, [
+        ['new Uint8List.fromList', '_Utf8Decoder.decode8'],
+      ]);
     });
     test('símbolo quente ausente vai para missing', () {
       final vs = [for (var v = 0; v < 16; v++) variant(v)];

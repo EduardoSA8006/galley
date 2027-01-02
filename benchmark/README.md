@@ -261,13 +261,28 @@ medianas:
   `12 × v` bytes mais linhas de cache inteiras (o item seguinte); só o
   cabeçalho `_kDartSnapshotText` e o próprio método que cresce ficam parados.
 - **Distância entre as funções.** Os métodos de enchimento da segunda classe
-  ficam espalhados pelo código e, com uma função estática, crescem, em cada variante, de 0 a 21 blocos
-  de 192 bytes sorteados com semente fixa (`layoutScatterSteps`). Deslocar
+  ficam espalhados pelo código e, com uma função estática, crescem, em cada
+  variante, de 0 a 21 blocos de 192 bytes sorteados com semente fixa
+  (`layoutScatterSteps`). Deslocar
   tudo junto não muda quais funções quentes disputam o mesmo conjunto da L1
   de instruções e da cache de micro-operações (endereço módulo 4 KB). No PR
   #193, tirar o `package:xml` do programa juntou seis funções do laço do
   `document/query-id-class` nos mesmos conjuntos: +2,5 a +10,0% em 8 jobs,
   com as mesmas instruções e nenhuma função do laço mudada.
+- **Limite dos espaços.** Só muda a distância entre funções que tenham um
+  enchimento no meio. Eles dividem o código em 12 trechos (Dart 3.14.4; o
+  maior com 27% das funções), e as funções de um trecho andam juntas nas 16
+  variantes. No laço do `document/query-id-class`, `String.==`,
+  `TokenTable.lookup` e `DocumentTree.elementById` ficam num trecho só;
+  `allocateOneByteString` e `String.hashCode`, em outro. Por isso os espaços
+  diminuem o efeito, mas não o anulam: no head do #193, as micro-operações
+  decodificadas de novo continuaram ~80 a 100% acima da base. Sobrescrever
+  mais 18 métodos (`==`, `contains`, `sort`, `add`, `iterator`...) não
+  separou nenhum desses grupos: a ordem ali vem do que o `main` alcança, e o
+  enchimento não entra no meio sem mudar o código do pacote. O `ab` falha se
+  as funções quentes conhecidas ficarem todas num trecho, ou se um trecho
+  tiver mais de metade das funções (`checkLayoutShifts`), e o relatório lista
+  as quentes que nunca se separam.
 - **Por que `NativeFieldWrapperClass1`, `ListMixin` e vários métodos.** O
   AOT dispõe o código na ordem em que o serializador o encontra, a partir
   das entradas da tabela de despacho, da última para a primeira (pilha); o
@@ -301,7 +316,7 @@ medianas:
   14,2164 G). Acrescentar métodos também mudava a tabela de despacho e
   embaralhava a ordem do código, sem deslocamento uniforme. Com os 16
   restos nos dois lados, cada função quente passa pelos mesmos alinhamentos
-  na base e no head, e o efeito se cancela por construção na média aparada
+  na base e no head, e o efeito do alinhamento à linha se cancela na média aparada
   das medianas.
 - **Conferência.** Cada variante compila com `-S` (ELF de símbolos); o
   `ab` lê os símbolos com `nm` (`parseCodeSymbols`) e, em cada lado, exige
@@ -309,15 +324,16 @@ medianas:
   (`kLayoutHotSymbols`: `_pairIndexOf`, `deobfuscateIdpf`,
   `Uint8List.fromList`, `_Utf8Decoder.decode16`/`decode8`,
   `ListIterator.moveNext`, `StringBuffer.writeCharCode`,
-  `_StringBase.substring`, as que existirem) desloquem `12 × v` módulo 64 em
+  `_StringBase.substring`, `DocumentTree.elementById`,
+  `allocateOneByteString`, `String.hashCode`, as que existirem) desloquem `12 × v` módulo 64 em
   toda variante, e que no máximo 0,5% das outras não desloquem. Se não,
   falha na preparação (código 70) com a função culpada; sem `nm` também
   falha. Nos dois casos a mensagem manda usar `--layout-variants 1` (sem
   deslocamentos), por exemplo em arm64 ou com outro Dart, onde o passo e a
   ordem podem ser outros. O relatório diz qual método cresceu e quantas
   funções deslocaram em cada lado; uma função quente que não existe no
-  executável (renomeada no SDK, por exemplo) vira um aviso em destaque. O teste lento de `test/modes/layout_variants_test.dart`
-  compila as 16 variantes e confere que só o cabeçalho e o enchimento ficam
+  executável (renomeada no SDK, por exemplo) vira um aviso em destaque. O
+  teste lento de `test/modes/layout_variants_test.dart` compila as 16 variantes e confere que só o cabeçalho e o enchimento ficam
   parados e que as funções quentes passam pelos 16 restos. No par do #77,
   com `nm`: `_pairIndexOf`, `fromList`, `decode16`, `decode8` e
   `moveNext` passam pelos 16 restos na base e no head. O teste lento passa
@@ -330,7 +346,7 @@ medianas:
 - **Decisão.** O valor de cada lado é a média aparada das medianas por
   deslocamento (`layoutCenter`: tira 12,5% de cada ponta, 2 de 16
   deslocamentos). Como base e head passam pelos mesmos 16 alinhamentos, a
-  média cancela o layout tanto quanto a mediana, e varia menos com o ruído;
+  média cancela o alinhamento tanto quanto a mediana, e varia menos com o ruído;
   o corte protege de um deslocamento estragado. O IC 95% vem de um bootstrap
   de resíduos (`bootstrapLayoutRatio`): em escala log, cada amostra é o
   centro do seu deslocamento mais um resíduo, e os resíduos dos 16
@@ -338,7 +354,8 @@ medianas:
   deslocamento, reamostrar dentro de cada um (o bootstrap estratificado
   comum) só vê 1 grau de liberdade por grupo e subestima o ruído. Simulação
   (`dart run tool/simulate_ab_ci.dart`, 600 tentativas, 16×2, dispersão de
-  8% entre layouts, os mesmos 16 nos dois lados); "corte 0,5" é a mediana
+  8% entre layouts, **igual nos dois lados**, o que só vale para o
+  alinhamento à linha de cache; ver "O que o IC não conta"); "corte 0,5" é a mediana
   das medianas:
 
   | ruído | método | cobertura do IC 95% | `regressed` com razão 1,05 | com 1,07 | com 1,10 |
@@ -360,6 +377,24 @@ medianas:
   ruído (contra ~24% da mediana das medianas) e perde pouco para a média
   pura, que não tem proteção contra um deslocamento estragado. O limite de
   5% não muda; uma regressão em todos os layouts reprova como antes.
+- **O que o IC não conta.** A distância entre funções é própria de cada lado,
+  e a variação que ela causa na razão fica fora do IC. Medido no
+  `document/query-id-class` (ciclos): a razão por variante desvia 4,7 a 6,9%.
+  Simulação com 1% de ruído e 5% de dispersão comum:
+
+  | variação própria de cada lado | cobertura do IC 95% | `regressed` com razão 1,00 | com 1,05 | com 1,07 | com 1,10 |
+  |---|---:|---:|---:|---:|---:|
+  | 0 | 93% | 0 | 3,1% | 100% | 100% |
+  | 3% | 34% | 0 | 34% | 87% | 100% |
+  | 6% | 18% | 1,5% | 43% | 73% | 97% |
+  | 10% | 10% | 8,5% | 46% | 65% | 86% |
+
+  Um IC com a razão por variante cobriria ~94%, mas pegaria +7% em só 37% das
+  vezes com 3% de variação própria (contra 87%); por isso o cálculo ficou
+  como está. A semente é fixa: vários jobs medem os mesmos 16 layouts, então
+  não são sorteios independentes. O IC também não conta o que muda de uma
+  máquina ou execução para outra: dois jobs no Xeon 6975P-C, com as mesmas
+  refs, deram +3,8% e +12,4% no `layout/table-large`.
 - **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
   2 × `--layout-variants`), com amostras de ~100 ms: o tempo medido por
