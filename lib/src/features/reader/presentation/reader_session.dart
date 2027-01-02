@@ -3894,7 +3894,7 @@ final class ReaderSession {
     final (:place, :known) = tocTable.nextStart(
       last.spine,
       last.local,
-      _localPageOf,
+      index.nodeAfterPage,
       after: _paginator.config.mode == ReadingMode.scroll ? visible : null,
     );
     if (!known) return null;

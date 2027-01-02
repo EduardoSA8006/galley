@@ -5,6 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/page_index.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reader/domain/toc_table.dart';
 
@@ -200,6 +203,19 @@ void main() {
   });
 
   group('nextStart', () {
+    /// A consulta do índice, com a página de cada nó até 99 dada por [page].
+    NodeAfterPage by(int? Function(int node) page) => (spine, last, firstIn) {
+      int? best;
+      int? node;
+      for (var n = 0; n < 100; n++) {
+        final p = firstIn(n - 1, n) == null ? null : page(n);
+        if (p == null || p <= last || best != null && p >= best) continue;
+        best = p;
+        node = n;
+      }
+      return node;
+    };
+
     /// A consulta num arquivo só, com a página de cada lugar (o nó é o índice).
     ({int? node, bool known}) next(List<int?> pages, int last, {int? after}) {
       final t = _table([
@@ -208,7 +224,7 @@ void main() {
       final r = t.nextStart(
         0,
         last,
-        (p) => pages[p.node],
+        by((n) => pages[n]),
         after: after == null ? null : DocumentPosition(0, after, 3),
       );
       return (node: r.place?.node, known: r.known);
@@ -238,32 +254,32 @@ void main() {
         _p('3', 4),
       ])..put(_at(2, [5, 9], first: 1));
       final at = DocumentPosition(2, 9, 0);
-      expect(t.nextStart(0, 3, (p) => p.node == 9 ? 0 : 3).place, at);
+      expect(t.nextStart(0, 3, by((n) => n == 9 ? 0 : 3)).place, at);
       // Sem página ainda, a primeira do texto.
       expect(
-        t.nextStart(1, 7, (_) => null).place,
+        t.nextStart(1, 7, by((_) => null)).place,
         const DocumentPosition(2, 5, 0),
       );
-      expect(t.nextStart(3, 0, (_) => fail('olhou uma página')), (
+      expect(t.nextStart(3, 0, (_, _, _) => fail('olhou uma página')), (
         place: const DocumentPosition(4, 0, 0),
         known: true,
       ));
-      expect(t.nextStart(5, 0, (_) => 0), (place: null, known: true));
+      expect(t.nextStart(5, 0, by((_) => 0)), (place: null, known: true));
     });
 
     test('arquivo por ler com âncora: desconhecida, até finish()', () {
       final t = _table([_p('0', 0), _p('1', 1, 'a'), _p('2', 3)]);
-      expect(t.nextStart(0, 0, (_) => 0), (place: null, known: false));
-      expect(t.nextStart(1, 0, (_) => 0), (place: null, known: false));
-      expect(t.nextStart(2, 0, (_) => 0).known, isTrue);
+      expect(t.nextStart(0, 0, by((_) => 0)), (place: null, known: false));
+      expect(t.nextStart(1, 0, by((_) => 0)), (place: null, known: false));
+      expect(t.nextStart(2, 0, by((_) => 0)).known, isTrue);
       t.finish();
-      expect(t.nextStart(0, 0, (_) => 0), (
+      expect(t.nextStart(0, 0, by((_) => 0)), (
         place: const DocumentPosition(1, 0, 0),
         known: true,
       ));
     });
 
-    test('100 mil lugares: no máximo 40 consultas, nesta página ou no arquivo '
+    test('100 mil lugares numa página: poucas buscas, nesta ou no arquivo '
         'seguinte', () {
       const n = 100000;
       final t = _table([
@@ -274,14 +290,26 @@ void main() {
       t
         ..put(_at(0, nodes))
         ..put(_at(1, nodes, first: n));
-      for (final last in [-1, 4, 5, 6]) {
-        var calls = 0;
-        final r = t.nextStart(0, last, (p) {
-          calls++;
-          return 5;
-        });
-        expect(calls, lessThanOrEqualTo(40));
-        expect(r.place, DocumentPosition(last < 5 ? 0 : 1, 1, 0));
+      final index = PageIndex(2);
+      for (final spine in [0, 1]) {
+        index.addPage(spine, const [
+          PositionSpan(LayoutRect(0, 0, 9, 9), 1, 0, 1),
+          PositionSpan(LayoutRect(0, 9, 9, 9), n, 0, 1),
+        ], fallback: DocumentPosition(spine, 0, 0));
+        index.completeChapter(spine);
+      }
+      for (final last in [-1, 0]) {
+        var searches = 0;
+        final r = t.nextStart(
+          0,
+          last,
+          (spine, page, firstIn) => index.nodeAfterPage(spine, page, (a, b) {
+            searches++;
+            return firstIn(a, b);
+          }),
+        );
+        expect(searches, lessThanOrEqualTo(4));
+        expect(r.place, DocumentPosition(last < 0 ? 0 : 1, 1, 0));
       }
     });
   });
