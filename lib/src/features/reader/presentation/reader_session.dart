@@ -634,17 +634,21 @@ final class ReaderSession {
 
   /// Começa a sessão em [anchor] (já resolvida contra o spine, com
   /// `href`), com [delta] vistas pedidas antes de haver sessão; a abertura
-  /// emite um `PageChanged` com [origin].
+  /// emite um `PageChanged` com [origin]. Na rolagem, a linha de [anchor] pousa
+  /// em [alignment], já normalizado ([normalizeAlignment]).
   void start(
     DocumentPosition anchor, {
     required PageChangeOrigin origin,
     int delta = 0,
+    double alignment = 0,
   }) {
     if (_disposed || _started) return;
     _started = true;
     _openOrigin = origin;
     _anchor = _withHref(anchor);
-    _request = _Request(_anchor, delta, origin);
+    // Já no estado publicado durante a abertura: salvo ali, é o que entrou.
+    _linePlace = LinePlace.aligned(alignment);
+    _request = _Request(_anchor, delta, origin, place: _linePlace);
     _evaluate();
   }
 
@@ -3382,7 +3386,10 @@ final class ReaderSession {
           'going back to the start of the chapter.',
         );
         pos = _withHref(DocumentPosition(spine, 0, 0));
-        request.base = pos;
+        // A altura era a da linha que não existe mais.
+        request
+          ..base = pos
+          ..place = LinePlace.top;
       }
       // Assim que o capítulo está carregado, a posição pedida é
       // normalizada (spec SP7 §8.2a): dentro de um elemento, `(elemento,
@@ -3816,6 +3823,7 @@ final class ReaderSession {
       // (pedido, virada, rolagem); as repaginações a preservam.
       resumePosition: _started ? _anchor : null,
       clearResumePosition: !_started,
+      resumeAlignment: alignment,
       estimatedTotalPages: stale
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,

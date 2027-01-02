@@ -7,12 +7,17 @@ import 'package:galley/galley.dart';
 StreamSubscription<ReaderEvent> savePosition(
   GalleyController controller,
   EpubBook book,
-  void Function(String fingerprint, String positionJson) store,
+  void Function(String fingerprint, String positionJson, double alignment)
+  store,
 ) {
   // #docregion save
   final subscription = controller.events.listen((event) {
     if (event case PositionSettled(:final position)) {
-      store(book.contentFingerprint, jsonEncode(position.toJson()));
+      store(
+        book.contentFingerprint,
+        jsonEncode(position.toJson()),
+        controller.value.resumeAlignment,
+      );
     }
   });
   // #enddocregion save
@@ -48,13 +53,18 @@ String? currentPosition(GalleyController controller) {
 AppLifecycleListener savePositionOnPause(
   GalleyController controller,
   EpubBook book,
-  void Function(String fingerprint, String positionJson) store,
+  void Function(String fingerprint, String positionJson, double alignment)
+  store,
 ) {
   // #docregion flush
   void save() {
     final position = controller.value.resumePosition;
     if (position != null) {
-      store(book.contentFingerprint, jsonEncode(position.toJson()));
+      store(
+        book.contentFingerprint,
+        jsonEncode(position.toJson()),
+        controller.value.resumeAlignment,
+      );
     }
   }
 
@@ -67,6 +77,7 @@ Future<void> restorePosition(
   EpubBook book,
   String? saved,
   String? savedFingerprint,
+  double savedAlignment,
 ) async {
   // #docregion restore
   DocumentPosition? position;
@@ -79,7 +90,7 @@ Future<void> restorePosition(
       position = null;
     }
   }
-  await controller.open(book, at: position);
+  await controller.open(book, at: position, alignment: savedAlignment);
   // #enddocregion restore
 }
 

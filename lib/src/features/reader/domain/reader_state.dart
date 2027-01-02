@@ -191,6 +191,8 @@ final class ReaderChapter {
 ///   screen); it stays put across repagination. Save `resumePosition` to
 ///   resume reading (when `PositionSettled` is emitted, and on pause);
 ///   `position` is for display.
+/// - [resumeAlignment]: in scroll mode, the height on the screen asked for the
+///   line of [resumePosition]. Save both together.
 /// - [page]: the page number to display, 1-based ("page X of Y");
 ///   [pageIsEstimate] is `!layoutComplete`.
 /// - [pagesLeftInChapter]: exact once the chapter is fully laid out;
@@ -204,6 +206,7 @@ final class ReaderState {
     this.status = const ReaderIdle(),
     this.position,
     this.resumePosition,
+    this.resumeAlignment = 0,
     this.chapter,
     this.page,
     this.estimatedTotalPages = 0,
@@ -234,6 +237,16 @@ final class ReaderState {
   /// position even where it cannot reach the top of the viewport, near the
   /// end of the book. Stays put across repaginations. `null` without a book.
   final DocumentPosition? resumePosition;
+
+  /// Where the line of [resumePosition] was asked to be on the screen in
+  /// `ReadingMode.scroll`: 0 is the top and 1 the bottom.
+  ///
+  /// It is the `alignment`, limited to that range, of the `open`, `goTo` or
+  /// `showSearchHit` that led there, even where the line could not land at that
+  /// height, and goes back to 0 when the reader moves. The paged modes ignore
+  /// it, but keep it until then. Save it with [resumePosition], and pass both
+  /// to `GalleyController.open` to get the line back at the same height.
+  final double resumeAlignment;
 
   /// The chapter on screen.
   ///
@@ -290,13 +303,15 @@ final class ReaderState {
   final bool isRepaginating;
 
   /// Returns a copy with the given fields replaced; the `clearX` flags reset
-  /// nullable fields to `null`.
+  /// nullable fields to `null`. `clearResumePosition` also resets
+  /// [resumeAlignment] to 0.
   ReaderState copyWith({
     ReaderStatus? status,
     DocumentPosition? position,
     bool clearPosition = false,
     DocumentPosition? resumePosition,
     bool clearResumePosition = false,
+    double? resumeAlignment,
     ReaderChapter? chapter,
     bool clearChapter = false,
     int? page,
@@ -316,6 +331,9 @@ final class ReaderState {
     resumePosition: clearResumePosition
         ? null
         : (resumePosition ?? this.resumePosition),
+    resumeAlignment: clearResumePosition
+        ? 0
+        : (resumeAlignment ?? this.resumeAlignment),
     chapter: clearChapter ? null : (chapter ?? this.chapter),
     page: clearPage ? null : (page ?? this.page),
     estimatedTotalPages: estimatedTotalPages ?? this.estimatedTotalPages,
@@ -338,6 +356,7 @@ final class ReaderState {
       other.position?.href == position?.href &&
       other.resumePosition == resumePosition &&
       other.resumePosition?.href == resumePosition?.href &&
+      other.resumeAlignment == resumeAlignment &&
       other.chapter == chapter &&
       other.page == page &&
       other.estimatedTotalPages == estimatedTotalPages &&
@@ -354,6 +373,7 @@ final class ReaderState {
     status,
     position,
     resumePosition,
+    resumeAlignment,
     chapter,
     page,
     estimatedTotalPages,
@@ -368,7 +388,8 @@ final class ReaderState {
 
   @override
   String toString() =>
-      'ReaderState($status, posição $position, retomar $resumePosition, '
+      'ReaderState($status, posição $position, retomar $resumePosition'
+      '${resumeAlignment == 0 ? '' : ' na altura $resumeAlignment'}, '
       'página $page de '
       '$estimatedTotalPages${pageIsEstimate ? ' (estimado)' : ''}, '
       'progresso ${progress.toStringAsFixed(3)}, '
