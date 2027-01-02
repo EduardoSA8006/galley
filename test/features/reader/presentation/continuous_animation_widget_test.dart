@@ -608,10 +608,19 @@ void main() {
 
   // Num Galaxy A13 sem toque na tela, os quadros da animação saíam a cada
   // ~380 ms, e o salto da busca para o fim de um capítulo longo não terminava.
+  // O orçamento é contado em trabalho (`work_clock.dart`): com fatias de
+  // ~270 µs no relógio real, a máquina carregada gastava em muitas delas o
+  // mínimo para começar um passo, e o salto, sem parar, passava dos 15 s. O
+  // texto é caro o bastante para um parágrafo encher a fatia: o salto pede
+  // ~265 fatias e acaba em 4 a 4,3 s; uma por quadro daria ~40 em 15 s.
   for (final mode in [ReadingMode.scroll, ReadingMode.singlePage]) {
     testWidgets('animação com quadros a cada 380 ms (${mode.name}): o salto '
         'para o fim de um capítulo longo termina', (tester) async {
-      final c = await _open(tester, mode: mode);
+      final c = await _open(
+        tester,
+        mode: mode,
+        create: () => workClockController(measureFactor: 8, paintFactor: 8),
+      );
       // Orçamento pequeno (~270 µs por fatia), no lugar de um celular lento.
       tester.view.display.refreshRate = 1500;
       addTearDown(tester.view.display.reset);
