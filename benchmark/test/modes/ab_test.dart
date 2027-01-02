@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:galley_benchmark/src/catalog.dart';
 import 'package:galley_benchmark/src/modes/ab.dart';
 import 'package:galley_benchmark/src/modes/orchestration.dart';
 import 'package:galley_benchmark/src/modes/stats.dart';
@@ -27,6 +28,24 @@ AbSamples _v(List<double> means) => AbSamples(
 );
 
 void main() {
+  group('abBenchEnvironment', () {
+    test('só os benchmarks de abVmOptions levam flags da VM', () {
+      expect(
+        abBenchEnvironment('layout/scroll-first-window')['DART_VM_OPTIONS'],
+        '--new_gen_semi_initial_size=8,--new_gen_semi_max_size=8',
+      );
+      expect(
+        abBenchEnvironment('layout/table-large'),
+        isNot(contains('DART_VM_OPTIONS')),
+      );
+    });
+
+    test('os ids de abVmOptions estão no catálogo', () {
+      final ids = {for (final b in Catalog.all()) b.id};
+      expect(ids, containsAll(abVmOptions.keys));
+    });
+  });
+
   group('parseTimedRun', () {
     test('lê ns e checksum', () {
       final r = parseTimedRun('ns=123456\nchecksum=-9\n');

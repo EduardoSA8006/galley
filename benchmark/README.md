@@ -124,6 +124,13 @@ provocam continuam na medida.
   antes. Lá ele não isolava o `setUp` (100 mil listas vivas no `setUp` davam
   +10 a +16% com ele e ~+2% sem) e começar com 32 MB de geração nova pesa
   no cache (+4 a +6%).
+- Exceção no `ab`: `layout/scroll-first-window` roda com a geração nova fixa
+  em 8 MB nos dois lados (`abVmOptions`, em `lib/src/modes/ab.dart`). Ele
+  prepara o capítulo no `setUp` e quase nada sobrevive às iterações, então a
+  última coleta do `setUp` decidia entre 8 e 32 MB. Crescer para 32 MB custa
+  ~6 mil faltas de página, uma vez por processo, dentro dos ~100 ms medidos.
+  O PR #193 mudou o `setUp` (o leitor de XML), passou de 8 para 32 MB e
+  reprovou com +13 a +21%, sem mudança no layout.
 - O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
   na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
   opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil

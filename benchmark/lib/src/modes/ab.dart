@@ -337,6 +337,29 @@ Map<String, String> abEnvironment() => {
     if (e.key != 'DART_VM_OPTIONS') e.key: e.value,
 };
 
+/// Flags da VM de um benchmark no modo `ab`, iguais nos dois lados, para os
+/// casos em que o `setUp` decidiria o tempo das iterações.
+///
+/// `layout/scroll-first-window` prepara o capítulo no `setUp` e mede só a
+/// primeira tela, com quase nada vivo por iteração. A geração nova cresce
+/// quando mais de ~10% sobrevive a uma coleta e não encolhe: o tamanho dela
+/// nas iterações (8 ou 32 MB) saía da última coleta do `setUp`. Ao crescer
+/// para 32 MB, o primeiro uso de cada página nova (~6 mil faltas de página,
+/// uma vez por processo) caía nos ~100 ms medidos. No PR #193, outro `setUp`
+/// passou de 8 para 32 MB, e o tempo subiu 13 a 21% sem mudança no layout.
+/// 8 MB é o tamanho que ele tinha até ali; as coletas das iterações
+/// continuam na medida.
+const Map<String, String> abVmOptions = {
+  'layout/scroll-first-window':
+      '--new_gen_semi_initial_size=8,--new_gen_semi_max_size=8',
+};
+
+/// [abEnvironment] com as flags de [id] em [abVmOptions], se houver.
+Map<String, String> abBenchEnvironment(String id) => {
+  ...abEnvironment(),
+  'DART_VM_OPTIONS': ?abVmOptions[id],
+};
+
 Future<TimedRun> _timed(
   File exe,
   String id,
@@ -347,7 +370,7 @@ Future<TimedRun> _timed(
   final r = await runWithTimeout(
     exe.path,
     ['--bench', id, '--iterations', '$iterations', '--timing'],
-    environment: abEnvironment(),
+    environment: abBenchEnvironment(id),
     includeParentEnvironment: false,
     workingDirectory: workDir.path,
     timeout: timeout,
