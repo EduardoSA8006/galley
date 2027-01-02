@@ -173,6 +173,9 @@ jobs:
           dart analyze --fatal-infos
           dart test
           dart run site --commit "$GITHUB_SHA" --out ../../build/site
+      # As capturas da landing vêm deste script, que apaga a pasta de saída.
+      - name: Testar a trava do export.sh (sem renderizar)
+        run: bash tool/showcase/export_test.sh
       # D5: mesmo download do `site.yml`, para que URL quebrada ou sha256
       # divergente no results.json falhe já no PR.
       - name: Baixar o vídeo do comparativo (se houver)
