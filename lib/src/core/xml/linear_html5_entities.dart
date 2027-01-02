@@ -62,49 +62,8 @@ final class Html5Entities {
       if (value == null || value < 0 || value > 0x10FFFF) return null;
       return String.fromCharCode(value);
     }
-    // As comuns não montam a tabela.
-    return switch (input) {
-      'amp' => '&',
-      'lt' => '<',
-      'gt' => '>',
-      'quot' => '"',
-      'apos' => "'",
-      'nbsp' => '\u00A0',
-      _ => _named[input],
-    };
+    return html5Entities[input];
   }
-}
-
-/// Nome → caracteres, montada no primeiro nome incomum.
-final Map<String, String> _named = _unpack(packedHtml5Entities);
-
-/// O formato está no gerador, `tool/html5_entities`.
-Map<String, String> _unpack(String packed) {
-  final entities = <String, String>{};
-  var previous = '';
-  for (var i = 0; i < packed.length;) {
-    final shared = packed.codeUnitAt(i) - 0x61;
-    final nameEnd = packed.indexOf(' ', i);
-    final name =
-        previous.substring(0, shared) + packed.substring(i + 1, nameEnd);
-    final units = <int>[];
-    var unit = 0;
-    for (i = nameEnd + 1; i < packed.length; i++) {
-      final c = packed.codeUnitAt(i);
-      if (c == 0x3B) break;
-      if (c == 0x20) {
-        units.add(unit);
-        unit = 0;
-      } else {
-        unit = unit << 4 | (c < 0x3A ? c - 0x30 : c - 0x57);
-      }
-    }
-    units.add(unit);
-    entities[name] = String.fromCharCodes(units);
-    previous = name;
-    i++;
-  }
-  return entities;
 }
 
 /// [text] escapado como o `XmlWriter` do `package:xml` escreve um texto.

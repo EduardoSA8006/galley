@@ -8,23 +8,11 @@ import 'package:xml/xml.dart';
 
 const _package = XmlDefaultEntityMapping.html5();
 
-/// Os nomes de [packedHtml5Entities], na ordem.
-List<String> _entityNames() {
-  final names = <String>[];
-  for (final entry in packedHtml5Entities.split(';')) {
-    final shared = entry.codeUnitAt(0) - 0x61;
-    final rest = entry.substring(1, entry.indexOf(' '));
-    names.add((shared == 0 ? '' : names.last.substring(0, shared)) + rest);
-  }
-  return names;
-}
-
 void main() {
   test('as 2.125 entidades, iguais às do package:xml', () {
-    final names = _entityNames();
-    expect(names, hasLength(2125));
-    expect(names.toSet(), _package.entities.keys.toSet());
-    for (final n in names) {
+    expect(html5Entities, hasLength(2125));
+    expect(html5Entities, _package.entities);
+    for (final n in html5Entities.keys) {
       expect(
         linearHtml5Entities.decodeEntity(n),
         _package.decodeEntity(n)!,

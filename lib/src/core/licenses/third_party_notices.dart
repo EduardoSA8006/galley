@@ -300,7 +300,7 @@ generated from https://html.spec.whatwg.org/entities.json.
 
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
 
-Changes: only the names that end with a semicolon, in a compact form.
+Changes: only the names that end with a semicolon, as a Dart map.
 
 BSD 3-Clause License
 

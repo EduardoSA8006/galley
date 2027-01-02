@@ -17,20 +17,20 @@ const String _json = r'''
 ''';
 
 void main() {
-  test('só os nomes com ";", em ordem, com o prefixo aproveitado', () {
-    expect(packEntities(_json), 'aAElig c6;bMP 26;bfr d835 dd04;abne 3d 20e5');
-  });
-
-  test('nome longo: no máximo 25 caracteres aproveitados', () {
-    final a = 'x' * 30;
-    final json =
-        '{"&${a}a;": {"characters": "1"}, "&${a}b;": {"characters": "2"}}';
-    expect(packEntities(json), 'a${a}a 31;zxxxxxb 32');
+  test('só os nomes com ";", em ordem', () {
+    final entities = readEntities(_json);
+    expect(entities, {
+      'AElig': '\u00C6',
+      'AMP': '&',
+      'Afr': '\uD835\uDD04',
+      'bne': '=\u20E5',
+    });
+    expect(entities.keys, ['AElig', 'AMP', 'Afr', 'bne']);
   });
 
   test('nome fora do formato: falha', () {
     expect(
-      () => packEntities('{"&a b;": {"characters": "1"}}'),
+      () => readEntities('{"&a b;": {"characters": "1"}}'),
       throwsFormatException,
     );
   });
@@ -43,7 +43,7 @@ void main() {
       multiLine: true,
     ).firstMatch(committed)![1]!;
     expect(
-      renderEntityTableFile(packed: packedHtml5Entities, sourceSha1: sha1),
+      renderEntityTableFile(entities: html5Entities, sourceSha1: sha1),
       committed,
     );
   });

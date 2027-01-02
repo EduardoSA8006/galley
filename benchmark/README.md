@@ -829,7 +829,7 @@ fica em ~1,04 MiB (1.088.076 bytes). No lançamento da 0.3.0 eram 3.660.896
 bytes; o mesmo código no Flutter 3.50.4 dá 3.677.248 (+16.352, do
 SDK), e o teto de 3,5 MiB (3.670.016) subiu 16 KiB por isso, até o
 `package:xml` sair do pacote, na 0.4: de
-3.686.224 para 3.529.120 bytes (3,37 MiB).
+3.686.224 para 3.548.064 bytes (3,38 MiB).
 
 Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
 `with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar
