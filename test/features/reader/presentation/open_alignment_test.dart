@@ -4,6 +4,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart'
+    show PointerScrollEvent, kLongPressTimeout;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
@@ -15,6 +17,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -63,7 +66,10 @@ final class _Rig {
   ScrollPosition get scroll =>
       tester.state<ScrollableState>(find.byType(Scrollable)).position;
 
-  Future<void> show([double height = _short]) => tester.pumpWidget(
+  Future<void> show([
+    double height = _short,
+    EdgeInsets padding = EdgeInsets.zero,
+  ]) => tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
       child: Align(
@@ -71,7 +77,10 @@ final class _Rig {
         child: SizedBox(
           width: _w,
           height: height,
-          child: GalleyReader(controller: c),
+          child: MediaQuery(
+            data: MediaQueryData(padding: padding, viewPadding: padding),
+            child: GalleyReader(controller: c),
+          ),
         ),
       ),
     ),
@@ -144,6 +153,30 @@ final class _Rig {
     c.dispose();
     await tester.pump(const Duration(seconds: 1));
   }
+}
+
+/// Seleciona uma palavra e leva a alça de início à borda de cima, que rola.
+Future<void> _dragHandleToTop(_Rig r) async {
+  final tester = r.tester;
+  final press = await tester.startGesture(const Offset(180, 300));
+  await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+  await press.up();
+  await r.settle();
+  expect(r.state.resumeAlignment, _third, reason: 'selecionar não rola');
+  final from =
+      tester.getCenter(
+        find.byWidgetPredicate((w) => w is SelectionHandle && w.isStart),
+      ) -
+      const Offset(0, 16);
+  final g = await tester.startGesture(from);
+  for (var i = 1; i <= 8; i++) {
+    await g.moveTo(Offset.lerp(from, Offset(from.dx, 10), i / 8)!);
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  for (var i = 0; i < 30; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await g.up();
 }
 
 void main() {
@@ -562,7 +595,7 @@ void main() {
       await r.close();
     });
 
-    testWidgets('dedo na tela quando o texto chega: o estado diz a verdade', (
+    testWidgets('dedo na tela quando o texto chega: pousa na altura pedida', (
       tester,
     ) async {
       final r = _Rig(tester);
@@ -580,11 +613,10 @@ void main() {
       await g.moveBy(Offset.zero);
       await g.up();
       await r.settle();
-      if (r.state.resumeAlignment == 0) {
-        r.expectAt(r.state.resumePosition!, 0);
-      } else {
-        r.expectAt(_target, _third);
-      }
+      // O dedo desceu antes de haver o que rolar: o arraste não é da rolagem.
+      expect(r.state.resumePosition, _target);
+      expect(r.state.resumeAlignment, _third);
+      r.expectAt(_target, _third);
       await r.close();
     });
 
@@ -599,6 +631,95 @@ void main() {
       expect(r.state.resumePosition, other);
       expect(r.state.resumeAlignment, 0);
       r.expectAt(other, 0);
+      await r.close();
+    });
+
+    testWidgets('com recuos do sistema, a altura é na área descoberta', (
+      tester,
+    ) async {
+      const padding = EdgeInsets.only(top: 48, bottom: 32);
+      final book = await _book(tester);
+      for (final a in [_third, 1.0]) {
+        final r = _Rig(tester);
+        await r.show(_short, padding);
+        unawaited(r.c.open(book, at: _target, alignment: a));
+        await r.ready();
+        final l = r.line(_target);
+        expect(l.top, closeTo(48 + a * (_short - 80 - l.height), 1));
+        await r.close();
+      }
+    });
+
+    testWidgets('arremesso, roda, fala e alça que rola: 0', (tester) async {
+      final book = await _book(tester);
+      for (final (name, act) in <(String, Future<void> Function(_Rig))>[
+        (
+          'arremesso',
+          (r) => tester.flingFrom(
+            const Offset(200, 500),
+            const Offset(0, -200),
+            3000,
+          ),
+        ),
+        (
+          'roda',
+          (r) => tester.sendEventToBinding(
+            const PointerScrollEvent(
+              position: Offset(200, 300),
+              scrollDelta: Offset(0, 40),
+            ),
+          ),
+        ),
+        (
+          'fala',
+          (r) async => unawaited(
+            r.c.showSpoken(
+              const DocumentPosition(1, 8, 1800),
+              const DocumentPosition(1, 8, 1809),
+            ),
+          ),
+        ),
+        ('alça', _dragHandleToTop),
+      ]) {
+        final r = await reopened(tester, book, alignment: _third);
+        final pixels = r.scroll.pixels;
+        await act(r);
+        await r.settle();
+        expect(r.scroll.pixels, isNot(closeTo(pixels, 1)), reason: name);
+        expect(r.state.resumePosition, isNot(_target), reason: name);
+        expect(r.state.resumeAlignment, 0, reason: name);
+        await r.close();
+      }
+    });
+
+    testWidgets('cinco reaberturas seguidas: a linha não anda', (tester) async {
+      final book = await _book(tester);
+      DocumentPosition at = _target;
+      var alignment = _third;
+      double? top;
+      for (var i = 0; i < 5; i++) {
+        final r = await reopened(tester, book, at: at, alignment: alignment);
+        final now = r.line(_target).top;
+        expect(now, closeTo(top ??= now, 0.01), reason: 'abertura $i');
+        at = r.state.resumePosition!;
+        alignment = r.state.resumeAlignment;
+        expect(at, _target);
+        expect(alignment, _third);
+        await r.close();
+      }
+    });
+
+    testWidgets('deslocamento além do fim do texto: o fim, na altura', (
+      tester,
+    ) async {
+      final r = await reopened(
+        tester,
+        await _book(tester),
+        at: const DocumentPosition(0, 8, 999999),
+        alignment: _third,
+      );
+      expect(r.state.resumeAlignment, _third);
+      r.expectAt(const DocumentPosition(0, 8, 4997), _third);
       await r.close();
     });
 

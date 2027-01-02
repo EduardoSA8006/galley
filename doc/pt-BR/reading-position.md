@@ -43,9 +43,9 @@ final subscription = controller.events.listen((event) {
 
 É o progresso do começo da página, por isso não chega a 1 no fim do livro. Para marcar um livro como concluído, use o `BookEndReached` (veja [O fim do livro](reading.md#o-fim-do-livro)), e não o `progress` ou o `isLastPage`.
 
-Não salve no `PageChanged`. Ele informa a página na tela, então também sai quando o livro abre (com a posição que o app passou) e a cada página por onde uma rolagem passa, e uma posição salva a partir dele pode levar o leitor ao início da página em vez de onde ele estava. O `PositionSettled` não sai na abertura, na repaginação em segundo plano (troca de fonte ou de tamanho), numa virada desfeita antes de terminar, nem duas vezes seguidas para a mesma posição, mesmo que só o `resumeAlignment` tenha mudado; salvar na pausa, abaixo, cobre esse caso. Se o app grava em disco ou num servidor, o debounce das gravações fica com o app.
+Não salve no `PageChanged`. Ele informa a página na tela, então também sai quando o livro abre (com a posição que o app passou) e a cada página por onde uma rolagem passa, e uma posição salva a partir dele pode levar o leitor ao início da página em vez de onde ele estava. O `PositionSettled` não sai na abertura, na repaginação em segundo plano (troca de fonte ou de tamanho), numa virada desfeita antes de terminar, nem duas vezes seguidas para a mesma posição, mesmo que só o `resumeAlignment` tenha mudado; salvar na pausa e ao fechar, abaixo, cobre esse caso. Se o app grava em disco ou num servidor, o debounce das gravações fica com o app.
 
-Salve também quando o app vai para segundo plano, porque o leitor pode estar no meio de um gesto. Leia o `resumePosition` nesse momento; para o progresso, chame também o `save` do trecho acima. Guarde o `AppLifecycleListener` e chame o `dispose()` dele quando não precisar mais. Para somar o tempo de leitura junto com a posição, veja [Tempo de leitura ativa](reading.md#tempo-de-leitura-ativa). No desktop o app é ocultado em vez de pausado, então trate `onPause` e `onHide`:
+Salve também quando o app vai para segundo plano, porque o leitor pode estar no meio de um gesto, e quando a tela de leitura fecha, antes do `dispose()` do controller: um `goTo` para a mesma posição com outro `alignment` muda o `resumeAlignment` sem emitir `PositionSettled`. Leia o `resumePosition` e o `resumeAlignment` nesses momentos; para o progresso, chame também o `save` do trecho acima. Guarde o `AppLifecycleListener` e chame o `dispose()` dele quando não precisar mais. Para somar o tempo de leitura junto com a posição, veja [Tempo de leitura ativa](reading.md#tempo-de-leitura-ativa). No desktop o app é ocultado em vez de pausado, então trate `onPause` e `onHide`:
 
 <!-- snippet: reading_position.dart#flush -->
 ```dart
@@ -92,7 +92,7 @@ await controller.open(book, at: position, alignment: savedAlignment);
 
 `DocumentPosition.fromJson` lança `InvalidPositionException` se o JSON não for uma posição válida; `jsonDecode` lança `FormatException` com texto corrompido. Nos dois casos, o trecho abre no início.
 
-`savedAlignment` é o `resumeAlignment` guardado com a posição; passe 0 para uma posição salva sem ele. É uma fração da tela: noutro tamanho de tela ou de letra, a linha abre na mesma fração, não à mesma distância em pixels. Só tem efeito no modo `scroll`, e o `open` o ignora sem `at` ou quando o livro não tem mais a posição.
+`savedAlignment` é o `resumeAlignment` guardado com a posição; passe 0 para uma posição salva sem ele. É uma fração da tela: noutro tamanho de tela ou de letra, a linha abre na mesma fração, não à mesma distância em pixels. Só tem efeito no modo `scroll`, e o `open` o ignora sem `at` ou quando o livro não tem mais o capítulo ou o elemento da posição. Um deslocamento além do fim do texto vira o fim dele, e a altura continua valendo.
 
 O `open` confere a posição com o livro pelo `href` do capítulo. Se o capítulo não está mais no spine (outra edição do livro, por exemplo), o leitor abre no início do capítulo mais próximo e emite o diagnóstico `reader.positionMismatch` (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
 

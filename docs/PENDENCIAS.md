@@ -2093,7 +2093,8 @@ que ficou de fora:
     cortada reabre com ela inteira no topo (`resumeAlignment` é 0);
   - mudar só a altura (um `goTo` para a mesma posição com outro `alignment`, ou
     rolar até o próprio alvo) muda o estado, mas não emite `PositionSettled`,
-    que não se repete para a mesma posição. O guia manda salvar também na pausa.
+    que não se repete para a mesma posição. O guia manda salvar também na
+    pausa e ao fechar o leitor.
 - **Paginado e lado a lado desenham sob a barra:** a 1ª
   linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
   48 px a cobre (confirmado no teste "paginado (documentado)" do

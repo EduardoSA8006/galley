@@ -430,6 +430,25 @@ void main() {
     await h.until(() => top() != null);
     expect(h.state.resumePosition, hit.start);
     expect(top(), closeTo(before, 1));
+
+    // A mesma posição noutra altura não emite `PositionSettled`: quem a salva é
+    // a saída do leitor.
+    final saved = h.container.read(savedPositionProvider);
+    unawaited(h.controller.goTo(hit.start, alignment: 2 / 3));
+    await h.until(() => h.state.resumeAlignment == 2 / 3);
+    await h.until(() => (top() ?? before) > before + 50);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(h.container.read(savedPositionProvider), same(saved));
+    final lower = top()!;
+    await h.showBars();
+    await tester.tap(find.byKey(const Key('reader-back')));
+    await h.until(() => find.byType(GalleyReader).evaluate().isEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+
+    await h.openReader();
+    await h.until(() => top() != null);
+    expect(top(), closeTo(lower, 1));
   });
 
   testWidgets(

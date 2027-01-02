@@ -473,7 +473,9 @@ class GalleyController extends ChangeNotifier
   /// the rules of [goTo]: pass the `ReaderState.resumeAlignment` saved with the
   /// position to get the line back at the same height. Without it the line
   /// lands at the top. It is ignored without [at], and when the book no longer
-  /// has that position: the reader then opens at the start of the chapter.
+  /// has the chapter or the element of [at]: the reader then opens at the start
+  /// of a chapter. An offset past the end of the text becomes the end of it,
+  /// and [alignment] still applies.
   ///
   /// Discards the previous book; [book] stays the app's and is not closed
   /// here. The future completes when the reader is ready or has failed, or
@@ -1617,7 +1619,8 @@ class GalleyController extends ChangeNotifier
   /// when the text is laid out again (a new font size, a rotation) until the
   /// reader moves. `ReaderState.resumeAlignment` is the [alignment] to save
   /// with `resumePosition`: pass both to [open] to get the line back at the
-  /// same height. A [position] that the book no longer has lands at the top.
+  /// same height. When the book no longer has the chapter or the element of
+  /// [position], [alignment] is ignored.
   ///
   /// In [ReadingMode.scroll], [goTo], [next], [previous], [goToSpine],
   /// [goToTocEntry] and [showSearchHit] stop a fling in progress. A finger

@@ -74,15 +74,18 @@ class SavedPositionNotifier extends Notifier<Map<String, String>> {
   @override
   Map<String, String> build() => const {};
 
-  /// Salva a posição de leitura de [bookId], com a linha em [alignment].
-  void save(String bookId, DocumentPosition position, double alignment) =>
-      state = {
-        ...state,
-        bookId: jsonEncode({
-          'position': position.toJson(),
-          'alignment': alignment,
-        }),
-      };
+  /// Salva a posição de leitura de [bookId], com a linha em [alignment]. Com o
+  /// app já encerrado, não faz nada.
+  void save(String bookId, DocumentPosition position, double alignment) {
+    if (!ref.mounted) return;
+    state = {
+      ...state,
+      bookId: jsonEncode({
+        'position': position.toJson(),
+        'alignment': alignment,
+      }),
+    };
+  }
 
   /// A posição e a altura salvas de [bookId], ou `null` se nunca foi lida.
   ({DocumentPosition position, double alignment})? load(String bookId) {
@@ -147,7 +150,7 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
 /// Abre o livro na posição salva, repassa as configurações (preferências e
 /// layout novos a cada mudança) e salva a posição em cada `PositionSettled`
 /// (nunca no `PageChanged`, que também sai na abertura) e também quando o app
-/// vai para segundo plano (pausa ou ocultação), com o `resumePosition`. Junto
+/// vai para segundo plano (pausa ou ocultação) e ao sair do leitor, com o `resumePosition`. Junto
 /// vai a altura da linha na tela (`resumeAlignment`).
 final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
@@ -161,27 +164,25 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     layout: settings.toLayout(),
     preferences: settings.toPreferences(),
   );
+  // Lido já: no `onDispose` o `ref` não pode ser usado.
+  final positions = ref.read(savedPositionProvider.notifier);
   final events = controller.events.listen((event) {
     if (event is PositionSettled) {
-      ref
-          .read(savedPositionProvider.notifier)
-          .save(
-            BookRepository.sampleId,
-            event.position,
-            controller.value.resumeAlignment,
-          );
+      positions.save(
+        BookRepository.sampleId,
+        event.position,
+        controller.value.resumeAlignment,
+      );
     }
   });
   void saveResume() {
     final position = controller.value.resumePosition;
     if (position == null) return;
-    ref
-        .read(savedPositionProvider.notifier)
-        .save(
-          BookRepository.sampleId,
-          position,
-          controller.value.resumeAlignment,
-        );
+    positions.save(
+      BookRepository.sampleId,
+      position,
+      controller.value.resumeAlignment,
+    );
   }
 
   final lifecycle = AppLifecycleListener(
@@ -189,6 +190,19 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     onHide: saveResume,
   );
   ref.onDispose(() {
+    // Um salto para a mesma posição noutra altura não emite `PositionSettled`.
+    // O Riverpod não deixa mudar outro provedor dentro do `onDispose`: os
+    // valores são lidos já e salvos logo depois.
+    final ReaderState(:resumePosition, :resumeAlignment) = controller.value;
+    if (resumePosition != null) {
+      scheduleMicrotask(
+        () => positions.save(
+          BookRepository.sampleId,
+          resumePosition,
+          resumeAlignment,
+        ),
+      );
+    }
     lifecycle.dispose();
     unawaited(events.cancel());
     controller.dispose();
@@ -201,9 +215,7 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref.listen(highlightsProvider, (_, next) {
     controller.highlights = [for (final h in next) h.toHighlight()];
   }, fireImmediately: true);
-  final saved = ref
-      .read(savedPositionProvider.notifier)
-      .load(BookRepository.sampleId);
+  final saved = positions.load(BookRepository.sampleId);
   // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
   unawaited(
     controller
