@@ -249,7 +249,7 @@ medianas:
   Dart e com o programa: `fillRange` no 3.13.4 na `main`; no 3.14.0
   (Flutter 3.50.1), `addAll` na `main`, `current` na base do #77 e `setAll`
   no head. Base e head escolhem cada um o seu, o que não importa: em cada
-  lado todo o código desloca `12 × v`. Compilar a variante 0 antes das
+  lado todo o código desloca `12 × v` (módulo 64). Compilar a variante 0 antes das
   outras custa uma compilação a mais de espera por lado. Com o 3.14.0, o
   `ab` do par do #77 registrou 7.029 de 7.029 funções deslocando na base e
   7.043 de 7.043 no head.
@@ -258,8 +258,16 @@ medianas:
   `12 × v mod 64` para v = 0…15 passa pelos 16 restos. Como o esqueleto do
   enchimento é o mesmo em todas as variantes, a ordem do código não muda, e
   o enchimento é a primeira função do código: **todas as outras** deslocam
-  exatamente `12 × v` bytes (só o cabeçalho `_kDartSnapshotText` e o próprio
-  método que cresce ficam parados).
+  `12 × v` bytes mais linhas de cache inteiras (o item seguinte); só o
+  cabeçalho `_kDartSnapshotText` e o próprio método que cresce ficam parados.
+- **Distância entre as funções.** Os métodos de enchimento da segunda classe
+  ficam espalhados pelo código e, com uma função estática, crescem, em cada variante, de 0 a 21 blocos
+  de 192 bytes sorteados com semente fixa (`layoutScatterSteps`). Deslocar
+  tudo junto não muda quais funções quentes disputam o mesmo conjunto da L1
+  de instruções e da cache de micro-operações (endereço módulo 4 KB). No PR
+  #193, tirar o `package:xml` do programa juntou seis funções do laço do
+  `document/query-id-class` nos mesmos conjuntos: +2,5 a +10,0% em 8 jobs,
+  com as mesmas instruções e nenhuma função do laço mudada.
 - **Por que `NativeFieldWrapperClass1`, `ListMixin` e vários métodos.** O
   AOT dispõe o código na ordem em que o serializador o encontra, a partir
   das entradas da tabela de despacho, da última para a primeira (pilha); o
@@ -301,8 +309,8 @@ medianas:
   (`kLayoutHotSymbols`: `_pairIndexOf`, `deobfuscateIdpf`,
   `Uint8List.fromList`, `_Utf8Decoder.decode16`/`decode8`,
   `ListIterator.moveNext`, `StringBuffer.writeCharCode`,
-  `_StringBase.substring`, as que existirem) desloquem exatamente `12 × v`
-  em toda variante, e que no máximo 0,5% das outras não desloquem. Se não,
+  `_StringBase.substring`, as que existirem) desloquem `12 × v` módulo 64 em
+  toda variante, e que no máximo 0,5% das outras não desloquem. Se não,
   falha na preparação (código 70) com a função culpada; sem `nm` também
   falha. Nos dois casos a mensagem manda usar `--layout-variants 1` (sem
   deslocamentos), por exemplo em arm64 ou com outro Dart, onde o passo e a

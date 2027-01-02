@@ -9,13 +9,17 @@
 ///
 /// Todas as variantes têm o mesmo programa de enchimento (mesmas classes,
 /// mesmos métodos, mesmo grafo de chamadas), que nunca roda; muda apenas o
-/// tamanho do corpo do método de enchimento que o AOT põe no início do
-/// código (achado com `nm` na variante 0; ver [layoutPaddingSource]). Assim a
-/// ordem do código não muda, e todas as outras funções deslocam exatamente
-/// [layoutPadStepBytes] × `v` bytes na variante `v`. O AOT alinha cada
+/// tamanho do corpo dos métodos. O que o AOT põe no início do código (achado
+/// com `nm` na variante 0; ver [layoutPaddingSource]) cresce
+/// [layoutPadStepBytes] × `v` bytes na variante `v`; os da segunda classe,
+/// espalhados pelo código, e uma função estática crescem linhas de cache
+/// inteiras ([layoutScatterSteps]). Assim a ordem do código não muda, e todas as outras
+/// funções deslocam [layoutPadStepBytes] × `v` bytes mais um múltiplo de 64. O AOT alinha cada
 /// função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
 /// as variantes 0 a 15 caem nos 16 restos módulo 64.
 library;
+
+import 'dart:math';
 
 /// Deslocamentos medidos por lado no modo `ab`: os 16 restos módulo 64.
 const List<int> kAbLayoutVariants = [
@@ -42,8 +46,32 @@ const List<int> kAbLayoutVariants = [
 /// [checkLayoutShifts] e pelo teste lento de `layout_variants_test.dart`.
 const int layoutPadStepBytes = 12;
 
+/// Bytes a que os espaços de [layoutScatterSteps] são múltiplos: uma linha de
+/// cache, para não mexerem no resto módulo 64 que [layoutPadStepBytes] dá.
+const int layoutScatterBytes = 64;
+
+/// Passos a mais do enchimento [pad] (os métodos da segunda classe, na ordem
+/// de [layoutPadMethods], e por último a função estática) na [variant]: de 0 a
+/// 21 blocos de 16 passos (192 bytes, três linhas), até ~4 KB, sorteados com
+/// semente fixa (os mesmos na base e no head).
+///
+/// Os métodos de enchimento ficam espalhados pelo código, então cada variante
+/// muda a distância entre as funções quentes. Deslocar tudo junto não basta:
+/// a L1 de instruções e a cache de micro-operações escolhem o conjunto pelo
+/// endereço módulo 4 KB, e duas funções que disputam um conjunto continuam
+/// disputando em qualquer deslocamento comum. Foi assim que
+/// `document/query-id-class` subiu 2,5 a 10% no PR #193 com as mesmas
+/// instruções: tirar um pacote do programa mudou essas distâncias.
+///
+/// O `toString` fica com 0: ele faz uma chamada, e com mais código um salto
+/// passa da forma curta para a longa (+4 bytes, fora das linhas inteiras).
+int layoutScatterSteps(int variant, int pad) =>
+    variant == 0 || pad == _toStringPad
+    ? 0
+    : 16 * Random(variant * 1009 + pad).nextInt(22);
+
 /// Funções quentes conhecidas que [checkLayoutShifts] exige deslocadas em
-/// `12 × v` (as que existirem no executável): o laço do `search-rare`, e
+/// `12 × v` módulo 64 (as que existirem no executável): o laço do `search-rare`, e
 /// código do SDK que domina perfis do catálogo (`fromList` no
 /// `deobfuscate-idpf`, `decode16` no `build-large-1mib`).
 const List<String> kLayoutHotSymbols = [
@@ -111,6 +139,8 @@ const List<(String, String, String)> _padMethods = [
   ('toString', 'String toString()', r"return '$a';"),
 ];
 
+final int _toStringPad = layoutPadMethods.indexOf('toString');
+
 /// Nomes dos métodos de enchimento (os candidatos a crescer).
 final List<String> layoutPadMethods = [for (final m in _padMethods) m.$1];
 
@@ -126,9 +156,10 @@ const String defaultLayoutGrow = 'GalleyLayoutPad0.fillRange';
 /// [layoutPadMethods] (`fillRange`, `addAll`, `insertAll` e outros de `List`,
 /// `current`, `compareTo`, `hashCode`, `toString`), todos
 /// `vm:never-inline`, sem chamadas, com passos de aritmética sobre um campo
-/// mutável (que o compilador não pode dobrar). Só o método [grow]
-/// (`GalleyLayoutPad<i>.<método>`) muda entre variantes: `1 + variant`
-/// passos; os outros têm um. Na variante 0 todos têm um, então o programa é
+/// mutável (que o compilador não pode dobrar). O método [grow]
+/// (`GalleyLayoutPad<i>.<método>`) tem `1 + variant` passos; os outros de
+/// `GalleyLayoutPad1`, um mais [layoutScatterSteps]; os demais, um. Na
+/// variante 0 todos têm um, então o programa é
 /// o mesmo seja qual for [grow].
 ///
 /// Por que assim: o AOT dispõe o código na ordem em que o serializador o
@@ -197,7 +228,9 @@ String layoutPaddingSource(int variant, {String grow = defaultLayoutGrow}) {
       ..writeln();
     for (var k = 0; k < _padMethods.length; k++) {
       final (method, signature, end) = _padMethods[k];
-      final steps = i == growClass && method == growMethod ? 1 + variant : 1;
+      final steps = i == growClass && method == growMethod
+          ? 1 + variant
+          : 1 + (i == 1 ? layoutScatterSteps(variant, k) : 0);
       b
         ..writeln('  @override')
         ..writeln("  @pragma('vm:never-inline')")
@@ -218,6 +251,22 @@ String layoutPaddingSource(int variant, {String grow = defaultLayoutGrow}) {
       ..writeln('}')
       ..writeln();
   }
+  // Uma função estática: o AOT a põe depois dos métodos, antes de funções do
+  // SDK que os espaços deles não separam.
+  b
+    ..writeln("@pragma('vm:never-inline')")
+    ..writeln('int layoutPadStatic(int a) {');
+  for (
+    var s = 0;
+    s < 1 + layoutScatterSteps(variant, _padMethods.length);
+    s++
+  ) {
+    b.writeln('  a = (a * ${0x10101 + 2 * s}) & 0x7fffffff;');
+  }
+  b
+    ..writeln('  return a;')
+    ..writeln('}')
+    ..writeln();
   b
     ..writeln('/// Percorre o enchimento (nunca chamado nas medições).')
     ..writeln('int runLayoutPads(int seed) {')
@@ -244,7 +293,7 @@ String layoutPaddingSource(int variant, {String grow = defaultLayoutGrow}) {
     ..writeln('    sum += l[0] + (p as Comparable<Object>).compareTo(p);')
     ..writeln('    sum += p.hashCode + p.toString().length;')
     ..writeln('  }')
-    ..writeln('  return sum;')
+    ..writeln('  return layoutPadStatic(sum);')
     ..writeln('}');
   return b.toString();
 }
@@ -320,8 +369,9 @@ typedef LayoutShiftCheck = ({
 });
 
 /// Confere, com os símbolos de cada variante ([byVariant], índice =
-/// variante; ver [parseCodeSymbols]), que as funções deslocam exatamente
-/// `layoutPadStepBytes × v` da variante 0 à `v`: as de [hot] presentes na
+/// variante; ver [parseCodeSymbols]), que as funções deslocam
+/// `layoutPadStepBytes × v` mais um múltiplo de [layoutScatterBytes] da
+/// variante 0 à `v`: as de [hot] presentes na
 /// variante 0 todas, e as outras (fora o enchimento e o cabeçalho
 /// `_kDartSnapshotText`) com no máximo [layoutMaxUnshiftedFraction] de
 /// exceções. `problem` é `null` se passou; `shifted`/`total` contam a pior
@@ -347,11 +397,11 @@ LayoutShiftCheck checkLayoutShifts(
     final want = layoutPadStepBytes * v;
     for (final h in present) {
       final got = sv[h] == null ? null : sv[h]! - s0[h]!;
-      if (got != want) {
+      if (got == null || (got - want) % layoutScatterBytes != 0) {
         return (
           problem:
               '$h deslocou ${got ?? 'sumiu'} bytes na variante $v (esperado '
-              '$want)',
+              '$want mais um múltiplo de $layoutScatterBytes)',
           shifted: 0,
           total: 0,
           hot: present,
@@ -370,7 +420,7 @@ LayoutShiftCheck checkLayoutShifts(
       final a = sv[e.key];
       if (a == null) continue;
       total++;
-      if (a - e.value == want) {
+      if ((a - e.value - want) % layoutScatterBytes == 0) {
         shifted++;
       } else if (odd.length < 5) {
         odd.add(e.key);
@@ -381,7 +431,7 @@ LayoutShiftCheck checkLayoutShifts(
       return (
         problem:
             '${total - shifted} de $total funções não deslocaram $want bytes '
-            'na variante $v (ex.: ${odd.join(', ')})',
+            '(mais um múltiplo de $layoutScatterBytes) na variante $v (ex.: ${odd.join(', ')})',
         shifted: shifted,
         total: total,
         hot: present,

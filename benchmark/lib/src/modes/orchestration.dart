@@ -365,7 +365,8 @@ final class Session {
       notes.add(
         'Deslocamentos $label conferidos com `nm` (cresce `$grow`): '
         '${check.shifted} de ${check.total} funções deslocam '
-        '$layoutPadStepBytes bytes por variante, entre elas '
+        '$layoutPadStepBytes bytes por variante mais linhas de '
+        '$layoutScatterBytes bytes, entre elas '
         '${check.hot.map((h) => '`$h`').join(', ')}.',
       );
       if (check.missing.isNotEmpty) {
