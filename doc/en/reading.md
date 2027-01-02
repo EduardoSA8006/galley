@@ -70,7 +70,7 @@ The paged modes show the page of the position and ignore `alignment`. The line l
 
 ## Page number and progress
 
-`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. `progress` is that of the start of the page, and before the estimate of the whole book arrives it only counts what is laid out (see [Save](reading-position.md#save)). In scroll mode, `pagesLeftInChapter` is `null` while the chapter is still being laid out. The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
+`GalleyController` is a `ValueListenable<ReaderState>`. The state carries the page on screen (`page`, 1-based), `estimatedTotalPages`, `progress` (0 to 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` and `isLastPage`. `progress` is that of the start of the page, and before the estimate of the whole book arrives it only counts what is laid out (see [Save](reading-position.md#save)). For `pagesLeftInChapter`, see [Pages left in the chapter](#pages-left-in-the-chapter). The total is an estimate until the whole book has been laid out (`layoutComplete`); `pageIsEstimate` tells which:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart
@@ -118,6 +118,17 @@ return ValueListenableBuilder<ReaderState>(
 - After `goToTocEntry`, it is the entry asked for, until the reader moves. An entry of `book.navigation.pageList` or `landmarks` navigates the same way, but does not become the chapter.
 - A file with no entry keeps the previous one. `tocEntry` is `null` before the first entry of the book and in a book without a table of contents. It can also be `null` while the book opens, before the first page is on screen.
 - Several chapters can be in one file, so `tocEntry` changes without `spineIndex` changing. To know whether the file changed, compare `spineIndex`.
+
+### Pages left in the chapter
+
+`value.pagesLeftInChapter` is the number of pages after the one on screen and before the page where the next entry of the table of contents starts, whatever its level: a section inside a chapter counts too. At 0, an entry starts on the next page, or the book ends.
+
+- It can go past the end of a file, when the next one has no entry. The last entry counts to the end of the book.
+- It is never an estimate: it is `null` while any of those pages is not known, so show nothing then. For the last entry, that is until the rest of the book is laid out.
+- After a change of font or margins, it keeps the previous number until the new page is on screen. In scroll mode, it becomes `null` if the reader scrolls into another chapter during that wait.
+- In `spread`, it counts pages, not views.
+- In scroll mode, it counts screens from the last one in view, so it is accurate to one screen. It is 0 once the next entry is on screen. In table cells side by side, the next entry is the next one in the text, like `tocEntry`, even if one further on shows up first.
+- In a book without a table of contents, it counts to the end of the file.
 
 ## Transitions and edge taps
 
