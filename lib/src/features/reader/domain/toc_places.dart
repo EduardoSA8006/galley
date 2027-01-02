@@ -86,6 +86,11 @@ final class TocEntries {
   /// A entrada de número [entry].
   NavPoint pointAt(int entry) => _points[entry];
 
+  /// [point] é uma entrada do sumário que leva ao arquivo [spine], a mesma
+  /// instância: não a de uma lista de páginas, nem uma criada pelo app.
+  bool holds(NavPoint point, int spine) =>
+      entriesOf(spine).any((i) => identical(_points[i], point));
+
   /// O nível de [entry] no sumário (0 = o de fora).
   int depthOf(int entry) => _depths[entry];
 

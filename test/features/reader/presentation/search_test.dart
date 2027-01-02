@@ -749,6 +749,49 @@ void main() {
     });
   });
 
+  group('o capítulo de cada resultado', () {
+    /// Três capítulos por arquivo, com `zebra` em cada um (duas no segundo).
+    Future<EpubBook> book() => tocBook(
+      [
+        for (var i = 0; i < 3; i++)
+          '<h2 id="a">A</h2><p>zebra</p>'
+              '<h2 id="b">B</h2><p>zebra zebra</p>'
+              '<h2 id="c">C</h2><p>zebra</p>',
+      ],
+      toc: [
+        for (var i = 0; i < 3; i++)
+          for (final id in ['a', 'b', 'c']) tocItem('$i.$id', 'ch$i.xhtml#$id'),
+      ].join(),
+    );
+
+    for (final held in [false, true]) {
+      test('o do trecho, e não o do arquivo'
+          '${held ? ', também antes do fim da estatística' : ''}', () async {
+        final stats = Completer<void>();
+        if (!held) stats.complete();
+        final h = ControllerHarness(
+          wrap: (inner) => ProbeChapterSource(inner)..holdStats = stats,
+        );
+        addTearDown(h.close);
+        final b = await book();
+        addTearDown(b.close);
+        await h.openReady(b);
+        final (hits, _) = await _all(h.controller.search('zebra'));
+        expect(
+          [for (final hit in hits) hit.chapter.tocEntry?.label],
+          [
+            for (var i = 0; i < 3; i++) ...['$i.a', '$i.b', '$i.b', '$i.c'],
+          ],
+        );
+        expect(hits[0].chapter, isNot(hits[1].chapter));
+        expect(hits[1].chapter, hits[2].chapter);
+        // Por arquivo, pelo índice.
+        expect(hits[0].spineIndex, hits[3].spineIndex);
+        if (held) stats.complete();
+      });
+    }
+  });
+
   group('cores', () {
     test('tema escuro sem campos → cor derivada 0x668AB4F8', () async {
       final h = await _openPlain(
@@ -899,7 +942,7 @@ void main() {
         start: p,
         end: DocumentPosition(p.spineIndex, p.node, p.offset + 1),
         spineIndex: p.spineIndex,
-        chapter: session.chapterOf(p.spineIndex),
+        chapter: session.chapterAtPosition(p),
         excerpt: 'a',
         matchStart: 0,
         matchEnd: 1,

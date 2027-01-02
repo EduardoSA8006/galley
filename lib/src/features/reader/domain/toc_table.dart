@@ -30,6 +30,9 @@ final class TocTable {
 
   bool _finished = false;
 
+  /// Ver [TocEntries.holds].
+  bool holds(NavPoint point, int spine) => _toc.holds(point, spine);
+
   /// Guarda os lugares lidos de um arquivo, no lugar dos que houver.
   void put(TocPlaces places) {
     final i = _lastFileUpTo(places.spine);

@@ -93,6 +93,32 @@ For the chapter and the progress of a position that is not on screen (a bookmark
 
 When a page or a repagination takes longer than about 300 ms, `isRepaginating` turns `true`, which is a good moment to show a progress hint.
 
+### The current chapter
+
+`value.chapter` is the chapter on screen: its file (`spineIndex`, `item`) and its entry in the table of contents (`tocEntry`). To mark the current entry in a list of `book.navigation.toc`, compare with `identical`:
+
+<!-- snippet: reading.dart#toc-current -->
+```dart
+return ValueListenableBuilder<ReaderState>(
+  valueListenable: controller,
+  builder: (context, state, _) {
+    final current = identical(entry, state.chapter?.tocEntry);
+    return Semantics(
+      selected: current,
+      child: Text(
+        entry.label,
+        style: current ? const TextStyle(fontWeight: FontWeight.bold) : null,
+      ),
+    );
+  },
+);
+```
+
+- In the paged modes, it is the first entry that starts on the page (on either page, in `spread`); if none starts there, the last one passed. In `scroll` mode, it is the last one that reached the top of the screen.
+- After `goToTocEntry`, it is the entry asked for, until the reader moves. An entry of `book.navigation.pageList` or `landmarks` navigates the same way, but does not become the chapter.
+- A file with no entry keeps the previous one. `tocEntry` is `null` before the first entry of the book and in a book without a table of contents. It can also be `null` while the book opens, before the first page is on screen.
+- Several chapters can be in one file, so `tocEntry` changes without `spineIndex` changing. To know whether the file changed, compare `spineIndex`.
+
 ## Transitions and edge taps
 
 <!-- snippet: reading.dart#reader-widget -->
@@ -316,7 +342,7 @@ final subscription = controller.events.listen((event) {
 
 ### The end of the book
 
-`BookEndReached` arrives once per opened book, when the reader comes to rest on the last page or, in scroll mode, with the end of the text on screen, after the `PositionSettled` of that move; passing through the end and leaving it without stopping does not count. In scroll mode `isLastPage` can be `true` with text still to scroll, so use this event to mark a book as finished. The end is that of the last item of the spine, `linear="no"` ones included. It waits until the end is known: while the last chapters are still being laid out, nothing is emitted. A page turn that is undone does not count. A book that opens already showing its end (a short one, or a saved position there) emits it with the origin of the opening (`restore` or `program`), which the app can ignore. To react to a change of chapter, compare `position.spineIndex` of each `PageChanged`.
+`BookEndReached` arrives once per opened book, when the reader comes to rest on the last page or, in scroll mode, with the end of the text on screen, after the `PositionSettled` of that move; passing through the end and leaving it without stopping does not count. In scroll mode `isLastPage` can be `true` with text still to scroll, so use this event to mark a book as finished. The end is that of the last item of the spine, `linear="no"` ones included. It waits until the end is known: while the last chapters are still being laid out, nothing is emitted. A page turn that is undone does not count. A book that opens already showing its end (a short one, or a saved position there) emits it with the origin of the opening (`restore` or `program`), which the app can ignore. To react to a change of file, compare `position.spineIndex` of each `PageChanged`; for the chapter, which can change inside a file, listen to `value.chapter` ([The current chapter](#the-current-chapter)).
 
 <!-- snippet: reading.dart#book-end -->
 ```dart

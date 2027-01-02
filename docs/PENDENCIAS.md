@@ -775,11 +775,11 @@ aqui se explica sozinho).
   matriz da página.
 - Na rolagem sem a vista, a posição publicada é a âncora pedida (ex.:
   `(6,0,0)` de um `goToSpine`), que pode vir antes do primeiro trecho da faixa.
-- Navegação: `ReaderChapter.tocEntry` é a entrada mais funda com o `path`
-  do item, sem olhar o fragmento da posição; `goToTocEntry` com `path` fora
-  do spine não faz nada nem diagnostica; `isRepaginating` do `goToTocEntry`
-  só conta depois do `nodeOfId`; `_withBook` não confere se o livro mudou
-  durante a espera.
+- Navegação: `goToTocEntry` com `path` fora do spine não faz nada nem
+  diagnostica; `isRepaginating` do `goToTocEntry` só conta depois do
+  `nodeOfId`; `_withBook` não confere se o livro mudou durante a espera;
+  `goToTocEntry` ainda vai ao worker com o lugar da entrada já conhecido; um
+  link do texto para um capítulo não vale como entrada tocada.
 - Conversor `DocumentPosition` ↔ EPUB CFI: a interoperabilidade já sai pelo
   TextQuote/Locator (#18); o conversor CFI continua **não agora**. Só se
   surgir leitor fora do Flutter que exija CFI (Kobo, Apple Books, KOReader).
@@ -2290,8 +2290,6 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
 - **Contato do código de conduta** (do mantenedor): o `CODE_OF_CONDUCT.md`
   aponta para o perfil do GitHub.
 - **API, só acrescenta:**
-  - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
-    corrente no sumário exige comparar `href` à mão);
   - não há API para achar a chamada de nota nem os links de uma página (o
     teste do exemplo varre `positionAt`/`rectsFor` por pixels; sugestão:
     `controller.linksIn(page)` ou um auxiliar de teste);
