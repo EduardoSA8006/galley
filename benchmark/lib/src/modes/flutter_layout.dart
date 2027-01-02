@@ -282,6 +282,7 @@ Future<int> runFlutterLayoutOn({
       final k = calibrateIterations(
         probe.ns / (_calibrationIterations - 1),
         target: flutterLayoutTargetSample,
+        minMeasured: 1,
       ).clamp(2, maxFlutterLayoutIterations);
       final onBase = base != null && baseIds.contains(id);
       final b = _Side();

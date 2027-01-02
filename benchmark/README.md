@@ -131,6 +131,17 @@ provocam continuam na medida.
   ~6 mil faltas de página, uma vez por processo, dentro dos ~100 ms medidos.
   O PR #193 mudou o `setUp` (o leitor de XML), passou de 8 para 32 MB e
   reprovou com +13 a +21%, sem mudança no layout.
+- Cada execução do `ab` mede ao menos 8 iterações (`minMeasuredIterations`),
+  mesmo que passem de ~100 ms. A coleta da geração velha vem a cada poucas
+  iterações, e em qual cai depende do lixo que o `setUp` deixou. Com 1
+  iteração medida, `layout/table-large` no PR #193 marcava a geração velha
+  dentro dela no head (10 de 10 execuções) e logo depois na base (0 de 10), e
+  deu +2,8 a +12,4% em 8 jobs, com as mesmas instruções e a mesma alocação.
+  Prova (i5-11400H, 2 núcleos, 150 rodadas): 3 MB de lixo antes da janela
+  trocam quem marca, e head/base vai de +5,2% [+3,4; +7,0] a −7,0% [−8,5;
+  −5,4]; com a mesma fase nos dois lados, −0,6% [−1,8; +0,6]. A diferença é
+  de cerca de uma marcação por execução, então com 8 medidas sobra ~1/8 dela
+  (inferido). O `k` também oscilava entre 1 e 2 medidas perto de 67 ms.
 - O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
   na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
   opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil
@@ -341,6 +352,7 @@ medianas:
 - **Medição.** A rodada `i` usa a variante `i mod 16` nos dois lados; a
   ordem base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro
   de cada variante). `k` é calibrado na variante 0 do head para ~100 ms
+  (e ao menos 8 iterações medidas)
   por amostra e vale para todas. O checksum precisa ser igual em todas as
   variantes de um lado.
 - **Decisão.** O valor de cada lado é a média aparada das medianas por
@@ -397,7 +409,9 @@ medianas:
   refs, deram +3,8% e +12,4% no `layout/table-large`.
 - **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
-  2 × `--layout-variants`), com amostras de ~100 ms: o tempo medido por
+  2 × `--layout-variants`), com amostras de ~100 ms (mais nos
+  benchmarks acima de ~13 ms, que medem 8 iterações: ~8 min a mais no catálogo,
+  ~2 por fatia, estimado dos tempos do #193): o tempo medido por
   lado é o mesmo das 16 rodadas de 200 ms do gate de 4 deslocamentos, e o
   dobro de execuções do `bench_runner` custa só a partida e o `setUp`. As 16
   compilações por lado rodam uma por núcleo (até 8). Ver os números em

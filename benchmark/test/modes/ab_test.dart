@@ -61,10 +61,16 @@ void main() {
   group('calibrateIterations', () {
     test('~100 ms por amostra: k = 1 + 100ms / ns por iteração', () {
       expect(calibrateIterations(2e6), 51); // 2 ms -> 50 medidas
-      expect(calibrateIterations(25e6), 5); // 25 ms -> 4 medidas
+      expect(calibrateIterations(10e6), 11); // 10 ms -> 10 medidas
     });
-    test('iteração maior que o alvo usa k = 2 (1 medida)', () {
-      expect(calibrateIterations(900e6), 2);
+    test('iteração longa: ao menos 8 medidas, para diluir a fase do GC', () {
+      expect(calibrateIterations(25e6), 9);
+      // `layout/table-large` no CI: 60 a 70 ms caía entre 1 e 2 medidas.
+      expect(calibrateIterations(60e6), calibrateIterations(70e6));
+      expect(calibrateIterations(900e6), 9);
+    });
+    test('minMeasured: 1 aceita uma medida só', () {
+      expect(calibrateIterations(900e6, minMeasured: 1), 2);
     });
     test('iteração minúscula é limitada', () {
       expect(calibrateIterations(1), maxAbIterations);

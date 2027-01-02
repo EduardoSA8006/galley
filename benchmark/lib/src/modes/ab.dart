@@ -21,6 +21,17 @@ const int defaultLayoutVariants = 16;
 /// rodadas do gate de 4 deslocamentos.
 const Duration targetSampleTime = Duration(milliseconds: 100);
 
+/// Mínimo de iterações medidas por execução, mesmo que passem de
+/// [targetSampleTime].
+///
+/// A coleta da geração velha vem a cada poucas iterações, e em qual delas cai
+/// depende do lixo que o `setUp` deixou. Com 1 ou 2 medidas, um lado podia
+/// pagar uma coleta a mais em todas as execuções: no PR #193 o
+/// `layout/table-large` marcava a geração velha dentro da única iteração
+/// medida no head e logo depois dela na base. A diferença é de uma coleta por
+/// execução, então cai na proporção das medidas.
+const int minMeasuredIterations = 8;
+
 /// Máximo de iterações `k` por execução, para benchmarks minúsculos.
 const int maxAbIterations = 100000;
 
@@ -48,14 +59,16 @@ TimedRun parseTimedRun(String out) {
 /// Iterações `k` para uma execução durar cerca de [target] medida.
 ///
 /// A primeira iteração só aquece e não conta, então `k = 1 + medidas`, com
-/// `medidas = target / perIterationNs`, com `k` entre 2 e [maxAbIterations].
+/// `medidas = target / perIterationNs`, de [minMeasured] para cima, com `k`
+/// até [maxAbIterations].
 int calibrateIterations(
   double perIterationNs, {
   Duration target = targetSampleTime,
+  int minMeasured = minMeasuredIterations,
 }) {
   if (perIterationNs <= 0) return maxAbIterations;
   final measured = (target.inMicroseconds * 1000 / perIterationNs).round();
-  return (1 + measured).clamp(2, maxAbIterations);
+  return (1 + measured).clamp(1 + minMeasured, maxAbIterations);
 }
 
 /// Amostras de tempo de um benchmark numa versão.
