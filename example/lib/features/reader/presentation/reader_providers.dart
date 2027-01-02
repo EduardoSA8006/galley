@@ -68,21 +68,35 @@ final savedPositionProvider =
       SavedPositionNotifier.new,
     );
 
-/// Guarda `DocumentPosition.toJson` serializado, por identificador de livro.
+/// Guarda a posição (`DocumentPosition.toJson`) e a altura da linha na tela
+/// (`ReaderState.resumeAlignment`) serializadas, por identificador de livro.
 class SavedPositionNotifier extends Notifier<Map<String, String>> {
   @override
   Map<String, String> build() => const {};
 
-  /// Salva a posição de leitura de [bookId].
-  void save(String bookId, DocumentPosition position) =>
-      state = {...state, bookId: jsonEncode(position.toJson())};
+  /// Salva a posição de leitura de [bookId], com a linha em [alignment]. Com o
+  /// app já encerrado, não faz nada.
+  void save(String bookId, DocumentPosition position, double alignment) {
+    if (!ref.mounted) return;
+    state = {
+      ...state,
+      bookId: jsonEncode({
+        'position': position.toJson(),
+        'alignment': alignment,
+      }),
+    };
+  }
 
-  /// A posição salva de [bookId], ou `null` se nunca foi lida.
-  DocumentPosition? load(String bookId) {
+  /// A posição e a altura salvas de [bookId], ou `null` se nunca foi lida.
+  ({DocumentPosition position, double alignment})? load(String bookId) {
     final json = state[bookId];
     if (json == null) return null;
     try {
-      return DocumentPosition.fromJson(jsonDecode(json));
+      final saved = jsonDecode(json) as Map<String, Object?>;
+      return (
+        position: DocumentPosition.fromJson(saved['position']),
+        alignment: (saved['alignment']! as num).toDouble(),
+      );
     } on Object {
       return null;
     }
@@ -136,7 +150,8 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
 /// Abre o livro na posição salva, repassa as configurações (preferências e
 /// layout novos a cada mudança) e salva a posição em cada `PositionSettled`
 /// (nunca no `PageChanged`, que também sai na abertura) e também quando o app
-/// vai para segundo plano (pausa ou ocultação), com o `resumePosition`.
+/// vai para segundo plano (pausa ou ocultação) e ao sair do leitor, com o `resumePosition`. Junto
+/// vai a altura da linha na tela (`resumeAlignment`).
 final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
 ) async {
@@ -149,19 +164,25 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     layout: settings.toLayout(),
     preferences: settings.toPreferences(),
   );
+  // Lido já: no `onDispose` o `ref` não pode ser usado.
+  final positions = ref.read(savedPositionProvider.notifier);
   final events = controller.events.listen((event) {
     if (event is PositionSettled) {
-      ref
-          .read(savedPositionProvider.notifier)
-          .save(BookRepository.sampleId, event.position);
+      positions.save(
+        BookRepository.sampleId,
+        event.position,
+        controller.value.resumeAlignment,
+      );
     }
   });
   void saveResume() {
     final position = controller.value.resumePosition;
     if (position == null) return;
-    ref
-        .read(savedPositionProvider.notifier)
-        .save(BookRepository.sampleId, position);
+    positions.save(
+      BookRepository.sampleId,
+      position,
+      controller.value.resumeAlignment,
+    );
   }
 
   final lifecycle = AppLifecycleListener(
@@ -169,6 +190,19 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     onHide: saveResume,
   );
   ref.onDispose(() {
+    // Um salto para a mesma posição noutra altura não emite `PositionSettled`.
+    // O Riverpod não deixa mudar outro provedor dentro do `onDispose`: os
+    // valores são lidos já e salvos logo depois.
+    final ReaderState(:resumePosition, :resumeAlignment) = controller.value;
+    if (resumePosition != null) {
+      scheduleMicrotask(
+        () => positions.save(
+          BookRepository.sampleId,
+          resumePosition,
+          resumeAlignment,
+        ),
+      );
+    }
     lifecycle.dispose();
     unawaited(events.cancel());
     controller.dispose();
@@ -181,15 +215,11 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref.listen(highlightsProvider, (_, next) {
     controller.highlights = [for (final h in next) h.toHighlight()];
   }, fireImmediately: true);
+  final saved = positions.load(BookRepository.sampleId);
   // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
   unawaited(
     controller
-        .open(
-          book,
-          at: ref
-              .read(savedPositionProvider.notifier)
-              .load(BookRepository.sampleId),
-        )
+        .open(book, at: saved?.position, alignment: saved?.alignment ?? 0)
         .catchError(
           (Object e, StackTrace s) =>
               debugPrint('Falha inesperada ao abrir o livro: $e\n$s'),
