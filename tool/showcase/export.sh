@@ -5,19 +5,34 @@
 #
 # Uso: cd tool/showcase && ./export.sh
 # Ambiente: SHOWCASE_FONTS (padrão /usr/share/fonts), SHOWCASE_OUT (padrão
-# build/showcase). Precisa de `flutter` e `cwebp` no PATH.
+# build/showcase; é apagada no começo, por isso só vale dentro de build/).
+# Precisa de `flutter` e `cwebp` no PATH.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-out="${SHOWCASE_OUT:-build/showcase}"
+# Sem os dois-pontos: SHOWCASE_OUT definida e vazia é recusada abaixo.
+out="${SHOWCASE_OUT-build/showcase}"
 dest="../site/landing/landing-assets/showcase"
 # Teto de cada WebP: 150 KiB.
 max=$((150 * 1024))
 
 command -v cwebp >/dev/null || { echo "cwebp ausente (pacote libwebp)" >&2; exit 1; }
 
-rm -rf "$out"
+# Trava do `rm -rf`: o caminho resolvido (`..` e links) tem de ficar dentro de
+# tool/showcase/build/.
+build="$(pwd -P)/build"
+resolved=""
+[ -z "$out" ] || resolved="$(realpath -m -- "$out")"
+case "$resolved" in
+  "$build"/?*) ;;
+  *)
+    echo "SHOWCASE_OUT='$out' recusado: a pasta é apagada e tem de ficar dentro de $build/" >&2
+    exit 1
+    ;;
+esac
+
+rm -rf -- "$resolved"
 flutter test test/render_test.dart
 
 mkdir -p "$dest"

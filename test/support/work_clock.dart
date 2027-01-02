@@ -39,12 +39,16 @@ const double kWorkMicrosPerChar = 0.5;
 
 /// Controller com o medidor, a pintura e o agendador de produção, sobre
 /// [clock] (um novo, se não vier). [paintFactor] encarece a montagem dos
-/// parágrafos de pintura.
-GalleyController workClockController({FakeClock? clock, int paintFactor = 1}) {
+/// parágrafos de pintura; [measureFactor], a medida do texto (a paginação).
+GalleyController workClockController({
+  FakeClock? clock,
+  int paintFactor = 1,
+  int measureFactor = 1,
+}) {
   final c = clock ?? FakeClock();
   return debugGalleyController(
     clock: c,
-    measurer: _WorkMeasurer(c),
+    measurer: _WorkMeasurer(c, measureFactor),
     paintFactory: _WorkPaintFactory(c, paintFactor),
     hyphenators: kSyncHyphenators,
     sourceFactory: (book, preferences, environment) =>
@@ -59,24 +63,26 @@ GalleyController workClockController({FakeClock? clock, int paintFactor = 1}) {
 int _cost(int chars, [int factor = 1]) =>
     (chars * kWorkMicrosPerChar * factor).ceil();
 
-/// O medidor de produção, cobrando de [clock] cada caractere medido.
+/// O medidor de produção, cobrando de [clock] cada caractere medido,
+/// [factor] vezes.
 final class _WorkMeasurer implements TextMeasurer {
-  _WorkMeasurer(this.clock);
+  _WorkMeasurer(this.clock, this.factor);
 
   final FakeClock clock;
+  final int factor;
 
   static const _inner = FlutterTextMeasurer();
 
   @override
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
-    clock.advance(_cost(spec.text.length));
+    clock.advance(_cost(spec.text.length, factor));
     return _inner.layout(spec, width);
   }
 
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) {
     // Antes da chamada: ela pode invalidar [previous].
-    clock.advance(_cost(previous.spec.text.length));
+    clock.advance(_cost(previous.spec.text.length, factor));
     return _inner.relayout(previous, width);
   }
 }

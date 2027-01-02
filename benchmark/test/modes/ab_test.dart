@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:galley_benchmark/src/catalog.dart';
 import 'package:galley_benchmark/src/modes/ab.dart';
 import 'package:galley_benchmark/src/modes/orchestration.dart';
 import 'package:galley_benchmark/src/modes/stats.dart';
@@ -27,6 +28,24 @@ AbSamples _v(List<double> means) => AbSamples(
 );
 
 void main() {
+  group('abBenchEnvironment', () {
+    test('só os benchmarks de abVmOptions levam flags da VM', () {
+      expect(
+        abBenchEnvironment('layout/scroll-first-window')['DART_VM_OPTIONS'],
+        '--new_gen_semi_initial_size=8,--new_gen_semi_max_size=8',
+      );
+      expect(
+        abBenchEnvironment('layout/table-large'),
+        isNot(contains('DART_VM_OPTIONS')),
+      );
+    });
+
+    test('os ids de abVmOptions estão no catálogo', () {
+      final ids = {for (final b in Catalog.all()) b.id};
+      expect(ids, containsAll(abVmOptions.keys));
+    });
+  });
+
   group('parseTimedRun', () {
     test('lê ns e checksum', () {
       final r = parseTimedRun('ns=123456\nchecksum=-9\n');
@@ -42,10 +61,16 @@ void main() {
   group('calibrateIterations', () {
     test('~100 ms por amostra: k = 1 + 100ms / ns por iteração', () {
       expect(calibrateIterations(2e6), 51); // 2 ms -> 50 medidas
-      expect(calibrateIterations(25e6), 5); // 25 ms -> 4 medidas
+      expect(calibrateIterations(10e6), 11); // 10 ms -> 10 medidas
     });
-    test('iteração maior que o alvo usa k = 2 (1 medida)', () {
-      expect(calibrateIterations(900e6), 2);
+    test('iteração longa: ao menos 8 medidas, para diluir a fase do GC', () {
+      expect(calibrateIterations(25e6), 9);
+      // `layout/table-large` no CI: 60 a 70 ms caía entre 1 e 2 medidas.
+      expect(calibrateIterations(60e6), calibrateIterations(70e6));
+      expect(calibrateIterations(900e6), 9);
+    });
+    test('minMeasured: 1 aceita uma medida só', () {
+      expect(calibrateIterations(900e6, minMeasured: 1), 2);
     });
     test('iteração minúscula é limitada', () {
       expect(calibrateIterations(1), maxAbIterations);
@@ -151,6 +176,33 @@ void main() {
             as Map;
     expect(m['lower_value'], lessThanOrEqualTo(m['value'] as num));
     expect(m['upper_value'], greaterThanOrEqualTo(m['value'] as num));
+  });
+
+  group('timedRun', () {
+    // O executável devolve no checksum o tamanho das flags que recebeu.
+    Future<int> flagsLength(String id) async {
+      final tmp = await Directory.systemTemp.createTemp('galley-ab-test-');
+      try {
+        final exe = File('${tmp.path}/runner')
+          ..writeAsStringSync(
+            '#!/bin/sh\n'
+            'echo ns=1\n'
+            'echo "checksum=\${#DART_VM_OPTIONS}"\n',
+          );
+        await Process.run('chmod', ['+x', exe.path]);
+        final r = await timedRun(exe, id, 2, tmp, const Duration(seconds: 30));
+        return r.checksum;
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    }
+
+    test('as flags de abVmOptions chegam ao processo medido', () async {
+      for (final e in abVmOptions.entries) {
+        expect(await flagsLength(e.key), e.value.length, reason: e.key);
+      }
+      expect(await flagsLength('layout/table-large'), 0);
+    }, testOn: '!windows');
   });
 
   group('baseSupportsTiming', () {

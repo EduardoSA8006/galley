@@ -358,15 +358,19 @@ final class Session {
       if (check.problem != null) {
         throw BuildFailure(
           'deslocamentos de código $label fora do esperado: ${check.problem}. '
-          'O enchimento não ficou no início do código ou o passo mudou (outro '
-          'Dart ou outra arquitetura); $_layoutFallback',
+          'O enchimento não ficou no início do código, não se espalhou ou o '
+          'passo mudou (outro Dart ou outra arquitetura); $_layoutFallback',
         );
       }
       notes.add(
         'Deslocamentos $label conferidos com `nm` (cresce `$grow`): '
         '${check.shifted} de ${check.total} funções deslocam '
-        '$layoutPadStepBytes bytes por variante, entre elas '
-        '${check.hot.map((h) => '`$h`').join(', ')}.',
+        '$layoutPadStepBytes bytes por variante mais linhas de '
+        '$layoutScatterBytes bytes, entre elas '
+        '${check.hot.map((h) => '`$h`').join(', ')}. '
+        '${check.segments} trechos mudam de distância entre si; quentes que '
+        'nunca se separam: '
+        '${check.together.isEmpty ? 'nenhuma' : check.together.map((g) => g.map((h) => '`$h`').join(' e ')).join('; ')}.',
       );
       if (check.missing.isNotEmpty) {
         notes.add(
