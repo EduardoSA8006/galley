@@ -411,8 +411,9 @@ medianas:
 - **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
   2 × `--layout-variants`), com amostras de ~100 ms (mais nos
-  benchmarks acima de ~13 ms, que medem 8 iterações: ~8 min a mais no catálogo,
-  até ~3,3 por fatia, estimado dos tempos do #193): o tempo medido por
+  benchmarks acima de ~13 ms, que medem 8 iterações: ~12 min a mais no
+  catálogo, de ~20 para ~33, sendo ~3,3 só do `layout/tables-many`; medido nos
+  logs do #193): o tempo medido por
   lado é o mesmo das 16 rodadas de 200 ms do gate de 4 deslocamentos, e o
   dobro de execuções do `bench_runner` custa só a partida e o `setUp`. As 16
   compilações por lado rodam uma por núcleo (até 8). Ver os números em
@@ -461,7 +462,8 @@ entre −1,1% e +1,8% em EPYC 7763, 9V74, 9V45 e Xeon 6975P.
 Custo: as 16 compilações levam ~1,5–2 min por lado no runner (4 núcleos),
 contra ~25 s das 4 de antes; com as partidas a mais do `bench_runner` (64
 execuções por benchmark em vez de 32, ~+1,4 min), a fatia do `ab` no PR
-passa de ~5,5 para ~10 min.
+passa de ~5,5 para ~10 min (antes do mínimo de 8 iterações; hoje, ~12 a
+14 min estimados, com as fatias repartidas por custo).
 
 #### Validação no CI (SP5, Task 1)
 
@@ -993,7 +995,12 @@ dart run tool/open_dump.dart --out /tmp/head.jsonl --hm [<dir|epub>...]
 - **`bench-pr.yml`** (`pull_request`, sem secrets): o gate `instructions`
   (Valgrind) roda em 4 fatias paralelas e o `ab` (32 rodadas, os mesmos 16
   deslocamentos de código nos dois lados) em 4, com
-  `--shard i/n` (os ids do catálogo, ordenados, repartidos em rodízio). A
+  `--shard i/n`. No `instructions`, os ids do catálogo, ordenados, são
+  repartidos em rodízio; no `ab`, pelo custo medido de cada um
+  (`abShardCosts`, em `lib/src/modes/ab.dart`): do mais caro ao mais barato,
+  cada um vai para a fatia menos carregada. Caso novo sem custo conta como um
+  caso comum e é medido do mesmo jeito; se for caro (25 s ou mais entre a
+  linha `ab  <id>` dele e a seguinte no log), ponha o custo lá. A
   base é o `merge-base` entre a base do PR e o head. O índice e o total de
   cada fatia vêm de `strategy.job-index`/`strategy.job-total` (a lista da
   `matrix` só define quantas são). Os jobs finais **`instructions`** e

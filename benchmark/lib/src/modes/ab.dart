@@ -367,6 +367,33 @@ const Map<String, String> abVmOptions = {
       '--new_gen_semi_initial_size=8,--new_gen_semi_max_size=8',
 };
 
+/// Segundos de cada benchmark caro numa execução do gate (32 rodadas, base e
+/// head, com partida e `setUp`), para repartir as fatias do `ab`.
+///
+/// Medidos pela hora das linhas `ab  <id>` nos logs da corrida 53308047236
+/// (PR #193) e levados à CPU mais lenta do runner (EPYC 7763). Só os de 25 s
+/// ou mais; os outros ficam perto da média deles, 13 s. Não precisa ser
+/// exato: um valor velho desequilibra as fatias, mas não tira caso nenhum.
+/// Um caso novo bem acima de 25 s merece entrar.
+const ShardCosts abShardCosts = ShardCosts({
+  'layout/tables-many': 243,
+  'layout/table-large': 67,
+  'reading/search-rare-cold': 67,
+  'layout/chapter-large-256kib': 56,
+  'style/full-large-1mib': 55,
+  'style/match-descendant-heavy': 55,
+  'layout/steps-4ms': 54,
+  'layout/repaginate-font-size': 49,
+  'layout/fragment-many-breaks': 48,
+  'layout/hyphenate-long-text': 36,
+  'layout/scroll-floats-800': 30,
+  'reading/search-common': 29,
+  'reading/quotes-1m-500-mix': 28,
+  'reading/search-rare': 28,
+  'layout/spine-hm-tables': 26,
+  'reading/text-build-large': 26,
+}, fallback: 13);
+
 /// [abEnvironment] com as flags de [id] em [abVmOptions], se houver.
 Map<String, String> abBenchEnvironment(String id) => {
   ...abEnvironment(),
@@ -480,7 +507,8 @@ String? checkAbRounds(int rounds, int layoutVariants) {
 /// Cada amostra é o tempo de relógio das iterações 2 a `k`, medido dentro do
 /// `bench_runner` (`--timing`): partida do processo, `setUp` e a iteração de
 /// aquecimento ficam fora, então não há `noop` a descontar. [shard] mede só
-/// a sua fatia do catálogo (ver [Shard]). Escreve o BMF `wall-time-ns` em
+/// a sua fatia do catálogo, repartido por [abShardCosts] (ver [Shard]).
+/// Escreve o BMF `wall-time-ns` em
 /// [outPath] e o relatório em [reportPath]. Devolve 0 (aprovado),
 /// 1 (regressão), 2 (checksums divergentes) ou 70 (falha).
 Future<int> runAb({
@@ -504,6 +532,7 @@ Future<int> runAb({
       headRef: headRef,
       only: only,
       shard: shard,
+      shardCosts: abShardCosts,
       layoutVariants: layoutVariants,
     );
     final notes = [...v.notes];
