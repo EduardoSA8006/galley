@@ -514,6 +514,12 @@ final class ReaderSession {
 
   ReaderState _state = const ReaderState(status: ReaderOpening());
 
+  /// A vista publicada mostra a última página do arquivo (o item do spine),
+  /// com ele todo paginado. Numa repaginação fica o de antes, como o resto do
+  /// [state], até a página nova chegar.
+  bool get atFileEnd => _atFileEnd;
+  bool _atFileEnd = false;
+
   /// Último foco pedido ao agendador (não repete o mesmo).
   DocumentPosition? _focusTarget;
   List<int> _focusWant = const [];
@@ -3771,6 +3777,7 @@ final class ReaderSession {
       }
     }
     if (_empty && _status is ReaderReady) {
+      _atFileEnd = false;
       return state.copyWith(
         clearPage: true,
         clearPagesLeftInChapter: true,
@@ -3783,17 +3790,19 @@ final class ReaderSession {
     if (n == null) return state;
     final last = _view.isEmpty ? current : _view.last;
     final index = _paginator.index;
+    final leftInFile = index.isComplete(current.spine)
+        ? index.pageCountOf(current.spine) -
+              1 -
+              (_topUnknown ? current : last).local
+        : null;
+    _atFileEnd = leftInFile == 0;
     return state.copyWith(
       // Número exibido: base 1 ("página X de Y").
       page: _paginator.estimatedPageNumberOf(n) + 1,
       isFirstPage: _move(current, -1).$1 == _Move.edge,
       isLastPage: !_topUnknown && _move(last, 1).$1 == _Move.edge,
-      pagesLeftInChapter: index.isComplete(current.spine)
-          ? index.pageCountOf(current.spine) -
-                1 -
-                (_topUnknown ? current : last).local
-          : null,
-      clearPagesLeftInChapter: !index.isComplete(current.spine),
+      pagesLeftInChapter: leftInFile,
+      clearPagesLeftInChapter: leftInFile == null,
     );
   }
 
