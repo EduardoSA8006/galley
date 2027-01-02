@@ -260,7 +260,7 @@ Limite do projeto: nenhum caso acima de +0,5% de instruções.
   muitas âncoras por arquivo, commitado antes do código novo, para haver com que comparar.
 - **Sessão:** o gate não a cobre; testes contam as consultas de página e os recálculos.
 - **Paginação, pintura e estilo:** intocados.
-- **Tamanho:** cada PR mede o `size`. Hoje a `main` está a 3 KiB do teto (3.683.376 de 3.686.400 bytes). A saída do
+- **Tamanho:** cada PR mede o `size`. Hoje a `main` está a 176 bytes do teto (3.686.224 de 3.686.400 bytes). A saída do
   `package:xml` abre espaço, e por isso vem antes.
 
 O custo é uma previsão pela leitura do código, não uma medida. O PR 1 o mede antes de seguir.

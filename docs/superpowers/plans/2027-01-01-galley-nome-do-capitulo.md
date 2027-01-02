@@ -18,7 +18,7 @@ Linhas de `origin/main` (ba3fec11), relativas a `lib/src/features/reader/`. `ses
 | 2 nome | `fix/040-nome-do-capitulo` | depois do merge do 1 | sessão, controller, `presentation/search/galley_search.dart`, `domain/reader_state.dart`, exemplo | opus |
 | 3 contagem | `fix/040-paginas-que-faltam` | depois do merge do 2 | `domain/toc_table.dart`, sessão, `domain/reader_state.dart` | opus |
 
-**Nada começa antes de o `package:xml` sair da `main`.** Dois motivos: os dois trabalhos mexem na leitura dos capítulos, e a `main` está a 3.024 bytes do teto do `size` (3.683.376 de 3.686.400).
+**Nada começa antes de o `package:xml` sair da `main`.** Dois motivos: os dois trabalhos mexem na leitura dos capítulos, e a `main` está a 176 bytes do teto do `size` (3.686.224 de 3.686.400).
 
 **Os três saem juntos na 0.4.** Podem entrar na `main` em sequência: correção urgente da 0.3 sai de uma branch a partir da tag `v0.3.0`.
 
