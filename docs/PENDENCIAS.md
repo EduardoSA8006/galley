@@ -64,6 +64,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Esteira de lançamento
 
+- **Guia de migração 0.3 → 0.4, antes de lançar a 0.4** (en e pt-BR, como o
+  `migrating-to-0-3.md`). Incluir o que o compilador não avisa: `readCover()`,
+  `readInfo`, com e sem `withCover`, e `EpubBook.open` lançam
+  `BookFileUnavailableException` quando o disco falha na busca da capa.
 - **Pré-lançamentos automatizados** (`-dev`, `-beta.N`): não são objetivo da
   esteira (o gatilho é só `vX.Y.Z`). Retomar se um pré-lançamento passar a ser
   necessário.
@@ -2575,8 +2579,6 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
   já era antes:
   - o `mimetype`, na abertura (`container.mimetypeInvalid`);
-  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
-    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
   - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
     `alt`, e a fonte fica inutilizável;
   - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
