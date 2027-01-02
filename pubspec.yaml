@@ -6,6 +6,7 @@ description: >-
 homepage: https://galley.dudualves.com
 repository: https://github.com/EduardoSA8006/galley
 issue_tracker: https://github.com/EduardoSA8006/galley/issues
+documentation: https://galley.dudualves.com/docs/en/
 topics: [epub, ebook, rtl, typography, pagination]
 screenshots:
   - description: Arabic text laid out right to left.
