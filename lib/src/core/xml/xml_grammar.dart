@@ -1,7 +1,7 @@
-/// Os caracteres de nome e de espaço como o `package:xml` os lê, para os
+/// Os caracteres de nome e de espaço como o `package:xml` e o `XmlTokenizer` os leem, para os
 /// passes de preparo dos modos tolerantes (container e capítulos).
 ///
-/// O preparo decide o que a leitura do `package:xml` vai tratar como
+/// O preparo decide o que a leitura do `XmlTokenizer` vai tratar como
 /// marcação; se os dois discordam do que é um nome ou um espaço, o preparo
 /// pula como tag um trecho que a leitura lê como conteúdo (ou o contrário),
 /// e uma entrada forjada fica quadrática. Por isso a gramática é a mesma,

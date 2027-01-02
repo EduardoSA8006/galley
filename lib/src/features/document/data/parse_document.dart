@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
-import 'package:xml/xml.dart';
 
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../core/errors/galley_exception.dart';
+import '../../../core/xml/xml_exception.dart';
 import '../../container/data/text/decode_text.dart';
 import '../../container/domain/epub_book.dart';
 import '../domain/document_head.dart';
@@ -185,7 +185,7 @@ ParsedDocument _assemble(
   final tree = adapter.run(text, lineEndsNormalized: lineEndsNormalized);
   final diagnostics = <Diagnostic>[];
   if (failure != null) {
-    final line = _lineOf(failure) ?? adapter.firstReportLine;
+    final line = failure.line ?? adapter.firstReportLine;
     diagnostics.add(
       Diagnostic(
         severity: DiagnosticSeverity.warning,
@@ -211,12 +211,6 @@ ParsedDocument _assemble(
     recovered: !adapter.policy.validating,
   );
 }
-
-/// Linha do erro do `package:xml`, se ele trouxer a posição.
-int? _lineOf(XmlException e) => switch (e) {
-  XmlFormatException(buffer: _?, position: _?, :final line) => line,
-  _ => null,
-};
 
 /// Documento irrecuperável: `<html><body/></html>` virtuais.
 ParsedDocument _unparseable(
