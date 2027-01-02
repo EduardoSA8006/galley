@@ -16,6 +16,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   normalizações de CRLF e de espaço em atributos (manter os testes). Pede spec
   próprio. A migração para o `xml` 7.x, planejada antes dessa decisão, foi
   abandonada; até lá, `xml: ^6.5.0` custa 10 pontos no pub.dev.
+  - **Capítulo lento com muitas declarações `<!ENTITY>`** (2027-01-01): o
+    tempo do leitor atual cresce com o quadrado do número delas; 80 KB levaram
+    19,5 s, com a máquina ocupada. Vale também para a 0.3.0. Só aparece em
+    arquivo montado para isso, e o conserto é a própria troca do leitor: o
+    mantenedor decidiu que fica para a 0.4, sem correção na 0.3. A troca leva
+    um teste de regressão que compara tamanhos.
   - **Ler melhor XML quebrado** (pedido do mantenedor em 2026-12-28): objetivo
     da mesma parte B. Hoje a abertura e os capítulos já têm modo tolerante,
     mas com dois preparos separados, e o dos capítulos ainda deixa o

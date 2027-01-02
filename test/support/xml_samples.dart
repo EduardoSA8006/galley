@@ -7,6 +7,7 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/parsers/container_xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/opf_parser.dart';
 import 'package:galley/src/features/container/data/text/decode_text.dart';
+import 'package:galley/src/features/container/domain/models/opf_document.dart';
 
 import 'epub_builder.dart';
 
@@ -121,6 +122,53 @@ Iterable<(String, String)> corpusSamples() sync* {
     for (final (kind, xml) in _packageFiles(file)) {
       yield ('$i $kind', xml);
     }
+  }
+}
+
+/// Os capítulos (XHTML, HTML e SVG do spine) de cada EPUB do corpus público,
+/// em ordem de caminho: nome, media-type e bytes. Um livro por vez na
+/// memória. O nome é só o número do livro e o do item, nunca o caminho nem o
+/// título.
+Iterable<(String name, String mediaType, Uint8List bytes)>
+corpusChapters() sync* {
+  final dir = _corpusDir;
+  if (dir == null) return;
+  for (final (i, file) in _filesUnder(dir, '.epub').indexed) {
+    for (final (k, (type, bytes)) in _spineFiles(file).indexed) {
+      yield ('$i capítulo $k', type, bytes);
+    }
+  }
+}
+
+/// Os capítulos de [file]; o que falta ou não se lê fica de fora.
+Iterable<(String, Uint8List)> _spineFiles(File file) sync* {
+  const sink = NullDiagnosticSink();
+  final SyncZip zip;
+  final OpfDocument package;
+  try {
+    zip = SyncZip(file.readAsBytesSync());
+    final container = zip.read('META-INF/container.xml');
+    if (container == null) return;
+    final opfPath = parseContainerXml(decodeText(container), sink).firstOrNull;
+    final opf = opfPath == null ? null : zip.read(opfPath);
+    if (opf == null) return;
+    package = parseOpf(decodeText(opf), opfPath: opfPath!, sink: sink);
+  } on FormatException {
+    return;
+  } on GalleyException {
+    return;
+  }
+  const types = {'application/xhtml+xml', 'text/html', 'image/svg+xml'};
+  for (final entry in package.spine.items) {
+    final item = entry.item;
+    if (!types.contains(item.mediaType)) continue;
+    final Uint8List? bytes;
+    try {
+      bytes = zip.read(item.path);
+    } on FormatException {
+      continue;
+    }
+    if (bytes != null) yield (item.mediaType, bytes);
   }
 }
 

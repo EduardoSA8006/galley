@@ -1,0 +1,1349 @@
+{
+ "cases": [
+  {
+   "id": "E1 & solto",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>Tom & Jerry</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"Tom & Jerry\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "E2 entidade sem ;",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>caf&eacute au &copy 2020 &ampx</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"caf&eacute au &copy 2020 &ampx\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"café au © 2020 &x\"]b]]",
+   "pr": 3
+  },
+  {
+   "id": "E3 entidade desconhecida",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>&naoexiste; &x</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"&naoexiste; &x\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "E4 &#150; (C1 windows-1252)",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a&#150;b &#0; &#xD800; &#x110000;</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ab � � &#x110000;\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a–b � � �\"]b]]",
+   "pr": 3
+  },
+  {
+   "id": "E5 entidade sem ; em atributo",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><a href=\"x?a=1&copy=2&amp;b\">l</a></p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[a{href=x?a=1&copy=2&b}[\"l\"]]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "E6 < no texto",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a < b e 1<2</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a < b e 1<2\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text"
+   ]
+  },
+  {
+   "id": "E7 ]]> e > soltos",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a ]]> b > c</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a ]]> b > c\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "A1 sem aspas",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=nota id=a1>x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p{class=nota id=a1}[\"x\"]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "A2 valor sem aspas com / e %",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><a href=cap/2.xhtml#n1>x</a><img width=50% src=a.png/></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<a href=cap/2.xhtml#n1>x<img width=50% src=a.png/>\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </a> without a matching start tag; discarded",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text"
+   ],
+   "target": "html[head[title[\"t\"]]body[a{href=cap/2.xhtml#n1}[\"x\"]img{width=50% src=a.png}]]",
+   "pr": 3
+  },
+  {
+   "id": "A3 colados",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=\"a\"id=\"b\">x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<p class=\\\"a\\\"id=\\\"b\\\">x\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p{class=a id=b}[\"x\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "A4 aspa que não fecha",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=\"a>um</p><p class=\"b\">dois</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<p class=\\\"a>um\"p{class=b}[\"dois\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p{class=a}[\"um\"]p{class=b}[\"dois\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "A5 aspa sobrando",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=\"a\"\">x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<p class=\\\"a\\\"\\\">x\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p{class=a}[\"x\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "A6 repetido",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=\"a\" class=\"b\">x</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p{class=a}[\"x\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.duplicateAttribute info x.xhtml:1 1 duplicate attribute(s) in <p>; the first one is used",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "A7 sem valor",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><input disabled><p hidden>x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[input{disabled=}p{hidden=}[\"x\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ]
+  },
+  {
+   "id": "A8 < no valor",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p title=\"a<b\">x</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p{title=a<b}[\"x\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "A9 nome inválido",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p 1a=\"x\" @b=\"y\" class=\"c\">x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<p 1a=\\\"x\\\" @b=\\\"y\\\" class=\\\"c\\\">x\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p{class=c}[\"x\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "A10 aspas curvas",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p class=”a”>x</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[\"<p class=”a”>x\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p{class=”a”}[\"x\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "T1 p sem fechar",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<p>b</body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ]
+  },
+  {
+   "id": "T2 inline aberto entre parágrafos",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><i>a</p><p>b</i></p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[i[\"a\"]]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <i>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </i> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[i[\"a\"]]p[i[\"b\"]]]]",
+   "pr": 5
+  },
+  {
+   "id": "T3 cruzadas",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><b>1<i>2</b>3</i>4</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[b[\"1\"i[\"2\"]]\"34\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <i>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </i> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[b[\"1\"i[\"2\"]]i[\"3\"]\"4\"]]]",
+   "pr": 5
+  },
+  {
+   "id": "T4 fechamento solto",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</span>b</div></p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.strayEndTag warning x.xhtml:1 end tag </span> without a matching start tag; discarded",
+    "document.strayEndTag warning x.xhtml:1 end tag </div> without a matching start tag; discarded"
+   ]
+  },
+  {
+   "id": "T5 </p> solto",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><div>a</p>b</div></body></html>",
+   "today": "html[head[title[\"t\"]]body[div[\"ab\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ]
+  },
+  {
+   "id": "T6 </br>",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</br>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"br\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "T7 caixa trocada",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><P>a</p><Div>b</DIV></body></html>",
+   "today": "html[head[title[\"t\"]]body[P[\"a\"]Div[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]div[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "T8 auto-fechado não vazio",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><a id=\"n1\"/>texto</p><div/><p>b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[a{id=n1}\"texto\"]divp[\"b\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "T9 título auto-fechado",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title/><script src=\"a.js\"/></head><body><p>a</p><b></body></html>",
+   "today": "html[head[titlescript{src=a.js}]body[p[\"a\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "T10 vazio sem barra",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<br>b<hr>c<img src=\"x.png\"></p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"br\"b\"]hr\"c\"img{src=x.png}]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ]
+  },
+  {
+   "id": "T11 tag cortada no fim",
+   "html": false,
+   "source": "<html><body><p>um</p><p cla",
+   "today": "html[body[p[\"um\"]\"<p cla\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <body>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <html>; closed implicitly"
+   ],
+   "target": "html[body[p[\"um\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "T12 arquivo cortado no texto",
+   "html": false,
+   "source": "<html><body><div><p>um <i>dois",
+   "today": "html[body[div[p[\"um \"i[\"dois\"]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <i>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <div>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <body>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <html>; closed implicitly"
+   ]
+  },
+  {
+   "id": "T13 < sem >",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p <p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a</p \"]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]p[\"b\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "T14 a dentro de a",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><a href=\"1\">um<a href=\"2\">dois</a></p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[a{href=1}[\"um\"a{href=2}[\"dois\"]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <a>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[a{href=1}[\"um\"]a{href=2}[\"dois\"]]]]",
+   "pr": 4
+  },
+  {
+   "id": "T15 h1 fechado por h2",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><h1>a</h2><p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[h1[\"a\"p[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.strayEndTag warning x.xhtml:1 end tag </h2> without a matching start tag; discarded",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <h1>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[h1[\"a\"]p[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "T16 h1 aberto antes de h2",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><h1>a<h2>b</h2></body></html>",
+   "today": "html[head[title[\"t\"]]body[h1[\"a\"h2[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <h1>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[h1[\"a\"]h2[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "T17 espaço antes do nome",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a< i>b</ i></p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a< i>b</ i>\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a< i>b\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "T18 fechamento com atributo",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p class=\"x\"><p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a</p class=\\\"x\\\">\"]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]p[\"b\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "T19 inline em volta de blocos",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><b><p>a</b>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[b[p[\"a\"]]\"b\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[b[p[\"ab\"]]]]",
+   "pr": 5
+  },
+  {
+   "id": "T20 bloco de p desconhecido",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<center>b</center>c</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"center[\"b\"]\"c\"]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "P address",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<address>b</address></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"address[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]address[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P details",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<details>b</details></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"details[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]details[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P dialog",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<dialog>b</dialog></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"dialog[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]dialog[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P dl",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<dl>b</dl></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"dl[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]dl[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P dd",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<dd>b</dd></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"dd[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]dd[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P dt",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<dt>b</dt></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"dt[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]dt[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P fieldset",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<fieldset>b</fieldset></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"fieldset[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]fieldset[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P figcaption",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<figcaption>b</figcaption></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"figcaption[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]figcaption[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P form",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<form>b</form></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"form[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]form[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P hgroup",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<hgroup>b</hgroup></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"hgroup[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]hgroup[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P li",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<li>b</li></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"li[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]li[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P main",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<main>b</main></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"main[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]main[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P menu",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<menu>b</menu></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"menu[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]menu[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P search",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<search>b</search></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"search[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]search[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P summary",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<summary>b</summary></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"summary[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]summary[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P center",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<center>b</center></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"center[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]center[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P dir",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<dir>b</dir></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"dir[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]dir[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P listing",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<listing>b</listing></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"listing[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]listing[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P xmp",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<xmp>b</xmp></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"xmp[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]xmp[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P plaintext",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<plaintext>b</plaintext></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"plaintext[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]plaintext[\"b\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "P hr",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<hr>b</hr></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]hr\"b\"]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ]
+  },
+  {
+   "id": "P h1",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<h1>b</h1></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]h1[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ]
+  },
+  {
+   "id": "P div",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<div>b</div></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]div[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly"
+   ]
+  },
+  {
+   "id": "L1 li sem fechar",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><ul><li>a<li>b<ul><li>c</ul><li>d</ul></body></html>",
+   "today": "html[head[title[\"t\"]]body[ul[li[\"a\"]li[\"b\"ul[li[\"c\"]]]li[\"d\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly"
+   ]
+  },
+  {
+   "id": "L2 dt/dd",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><dl><dt>a<dd>b<dt>c</dl></body></html>",
+   "today": "html[head[title[\"t\"]]body[dl[dt[\"a\"]dd[\"b\"]dt[\"c\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <dt>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <dd>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <dt>; closed implicitly"
+   ]
+  },
+  {
+   "id": "L3 li com div",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><ul><li><div>a<li>b</ul></body></html>",
+   "today": "html[head[title[\"t\"]]body[ul[li[div[\"a\"]]li[\"b\"]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <div>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <li>; closed implicitly"
+   ]
+  },
+  {
+   "id": "B1 células sem fechar",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><tr><td>1<td>2<tr><th>3</table></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[tr[td[\"1\"]td[\"2\"]]tr[th[\"3\"]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <th>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly"
+   ]
+  },
+  {
+   "id": "B2 texto solto na tabela",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table>solto<tr><td>1</td></tr></table></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[\"solto\"tr[td[\"1\"]]]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "B3 p solto na tabela",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><p>x</p><tr><td>1</td></tr></table></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[p[\"x\"]tr[td[\"1\"]]]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "B4 tabela sem fechar",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><tr><td>1<p>fim</body></html>",
+   "today": "html[head[title[\"t\"]]body[table[tr[td[\"1\"p[\"fim\"]]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <table>; closed implicitly"
+   ]
+  },
+  {
+   "id": "B5 thead/tbody",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><thead><tr><th>a<tbody><tr><td>b</table></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[thead[tr[th[\"a\"tbody]]tr[td[\"b\"]]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tbody>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <th>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <thead>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[table[thead[tr[th[\"a\"]]]tbody[tr[td[\"b\"]]]]]]",
+   "pr": 4
+  },
+  {
+   "id": "B6 </table> dentro de p",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><tr><td><p>a</table><p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[tr[td[p[\"a\"]]]]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly"
+   ]
+  },
+  {
+   "id": "B7 tabela dentro de p",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<table><tr><td>b</td></tr></table>c</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]table[tr[td[\"b\"]]]\"c\"b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </p> without a matching start tag; discarded",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "B8 caption e colgroup",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><table><caption>c<colgroup><col><tr><td>1</table></body></html>",
+   "today": "html[head[title[\"t\"]]body[table[caption[\"c\"colgroup[coltr[td[\"1\"]]]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <td>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <tr>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <colgroup>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <caption>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[table[caption[\"c\"]colgroup[col]tr[td[\"1\"]]]]]",
+   "pr": 4
+  },
+  {
+   "id": "R1 ruby",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><ruby>漢<rt>かん<rt>x<rp>)</ruby></body></html>",
+   "today": "html[head[title[\"t\"]]body[ruby[\"漢\"rt[\"かん\"rt[\"x\"rp[\")\"]]]]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <rp>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <rt>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <rt>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[ruby[\"漢\"rt[\"かん\"]rt[\"x\"]rp[\")\"]]]]",
+   "pr": 4
+  },
+  {
+   "id": "S1 sem html nem body",
+   "html": false,
+   "source": "<title>t</title><p>a</p>b<b>",
+   "today": "html*[body*[title[\"t\"]p[\"a\"]\"b\"b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "S2 dois body",
+   "html": false,
+   "source": "<html><body class=\"a\"><p>1</p></body><body id=\"b\"><p>2</p></body></html>",
+   "today": "html[body{class=a}[p[\"1\"]]body{id=b}[p[\"2\"]]]",
+   "recovered": false,
+   "diagnostics": [
+    "document.impliedNamespace info x.xhtml root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml"
+   ]
+  },
+  {
+   "id": "S3 conteúdo depois de </html>",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p></body></html><p>b</p>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ]
+  },
+  {
+   "id": "S4 dois documentos colados",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p></body></html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]head[title[\"t\"]]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ]
+  },
+  {
+   "id": "S5 head sem fechar",
+   "html": false,
+   "source": "<html><head><title>t</title><p>a</p></html>",
+   "today": "html[head[title[\"t\"]p[\"a\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <head>; closed implicitly"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "S6 texto antes do html",
+   "html": false,
+   "source": "lixo<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p></body></html>",
+   "today": "html*[body*[\"lixo\"head[title[\"t\"]]p[\"a\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml malformed document (…); read in lenient mode"
+   ]
+  },
+  {
+   "id": "S7 declaração depois de linha em branco",
+   "html": false,
+   "source": "\n\n<?xml version=\"1.0\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "S8 DOCTYPE minúsculo",
+   "html": false,
+   "source": "<!doctype html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.droppedNodes info x.xhtml discarded: 0 comment(s), 0 processing instruction(s), 1 doctype(s)"
+   ]
+  },
+  {
+   "id": "S9 style e script crus",
+   "html": false,
+   "source": "<html><head><style>a > b { } /* < */</style><script>if (a<b && c) x(\"</p>\");</script></head><body><p>a</p></body></html>",
+   "today": "html[head[style[\"a > b { } /* < */\"]script[\"if (a<b && c) x(\\\"</p>\\\");\"]]body[p[\"a\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml"
+   ]
+  },
+  {
+   "id": "S10 título com tag",
+   "html": false,
+   "source": "<html><head><title>A <i>b</i> & c</title></head><body>x</body></html>",
+   "today": "html[head[title[\"A \"i[\"b\"]\" & c\"]]body[\"x\"]]",
+   "recovered": false,
+   "diagnostics": [
+    "document.impliedNamespace info x.xhtml root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml"
+   ]
+  },
+  {
+   "id": "S11 título sem fechar",
+   "html": false,
+   "source": "<html><head><title>t</head><body><p>a</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <title>; closed implicitly"
+   ]
+  },
+  {
+   "id": "S12 style sem fechar",
+   "html": false,
+   "source": "<html><head><style>p{}</head><body><p>a</p></body></html>",
+   "today": "html[head[style[\"p{}</head><body><p>a</p></body></html>\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.impliedNamespace info x.xhtml:1 root <html> without xmlns; unprefixed elements read in the namespace http://www.w3.org/1999/xhtml",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <style>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <head>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <html>; closed implicitly"
+   ],
+   "target": "html[head[style[\"p{}\"]]body[p[\"a\"]]]",
+   "pr": 4
+  },
+  {
+   "id": "C1 comentário com --",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<!-- x -- y -->b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ab\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly",
+    "document.droppedNodes info x.xhtml discarded: 1 comment(s), 0 processing instruction(s), 0 doctype(s)"
+   ]
+  },
+  {
+   "id": "C2 comentário sem fim",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a</p><!-- x <p>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"]\"<!-- x \"p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ]
+  },
+  {
+   "id": "C3 <!-->",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<!-->b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a<!-->b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "C4 <! lixo>",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<!foo>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a<!foo>b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "C5 CDATA no corpo",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<![CDATA[x<y]]>b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ax<yb\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "C6 PI no corpo",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<?pagebreak n=\"3\"?>b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"ab\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly",
+    "document.droppedNodes info x.xhtml discarded: 0 comment(s), 1 processing instruction(s), 0 doctype(s)"
+   ]
+  },
+  {
+   "id": "C7 PI sem ?>",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<?x y>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a<?x y>b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "C8 condicional do Word",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<![if !supportEmptyParas]>&nbsp;<![endif]>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a<![if !supportEmptyParas]> <![endif]>b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text",
+    "document.markupAsText warning x.xhtml:1 \"<\" does not start valid markup; kept as text"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"a b\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "C9 fim --!>",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<!-- x --!>b</p></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a<!-- x --!>b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[\"ab\"]]]",
+   "pr": 3
+  },
+  {
+   "id": "N1 prefixo do Word",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a<o:p></o:p>b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a\"o:p\"b\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.undeclaredPrefix info x.xhtml:1 undeclared prefix \"o\"",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "N2 svg com caixa",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><svg viewBox=\"0 0 1 1\"><linearGradient id=\"g\"/></svg><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[svg{viewBox=0 0 1 1}[linearGradient{id=g}]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "N3 p dentro de svg",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><svg><g><p>a</p></g></svg></body></html>",
+   "today": "html[head[title[\"t\"]]body[svg[g[p[\"a\"]]]]]",
+   "recovered": false,
+   "diagnostics": []
+  },
+  {
+   "id": "N4 NUL no texto",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a\u0000b</p><b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[\"a�b\"]b]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly"
+   ]
+  },
+  {
+   "id": "N5 aninhamento de formatação",
+   "html": false,
+   "source": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p><b><i>a<p>b</p></i></b></body></html>",
+   "today": "html[head[title[\"t\"]]body[p[b[i[\"a\"]]]p[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.recovered warning x.xhtml:1 malformed document (…); read in lenient mode",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <i>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <b>; closed implicitly",
+    "document.unclosedElement warning x.xhtml:1 unclosed element <p>; closed implicitly",
+    "document.strayEndTag warning x.xhtml:1 end tag </i> without a matching start tag; discarded",
+    "document.strayEndTag warning x.xhtml:1 end tag </b> without a matching start tag; discarded"
+   ],
+   "target": "html[head[title[\"t\"]]body[p[b[i[\"a\"]]]p[b[i[\"b\"]]]]]",
+   "pr": 5
+  },
+  {
+   "id": "H1 html: T8",
+   "html": true,
+   "source": "<body><p><a id=\"n1\"/>texto</p><div/><p>b</p>",
+   "today": "html*[body[p[a{id=n1}\"texto\"]divp[\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.unclosedElement info x.xhtml:1 unclosed element <body>; closed implicitly"
+   ]
+  },
+  {
+   "id": "H2 html: caixa",
+   "html": true,
+   "source": "<BODY><P CLASS=x>a<BR>b</BODY>",
+   "today": "html*[body[p{class=x}[\"a\"br\"b\"]]]",
+   "recovered": true,
+   "diagnostics": [
+    "document.unclosedElement info x.xhtml:1 unclosed element <p>; closed implicitly"
+   ]
+  }
+ ],
+ "encodings": [
+  {
+   "id": "utf16le-sem-bom.html",
+   "html": true,
+   "base64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgA/AD4APABoAHQAbQBsAD4APABoAGUAYQBkAD4APAB0AGkAdABsAGUAPgB0ADwALwB0AGkAdABsAGUAPgA8AC8AaABlAGEAZAA+ADwAYgBvAGQAeQA+ADwAcAA+AGEA5wDjAG8AIAAcIOkAHSA8AC8AcAA+ADwALwBiAG8AZAB5AD4APAAvAGgAdABtAGwAPgA=",
+   "today": "html*[body*[\"<�?�x�m�l� �v�e�r�s�i�o�n�=�\\\"�1�.�0�\\\"�?�>�<�h�t�m�l�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o� �� ��� <�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>�\"]]",
+   "recovered": true
+  },
+  {
+   "id": "utf16le-sem-bom-decl16.html",
+   "html": true,
+   "base64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgAgAGUAbgBjAG8AZABpAG4AZwA9ACIAdQB0AGYALQAxADYAIgA/AD4APABoAHQAbQBsAD4APABoAGUAYQBkAD4APAB0AGkAdABsAGUAPgB0ADwALwB0AGkAdABsAGUAPgA8AC8AaABlAGEAZAA+ADwAYgBvAGQAeQA+ADwAcAA+AGEA5wDjAG8AIAAcIOkAHSA8AC8AcAA+ADwALwBiAG8AZAB5AD4APAAvAGgAdABtAGwAPgA=",
+   "today": "html*[body*[\"<�?�x�m�l� �v�e�r�s�i�o�n�=�\\\"�1�.�0�\\\"� �e�n�c�o�d�i�n�g�=�\\\"�u�t�f�-�1�6�\\\"�?�>�<�h�t�m�l�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o� �� ��� <�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>�\"]]",
+   "recovered": true
+  },
+  {
+   "id": "utf16be-sem-bom.html",
+   "html": true,
+   "base64": "ADwAPwB4AG0AbAAgAHYAZQByAHMAaQBvAG4APQAiADEALgAwACIAPwA+ADwAaAB0AG0AbAA+ADwAaABlAGEAZAA+ADwAdABpAHQAbABlAD4AdAA8AC8AdABpAHQAbABlAD4APAAvAGgAZQBhAGQAPgA8AGIAbwBkAHkAPgA8AHAAPgBhAOcA4wBvACAgHADpIB0APAAvAHAAPgA8AC8AYgBvAGQAeQA+ADwALwBoAHQAbQBsAD4=",
+   "today": "html*[body*[\"�<�?�x�m�l� �v�e�r�s�i�o�n�=�\\\"�1�.�0�\\\"�?�>�<�h�t�m�l�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o�  ��� ��<�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>\"]]",
+   "recovered": true
+  },
+  {
+   "id": "utf16le-sem-decl.html",
+   "html": true,
+   "base64": "PABoAHQAbQBsAD4APABoAGUAYQBkAD4APAB0AGkAdABsAGUAPgB0ADwALwB0AGkAdABsAGUAPgA8AC8AaABlAGEAZAA+ADwAYgBvAGQAeQA+ADwAcAA+AGEA5wDjAG8AIAAcIOkAHSA8AC8AcAA+ADwALwBiAG8AZAB5AD4APAAvAGgAdABtAGwAPgA=",
+   "today": "html*[body*[\"<�h�t�m�l�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o� �� ��� <�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>�\"]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-1252.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9IndpbmRvd3MtMTI1MiI+PC9oZWFkPjxib2R5PjxwPmHn428gk+mUPC9wPjwvYm9keT48L2h0bWw+",
+   "today": "html[head[title[\"t\"]meta{charset=windows-1252}]body[p[\"a��o ��\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-http-equiv.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjxtZXRhIGh0dHAtZXF1aXY9IkNvbnRlbnQtVHlwZSIgY29udGVudD0idGV4dC9odG1sOyBjaGFyc2V0PWlzby04ODU5LTEiPjwvaGVhZD48Ym9keT48cD5h5+NvIJPplDwvcD48L2JvZHk+PC9odG1sPg==",
+   "today": "html[head[title[\"t\"]meta{http-equiv=Content-Type content=text/html; charset=iso-8859-1}]body[p[\"a��o ��\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-utf8.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48L2hlYWQ+PGJvZHk+PHA+YcOnw6NvIOKAnMOp4oCdPC9wPjwvYm9keT48L2h0bWw+",
+   "today": "html[head[title[\"t\"]meta{charset=utf-8}]body[p[\"ação “é”\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-utf16-mas-utf8.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9InV0Zi0xNiI+PC9oZWFkPjxib2R5PjxwPmHDp8OjbyDigJzDqeKAnTwvcD48L2JvZHk+PC9odG1sPg==",
+   "today": "html[head[title[\"t\"]meta{charset=utf-16}]body[p[\"ação “é”\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-depois-1024.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjwhLS14eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eC0tPjxtZXRhIGNoYXJzZXQ9IndpbmRvd3MtMTI1MiI+PC9oZWFkPjxib2R5PjxwPmHn428gk+mUPC9wPjwvYm9keT48L2h0bWw+",
+   "today": "html[head[title[\"t\"]meta{charset=windows-1252}]body[p[\"a��o ��\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-em-comentario.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjwhLS08bWV0YSBjaGFyc2V0PSJ3aW5kb3dzLTEyNTIiPi0tPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48L2hlYWQ+PGJvZHk+PHA+YcOnw6NvIOKAnMOp4oCdPC9wPjwvYm9keT48L2h0bWw+",
+   "today": "html[head[title[\"t\"]meta{charset=utf-8}]body[p[\"ação “é”\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "decl-1252.html",
+   "html": true,
+   "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0id2luZG93cy0xMjUyIj8+PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjwvaGVhZD48Ym9keT48cD5h5+NvIJPplDwvcD48L2JvZHk+PC9odG1sPg==",
+   "today": "html[head[title[\"t\"]]body[p[\"ação “é”\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-sjis.html",
+   "html": true,
+   "base64": "PGh0bWw+PGhlYWQ+PHRpdGxlPnQ8L3RpdGxlPjxtZXRhIGNoYXJzZXQ9InNoaWZ0X2ppcyI+PC9oZWFkPjxib2R5PjxwPpP6lnuM6jwvcD48L2JvZHk+PC9odG1sPg==",
+   "today": "html[head[title[\"t\"]meta{charset=shift_jis}]body[p[\"���{��\"]]]",
+   "recovered": true
+  },
+  {
+   "id": "utf16le-sem-bom.xhtml",
+   "html": false,
+   "base64": "PAA/AHgAbQBsACAAdgBlAHIAcwBpAG8AbgA9ACIAMQAuADAAIgA/AD4APABoAHQAbQBsACAAeABtAGwAbgBzAD0AIgBoAHQAdABwADoALwAvAHcAdwB3AC4AdwAzAC4AbwByAGcALwAxADkAOQA5AC8AeABoAHQAbQBsACIAPgA8AGgAZQBhAGQAPgA8AHQAaQB0AGwAZQA+AHQAPAAvAHQAaQB0AGwAZQA+ADwALwBoAGUAYQBkAD4APABiAG8AZAB5AD4APABwAD4AYQDnAOMAbwAgABwg6QAdIDwALwBwAD4APAAvAGIAbwBkAHkAPgA8AC8AaAB0AG0AbAA+AA==",
+   "today": "html*[body*[\"<�?�x�m�l� �v�e�r�s�i�o�n�=�\\\"�1�.�0�\\\"�?�>�<�h�t�m�l� �x�m�l�n�s�=�\\\"�h�t�t�p�:�/�/�w�w�w�.�w�3�.�o�r�g�/�1�9�9�9�/�x�h�t�m�l�\\\"�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o� �� ��� <�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>�\"]]",
+   "recovered": true
+  },
+  {
+   "id": "utf16le-sem-decl.xhtml",
+   "html": false,
+   "base64": "PABoAHQAbQBsACAAeABtAGwAbgBzAD0AIgBoAHQAdABwADoALwAvAHcAdwB3AC4AdwAzAC4AbwByAGcALwAxADkAOQA5AC8AeABoAHQAbQBsACIAPgA8AGgAZQBhAGQAPgA8AHQAaQB0AGwAZQA+AHQAPAAvAHQAaQB0AGwAZQA+ADwALwBoAGUAYQBkAD4APABiAG8AZAB5AD4APABwAD4AYQDnAOMAbwAgABwg6QAdIDwALwBwAD4APAAvAGIAbwBkAHkAPgA8AC8AaAB0AG0AbAA+AA==",
+   "today": "html*[body*[\"<�h�t�m�l� �x�m�l�n�s�=�\\\"�h�t�t�p�:�/�/�w�w�w�.�w�3�.�o�r�g�/�1�9�9�9�/�x�h�t�m�l�\\\"�>�<�h�e�a�d�>�<�t�i�t�l�e�>�t�<�/�t�i�t�l�e�>�<�/�h�e�a�d�>�<�b�o�d�y�>�<�p�>�a�����o� �� ��� <�/�p�>�<�/�b�o�d�y�>�<�/�h�t�m�l�>�\"]]",
+   "recovered": true
+  },
+  {
+   "id": "meta-1252.xhtml",
+   "html": false,
+   "base64": "PGh0bWwgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPjxoZWFkPjx0aXRsZT50PC90aXRsZT48bWV0YSBjaGFyc2V0PSJ3aW5kb3dzLTEyNTIiLz48L2hlYWQ+PGJvZHk+PHA+YefjbyCT6ZQ8L3A+PC9ib2R5PjwvaHRtbD4=",
+   "today": "html[head[title[\"t\"]meta{charset=windows-1252}]body[p[\"a��o ��\"]]]",
+   "recovered": false
+  }
+ ]
+}
