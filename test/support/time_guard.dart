@@ -124,7 +124,8 @@ void expectScalesLinearly(
 /// um caso linear passava de 64 sem defeito nenhum.
 ///
 /// n começa em [start] e dobra até `t(n)` passar de 10 ms (abaixo disso, o
-/// ruído domina a razão). As medidas de n e 16n são intercaladas (uma
+/// ruído domina a razão) ou n chegar a [maxN]: numa máquina rápida, sem esse
+/// teto, 16n pode passar do que o motor de regex aguenta na pilha. As medidas de n e 16n são intercaladas (uma
 /// rajada de carga atinge as duas), com o mínimo de 3 de cada; se a razão
 /// passar do limite, mede de novo até 2 vezes: um caso quadrático falha
 /// sempre, um pico de carga raramente se repete três vezes.
@@ -132,12 +133,13 @@ void expectSixteenfoldLinear(
   String Function(int n) build,
   void Function(String input) run, {
   int start = 1000,
+  int maxN = 1 << 20,
 }) {
   var n = start;
   var small = build(n);
   run(small); // aquece
   var tn = bestCpuMicros(() => run(small));
-  while (tn < 10000 && n < (1 << 20)) {
+  while (tn < 10000 && n < maxN) {
     n *= 2;
     small = build(n);
     tn = bestCpuMicros(() => run(small));

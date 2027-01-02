@@ -434,6 +434,9 @@ void main() {
           (page) => scanCoverPage(page, pagePath: _page),
           // Baixo: um quadrático é acusado em segundos, não em minutos.
           start: 64,
+          // Uma só palavra de 4 milhões de letras estoura a pilha do regex
+          // (2 milhões, não). A capa lê até 64 KiB: 16 vezes isso basta.
+          maxN: 1 << 16,
         ),
         timeout: const Timeout(Duration(minutes: 3)),
         tags: ['timing'],
