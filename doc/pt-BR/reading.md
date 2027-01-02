@@ -115,8 +115,8 @@ return ValueListenableBuilder<ReaderState>(
 ```
 
 - Nos modos paginados, é a primeira entrada que começa na página (em qualquer das duas, no `spread`); se nenhuma começa ali, a última que passou. No modo `scroll`, é a última que chegou ao topo da tela.
-- Depois do `goToTocEntry`, é a entrada pedida, até o leitor se mexer.
-- Um arquivo sem entrada fica com a anterior. O `tocEntry` é `null` antes da primeira entrada do livro e num livro sem sumário.
+- Depois do `goToTocEntry`, é a entrada pedida, até o leitor se mexer. Uma entrada de `book.navigation.pageList` ou `landmarks` navega do mesmo jeito, mas não vira o capítulo.
+- Um arquivo sem entrada fica com a anterior. O `tocEntry` é `null` antes da primeira entrada do livro e num livro sem sumário. Ele também pode ser `null` enquanto o livro abre, antes de a primeira página aparecer.
 - Vários capítulos podem estar num arquivo só; por isso, o `tocEntry` muda sem o `spineIndex` mudar. Para saber se o arquivo mudou, compare o `spineIndex`.
 
 ## Transições e toques nas bordas

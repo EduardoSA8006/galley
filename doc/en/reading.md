@@ -115,8 +115,8 @@ return ValueListenableBuilder<ReaderState>(
 ```
 
 - In the paged modes, it is the first entry that starts on the page (on either page, in `spread`); if none starts there, the last one passed. In `scroll` mode, it is the last one that reached the top of the screen.
-- After `goToTocEntry`, it is the entry asked for, until the reader moves.
-- A file with no entry keeps the previous one. `tocEntry` is `null` before the first entry of the book and in a book without a table of contents.
+- After `goToTocEntry`, it is the entry asked for, until the reader moves. An entry of `book.navigation.pageList` or `landmarks` navigates the same way, but does not become the chapter.
+- A file with no entry keeps the previous one. `tocEntry` is `null` before the first entry of the book and in a book without a table of contents. It can also be `null` while the book opens, before the first page is on screen.
 - Several chapters can be in one file, so `tocEntry` changes without `spineIndex` changing. To know whether the file changed, compare `spineIndex`.
 
 ## Transitions and edge taps
