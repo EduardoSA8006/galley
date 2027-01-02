@@ -985,6 +985,34 @@ void main() {
     });
   });
 
+  test(
+    'chapterOf num capítulo com subseções: a entrada do lugar (#196)',
+    () async {
+      final h = _reader();
+      final book = await _book(
+        [
+          '<p id="intro">${wordsForLines(60)}</p>'
+              '<h2 id="a">A</h2><p id="pa">${wordsForLines(60)}</p>'
+              '<h2 id="b">B</h2><p id="pb">${wordsForLines(60)}</p>',
+        ],
+        tocItem(
+          'Cap 2',
+          'ch0.xhtml',
+          tocItem('Seção 2.1', 'ch0.xhtml#a') +
+              tocItem('Seção 2.2', 'ch0.xhtml#b'),
+        ),
+      );
+      await h.openReady(book);
+      await h.drain();
+      Future<String?> nameAt(String id) async =>
+          h.controller.chapterOf(await _placeOf(h, 0, id))?.tocEntry?.label;
+      expect(
+        [await nameAt('intro'), await nameAt('pa'), await nameAt('pb')],
+        ['Cap 2', 'Seção 2.1', 'Seção 2.2'],
+      );
+    },
+  );
+
   test('abrindo num arquivo com âncoras ainda não lido: o estado já tem o '
       'arquivo, sem nome', () async {
     final h = _reader();
