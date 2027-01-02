@@ -716,12 +716,16 @@ void main() {
         await _open(h, await _book([_p(100), _p(70)], ''));
         final paginator = _paginator(h);
         final second = paginator.index.firstPageOfChapter(1);
+        bool atEnd() => h.engine.session!.atFileEnd;
         show(h, paginator.positionOf(0), [0]);
-        expect(_left(h), second - 1);
+        expect((_left(h), atEnd()), (second - 1, false));
         show(h, paginator.positionOf(second - 1), [second - 1, second]);
-        expect(_left(h), 0);
+        expect((_left(h), atEnd()), (0, true));
         show(h, paginator.positionOf(second), [second]);
-        expect(_left(h), paginator.index.length - second - 1);
+        expect(
+          (_left(h), atEnd()),
+          (paginator.index.length - second - 1, false),
+        );
       },
     );
 

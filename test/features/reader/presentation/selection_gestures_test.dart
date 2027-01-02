@@ -1105,6 +1105,208 @@ void main() {
       await r.close();
     });
 
+    group('troca de modo com a alça parada na borda lateral', () {
+      const pages = GalleyLayout();
+
+      Future<EpubBook> bookOf(WidgetTester tester, {required bool rtl}) async =>
+          (await tester.runAsync(
+            () => readerBook(
+              linesPerChapter: 70,
+              css: kRigCss,
+              spineAttrs: rtl ? ' page-progression-direction="rtl"' : '',
+            ),
+          ))!;
+
+      int turns(_Rig r) => r.h.pageChanges
+          .where((e) => e.origin == PageChangeOrigin.gesture)
+          .length;
+
+      /// Troca para [layout] e espera a página nova, sem gastar a espera da
+      /// borda.
+      Future<void> switchTo(_Rig r, GalleyLayout layout) async {
+        r.c.layout = layout;
+        for (var i = 0; i < 10; i++) {
+          await r.tester.pump(const Duration(milliseconds: 1));
+          await r.h.drain();
+        }
+        expect(r.h.state.isRepaginating, isFalse);
+      }
+
+      for (final (name, from, rtl) in [
+        ('páginas', pages, false),
+        ('lado a lado', _spread, false),
+        ('páginas da direita para a esquerda', pages, true),
+      ]) {
+        for (final local in [0, 2]) {
+          for (final wait in [50, 400]) {
+            testWidgets(
+              '$name → rolagem, da página $local, depois de $wait ms: '
+              'o texto não salta nem a seleção cresce; o arrasto continua',
+              (tester) async {
+                final r = await _Rig.open(
+                  tester,
+                  book: await bookOf(tester, rtl: rtl),
+                  layout: from,
+                );
+                while (r.h.currentPage!.local < local) {
+                  await r.h.run(r.c.next);
+                  await r.settle();
+                }
+                expect(r.h.currentPage!.local, local);
+                final n = r.textNode(0);
+                final top = r.h.state.position!.offset;
+                await r.longPress(r.word(n, top));
+                // A borda por onde se avança.
+                final g = await r.grab(
+                  isStart: false,
+                  to: Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy),
+                );
+                await r.frames(Duration(milliseconds: wait));
+                expect(turns(r), 0);
+                await switchTo(r, _scroll);
+                final position = tester
+                    .state<ScrollableState>(find.byType(Scrollable))
+                    .position;
+                final pixels = position.pixels;
+                final selection = r.c.selection.value!;
+                expect(selection.isAdjusting, isTrue);
+
+                await r.frames(const Duration(seconds: 1));
+                await r.h.drain();
+                expect(position.pixels, pixels);
+                expect(turns(r), 0);
+                expect(r.c.selection.value!.start, selection.start);
+                expect(r.c.selection.value!.end, selection.end);
+
+                // A mesma alça, sem soltar: segue o dedo e rola na base.
+                await g.moveTo(const Offset(_w / 2, _h - 10));
+                await r.frames(const Duration(milliseconds: 300));
+                expect(r.c.selection.value!.end > selection.end, isTrue);
+                if (local == 0) expect(position.pixels, greaterThan(pixels));
+                await g.up();
+                await tester.pumpAndSettle();
+                expect(r.c.selection.value!.isAdjusting, isFalse);
+                expect(r.c.selection.value!.start, selection.start);
+                await r.close();
+              },
+            );
+          }
+        }
+      }
+
+      for (final (name, to, rtl) in [
+        ('páginas', pages, false),
+        ('lado a lado', _spread, false),
+        ('páginas da direita para a esquerda', pages, true),
+      ]) {
+        testWidgets('rolagem → $name: parada não vira; ao se mexer na borda, '
+            'vira', (tester) async {
+          final r = await _Rig.open(
+            tester,
+            book: await bookOf(tester, rtl: rtl),
+            layout: _scroll,
+          );
+          final n = r.textNode(0);
+          await r.longPress(r.word(n, 10));
+          final edge = Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy);
+          final g = await r.grab(isStart: false, to: edge);
+          await r.frames(const Duration(milliseconds: 400));
+          await switchTo(r, to);
+          final selection = r.c.selection.value!;
+          await r.frames(const Duration(seconds: 1));
+          expect(r.h.currentPage!.local, 0);
+          expect(turns(r), 0);
+          expect(r.c.selection.value!.end, selection.end);
+
+          await g.moveTo(edge + const Offset(0, 2));
+          await r.frames(const Duration(milliseconds: 600));
+          expect(turns(r), 1);
+          expect(r.h.currentPage!.local, greaterThan(0));
+          await r.frames(const Duration(milliseconds: 300));
+          await g.up();
+          await tester.pumpAndSettle();
+          expect(r.c.selection.value!.start, selection.start);
+          await r.close();
+        });
+      }
+
+      testWidgets('a espera da borda acaba antes de a rolagem chegar: a '
+          'virada não fica para depois', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        r.c.layout = _scroll;
+        await r.frames(const Duration(milliseconds: 800));
+        expect(r.h.state.isRepaginating, isTrue);
+        expect(
+          r.h.engine.shownLayoutConfig!.mode,
+          ReadingMode.singlePage,
+          reason: 'a página antiga ainda está na tela',
+        );
+        await r.h.drain();
+        await r.frames(const Duration(milliseconds: 600));
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.pixels, 0);
+        expect(turns(r), 0);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      testWidgets('ida e volta: a borda vira uma vez só', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        await switchTo(r, _scroll);
+        await switchTo(r, pages);
+        await g.moveBy(const Offset(0, 2));
+        await r.frames(const Duration(milliseconds: 900));
+        expect(turns(r), 1);
+        expect(r.h.currentPage!.local, 1);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+    });
+
+    testWidgets('da direita para a esquerda: a borda esquerda avança e a '
+        'direita volta', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        book: (await tester.runAsync(
+          () => readerBook(
+            css: kRigCss,
+            spineAttrs: ' page-progression-direction="rtl"',
+          ),
+        ))!,
+      );
+      await r.longPress(r.word(r.textNode(0), 10));
+      final y = r.handle(isStart: false).dy;
+      final g = await r.grab(isStart: false, to: Offset(10, y));
+      await r.frames(const Duration(milliseconds: 600));
+      expect(r.h.currentPage!.local, 1);
+      await g.moveTo(Offset(_w - 10, y));
+      await r.frames(const Duration(milliseconds: 900));
+      expect(r.h.currentPage!.local, 0);
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
     testWidgets('lado a lado: alça da página da esquerda para a da direita '
         'sem virar', (tester) async {
       final r = await _Rig.open(tester, layout: _spread);

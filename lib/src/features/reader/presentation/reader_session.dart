@@ -3858,7 +3858,9 @@ final class ReaderSession {
               1 -
               (_topUnknown ? current : last).local
         : null;
-    _atFileEnd = leftInFile == 0;
+    // Na rolagem, o arquivo do topo pode acabar na tela, antes da última faixa.
+    _atFileEnd =
+        leftInFile == 0 || (!_topUnknown && current.spine < last.spine);
     final left = _pagesLeft(visible, _topUnknown ? current : last);
     return state.copyWith(
       // Número exibido: base 1 ("página X de Y").

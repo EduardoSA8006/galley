@@ -382,9 +382,14 @@ final class SelectionGestures extends ChangeNotifier {
 
   /// A alça ficou [kHandleEdgeDwell] na borda: vira a página no sentido
   /// [direction] (em ordem de leitura) ou, na borda do capítulo, prende a
-  /// ponta nela.
+  /// ponta nela. Não vale se o app trocou para a rolagem com a alça parada,
+  /// mesmo com a página antiga ainda na tela: a virada pedida agora só
+  /// aconteceria já na rolagem.
   void _dwellFired(int direction) {
     _dwell = null;
+    if (_scrollMode || _engine().layoutConfig?.mode == ReadingMode.scroll) {
+      return;
+    }
     final s = _session;
     final drag = _drag;
     if (_disposed || s == null || drag == null) return;
