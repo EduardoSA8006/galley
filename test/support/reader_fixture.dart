@@ -10,6 +10,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
@@ -138,6 +139,45 @@ Future<EpubBook> readerTocBook({
     }),
   );
 }
+
+/// Livro com um arquivo por corpo de [bodies] (`OEBPS/ch0.xhtml`, …) e o
+/// sumário livre: [toc] são os `<li>` da lista de fora.
+///
+/// [limits] são os da abertura (e da reabertura no worker).
+Future<EpubBook> tocBook(
+  List<String> bodies, {
+  required String toc,
+  String css = '',
+  ZipLimits limits = const ZipLimits(),
+}) => EpubBook.fromBytes(
+  buildEpub({
+    readerStylePath: css,
+    for (final (i, body) in bodies.indexed)
+      readerChapterPath(i): readerChapter(body),
+    'OEBPS/nav.xhtml': readerChapter(
+      '<nav epub:type="toc"><ol>$toc</ol></nav>',
+    ),
+    'OEBPS/content.opf': opf3(
+      manifest: [
+        '<item id="css" href="style.css" media-type="text/css"/>',
+        '<item id="nav" href="nav.xhtml" properties="nav" '
+            'media-type="application/xhtml+xml"/>',
+        for (final (i, _) in bodies.indexed)
+          '<item id="c$i" href="ch$i.xhtml" '
+              'media-type="application/xhtml+xml"/>',
+      ].join(),
+      spine: [for (final (i, _) in bodies.indexed) '<itemref idref="c$i"/>']
+          .join(),
+    ),
+  }),
+  limits: limits,
+);
+
+/// Um `<li>` do sumário de [tocBook]: [label], que leva a [href]
+/// (`ch0.xhtml#a`), com os `<li>` de [children] dentro.
+String tocItem(String label, String href, [String children = '']) =>
+    '<li><a href="$href">$label</a>'
+    '${children.isEmpty ? '' : '<ol>$children</ol>'}</li>';
 
 String? _mediaTypeOf(String path) {
   final dot = path.lastIndexOf('.');
@@ -337,6 +377,9 @@ class ProbeChapterSource implements ChapterSource {
 
   @override
   Stream<ChapterReading> get readings => inner.readings;
+
+  @override
+  Stream<TocPlaces> get tocPlaces => inner.tocPlaces;
 
   /// Pedidos de texto de leitura, em ordem.
   final List<ChapterCall> readingCalls = [];

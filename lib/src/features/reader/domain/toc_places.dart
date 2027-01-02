@@ -10,6 +10,10 @@ import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 
+/// Os lugares do sumário num arquivo lido (o item [spine] do spine): os pares
+/// de [placeToc].
+typedef TocPlaces = ({int spine, Int32List places});
+
 /// O sumário em ordem, sem as entradas que não dão nome: as sem link, fora
 /// do spine ou sem texto. Cada entrada tem um número, o mesmo no worker e no
 /// raiz (os dois leem o sumário do mesmo livro).

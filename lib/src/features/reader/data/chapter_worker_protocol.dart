@@ -9,6 +9,7 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -281,7 +282,8 @@ final class RestyleRequest extends WorkerRequest {
 
 /// A resposta a um pedido: o valor ou a `GalleyException` (o próprio
 /// objeto, com `path`, `algorithms` etc.), os diagnósticos emitidos ao
-/// atendê-lo e o tempo de cálculo no worker.
+/// atendê-lo, os lugares do sumário nos arquivos que ele leu pela primeira
+/// vez e o tempo de cálculo no worker.
 final class WorkerReply {
   /// Cria a resposta.
   const WorkerReply({
@@ -289,6 +291,7 @@ final class WorkerReply {
     required this.error,
     required this.diagnostics,
     required this.micros,
+    this.tocPlaces = const [],
   });
 
   /// O resultado (`null` com [error]).
@@ -303,12 +306,17 @@ final class WorkerReply {
   /// Tempo de cálculo no worker (µs).
   final int micros;
 
+  /// Os lugares do sumário nos arquivos lidos pela primeira vez ao atender o
+  /// pedido (também com [error]).
+  final List<TocPlaces> tocPlaces;
+
   /// A mesma resposta com outro [value].
   WorkerReply withValue(Object? value) => WorkerReply(
     value: value,
     error: error,
     diagnostics: diagnostics,
     micros: micros,
+    tocPlaces: tocPlaces,
   );
 }
 
@@ -398,6 +406,7 @@ final class ChapterWorkerCore {
       error: error,
       diagnostics: _sink.take(),
       micros: watch.elapsedMicroseconds,
+      tocPlaces: _pipeline.takeTocPlaces(),
     );
   }
 

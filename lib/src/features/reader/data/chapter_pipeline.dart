@@ -20,6 +20,7 @@ import 'package:galley/src/features/container/domain/models/manifest.dart';
 import 'package:galley/src/features/container/domain/spine_content.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/data/epub_resources.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
@@ -31,6 +32,7 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
@@ -352,6 +354,14 @@ final class ChapterPipeline {
 
   /// Item do spine de cada caminho (`null` = ainda não montado).
   Map<String, int>? _spineOfPath;
+
+  /// O sumário agrupado por arquivo (`null` = nenhum arquivo lido ainda).
+  TocEntries? _tocEntries;
+
+  /// Arquivos cujos lugares do sumário já foram achados neste worker, e os
+  /// achados que ainda não saíram ([takeTocPlaces]).
+  final Set<int> _tocPlaced = {};
+  List<TocPlaces> _newTocPlaces = const [];
 
   /// Alvos da navegação do livro (sumário e marcos): (caminho, `id`),
   /// lidos uma vez por livro.
@@ -981,10 +991,29 @@ final class ChapterPipeline {
 
   /// The spine item of [path]: the item itself or, for a path outside the
   /// spine, the item that reads it as its fallback document.
-  int? _spineOf(String path) => (_spineOfPath ??= spineIndexByPath(
-    _book.spine.items,
-    _book.manifest,
-  ))[path];
+  int? _spineOf(String path) => _spineByPath[path];
+
+  Map<String, int> get _spineByPath =>
+      _spineOfPath ??= spineIndexByPath(_book.spine.items, _book.manifest);
+
+  /// Os lugares do sumário nos arquivos lidos pela primeira vez desde a
+  /// última chamada.
+  List<TocPlaces> takeTocPlaces() {
+    final out = _newTocPlaces;
+    _newTocPlaces = const [];
+    return out;
+  }
+
+  /// Acha os lugares do sumário em [spine], lido em [tree], se ele tem
+  /// entrada e ainda não foi lido por este worker.
+  void _placeToc(int spine, DocumentTree tree) {
+    final toc = _tocEntries ??= TocEntries(_book.navigation.toc, _spineByPath);
+    if (toc.entriesOf(spine).isEmpty || !_tocPlaced.add(spine)) return;
+    _newTocPlaces = [
+      ..._newTocPlaces,
+      (spine: spine, places: placeToc(toc, spine, tree: tree)),
+    ];
+  }
 
   /// Resultado da sondagem de cada caminho por [_sniffedDocument]: os
   /// capítulos são casados de novo (LRU, troca de ambiente) e a sondagem
@@ -1360,6 +1389,7 @@ final class ChapterPipeline {
         maxNodes: maxNodes,
       );
     }
+    _placeToc(spine, document.tree);
     if (content != null || sniffed != null) {
       document.diagnostics.forEach(_sink.report);
     }
