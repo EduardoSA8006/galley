@@ -25,6 +25,11 @@ final class TocEntries {
     final depths = <int>[];
     final bySpine = <int, List<int>>{};
     final anchored = <int>{};
+    // Entradas vizinhas costumam ser do mesmo arquivo: os mapas só são
+    // consultados quando o caminho muda.
+    String? path;
+    int? spine;
+    List<int>? entries;
     // Pilha explícita: as listas abertas e onde cada uma está.
     final lists = [toc];
     final next = [0];
@@ -37,9 +42,13 @@ final class TocEntries {
         continue;
       }
       final p = lists[level][i];
-      final spine = p.path == null ? null : spineOfPath[p.path];
-      if (spine != null && p.label.trim().isNotEmpty) {
-        (bySpine[spine] ??= []).add(points.length);
+      if (p.path != path) {
+        path = p.path;
+        spine = path == null ? null : spineOfPath[path];
+        entries = bySpine[spine];
+      }
+      if (spine != null && _hasText(p.label, 0, p.label.length)) {
+        (entries ??= bySpine[spine] = []).add(points.length);
         points.add(p);
         depths.add(level);
         if (_anchorOf(p) != null) anchored.add(spine);
@@ -104,16 +113,20 @@ String? _anchorOf(NavPoint p) {
 Int32List placeToc(TocEntries toc, int spine, {DocumentTree? tree}) {
   final entries = toc.entriesOf(spine);
   if (entries.isEmpty) return Int32List(0);
-  final found = <(int node, int entry)>[];
+  // As entradas com lugar e o nó de cada uma, na mesma ordem.
+  final nodes = Int32List(entries.length);
+  final placed = Int32List(entries.length);
+  var count = 0;
   var sorted = true;
   for (final entry in entries) {
     final id = _anchorOf(toc.pointAt(entry));
     final node = id == null ? 0 : tree?.elementById(id);
     if (node == null) continue;
-    if (found.isNotEmpty && node < found.last.$1) sorted = false;
-    found.add((node, entry));
+    if (count > 0 && node < nodes[count - 1]) sorted = false;
+    nodes[count] = node;
+    placed[count++] = entry;
   }
-  if (found.isEmpty) {
+  if (count == 0) {
     var best = entries.first;
     for (final entry in entries) {
       if (toc.depthOf(entry) > toc.depthOf(best)) best = entry;
@@ -121,26 +134,36 @@ Int32List placeToc(TocEntries toc, int spine, {DocumentTree? tree}) {
     return Int32List(2)..[1] = best;
   }
   if (!sorted) {
-    found.sort((a, b) {
-      final byNode = a.$1.compareTo(b.$1);
-      return byNode != 0 ? byNode : a.$2.compareTo(b.$2);
-    });
-  }
-  final out = <int>[];
-  // Até onde já se olhou: cada nó do arquivo é visto uma vez no máximo.
-  var from = tree == null ? 0 : _contentStart(tree);
-  for (final (node, entry) in found) {
-    final apart = tree != null && _hasContent(tree, from, node);
-    if (node > from) from = node;
-    if (apart || out.isEmpty) {
-      out
-        ..add(apart ? node : 0)
-        ..add(entry);
-    } else if (toc.depthOf(entry) > toc.depthOf(out.last)) {
-      out.last = entry;
+    final order = [for (var i = 0; i < count; i++) (nodes[i], placed[i])]
+      ..sort((a, b) {
+        final byNode = a.$1.compareTo(b.$1);
+        return byNode != 0 ? byNode : a.$2.compareTo(b.$2);
+      });
+    for (final (i, (node, entry)) in order.indexed) {
+      nodes[i] = node;
+      placed[i] = entry;
     }
   }
-  return Int32List.fromList(out);
+  final out = Int32List(2 * count);
+  var length = 0;
+  // Até onde já se olhou: cada nó do arquivo é visto uma vez no máximo.
+  var from = -1;
+  for (var i = 0; i < count; i++) {
+    final node = nodes[i];
+    var apart = false;
+    if (node > 0 && tree != null) {
+      if (from < 0) from = _contentStart(tree);
+      apart = _hasContent(tree, from, node);
+      if (node > from) from = node;
+    }
+    if (apart || length == 0) {
+      out[length++] = apart ? node : 0;
+      out[length++] = placed[i];
+    } else if (toc.depthOf(placed[i]) > toc.depthOf(out[length - 1])) {
+      out[length - 1] = placed[i];
+    }
+  }
+  return length == out.length ? out : out.sublist(0, length);
 }
 
 /// O nó em que o conteúdo pode começar: o `body` ou, sem ele (um SVG), a raiz.
@@ -163,12 +186,18 @@ bool _hasContent(DocumentTree tree, int from, int to) {
       case NodeKind.element:
         if (_contentElements.contains(tree.localNameOf(n))) return true;
       case NodeKind.text:
-        final text = tree.text;
-        final end = tree.textEndOf(n);
-        for (var i = tree.textStartOf(n); i < end; i++) {
-          if (!isRegExpSpace(text.codeUnitAt(i))) return true;
+        if (_hasText(tree.text, tree.textStartOf(n), tree.textEndOf(n))) {
+          return true;
         }
     }
+  }
+  return false;
+}
+
+/// Há algo além de espaço em `[start, end)` de [text].
+bool _hasText(String text, int start, int end) {
+  for (var i = start; i < end; i++) {
+    if (!isRegExpSpace(text.codeUnitAt(i))) return true;
   }
   return false;
 }
