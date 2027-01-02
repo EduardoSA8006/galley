@@ -65,6 +65,9 @@ final class _Rig {
   GalleyController get c => h.controller;
   ReaderSession get session => h.engine.session!;
 
+  SelectionGestures get gestures =>
+      tester.widget<SelectionHandles>(find.byType(SelectionHandles)).gestures;
+
   static Future<_Rig> open(
     WidgetTester tester, {
     EpubBook? book,
@@ -1698,6 +1701,109 @@ void main() {
       expect(s.end.spineIndex, 0);
       expect(s.end, r.text(0).end);
       expect(s.text.length, greaterThan(1000));
+      await r.close();
+    });
+  });
+
+  group('a vista sai no meio da virada', () {
+    Future<_Rig> turning(WidgetTester tester) async {
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await r.frames(const Duration(milliseconds: 80));
+      expect(r.gestures.viewMoving, isTrue);
+      return r;
+    }
+
+    Future<void> expectSelects(_Rig r) async {
+      expect(r.gestures.viewMoving, isFalse);
+      await r.longPress(_center);
+      expect(r.c.selection.value!.text, 'aaaa');
+      expect(r.handles, findsNWidgets(2));
+    }
+
+    testWidgets('troca para rolagem: o toque longo ainda seleciona', (
+      tester,
+    ) async {
+      final r = await turning(tester);
+      r.c.layout = _scroll;
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('troca para rolagem com a alça segura: ela continua', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.longPress(r.word(r.textNode(0), 12 * 50 + 10));
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 560));
+      expect(r.gestures.viewMoving, isTrue);
+      r.c.layout = _scroll;
+      await r.settle();
+      final end = r.c.selection.value!.end;
+      await g.moveTo(const Offset(_w / 2, _h / 4));
+      await r.frames(const Duration(milliseconds: 100));
+      expect(r.c.selection.value!.end, isNot(end));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.handles, findsWidgets);
+      await r.close();
+    });
+
+    testWidgets('outro livro', (tester) async {
+      final r = await turning(tester);
+      final other = (await tester.runAsync(
+        () => readerBook(chapters: 1, css: kRigCss),
+      ))!;
+      await r.h.openReady(other);
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('outro livro já em rolagem', (tester) async {
+      final r = await turning(tester);
+      final other = (await tester.runAsync(
+        () => readerBook(chapters: 1, css: kRigCss),
+      ))!;
+      r.c.layout = _scroll;
+      await r.h.openReady(other);
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('fora da árvore e de volta', (tester) async {
+      final r = await turning(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: r.c),
+        ),
+      );
+      await r.settle();
+      await expectSelects(r);
+      await r.close();
+    });
+
+    testWidgets('movimento reduzido', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await tester.pump();
+      r.c.layout = _scroll;
+      await r.settle();
+      await expectSelects(r);
       await r.close();
     });
   });

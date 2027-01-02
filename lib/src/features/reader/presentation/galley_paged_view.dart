@@ -267,9 +267,11 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     // Fora da árvore: nada desta vista segue na tela para os ganchos.
     _session?.clearViewGeometry();
     final selection = widget.selection;
-    if (selection != null && (_dragging || _turn != null)) {
+    if (selection != null && selection.viewMoving) {
       // Saiu no meio de uma virada: as alças não ficam escondidas por ela
-      // (depois do quadro, fora da finalização da árvore).
+      // (depois do quadro, fora da finalização da árvore). [_turn] não serve de
+      // teste: a troca de modo a termina antes, no mesmo quadro, sem chegar ao
+      // aviso de [_queueGeometry].
       SchedulerBinding.instance.addPostFrameCallback(
         (_) => selection.viewMoving = false,
       );
