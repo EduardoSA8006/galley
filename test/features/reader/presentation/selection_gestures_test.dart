@@ -1705,6 +1705,125 @@ void main() {
     });
   });
 
+  group('a seleção acaba com a alça segura', () {
+    Future<EpubBook> other(WidgetTester tester) async =>
+        (await tester.runAsync(() => readerBook(chapters: 1, css: kRigCss)))!;
+
+    Widget reader(GalleyController c, {bool enableSelection = true}) =>
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: c, enableSelection: enableSelection),
+        );
+
+    Future<TestGesture> hold(_Rig r) async {
+      await r.longPress(r.word(r.textNode(0), 10));
+      final g = await r.grab(isStart: false, to: const Offset(_w / 2, _h / 3));
+      expect(r.gestures.dragging, isTrue);
+      expect(r.c.selection.value!.isAdjusting, isTrue);
+      return g;
+    }
+
+    /// O dedo antigo não faz mais nada, e uma seleção nova se arrasta.
+    Future<void> expectNextDrag(_Rig r, TestGesture old) async {
+      expect(r.tester.takeException(), isNull);
+      expect(r.gestures.dragging, isFalse);
+      expect(r.c.selection.value, isNull);
+      await old.moveTo(const Offset(_w / 2, _h / 2));
+      await r.frames(const Duration(milliseconds: 100));
+      await old.up();
+      await r.tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+
+      await r.longPress(r.word(r.textNode(0), 10));
+      final end = r.c.selection.value!.end;
+      final g = await r.grab(isStart: false, to: const Offset(_w / 2, _h / 2));
+      expect(r.c.selection.value!.end, greaterThan(end));
+      await g.up();
+      await r.tester.pumpAndSettle();
+      expect(r.c.selection.value!.isAdjusting, isFalse);
+      expect(r.handles, findsNWidgets(2));
+      expect(r.tester.takeException(), isNull);
+    }
+
+    for (final (mode, layout) in [
+      ('páginas', const GalleyLayout()),
+      ('rolagem', _scroll),
+    ]) {
+      testWidgets('$mode: limpar', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        r.c.clearSelection();
+        await tester.pump();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: limpar, e o dedo anda antes do quadro', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        r.c.clearSelection();
+        await g.moveTo(const Offset(_w / 2, _h / 2));
+        expect(r.c.selection.value, isNull);
+        await tester.pump();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: trocar de livro', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final book = await other(tester);
+        final g = await hold(r);
+        await r.h.openReady(book);
+        await r.settle();
+        await expectNextDrag(r, g);
+        await r.close();
+      });
+
+      testWidgets('$mode: fechar o livro', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final book = await other(tester);
+        final g = await hold(r);
+        r.c.dispose();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final h = ControllerHarness(layout: layout)..settler = tester.pump;
+        await tester.pumpWidget(reader(h.controller));
+        await h.openReady(book);
+        final next = _Rig(tester, h, []);
+        await next.settle();
+        await expectNextDrag(next, g);
+        await next.close();
+      });
+
+      testWidgets('$mode: o leitor sai da árvore; a seleção assenta', (
+        tester,
+      ) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        final end = r.c.selection.value!.end;
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+        expect(r.c.selection.value!.end, end);
+        expect(r.c.selection.value!.isAdjusting, isFalse);
+        await g.up();
+        await r.close();
+      });
+
+      testWidgets('$mode: seleção desligada', (tester) async {
+        final r = await _Rig.open(tester, layout: layout);
+        final g = await hold(r);
+        await tester.pumpWidget(reader(r.c, enableSelection: false));
+        expect(tester.takeException(), isNull);
+        expect(r.gestures.dragging, isFalse);
+        expect(r.c.selection.value!.isAdjusting, isFalse);
+        await g.up();
+        await r.close();
+      });
+    }
+  });
+
   group('a vista sai no meio da virada', () {
     Future<_Rig> turning(WidgetTester tester) async {
       final r = await _Rig.open(tester);

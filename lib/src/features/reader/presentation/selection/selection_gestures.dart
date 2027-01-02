@@ -56,11 +56,15 @@ const double kAutoScrollMaxSpeed = 1500;
 /// Um arraste de alça em curso.
 final class _HandleDrag {
   _HandleDrag({
+    required this.session,
     required this.fixed,
     required this.moving,
     required this.delta,
     required this.point,
   });
+
+  /// A sessão da seleção arrastada.
+  final ReaderSession session;
 
   /// A ponta que fica.
   final DocumentPosition fixed;
@@ -165,6 +169,15 @@ final class SelectionGestures extends ChangeNotifier {
   /// Uma alça está sendo arrastada.
   bool get dragging => _drag != null;
 
+  /// A sessão do arraste em curso; `null` se a seleção dele acabou (limpa, ou
+  /// de outro livro) e a alça ainda não saiu da árvore.
+  ReaderSession? get _dragSession {
+    final s = _drag?.session;
+    return s != null && identical(s, _session) && s.selection.isActive
+        ? s
+        : null;
+  }
+
   /// As alças ficam escondidas: long-press em curso, virada de página ou
   /// repaginação.
   bool get handlesHidden =>
@@ -223,6 +236,7 @@ final class SelectionGestures extends ChangeNotifier {
     final rect = isStart ? carets.start : carets.end;
     final caret = rect == null ? local : _grabPoint(s, rect, isStart ? a : b);
     _drag = _HandleDrag(
+      session: s,
       fixed: isStart ? b : a,
       moving: isStart ? a : b,
       delta: caret - local,
@@ -270,14 +284,15 @@ final class SelectionGestures extends ChangeNotifier {
     _stopTraversal();
     _drag = null;
     _unlisten();
-    _settle();
-    notifyListeners();
+    drag.session.settleSelection();
+    // O leitor pode ter saído da árvore junto com a alça.
+    if (!_disposed) notifyListeners();
   }
 
   /// A ponta arrastada segue o cursor (a posição sob ele, presa ao capítulo
   /// da outra ponta).
   void _follow() {
-    final s = _session;
+    final s = _dragSession;
     final drag = _drag;
     if (s == null || drag == null || _viewMoving) return;
     final spine = drag.fixed.spineIndex;
@@ -397,7 +412,7 @@ final class SelectionGestures extends ChangeNotifier {
   void _dwellFired(int direction) {
     _dwell = null;
     if (_scrollMode) return;
-    final s = _session;
+    final s = _dragSession;
     final drag = _drag;
     if (_disposed || s == null || drag == null) return;
     if (_edgeAt(drag.finger, _area()) != direction) return;
@@ -455,7 +470,7 @@ final class SelectionGestures extends ChangeNotifier {
     _lastTick = elapsed;
     final position = scrollPosition;
     final drag = _drag;
-    final s = _session;
+    final s = _dragSession;
     final v = _scrollVelocity;
     if (position == null ||
         drag == null ||

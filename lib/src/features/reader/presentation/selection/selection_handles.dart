@@ -8,6 +8,7 @@
 library;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:meta/meta.dart' show internal;
@@ -67,9 +68,16 @@ final class _HandleDragRecognizer extends OneSequenceGestureRecognizer {
   @override
   void didStopTrackingLastPointer(int pointer) => _finish();
 
+  /// A alça saiu da árvore com o dedo nela (a seleção ou o livro acabou): o
+  /// fim do arraste avisa as alças e o app, o que não pode acontecer com a
+  /// árvore sendo finalizada; fica para depois do quadro.
   @override
   void dispose() {
-    _finish();
+    if (_pointer != null) {
+      _pointer = null;
+      final end = onEnd;
+      SchedulerBinding.instance.addPostFrameCallback((_) => end?.call());
+    }
     super.dispose();
   }
 
