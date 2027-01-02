@@ -18,6 +18,7 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -66,6 +67,44 @@ Future<EpubBook> _book(List<String> bodies, String toc) async {
     bodies,
     toc: toc,
     css: '$kRigCss h2{margin:0} table{border-collapse:collapse} td{padding:0}',
+  );
+  addTearDown(book.close);
+  return book;
+}
+
+/// Um livro com os atributos do spine em [spineAttrs] e os arquivos de
+/// [nonLinear] com `linear="no"`.
+Future<EpubBook> _spineBook(
+  List<String> bodies,
+  String toc, {
+  String spineAttrs = '',
+  Set<int> nonLinear = const {},
+}) async {
+  final book = await EpubBook.fromBytes(
+    buildEpub({
+      readerStylePath: kRigCss,
+      for (final (i, body) in bodies.indexed)
+        readerChapterPath(i): readerChapter(body),
+      'OEBPS/nav.xhtml': readerChapter(
+        '<nav epub:type="toc"><ol>$toc</ol></nav>',
+      ),
+      'OEBPS/content.opf': opf3(
+        manifest: [
+          '<item id="css" href="style.css" media-type="text/css"/>',
+          '<item id="nav" href="nav.xhtml" properties="nav" '
+              'media-type="application/xhtml+xml"/>',
+          for (var i = 0; i < bodies.length; i++)
+            '<item id="c$i" href="ch$i.xhtml" '
+                'media-type="application/xhtml+xml"/>',
+        ].join(),
+        spine: [
+          for (var i = 0; i < bodies.length; i++)
+            '<itemref idref="c$i"${nonLinear.contains(i) ? ' linear="no"' : ''}'
+                '/>',
+        ].join(),
+        spineAttrs: spineAttrs,
+      ),
+    }),
   );
   addTearDown(book.close);
   return book;
@@ -283,6 +322,114 @@ void main() {
         expect(v.left, end - v.last - 1, reason: '$v em $pages');
       }
     });
+  });
+
+  for (final count in [64, 65]) {
+    test('$count entradas num arquivo com células lado a lado: o número '
+        'certo em cada página', () async {
+      for (var seed = 0; seed < 3; seed++) {
+        final random = math.Random(seed);
+        final ids = <String>[];
+        String title() {
+          ids.add('t${ids.length}');
+          return _h(ids.last);
+        }
+
+        final body = StringBuffer();
+        while (ids.length < count) {
+          body.write(
+            ids.length + 4 <= count && random.nextInt(4) == 0
+                ? '<table><tr><td>${title()}${_p(40)}${title()}${_p(20)}</td>'
+                      '<td>${_p(3)}${title()}${_p(30)}${title()}${_p(5)}</td>'
+                      '</tr></table>'
+                : '${title()}${_p(random.nextInt(50))}',
+          );
+        }
+        final h = _reader();
+        await _open(
+          h,
+          await _book(['$body'], _toc([for (final id in ids) '0#$id'])),
+        );
+        final starts = [for (final id in ids) await _seenOn(h, 0, id)];
+        // Controle: as páginas descem em algum ponto.
+        expect(starts, isNot([...starts]..sort()));
+        final total = _paginator(h).index.length;
+        for (final v in await _walk(h)) {
+          final later = starts.where((p) => p > v.last);
+          final end = later.isEmpty ? total : later.reduce(math.min);
+          expect(v.left, end - v.last - 1, reason: 'semente $seed: $v');
+        }
+        await h.close();
+      }
+    });
+  }
+
+  test('arquivos linear="no", no meio e no fim, contam', () async {
+    final h = _reader();
+    await _open(
+      h,
+      await _spineBook(
+        [_p(40), _p(40), _p(40), _p(10)],
+        _toc(['0', '2']),
+        nonLinear: {1, 3},
+      ),
+    );
+    final walk = await _walk(h);
+    expect([for (final v in walk) v.left], [3, 2, 1, 0, 2, 1, 0]);
+  });
+
+  test('livro da direita para a esquerda, lado a lado: o mesmo', () async {
+    final h = _reader(mode: ReadingMode.spread);
+    final book = await _spineBook(
+      ['${_h('a')}${_p(100)}${_h('b')}${_p(20)}'],
+      _toc(['0#a', '0#b']),
+      spineAttrs: 'page-progression-direction="rtl"',
+    );
+    await _open(h, book);
+    final walk = await _walk(h);
+    final b = await _seenOn(h, 0, 'b');
+    final total = _paginator(h).index.length;
+    expect(walk.length, greaterThan(1));
+    for (final v in walk) {
+      expect(v.left, (b > v.last ? b : total) - v.last - 1, reason: '$v');
+    }
+  });
+
+  test('âncora inexistente: com outra válida no arquivo, não conta; sozinha, é '
+      'o começo dele', () async {
+    final h = _reader();
+    await _open(
+      h,
+      await _book([
+        _p(40),
+        '${_p(40)}${_h('b')}${_p(5)}',
+        _p(40),
+      ], _toc(['0', '1#nada', '1#b', '2#nada'])),
+    );
+    // `b` na segunda página do arquivo 1.
+    final walk = await _walk(h);
+    expect([for (final v in walk) v.left], [2, 1, 0, 0, 1, 0]);
+  });
+
+  test('entradas em imagens, sem texto', () async {
+    const image =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="500">'
+        '<rect width="300" height="500"/></svg>';
+    final h = _reader();
+    await _open(
+      h,
+      await _book([
+        [
+          for (var i = 0; i < 4; i++) '<div id="i$i">$image</div>',
+          _p(40),
+        ].join(),
+      ], _toc(['0#i0', '0#i2', '0#i3'])),
+    );
+    final walk = await _walk(h);
+    // Uma imagem por página.
+    expect([for (final v in walk) v.left], [1, 0, 0, 2, 1, 0]);
+    expect(walk[1].name, '0#i0');
+    expect(walk[2].name, '0#i2');
   });
 
   test('lado a lado: por página; 1 quando a próxima começa na da direita da '
@@ -613,6 +760,52 @@ void main() {
       }
     });
   });
+
+  for (final (what, change) in <(String, void Function(ControllerHarness))>[
+    ('o tamanho da tela', (h) => h.controller.engineAttach(360, 500)),
+    (
+      'o modo, para lado a lado',
+      (h) => h.controller
+        ..engineAttach(896, 624)
+        ..layout = const GalleyLayout(mode: ReadingMode.spread),
+    ),
+    (
+      'o modo, para rolagem',
+      (h) => h.controller.layout = const GalleyLayout(mode: ReadingMode.scroll),
+    ),
+  ]) {
+    test('troca $what durante a contagem: na página nova, null ou o número '
+        'final', () async {
+      final h = _reader(microsPerChar: 20);
+      await h.openReady(
+        await _book([
+          '${_h('a')}${_p(40)}${_h('b')}'
+              '${[for (var i = 0; i < 40; i++) _p(10)].join()}',
+          _p(70),
+        ], _toc(['0#a', '0#b'])),
+        at: const DocumentPosition(0, 8, 0),
+      );
+      final first = h.currentPage!.generation;
+      final seen = <(Object?, int?)>[];
+      h.controller.addListener(() => seen.add((h.currentPage, _left(h))));
+      // A primeira contagem não acabou.
+      expect(_paginator(h).complete, isFalse);
+      change(h);
+      await h.until(() => h.currentPage!.generation != first);
+      expect(_left(h), isNull);
+      await h.drain();
+      final page = h.currentPage;
+      final last = _left(h);
+      expect(last, isNotNull);
+      expect(
+        {
+          for (final (key, left) in seen)
+            if (key == page && left != null) left,
+        },
+        {last},
+      );
+    });
+  }
 
   for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
     test(
