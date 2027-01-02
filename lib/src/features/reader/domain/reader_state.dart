@@ -150,8 +150,14 @@ final class ReaderChapter {
   /// The spine item.
   final SpineItem item;
 
-  /// The deepest table-of-contents entry with the item's `path`, or `null`
-  /// if there is none.
+  /// The table-of-contents entry the place belongs to: one of the instances in
+  /// `book.navigation.toc`. Or `null`: before the first entry of the book, in a
+  /// book without a table of contents, and, from `GalleyController.chapterOf`,
+  /// while the place of the entries of that file is not known yet.
+  ///
+  /// It changes inside a file with several entries, and a file with none keeps
+  /// the last entry of an earlier file, so its `path` can differ from that of
+  /// [item]. Compare [spineIndex] to know whether the file changed.
   final NavPoint? tocEntry;
 
   @override
@@ -228,7 +234,16 @@ final class ReaderState {
   /// end of the book. Stays put across repaginations. `null` without a book.
   final DocumentPosition? resumePosition;
 
-  /// The chapter of [position].
+  /// The chapter on screen.
+  ///
+  /// Its [ReaderChapter.tocEntry] is, in paged modes, the first entry that
+  /// starts on the page (or on either page of a spread) or, when none does, the
+  /// last one passed. In scroll mode it is the last one that reached the top of
+  /// the screen. After `GalleyController.goToTocEntry` it is the entry asked
+  /// for, until the reader moves.
+  ///
+  /// `GalleyController.chapterOf(position!)` is the chapter of the exact text at
+  /// the top: the previous one when a chapter starts further down the page.
   final ReaderChapter? chapter;
 
   /// The 1-based number of the page on screen, for display; `null` when
