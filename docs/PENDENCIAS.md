@@ -2875,7 +2875,7 @@ quebraria. Ficam de fora, por raros:
     `description_text_test`, `table_layout_test`, `property_parser_test` e
     `highlight_index_test`. Nenhum tem contador de trabalho que veja o custo
     guardado: contar pede um novo em `lib/`, ou vão para o job `timing`, como
-    os da página de capa.
+    os da página de capa (a suíte comum não vê mais um regex quadrático ali).
 
 O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
 escopo da 0.3.0 entra aqui, com o motivo.
