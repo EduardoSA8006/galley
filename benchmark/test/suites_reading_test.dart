@@ -15,6 +15,7 @@ void main() {
     'reading/text-build-large',
     'reading/notes-detect',
     'reading/worker-stats-hm',
+    'reading/worker-stats-toc',
     'reading/normalize-large',
     'reading/search-common',
     'reading/search-rare',
