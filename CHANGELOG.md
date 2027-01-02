@@ -1,5 +1,16 @@
 ## Unreleased
 
+### Added
+
+* `GalleyController.open` takes an `alignment`, and `ReaderState.resumeAlignment` is the value to save for it, so that a book reopened in scroll mode shows the line at the height where it was, for example a third of the way down after a jump to a search result. It goes back to 0 when the reader moves. Without it the line opens at the top, as before. The JSON of `DocumentPosition` does not change. The paged modes ignore it (#172).
+
+### Changed
+
+* `GalleyController.open` has a new optional parameter, `alignment`. Calls do not change; a class that extends or implements `GalleyController` and overrides `open`, such as a fake in a test, needs to add it.
+* `package:xml` is no longer a dependency. Chapters are now read by the small reader, internal to the package, that already read the rest of the book. They open with the same text, the same positions and the same recovery of malformed files; only the wording of XML errors inside diagnostic messages changed. Apps get smaller, unless they use `package:xml` themselves. **If your app imports `package:xml` without listing it in its own `pubspec.yaml`, add it there** (`flutter pub add xml`): it no longer comes with Galley.
+* `ReaderChapter.tocEntry` now changes inside a file, and its `path` can be of an earlier file. Compare `spineIndex` to know whether the file changed. It is `null` before the first entry of the book and, from `chapterOf`, can be `null` for a moment after opening. `chapterOf(value.position!)` can differ from `value.chapter` when a chapter starts in the middle of the page. `SearchHit.chapter` is no longer equal for every result in a file: group by `spineIndex` to group by file.
+* `ReaderState.pagesLeftInChapter` now counts the pages before the next table-of-contents entry, of any level, instead of the end of the file: 0 means that an entry starts on the next page, or that the book ends. It can go past the end of a file when the next one has no entry, and the last entry counts to the end of the book. It is `null` while any of those pages is not known. In a book without a table of contents it still counts to the end of the file.
+
 ### Fixed
 
 * Fixed the page number going past the total ("page 71 of 24") for a moment after a smaller font, or any other change that lays the book out again. Until the new page is on screen, `estimatedTotalPages` stays the one of the page shown, and `layoutComplete` stays `false`. `progress` follows `position`; if the page estimate of the book has not arrived yet, it keeps its last value instead of dropping to 0.
@@ -14,10 +25,8 @@
 * Fixed speech skipping a whole paragraph of the text when a note comes before the number that calls it and the two link to each other. Speech now skips only the note, and only when it is clear which of the two is the note: its number opens its paragraph, and the number in the text comes after some text. Otherwise both are read, including some notes that speech used to skip, such as one with its number at the end (`The note. [1]`). A paragraph that opens with the number of a note, when the number in that note comes after some text, looks exactly like a note and is still taken for one. Notes with note markup or a `class` such as `footnote` are still skipped.
 * Fixed a tap on the number that opens a note, in books where that number leads back to the one in the text, being reported as a note (`NoteTapped`) whose content was the paragraph of the text. It is now an `InternalLinkTapped` to the place in the text, like other links back. When it is not clear which of the two is the note, both numbers still emit `NoteTapped`. A number that opens a paragraph of the text, with text after it, and leads to a note whose own number comes after some text is taken for the number of a note, and now emits `InternalLinkTapped` too.
 * Fixed a crafted chapter with thousands of unterminated `<!ENTITY` declarations taking time that grew with the square of their number, which could keep it from opening. The time is now proportional to the size of the file.
-
-### Changed
-
-* `package:xml` is no longer a dependency. Chapters are now read by the small reader, internal to the package, that already read the rest of the book. They open with the same text, the same positions and the same recovery of malformed files; only the wording of XML errors inside diagnostic messages changed. Apps get smaller, unless they use `package:xml` themselves. **If your app imports `package:xml` without listing it in its own `pubspec.yaml`, add it there** (`flutter pub add xml`): it no longer comes with Galley.
+* Fixed, in scroll mode, `goTo` with an `alignment` to a position that the book no longer has applying that height to the start of the chapter, which hid part of a large space above its first line. The chapter now shows from its start.
+* Fixed the chapter name staying the same through a whole file in books that put several chapters in one file, as most Project Gutenberg books do. `ReaderState.chapter`, `chapterOf` and search results now give the table-of-contents entry of the place: in paged modes, the first one that starts on the page, or else the last one passed; in scroll mode, the last one that reached the top of the screen. After `goToTocEntry` it is the entry asked for, until the reader moves. A file with no entry keeps the previous one.
 
 ## 0.3.0
 

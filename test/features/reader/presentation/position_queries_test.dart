@@ -434,42 +434,78 @@ void main() {
       },
     );
 
-    test('nenhuma das duas navega, emite, notifica, diagnostica ou pede ao '
-        'worker', () async {
-      final book = await _book(chapters: 4);
+    /// Cada arquivo tem `a` no alto e `b` 20 linhas abaixo.
+    Future<EpubBook> anchors(int files) => tocBook(
+      [
+        for (var i = 0; i < files; i++)
+          '<h2 id="a">A</h2><p>${wordsForLines(20)}</p>'
+              '<h2 id="b">B</h2><p>${wordsForLines(100)}</p>',
+      ],
+      css: kRigCss,
+      toc: [
+        for (var i = 0; i < files; i++) ...[
+          tocItem('$i.a', 'ch$i.xhtml#a'),
+          tocItem('$i.b', 'ch$i.xhtml#b'),
+        ],
+      ].join(),
+    );
+
+    test('o capítulo do texto exato: no alto da página em que o seguinte '
+        'começa, ainda o anterior', () async {
       final h = _harness();
-      await h.openReady(book);
+      await h.openReady(await anchors(1));
       await h.drain();
-      final state = h.state;
-      final page = h.currentPage;
-      int count() =>
-          h.states.length +
-          h.events.length +
-          h.sink.diagnostics.length +
-          h.source.chapterCalls.length +
-          h.source.focusCalls.length +
-          h.source.statsCalls +
-          h.source.searchCalls.length +
-          h.source.colorsCalls.length +
-          h.source.matchQuotesCalls.length;
-      final before = count();
-      for (final p in [
-        _start(3),
-        const DocumentPosition(2, 4, 10),
-        const DocumentPosition(1, 0, 0, href: 'x.xhtml'),
-        const DocumentPosition(99, 0, 0),
-        const DocumentPosition(1, -1, -1),
-      ]) {
-        h.controller
-          ..progressOf(p)
-          ..chapterOf(p);
-      }
-      expect(h.driver.hasUrgent, isFalse);
-      await h.drain();
-      expect(count(), before);
-      expect(h.state, same(state));
-      expect(h.currentPage, page);
+      await h.run(h.controller.next);
+      await h.run(h.controller.previous);
+      final top = h.state.position!;
+      // `a` e `b` começam nesta página.
+      expect(h.state.chapter!.tocEntry!.label, '0.a');
+      final b = (await h.source.nodeOfId(0, 'b'))!;
+      String? at(int node) =>
+          h.controller.chapterOf(DocumentPosition(0, node, 0))!.tocEntry?.label;
+      expect(at(top.node), '0.a');
+      expect(at(b - 1), '0.a');
+      expect(at(b), '0.b');
     });
+
+    for (final anchored in [false, true]) {
+      test('nenhuma das duas navega, emite, notifica, diagnostica ou pede ao '
+          'worker${anchored ? ' (livro de âncoras)' : ''}', () async {
+        final book = await (anchored ? anchors(4) : _book(chapters: 4));
+        final h = _harness();
+        await h.openReady(book);
+        await h.drain();
+        final state = h.state;
+        final page = h.currentPage;
+        int count() =>
+            h.states.length +
+            h.events.length +
+            h.sink.diagnostics.length +
+            h.source.chapterCalls.length +
+            h.source.focusCalls.length +
+            h.source.statsCalls +
+            h.source.searchCalls.length +
+            h.source.colorsCalls.length +
+            h.source.matchQuotesCalls.length;
+        final before = count();
+        for (final p in [
+          _start(3),
+          const DocumentPosition(2, 4, 10),
+          const DocumentPosition(1, 0, 0, href: 'x.xhtml'),
+          const DocumentPosition(99, 0, 0),
+          const DocumentPosition(1, -1, -1),
+        ]) {
+          h.controller
+            ..progressOf(p)
+            ..chapterOf(p);
+        }
+        expect(h.driver.hasUrgent, isFalse);
+        await h.drain();
+        expect(count(), before);
+        expect(h.state, same(state));
+        expect(h.currentPage, page);
+      });
+    }
   });
 
   group('de que capítulo é a posição', () {

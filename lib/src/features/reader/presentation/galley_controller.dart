@@ -41,6 +41,8 @@ import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart'
+    show normalizeAlignment;
 import 'package:galley/src/features/reader/domain/spine_titles.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -467,20 +469,36 @@ class GalleyController extends ChangeNotifier
   /// Opens [book] at position [at] (as saved with `DocumentPosition.toJson`),
   /// or at the start.
   ///
+  /// In [ReadingMode.scroll], [alignment] is where the line of [at] lands, by
+  /// the rules of [goTo]: pass the `ReaderState.resumeAlignment` saved with the
+  /// position to get the line back at the same height. Without it the line
+  /// lands at the top. It is ignored without [at], and when the book no longer
+  /// has the chapter or the element of [at]: the reader then opens at the start
+  /// of a chapter. An offset past the end of the text becomes the end of it,
+  /// and [alignment] still applies.
+  ///
   /// Discards the previous book; [book] stays the app's and is not closed
   /// here. The future completes when the reader is ready or has failed, or
   /// right away if the reader area has no size yet (the opening then
   /// continues once the `GalleyReader` reports it). Failures never throw from
   /// here: they arrive only through `ReaderFailed` in [value].
-  Future<void> open(EpubBook book, {DocumentPosition? at}) {
+  Future<void> open(
+    EpubBook book, {
+    DocumentPosition? at,
+    double alignment = 0,
+  }) {
     if (_disposed) return Future.value();
     _closeBook();
     final token = ++_token;
     _navigation++;
     final hrefs = [for (final s in book.spine.items) s.item.path];
     final DocumentPosition anchor;
+    var height = 0.0;
     if (at != null) {
-      anchor = resolveSavedPosition(at, hrefs, sink: _sink).position;
+      final saved = resolveSavedPosition(at, hrefs, sink: _sink);
+      anchor = saved.position;
+      // Noutro lugar do livro, a altura era a da linha que não existe mais.
+      if (saved.exact) height = normalizeAlignment(alignment);
     } else {
       anchor = DocumentPosition(0, 0, 0, href: hrefs.firstOrNull);
     }
@@ -495,7 +513,7 @@ class GalleyController extends ChangeNotifier
         position: hrefs.isEmpty ? null : anchor,
       ),
     );
-    unawaited(_start(token, book, anchor, origin));
+    unawaited(_start(token, book, anchor, origin, height));
     return opening.future;
   }
 
@@ -504,6 +522,7 @@ class GalleyController extends ChangeNotifier
     EpubBook book,
     DocumentPosition anchor,
     PageChangeOrigin origin,
+    double alignment,
   ) async {
     // Os desta abertura (um `open` seguinte cria outros).
     final created = _sessionCreated;
@@ -546,7 +565,7 @@ class GalleyController extends ChangeNotifier
       final b = _book!;
       // Os ouvintes do estado podem fechar o livro já na primeira
       // publicação.
-      b.session.start(anchor, origin: origin);
+      b.session.start(anchor, origin: origin, alignment: alignment);
       if (created != null && !created.isCompleted) created.complete();
       if (_stale(token)) return;
       unawaited(b.estimate.start().catchError((Object _) {}));
@@ -627,6 +646,7 @@ class GalleyController extends ChangeNotifier
       paintContext: _engine.paintContext,
       devicePixelRatio: _dpr,
     );
+    late final ReaderSession session;
     final estimate = EstimateJob(
       source: source,
       paginator: paginator,
@@ -635,9 +655,10 @@ class GalleyController extends ChangeNotifier
       fonts: () => paginator.config.fonts,
       schedule: scheduler.addIdleWork,
       onEstimate: scheduler.estimatesChanged,
+      onStatsDone: () => session.tocStatsDone(),
     );
     final readings = ReadingCache(source);
-    final session = ReaderSession(
+    session = ReaderSession(
       paginator: paginator,
       scheduler: scheduler,
       pages: store,
@@ -959,8 +980,23 @@ class GalleyController extends ChangeNotifier
   double? progressOf(DocumentPosition position) =>
       _book?.session.progressOf(position);
 
-  /// The chapter of [position], with its table-of-contents entry (the same
-  /// form as [ReaderState.chapter]), without going there.
+  /// The chapter of the text at [position], without going there: its file, and
+  /// the last table-of-contents entry that starts at or before it.
+  ///
+  /// `chapterOf(value.position!)` can be the chapter before `value.chapter`,
+  /// which is the one that starts on the page on screen ([ReaderState.chapter]).
+  ///
+  /// [ReaderChapter.tocEntry] is `null` for a moment after opening in a file
+  /// whose entries have a fragment (`chapter.xhtml#part2`), until the worker has
+  /// read that file. This controller notifies its listeners when all files have
+  /// been read: ask again then. If the reader fails before that, it stays `null`
+  /// in the files not read.
+  ///
+  /// A file with no entry takes the last one of the closest earlier file that
+  /// has any. While that file has not been read, this is a guess, not `null`:
+  /// its last entry in the order of the table of contents, which is the wrong
+  /// one if that order is not the order of the text. It is corrected when the
+  /// file is read; if the reader fails before that, it stays.
   ///
   /// It does not depend on the layout: it answers as soon as the book is open.
   /// The `href` of the position wins over its index, as in [goTo]; without an
@@ -1537,7 +1573,7 @@ class GalleyController extends ChangeNotifier
       query: query,
       options: options,
       chapterCount: b.book.spine.items.length,
-      chapterOf: b.session.chapterOf,
+      chapterOf: b.session.chapterAtPosition,
       onHits: options.highlightAll
           ? (hits) => marks.addSearchHits([
               for (final h in hits) (start: h.start, end: h.end),
@@ -1598,8 +1634,10 @@ class GalleyController extends ChangeNotifier
   /// `ReaderState.resumePosition` is then [position], and
   /// `ReaderState.position` the top of the screen. The line keeps its height
   /// when the text is laid out again (a new font size, a rotation) until the
-  /// reader moves, but the height is not saved: opening the book at
-  /// `resumePosition` puts the line at the top.
+  /// reader moves. `ReaderState.resumeAlignment` is the [alignment] to save
+  /// with `resumePosition`: pass both to [open] to get the line back at the
+  /// same height. When the book no longer has the chapter or the element of
+  /// [position], [alignment] is ignored.
   ///
   /// In [ReadingMode.scroll], [goTo], [next], [previous], [goToSpine],
   /// [goToTocEntry] and [showSearchHit] stop a fling in progress. A finger
@@ -1612,7 +1650,7 @@ class GalleyController extends ChangeNotifier
       await b.session.request(
         resolved.position,
         PageChangeOrigin.program,
-        alignment: alignment,
+        alignment: resolved.exact ? alignment : 0,
       );
     });
   }
@@ -1634,7 +1672,11 @@ class GalleyController extends ChangeNotifier
 
   /// Goes to the table-of-contents [entry]: the item of its `path` and, if it
   /// has a `fragment`, the element with that `id` (when missing, the start
-  /// of the item).
+  /// of the item). Until the reader moves, [entry] is then the
+  /// [ReaderChapter.tocEntry] of [ReaderState.chapter], even when other entries
+  /// start on the same page. This is only for the entries of
+  /// `book.navigation.toc`: one from the page list or the landmarks, or made by
+  /// the app, navigates the same way, and the chapter is that of the place.
   ///
   /// An entry whose `path` is not in the spine does nothing. While the `id`
   /// is looked up in the worker, another navigation request supersedes this
@@ -1672,6 +1714,7 @@ class GalleyController extends ChangeNotifier
       await b.session.request(
         DocumentPosition(spine, node, 0),
         PageChangeOrigin.program,
+        tocEntry: entry,
       );
     });
   }

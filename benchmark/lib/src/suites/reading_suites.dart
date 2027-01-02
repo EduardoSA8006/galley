@@ -31,6 +31,12 @@ import 'layout_suites.dart';
 /// Tamanho do capítulo do `reading/text-build-large`.
 const int kReadingLargeBytes = 1 << 20;
 
+/// Arquivos do livro do `reading/worker-stats-toc`.
+const int kTocFiles = 8;
+
+/// Entradas do sumário, todas com âncora, em cada arquivo dele.
+const int kTocEntriesPerFile = 64;
+
 /// Ambiente de página (o mesmo das suítes de estilo).
 const StyleEnvironment _env = StyleEnvironment(pageWidth: 500, pageHeight: 800);
 
@@ -296,7 +302,7 @@ int searchBook(
 }
 
 /// Passagem `stats()` do worker pelo pipeline real, em todos os capítulos
-/// dos livros `hm/*` (monta e guarda o texto de leitura de cada um). Mede
+/// dos livros dados (monta e guarda o texto de leitura de cada um). Mede
 /// também a partida do pipeline (CSS do livro), não só o `stats()`.
 Future<int> _workerStats(List<EpubBook> books) async {
   var sum = 0;
@@ -317,6 +323,72 @@ Future<int> _workerStats(List<EpubBook> books) async {
     }
   }
   return sum;
+}
+
+/// EPUB sintético do `reading/worker-stats-toc`: [kTocFiles] arquivos com
+/// [kTocEntriesPerFile] títulos com `id` cada, dois parágrafos depois de
+/// cada título e uma entrada com âncora no sumário para cada um.
+Uint8List _tocBook() {
+  final out = BytesBuilder(copy: false);
+  final zip = ZipWriter(out.add)
+    ..addBytes('mimetype', ascii.encode('application/epub+zip'), deflate: false)
+    ..addBytes('META-INF/container.xml', utf8.encode(containerXml('b.opf')))
+    ..addBytes(
+      'b.opf',
+      utf8.encode(
+        buildOpf(
+          version: '3.0',
+          title: 'Sumário',
+          identifier: 'urn:galley:bench:toc',
+          language: 'pt-BR',
+          items: [
+            const OpfItem(
+              'nav',
+              'nav.xhtml',
+              'application/xhtml+xml',
+              properties: 'nav',
+            ),
+            for (var f = 0; f < kTocFiles; f++)
+              OpfItem('c$f', 'c$f.xhtml', 'application/xhtml+xml'),
+          ],
+          spineIds: [for (var f = 0; f < kTocFiles; f++) 'c$f'],
+        ),
+      ),
+    )
+    ..addBytes(
+      'nav.xhtml',
+      utf8.encode(
+        buildNavXhtml(
+          language: 'pt-BR',
+          title: 'Sumário',
+          entries: [
+            for (var f = 0; f < kTocFiles; f++)
+              for (var e = 0; e < kTocEntriesPerFile; e++)
+                ('c$f.xhtml#s$e', 'Capítulo ${f * kTocEntriesPerFile + e + 1}'),
+          ],
+        ),
+      ),
+    );
+  for (var f = 0; f < kTocFiles; f++) {
+    final body = StringBuffer();
+    for (var e = 0; e < kTocEntriesPerFile; e++) {
+      body
+        ..write('<h2 id="s$e">')
+        ..write('Capítulo ${f * kTocEntriesPerFile + e + 1}</h2>')
+        ..write('<p>${kSyntheticProse[e % 2]}</p>')
+        ..write('<p>${kSyntheticProse[(e + 1) % 2]}</p>');
+    }
+    zip.addBytes(
+      'c$f.xhtml',
+      utf8.encode(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml">'
+        '<head><title>c$f</title></head><body>$body</body></html>',
+      ),
+    );
+  }
+  zip.finish();
+  return out.takeBytes();
 }
 
 /// Benchmarks da leitura (Dart puro): o custo que o `ReadingText` e a
@@ -483,6 +555,16 @@ List<Bench> readingBenches() => <Bench>[
         await EpubBook.fromBytes(corpus['hm/$name']!),
     ];
     return () => _workerStats(books);
+  }),
+  // A mesma passagem num livro com muitas âncoras do sumário por arquivo
+  // (os `hm/*` têm uma entrada por arquivo, sem âncora).
+  PreparedBench('reading/worker-stats-toc', () async {
+    final book = await EpubBook.fromBytes(_tocBook());
+    final entries = book.navigation.toc.where((p) => p.fragment != null);
+    if (entries.length != kTocFiles * kTocEntriesPerFile) {
+      throw StateError('sumário com ${entries.length} entradas com âncora');
+    }
+    return () => _workerStats([book]);
   }),
   PreparedBench('reading/normalize-large', () async {
     final mixed = _repeatTo(kReadingLargeBytes, [

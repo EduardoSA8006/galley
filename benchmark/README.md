@@ -700,6 +700,7 @@ Dart puro, determinísticas, no gate de instruções como as demais (SP7):
 |---|---|
 | `reading/worker-open-hm` | a passagem de abertura do capítulo no worker (casamento, cascata, `linkPass` e `ReadingText`) sobre os 10 livros `hm/*`; `-base` é a mesma passagem sem `linkPass` nem `ReadingText`, e a razão entre os dois é o custo da leitura (+3,6% a +4,1%) |
 | `reading/worker-restyle-hm` | um `restyle` de métricas que refaz o texto de leitura; `-base` sem o texto; `-reuse` confere e reaproveita o texto quando a estrutura não muda (+1,6% sobre `-base`) |
+| `reading/worker-stats-toc` | a passagem `stats()` da abertura (como `reading/worker-stats-hm`) num livro sintético de 8 arquivos com 64 títulos cada, todos com âncora no sumário: o custo de achar o lugar das entradas |
 | `reading/text-build-large` | `linkPass` + `ReadingText` sobre o XHTML sintético de 1 MiB (~33 ms nativos) |
 | `reading/notes-detect` | capítulo sintético com 500 notas (250 `aside` semânticos, 250 `<sup><a>` com link de volta): `linkPass`, `classifyNote` e `extractNote` por chamada (~12 ms); lança se não achar as 500 |
 

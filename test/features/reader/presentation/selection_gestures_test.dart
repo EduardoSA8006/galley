@@ -1049,6 +1049,62 @@ void main() {
       await r.close();
     });
 
+    testWidgets('arquivo com dois capítulos: a alça atravessa o começo do '
+        'segundo e para no fim do arquivo', (tester) async {
+      // 60 + 60 linhas: quatro páginas, e o capítulo 2 abre a terceira.
+      final book = (await tester.runAsync(
+        () => tocBook(
+          [
+            '<p>${wordsForLines(60)}</p><p id="b">${wordsForLines(60)}</p>',
+            '<p>${wordsForLines(40)}</p>',
+          ],
+          toc:
+              tocItem('1', 'ch0.xhtml') +
+              tocItem('2', 'ch0.xhtml#b') +
+              tocItem('3', 'ch1.xhtml'),
+          css: kRigCss,
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final first = r.textNode(0);
+      final b = readerPaginatorOf(r.c)!.treeOf(0)!.elementById('b')!;
+      expect(readerPaginatorOf(r.c)!.pageOf(DocumentPosition(0, b, 0)), 2);
+      await r.h.run(r.c.next);
+      await r.settle();
+      expect(r.h.currentPage!.local, 1);
+      // Última linha da segunda página.
+      await r.longPress(r.word(first, 59 * 50 + 10));
+      final start = r.c.selection.value!.start;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 600));
+      expect(r.h.currentPage!.local, 2);
+      await r.frames(const Duration(milliseconds: 300));
+      await g.up();
+      await tester.pumpAndSettle();
+      final s = r.c.selection.value!;
+      expect(s.start, start);
+      expect(s.end.node, greaterThan(b));
+
+      await r.h.run(r.c.next);
+      await r.settle();
+      expect(r.h.currentPage!.local, 3);
+      await r.longPress(r.word(b + 1, 31 * 50 + 10));
+      final last = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 700));
+      expect(r.h.currentPage!.spine, 0);
+      expect(r.h.currentPage!.local, 3);
+      await last.up();
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value!.end, r.text(0).end);
+      await r.close();
+    });
+
     testWidgets('lado a lado: alça da página da esquerda para a da direita '
         'sem virar', (tester) async {
       final r = await _Rig.open(tester, layout: _spread);
