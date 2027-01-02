@@ -3,7 +3,8 @@
 // Uso: dart run tool/simulate_ab_ci.dart [tentativas]
 //
 // Modelo: 16 restos de alinhamento com efeito fixo por resto (log-normal,
-// dispersão `layout`), os mesmos 16 nos dois lados (cada lado começa num
+// dispersão `layout`), os mesmos 16 nos dois lados, o que só vale
+// para o alinhamento à linha de cache (ver o README) (cada lado começa num
 // resto sorteado); cada amostra tem ruído log-normal `noise`; o head é a base
 // vezes `ratio`. Compara o bootstrap estratificado comum da mediana das
 // medianas (reamostra dentro de cada grupo) com o de resíduos
