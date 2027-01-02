@@ -140,8 +140,8 @@ provocam continuam na medida.
   Prova (i5-11400H, 2 núcleos, 150 rodadas): 3 MB de lixo antes da janela
   trocam quem marca, e head/base vai de +5,2% [+3,4; +7,0] a −7,0% [−8,5;
   −5,4]; com a mesma fase nos dois lados, −0,6% [−1,8; +0,6]. A diferença é
-  de cerca de uma marcação por execução, então com 8 medidas sobra ~1/8 dela
-  (inferido). O `k` também oscilava entre 1 e 2 medidas perto de 67 ms.
+  de cerca de uma marcação por execução e se dilui: a troca de fase muda o
+  tempo em +6,8% [+4,6; +9,0] com 1 medida e em +0,2% [−1,3; +1,8] com 8. O `k` também oscilava entre 1 e 2 medidas perto de 67 ms.
 - O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
   na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
   opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil
@@ -281,7 +281,7 @@ medianas:
   `document/query-id-class` nos mesmos conjuntos: +2,5 a +10,0% em 8 jobs,
   com as mesmas instruções e nenhuma função do laço mudada.
 - **Limite dos espaços.** Só muda a distância entre funções que tenham um
-  enchimento no meio. Eles dividem o código em 12 trechos (Dart 3.14.4; o
+  enchimento no meio. Eles dividem o código em 10 a 12 trechos (Dart 3.14.4; o
   maior com 27% das funções), e as funções de um trecho andam juntas nas 16
   variantes. No laço do `document/query-id-class`, `String.==`,
   `TokenTable.lookup` e `DocumentTree.elementById` ficam num trecho só;
