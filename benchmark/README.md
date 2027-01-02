@@ -132,8 +132,9 @@ provocam continuam na medida.
   O PR #193 mudou o `setUp` (o leitor de XML), passou de 8 para 32 MB e
   reprovou com +13 a +21%, sem mudança no layout.
 - Cada execução do `ab` mede ao menos 8 iterações (`minMeasuredIterations`),
-  mesmo que passem de ~100 ms. A coleta da geração velha vem a cada poucas
-  iterações, e em qual cai depende do lixo que o `setUp` deixou. Com 1
+  mesmo que passem de ~100 ms. Em qual iteração cai a primeira coleta da
+  geração velha depende do lixo que o `setUp` deixou (depois, é cerca de uma
+  por iteração). Com 1
   iteração medida, `layout/table-large` no PR #193 marcava a geração velha
   dentro dela no head (10 de 10 execuções) e logo depois na base (0 de 10), e
   deu +2,8 a +12,4% em 8 jobs, com as mesmas instruções e a mesma alocação.
@@ -411,7 +412,7 @@ medianas:
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
   2 × `--layout-variants`), com amostras de ~100 ms (mais nos
   benchmarks acima de ~13 ms, que medem 8 iterações: ~8 min a mais no catálogo,
-  ~2 por fatia, estimado dos tempos do #193): o tempo medido por
+  até ~3,3 por fatia, estimado dos tempos do #193): o tempo medido por
   lado é o mesmo das 16 rodadas de 200 ms do gate de 4 deslocamentos, e o
   dobro de execuções do `bench_runner` custa só a partida e o `setUp`. As 16
   compilações por lado rodam uma por núcleo (até 8). Ver os números em

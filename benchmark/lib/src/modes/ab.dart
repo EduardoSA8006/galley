@@ -24,8 +24,8 @@ const Duration targetSampleTime = Duration(milliseconds: 100);
 /// Mínimo de iterações medidas por execução, mesmo que passem de
 /// [targetSampleTime].
 ///
-/// A coleta da geração velha vem a cada poucas iterações, e em qual delas cai
-/// depende do lixo que o `setUp` deixou. Com 1 ou 2 medidas, um lado podia
+/// Em qual iteração cai a primeira coleta da geração velha depende do lixo que
+/// o `setUp` deixou. Com 1 ou 2 medidas, um lado podia
 /// pagar uma coleta a mais em todas as execuções: no PR #193 o
 /// `layout/table-large` marcava a geração velha dentro da única iteração
 /// medida no head e logo depois dela na base. A diferença é de uma coleta por

@@ -24,6 +24,15 @@ const Duration flutterLayoutTargetSample = Duration(milliseconds: 500);
 /// Máximo de iterações `k` por execução do app.
 const int maxFlutterLayoutIterations = 50;
 
+/// Iterações `k` por execução: as de [calibrateIterations] para
+/// [flutterLayoutTargetSample], até [maxFlutterLayoutIterations]. Uma medida
+/// basta: o mínimo do `ab` é para as execuções curtas dele.
+int flutterLayoutIterations(double perIterationNs) => calibrateIterations(
+  perIterationNs,
+  target: flutterLayoutTargetSample,
+  minMeasured: 1,
+).clamp(2, maxFlutterLayoutIterations);
+
 /// Tempo máximo de cada execução do app.
 const Duration defaultFlutterLayoutTimeout = Duration(minutes: 5);
 
@@ -279,11 +288,9 @@ Future<int> runFlutterLayoutOn({
     for (final id in headIds) {
       logSink.writeln('flutter-layout  $id');
       final probe = await _timed(head, id, _calibrationIterations);
-      final k = calibrateIterations(
+      final k = flutterLayoutIterations(
         probe.ns / (_calibrationIterations - 1),
-        target: flutterLayoutTargetSample,
-        minMeasured: 1,
-      ).clamp(2, maxFlutterLayoutIterations);
+      );
       final onBase = base != null && baseIds.contains(id);
       final b = _Side();
       final h = _Side();
