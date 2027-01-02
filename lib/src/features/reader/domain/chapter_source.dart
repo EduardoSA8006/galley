@@ -13,6 +13,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
@@ -135,6 +136,12 @@ abstract interface class ChapterSource {
   /// texto não muda (um `restyle` que não mexe em `display`,
   /// `visibility`, `white-space` nem `vertical-align` não o refaz).
   Stream<ChapterReading> get readings;
+
+  /// Os lugares do sumário em cada arquivo com entrada, na primeira vez que o
+  /// worker o lê, por qualquer pedido (também um que falhou ou uma busca
+  /// cancelada). Síncrono, na resposta que os trouxe, antes de o `Future` do
+  /// pedido completar. Um worker recriado os manda de novo, iguais.
+  Stream<TocPlaces> get tocPlaces;
 
   /// O texto de leitura do capítulo [spine] (sem montar caixas). Sai do
   /// cache do raiz quando o capítulo acabou de vir por [chapter] e não

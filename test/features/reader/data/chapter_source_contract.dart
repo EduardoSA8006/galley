@@ -29,6 +29,7 @@ import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
@@ -1023,6 +1024,128 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       } finally {
         await b.close();
       }
+    });
+  });
+
+  group('lugares do sumário', () {
+    Future<EpubBook> threeFiles() => tocBook(
+      [
+        for (var i = 0; i < 3; i++)
+          '<p>ação</p><h2 id="a">A</h2><p>x</p><h2 id="b">B</h2>',
+      ],
+      toc: [
+        for (var i = 0; i < 3; i++)
+          tocItem('$i.a', 'ch$i.xhtml#a') + tocItem('$i.b', 'ch$i.xhtml#b'),
+      ].join(),
+    );
+
+    test('chapter(0): saem antes de o Future completar, uma vez', () async {
+      final b = await threeFiles();
+      addTearDown(b.close);
+      await start(from: b);
+      final got = <TocPlaces>[];
+      final s = source.tocPlaces.listen(got.add);
+      addTearDown(s.cancel);
+      await source.chapter(0).then((input) {
+        expect(got.map((p) => p.spine), [0]);
+        final places = got.single.places;
+        final tree = input.document.tree;
+        expect([tree.idOf(places[0]), tree.idOf(places[2])], ['a', 'b']);
+        expect([places[1], places[3]], [0, 1]);
+      });
+      await source.chapter(0);
+      await source.chapter(1);
+      expect(got.map((p) => p.spine), [0, 1]);
+    });
+
+    test('busca cancelada com o pedido em voo: os lugares do arquivo que ela '
+        'leu saem mesmo assim', () async {
+      final b = await threeFiles();
+      addTearDown(b.close);
+      await start(from: b);
+      final got = <int>[];
+      final s = source.tocPlaces.listen((p) => got.add(p.spine));
+      addTearDown(s.cancel);
+      final sends = <WorkerRequest>[];
+      (source as SupervisedChapterSource).onSendForTest = sends.add;
+      final results = <ChapterSearchResult>[];
+      final search = source
+          .search('acao', const SearchOptions())
+          .listen(results.add);
+      expect(sends.single, isA<SearchRequest>());
+      await search.cancel();
+      // Um pedido que não lê capítulo nenhum: quando ele volta, o em voo já
+      // voltou.
+      await source.digest(readerStylePath);
+      expect(sends, hasLength(2));
+      expect(results, isEmpty);
+      expect(got, [0]);
+    });
+
+    test('pedido que termina em erro: os lugares do arquivo que ele leu saem '
+        'antes de ele falhar', () async {
+      // A nota está no `ch9.xhtml`, que o spine tem e o zip não.
+      final b = await EpubBook.fromBytes(
+        buildEpub({
+          readerChapterPath(0): readerChapter(
+            '<p>Texto<sup><a id="r" href="ch9.xhtml#n">1</a></sup>.</p>',
+          ),
+          'OEBPS/nav.xhtml': readerChapter(
+            '<nav epub:type="toc"><ol>${tocItem('1', 'ch0.xhtml')}</ol></nav>',
+          ),
+          'OEBPS/content.opf': opf3(
+            manifest:
+                '<item id="nav" href="nav.xhtml" properties="nav" '
+                'media-type="application/xhtml+xml"/>'
+                '<item id="a" href="ch0.xhtml" '
+                'media-type="application/xhtml+xml"/>'
+                '<item id="b" href="ch9.xhtml" '
+                'media-type="application/xhtml+xml"/>',
+            spine: '<itemref idref="a"/><itemref idref="b"/>',
+          ),
+        }),
+      );
+      addTearDown(b.close);
+      final call = (await parseDocument(
+        b,
+        readerChapterPath(0),
+      )).tree.elementById('r')!;
+      await start(from: b);
+      final got = <int>[];
+      final s = source.tocPlaces.listen((p) => got.add(p.spine));
+      addTearDown(s.cancel);
+      Object? error;
+      await source
+          .noteFragment(0, call, callSuperscript: true)
+          .then<void>(
+            (_) {},
+            onError: (Object e) {
+              error = e;
+              expect(got, [0]);
+            },
+          );
+      expect(error, isA<ResourceNotFoundException>());
+    });
+
+    test('worker recriado: saem de novo, iguais', () async {
+      final b = await threeFiles();
+      addTearDown(b.close);
+      await start(from: b);
+      final got = <TocPlaces>[];
+      final s = source.tocPlaces.listen(got.add);
+      addTearDown(s.cancel);
+      await source.chapter(0);
+      crash(source, false);
+      await source.chapter(0);
+      expect(got.map((p) => p.spine), [0, 0]);
+      expect(got.last.places, got.first.places);
+    });
+
+    test('dispose fecha o fluxo', () async {
+      await start();
+      final done = source.tocPlaces.drain<void>();
+      await source.dispose();
+      await done;
     });
   });
 

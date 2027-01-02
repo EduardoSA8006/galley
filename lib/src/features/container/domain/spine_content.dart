@@ -45,6 +45,10 @@ SpineContent? spineContentOf(
   ManifestItem item,
   Map<String, ManifestItem> manifest,
 ) {
+  // O caso comum, sem percorrer a cadeia.
+  if (_documentTypes.contains(normalizeMediaType(item.mediaType))) {
+    return (item: item, image: false);
+  }
   final seen = <String>{};
   ManifestItem? image;
   for (
