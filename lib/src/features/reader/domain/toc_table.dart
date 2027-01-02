@@ -30,6 +30,9 @@ final class TocTable {
 
   bool _finished = false;
 
+  /// O sumário não tem entrada que dê nome.
+  bool get isEmpty => _toc.spines.isEmpty;
+
   /// Ver [TocEntries.holds].
   bool holds(NavPoint point, int spine) => _toc.holds(point, spine);
 
@@ -101,6 +104,77 @@ final class TocTable {
     return k < count && starts(page(k))
         ? _toc.pointAt(places[2 * k + 1])
         : null;
+  }
+
+  /// Onde começa a primeira entrada depois da vista que acaba na página [last]
+  /// de [spine]: a da menor página depois dela. Com [after] (rolagem), a
+  /// primeira do texto depois dessa posição, que pode já estar na tela.
+  ///
+  /// `known: false` se ela está num arquivo por ler; `place` nulo, com `known`,
+  /// se não há mais entradas no livro. As páginas são olhadas como em
+  /// [entryStartingIn]; enquanto o arquivo do lugar não está todo paginado, a
+  /// menor pode mudar.
+  ({DocumentPosition? place, bool known}) nextStart(
+    int spine,
+    int last,
+    PageOfPlace pageOf, {
+    DocumentPosition? after,
+  }) {
+    final from = after?.spineIndex ?? spine;
+    var i = _lastFileUpTo(from);
+    if (i >= 0 && _toc.spines[i] == from) {
+      final places = _placesOf(i);
+      if (places == null) return (place: null, known: false);
+      final node = after == null
+          ? _nodeAfterPage(places, from, last, pageOf)
+          : _nodeAfter(places, after.node);
+      if (node != null) {
+        return (place: DocumentPosition(from, node, 0), known: true);
+      }
+    }
+    if (++i >= _toc.spines.length) return (place: null, known: true);
+    final places = _placesOf(i);
+    if (places == null) return (place: null, known: false);
+    final next = _toc.spines[i];
+    // No começo do arquivo, ou sem página ainda: a primeira do texto.
+    final node = places.first == 0
+        ? 0
+        : _nodeAfterPage(places, next, -1, pageOf) ?? places.first;
+    return (place: DocumentPosition(next, node, 0), known: true);
+  }
+
+  /// O nó do primeiro lugar depois de [node].
+  static int? _nodeAfter(Int32List places, int node) {
+    final count = places.length ~/ 2;
+    final k = _firstWhere(count, (k) => places[2 * k] > node);
+    return k < count ? places[2 * k] : null;
+  }
+
+  /// O nó do lugar de menor página depois de [last].
+  static int? _nodeAfterPage(
+    Int32List places,
+    int spine,
+    int last,
+    PageOfPlace pageOf,
+  ) {
+    final count = places.length ~/ 2;
+    int? page(int k) => pageOf(DocumentPosition(spine, places[2 * k], 0));
+    if (count > kScannedPlaces) {
+      final k = _firstWhere(count, (k) {
+        final p = page(k);
+        return p == null || p > last;
+      });
+      return k < count ? places[2 * k] : null;
+    }
+    int? node;
+    int? least;
+    for (var k = 0; k < count; k++) {
+      final p = page(k);
+      if (p == null || p <= last || least != null && p >= least) continue;
+      least = p;
+      node = places[2 * k];
+    }
+    return node;
   }
 
   /// O índice do último arquivo com entrada até [spine]; −1 sem nenhum.

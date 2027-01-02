@@ -3835,6 +3835,11 @@ final class ReaderSession {
         state = state.copyWith(chapter: _shownChapter(visible, spine));
       }
     }
+    // As faixas antigas não têm lugar no índice novo: se o leitor rola até
+    // outro capítulo na espera, a contagem não se sabe.
+    if (stale && !_sameCount(state.chapter, _state.chapter)) {
+      state = state.copyWith(clearPagesLeftInChapter: true);
+    }
     if (_empty && _status is ReaderReady) {
       return state.copyWith(
         clearPage: true,
@@ -3854,14 +3859,60 @@ final class ReaderSession {
               (_topUnknown ? current : last).local
         : null;
     _atFileEnd = leftInFile == 0;
+    final left = _pagesLeft(visible, _topUnknown ? current : last);
     return state.copyWith(
       // Número exibido: base 1 ("página X de Y").
       page: _paginator.estimatedPageNumberOf(n) + 1,
       isFirstPage: _move(current, -1).$1 == _Move.edge,
       isLastPage: !_topUnknown && _move(last, 1).$1 == _Move.edge,
-      pagesLeftInChapter: leftInFile,
-      clearPagesLeftInChapter: leftInFile == null,
+      pagesLeftInChapter: left,
+      clearPagesLeftInChapter: left == null,
     );
+  }
+
+  /// [a] e [b] são o mesmo capítulo para a contagem: a mesma entrada ou, num
+  /// livro sem sumário, o mesmo arquivo.
+  bool _sameCount(ReaderChapter? a, ReaderChapter? b) => tocTable.isEmpty
+      ? a?.spineIndex == b?.spineIndex
+      : identical(a?.tocEntry, b?.tocEntry);
+
+  /// As páginas entre a vista, que começa em [visible] e acaba em [last], e a
+  /// página em que começa a próxima entrada do sumário: 0 se é a página
+  /// seguinte, ou se a entrada já está na tela (rolagem). Sem próxima, até o
+  /// fim do livro; num livro sem sumário, até o fim do arquivo. `null` enquanto
+  /// alguma parcela não se sabe.
+  int? _pagesLeft(DocumentPosition visible, PageKey last) {
+    final index = _paginator.index;
+    // Páginas de um arquivo depois de [last], e o arquivo todo.
+    int? rest(int spine) => index.isComplete(spine)
+        ? index.pageCountOf(spine) - (spine == last.spine ? last.local + 1 : 0)
+        : null;
+    if (tocTable.isEmpty) {
+      // Na rolagem, o arquivo do topo pode já ter acabado na tela.
+      return visible.spineIndex < last.spine ? 0 : rest(last.spine);
+    }
+    final (:place, :known) = tocTable.nextStart(
+      last.spine,
+      last.local,
+      _localPageOf,
+      after: _paginator.config.mode == ReadingMode.scroll ? visible : null,
+    );
+    if (!known) return null;
+    final end = place?.spineIndex ?? _paginator.chapterCount;
+    var left = 0;
+    // No começo do arquivo, ele não precisa estar paginado.
+    if (place != null && place.node > 0) {
+      if (!index.isComplete(end)) return null;
+      left = index.localPageOf(end, place);
+    }
+    if (end < last.spine) return 0;
+    if (end == last.spine) return math.max(0, left - last.local - 1);
+    for (var spine = last.spine; spine < end; spine++) {
+      final pages = rest(spine);
+      if (pages == null) return null;
+      left += pages;
+    }
+    return left;
   }
 
   /// O capítulo da vista na tela, que começa em [visible], no arquivo

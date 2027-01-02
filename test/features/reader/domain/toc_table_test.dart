@@ -198,4 +198,91 @@ void main() {
       expect(starting(pages, 500, 600), isNull);
     });
   });
+
+  group('nextStart', () {
+    /// A consulta num arquivo só, com a página de cada lugar (o nó é o índice).
+    ({int? node, bool known}) next(List<int?> pages, int last, {int? after}) {
+      final t = _table([
+        for (var i = 0; i < pages.length; i++) _p('$i', 0, 'x'),
+      ])..put(_at(0, [for (var i = 0; i < pages.length; i++) i]));
+      final r = t.nextStart(
+        0,
+        last,
+        (p) => pages[p.node],
+        after: after == null ? null : DocumentPosition(0, after, 3),
+      );
+      return (node: r.place?.node, known: r.known);
+    }
+
+    test('a da menor página depois da vista; as que já começaram, não', () {
+      expect(next([0, 0, 2, 5], 0), (node: 2, known: true));
+      expect(next([0, 0, 2, 5], 2), (node: 3, known: true));
+      expect(next([0, 0, 2, 5], 5), (node: null, known: true));
+      // Células lado a lado: a menor não é a primeira do texto.
+      expect(next([0, 3, 0, 1], 0), (node: 3, known: true));
+      expect(next([0, null, 2], 0), (node: 2, known: true));
+    });
+
+    test('na rolagem, a primeira do texto depois da posição', () {
+      expect(next([0, 3, 0, 1], 0, after: 0), (node: 1, known: true));
+      expect(next([0, 3, 0, 1], 0, after: 2), (node: 3, known: true));
+      expect(next([0, 3, 0, 1], 0, after: 3), (node: null, known: true));
+    });
+
+    test('noutro arquivo: a da menor página dele; no começo, sem olhar '
+        'páginas', () {
+      final t = _table([
+        _p('0', 0),
+        _p('1', 2, 'a'),
+        _p('2', 2, 'b'),
+        _p('3', 4),
+      ])..put(_at(2, [5, 9], first: 1));
+      final at = DocumentPosition(2, 9, 0);
+      expect(t.nextStart(0, 3, (p) => p.node == 9 ? 0 : 3).place, at);
+      // Sem página ainda, a primeira do texto.
+      expect(
+        t.nextStart(1, 7, (_) => null).place,
+        const DocumentPosition(2, 5, 0),
+      );
+      expect(t.nextStart(3, 0, (_) => fail('olhou uma página')), (
+        place: const DocumentPosition(4, 0, 0),
+        known: true,
+      ));
+      expect(t.nextStart(5, 0, (_) => 0), (place: null, known: true));
+    });
+
+    test('arquivo por ler com âncora: desconhecida, até finish()', () {
+      final t = _table([_p('0', 0), _p('1', 1, 'a'), _p('2', 3)]);
+      expect(t.nextStart(0, 0, (_) => 0), (place: null, known: false));
+      expect(t.nextStart(1, 0, (_) => 0), (place: null, known: false));
+      expect(t.nextStart(2, 0, (_) => 0).known, isTrue);
+      t.finish();
+      expect(t.nextStart(0, 0, (_) => 0), (
+        place: const DocumentPosition(1, 0, 0),
+        known: true,
+      ));
+    });
+
+    test('100 mil lugares: no máximo 40 consultas, nesta página ou no arquivo '
+        'seguinte', () {
+      const n = 100000;
+      final t = _table([
+        for (var i = 0; i < n; i++) _p('$i', 0, 'x'),
+        for (var i = 0; i < n; i++) _p('$i', 1, 'x'),
+      ]);
+      final nodes = [for (var i = 0; i < n; i++) i + 1];
+      t
+        ..put(_at(0, nodes))
+        ..put(_at(1, nodes, first: n));
+      for (final last in [-1, 4, 5, 6]) {
+        var calls = 0;
+        final r = t.nextStart(0, last, (p) {
+          calls++;
+          return 5;
+        });
+        expect(calls, lessThanOrEqualTo(40));
+        expect(r.place, DocumentPosition(last < 5 ? 0 : 1, 1, 0));
+      }
+    });
+  });
 }
