@@ -15,6 +15,7 @@
 * Fixed a tap on the number that opens a note, in books where that number leads back to the one in the text, being reported as a note (`NoteTapped`) whose content was the paragraph of the text. It is now an `InternalLinkTapped` to the place in the text, like other links back. When it is not clear which of the two is the note, both numbers still emit `NoteTapped`. A number that opens a paragraph of the text, with text after it, and leads to a note whose own number comes after some text is taken for the number of a note, and now emits `InternalLinkTapped` too.
 * Fixed a crafted chapter with thousands of unterminated `<!ENTITY` declarations taking time that grew with the square of their number, which could keep it from opening. The time is now proportional to the size of the file.
 * Fixed the chapter name staying the same through a whole file in books that put several chapters in one file, as most Project Gutenberg books do. `ReaderState.chapter`, `chapterOf` and search results now give the table-of-contents entry of the place: in paged modes, the first one that starts on the page, or else the last one passed; in scroll mode, the last one that reached the top of the screen. After `goToTocEntry` it is the entry asked for, until the reader moves. A file with no entry keeps the previous one.
+* Fixed the text jumping and the selection growing when the app changes from pages to scroll mode while a selection handle is held still at the left or right edge of the screen.
 
 ### Changed
 
