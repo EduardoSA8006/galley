@@ -41,6 +41,8 @@ import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/activation/reader_image.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart'
+    show normalizeAlignment;
 import 'package:galley/src/features/reader/domain/spine_titles.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -467,20 +469,34 @@ class GalleyController extends ChangeNotifier
   /// Opens [book] at position [at] (as saved with `DocumentPosition.toJson`),
   /// or at the start.
   ///
+  /// In [ReadingMode.scroll], [alignment] is where the line of [at] lands, by
+  /// the rules of [goTo]: pass the `ReaderState.resumeAlignment` saved with the
+  /// position to get the line back at the same height. Without it the line
+  /// lands at the top. It is ignored without [at], and when the book no longer
+  /// has that position: the reader then opens at the start of the chapter.
+  ///
   /// Discards the previous book; [book] stays the app's and is not closed
   /// here. The future completes when the reader is ready or has failed, or
   /// right away if the reader area has no size yet (the opening then
   /// continues once the `GalleyReader` reports it). Failures never throw from
   /// here: they arrive only through `ReaderFailed` in [value].
-  Future<void> open(EpubBook book, {DocumentPosition? at}) {
+  Future<void> open(
+    EpubBook book, {
+    DocumentPosition? at,
+    double alignment = 0,
+  }) {
     if (_disposed) return Future.value();
     _closeBook();
     final token = ++_token;
     _navigation++;
     final hrefs = [for (final s in book.spine.items) s.item.path];
     final DocumentPosition anchor;
+    var height = 0.0;
     if (at != null) {
-      anchor = resolveSavedPosition(at, hrefs, sink: _sink).position;
+      final saved = resolveSavedPosition(at, hrefs, sink: _sink);
+      anchor = saved.position;
+      // Noutro lugar do livro, a altura era a da linha que não existe mais.
+      if (saved.exact) height = normalizeAlignment(alignment);
     } else {
       anchor = DocumentPosition(0, 0, 0, href: hrefs.firstOrNull);
     }
@@ -495,7 +511,7 @@ class GalleyController extends ChangeNotifier
         position: hrefs.isEmpty ? null : anchor,
       ),
     );
-    unawaited(_start(token, book, anchor, origin));
+    unawaited(_start(token, book, anchor, origin, height));
     return opening.future;
   }
 
@@ -504,6 +520,7 @@ class GalleyController extends ChangeNotifier
     EpubBook book,
     DocumentPosition anchor,
     PageChangeOrigin origin,
+    double alignment,
   ) async {
     // Os desta abertura (um `open` seguinte cria outros).
     final created = _sessionCreated;
@@ -546,7 +563,7 @@ class GalleyController extends ChangeNotifier
       final b = _book!;
       // Os ouvintes do estado podem fechar o livro já na primeira
       // publicação.
-      b.session.start(anchor, origin: origin);
+      b.session.start(anchor, origin: origin, alignment: alignment);
       if (created != null && !created.isCompleted) created.complete();
       if (_stale(token)) return;
       unawaited(b.estimate.start().catchError((Object _) {}));
@@ -1598,8 +1615,9 @@ class GalleyController extends ChangeNotifier
   /// `ReaderState.resumePosition` is then [position], and
   /// `ReaderState.position` the top of the screen. The line keeps its height
   /// when the text is laid out again (a new font size, a rotation) until the
-  /// reader moves, but the height is not saved: opening the book at
-  /// `resumePosition` puts the line at the top.
+  /// reader moves. `ReaderState.resumeAlignment` is the [alignment] to save
+  /// with `resumePosition`: pass both to [open] to get the line back at the
+  /// same height. A [position] that the book no longer has lands at the top.
   ///
   /// In [ReadingMode.scroll], [goTo], [next], [previous], [goToSpine],
   /// [goToTocEntry] and [showSearchHit] stop a fling in progress. A finger
@@ -1612,7 +1630,7 @@ class GalleyController extends ChangeNotifier
       await b.session.request(
         resolved.position,
         PageChangeOrigin.program,
-        alignment: alignment,
+        alignment: resolved.exact ? alignment : 0,
       );
     });
   }

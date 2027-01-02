@@ -2,6 +2,7 @@
 // `open(alignment:)` a repõe ao reabrir. Medidor e relógio falsos; todo caso de
 // "nada muda" tem um controle no mesmo arquivo.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -217,6 +218,399 @@ void main() {
       unawaited(r.c.next());
       await r.settle();
       expect(r.state.resumeAlignment, 0);
+      await r.close();
+    });
+  });
+
+  group('open com alignment', () {
+    /// Abre [book] e assenta.
+    Future<_Rig> reopened(
+      WidgetTester tester,
+      EpubBook book, {
+      DocumentPosition? at = _target,
+      double? alignment,
+      ReadingMode mode = ReadingMode.scroll,
+    }) async {
+      final r = _Rig(tester, mode: mode);
+      await r.show();
+      // Sem o parâmetro, a chamada é a de quem não o conhece.
+      unawaited(
+        alignment == null
+            ? r.c.open(book, at: at)
+            : r.c.open(book, at: at, alignment: alignment),
+      );
+      await r.ready();
+      return r;
+    }
+
+    testWidgets('a linha pousa onde o goTo a põe', (tester) async {
+      final book = await _book(tester);
+      for (final a in [0.0, _third, 0.5, 1.0]) {
+        final jumped = await reopened(tester, book, at: null);
+        await jumped.aim(_target, a);
+        final top = jumped.line(_target).top;
+        await jumped.close();
+
+        final r = await reopened(tester, book, alignment: a);
+        expect(r.line(_target).top, closeTo(top, 1), reason: '$a');
+        r.expectAt(_target, a);
+        expect(r.state.resumePosition, _target);
+        expect(r.state.resumeAlignment, a);
+        // A abertura não é um movimento.
+        expect(r.h.settles, isEmpty);
+        expect(r.h.pageChanges.single.origin, PageChangeOrigin.restore);
+        await r.close();
+      }
+    });
+
+    testWidgets('fechar e reabrir com os dois valores do estado; só com a '
+        'posição, no topo', (tester) async {
+      final book = await _book(tester);
+      final first = await reopened(tester, book, at: null);
+      await first.aim(_target, _third);
+      final top = first.line(_target).top;
+      final saved = jsonEncode(first.state.resumePosition!.toJson());
+      final alignment = first.state.resumeAlignment;
+      await first.close();
+
+      final at = DocumentPosition.fromJson(jsonDecode(saved));
+      final r = await reopened(tester, book, at: at, alignment: alignment);
+      expect(r.line(_target).top, closeTo(top, 1));
+      expect(jsonEncode(r.state.resumePosition!.toJson()), saved);
+      await r.close();
+
+      final old = await reopened(tester, book, at: at);
+      old.expectAt(_target, 0);
+      expect(old.state.resumeAlignment, 0);
+      // O JSON é o mesmo com e sem a altura.
+      expect(jsonEncode(old.state.resumePosition!.toJson()), saved);
+      await old.close();
+    });
+
+    testWidgets('fora de 0 a 1, limitado; NaN vale 0', (tester) async {
+      final book = await _book(tester);
+      for (final (asked, got) in [
+        (-1.0, 0.0),
+        (2.0, 1.0),
+        (double.nan, 0.0),
+        (double.infinity, 1.0),
+        (double.negativeInfinity, 0.0),
+      ]) {
+        final r = await reopened(tester, book, alignment: asked);
+        expect(r.state.resumeAlignment, got, reason: '$asked');
+        r.expectAt(_target, got);
+        await r.close();
+      }
+    });
+
+    testWidgets('antes do primeiro texto, o estado traz o que entrou', (
+      tester,
+    ) async {
+      final r = _Rig(tester);
+      await r.show();
+      unawaited(r.c.open(await _book(tester), at: _target, alignment: _third));
+      await r.started();
+      expect(r.state.resumePosition, _target);
+      expect(r.state.resumeAlignment, _third);
+      for (final s in r.h.states.where((s) => s.resumePosition != null)) {
+        expect(s.resumeAlignment, _third);
+      }
+      await r.close();
+    });
+
+    testWidgets('sem at, é ignorado', (tester) async {
+      final r = await reopened(
+        tester,
+        await _book(tester),
+        at: null,
+        alignment: _third,
+      );
+      expect(r.scroll.pixels, 0);
+      expect(r.state.resumeAlignment, 0);
+      await r.close();
+    });
+
+    testWidgets('a posição não existe mais: o começo do capítulo no topo', (
+      tester,
+    ) async {
+      // O começo do capítulo mostra a margem de cima; com a altura antiga, a
+      // primeira linha subiria por cima dela.
+      final book = await _book(
+        tester,
+        body: (_) => '<p style="margin-top: 400px">${wordsForLines(100)}</p>',
+      );
+      final plain = await reopened(
+        tester,
+        book,
+        at: const DocumentPosition(1, 0, 0),
+      );
+      final pixels = plain.scroll.pixels;
+      final begin = plain.state.resumePosition;
+      await plain.close();
+      for (final at in [
+        const DocumentPosition(1, 999999, 0),
+        const DocumentPosition(1, 8, 40, href: 'sumiu.xhtml'),
+        const DocumentPosition(1, -1, 0),
+      ]) {
+        final r = await reopened(tester, book, at: at, alignment: _third);
+        expect(r.state.resumeAlignment, 0, reason: '$at');
+        expect(r.state.resumePosition, begin, reason: '$at');
+        expect(r.scroll.pixels, closeTo(pixels, 1), reason: '$at');
+        await r.close();
+      }
+      // Controle: a mesma linha, quando existe, guarda a altura.
+      final kept = await reopened(
+        tester,
+        book,
+        at: const DocumentPosition(1, 0, 0),
+        alignment: _third,
+      );
+      expect(kept.state.resumeAlignment, _third);
+      expect(kept.scroll.pixels, greaterThan(pixels + 100));
+      await kept.close();
+    });
+
+    testWidgets('goTo para uma posição que não existe: no topo', (
+      tester,
+    ) async {
+      final r = await reopened(tester, await _book(tester), at: null);
+      for (final p in [
+        const DocumentPosition(1, 999999, 0),
+        const DocumentPosition(1, 8, 40, href: 'sumiu.xhtml'),
+      ]) {
+        await r.aim(_target, _third);
+        expect(r.state.resumeAlignment, _third);
+        await r.aim(p, _third);
+        expect(r.state.resumePosition!.spineIndex, 1, reason: '$p');
+        expect(r.state.resumeAlignment, 0, reason: '$p');
+      }
+      await r.close();
+    });
+
+    testWidgets('em páginas, a mesma página; a altura vale ao trocar para a '
+        'rolagem', (tester) async {
+      final book = await _book(tester);
+      final plain = await reopened(tester, book, mode: ReadingMode.singlePage);
+      final state = plain.state;
+      final line = plain.line(_target);
+      await plain.close();
+      final r = await reopened(
+        tester,
+        book,
+        mode: ReadingMode.singlePage,
+        alignment: _third,
+      );
+      expect(r.state, state.copyWith(resumeAlignment: _third));
+      expect(r.line(_target), line);
+
+      r.c.layout = _layout();
+      await r.settle();
+      r.expectAt(_target, _third);
+      await r.close();
+    });
+
+    testWidgets('em páginas, virar zera: a rolagem começa no topo', (
+      tester,
+    ) async {
+      final r = await reopened(
+        tester,
+        await _book(tester),
+        mode: ReadingMode.singlePage,
+        alignment: _third,
+      );
+      unawaited(r.c.next());
+      await r.settle();
+      expect(r.state.resumeAlignment, 0);
+      r.c.layout = _layout();
+      await r.settle();
+      r.expectAt(r.state.resumePosition!, 0);
+      await r.close();
+    });
+
+    testWidgets('letra, modo e tela trocados antes do primeiro texto', (
+      tester,
+    ) async {
+      final book = await _book(tester);
+      for (final change in ['letra', 'modo', 'tela']) {
+        final r = _Rig(
+          tester,
+          mode: change == 'modo' ? ReadingMode.singlePage : ReadingMode.scroll,
+        );
+        await r.show();
+        unawaited(r.c.open(book, at: _target, alignment: _third));
+        await r.started();
+        var height = _short;
+        switch (change) {
+          case 'letra':
+            r.c.preferences = const ReaderPreferences(
+              fontSize: Preference(1.3),
+            );
+          case 'modo':
+            r.c.layout = _layout();
+          case _:
+            await r.show(height = _tall);
+        }
+        await r.ready();
+        r.expectAt(_target, _third, height: height);
+        expect(r.state.resumePosition, _target, reason: change);
+        expect(r.state.resumeAlignment, _third, reason: change);
+        await r.close();
+      }
+    });
+
+    testWidgets('girar e trocar a letra depois de abrir, antes de rolar', (
+      tester,
+    ) async {
+      final r = await reopened(tester, await _book(tester), alignment: _third);
+      for (final height in [_tall, _short]) {
+        await r.show(height);
+        await r.settle();
+        r.expectAt(_target, _third, height: height);
+      }
+      for (final scale in [1.3, 1.0]) {
+        r.c.preferences = ReaderPreferences(fontSize: Preference(scale));
+        await r.settle();
+        r.expectAt(_target, _third);
+      }
+      expect(r.state.resumeAlignment, _third);
+      await r.drag([-40]);
+      expect(r.state.resumeAlignment, 0);
+      await r.close();
+    });
+
+    testWidgets('a área do leitor chega depois do open', (tester) async {
+      final r = _Rig(tester);
+      final book = await _book(tester);
+      await r.c.open(book, at: _target, alignment: _third);
+      expect(r.state.status, isA<ReaderOpening>());
+      await r.show();
+      await r.ready();
+      r.expectAt(_target, _third);
+      await r.close();
+    });
+
+    testWidgets('fim do livro: a altura que dá, e o valor pedido', (
+      tester,
+    ) async {
+      final book = await _book(tester);
+      const last = DocumentPosition(2, 8, 4905);
+      for (final a in [0.0, _third]) {
+        final jumped = await reopened(tester, book, at: null);
+        await jumped.aim(last, a);
+        final top = jumped.line(last).top;
+        await jumped.close();
+        final r = await reopened(tester, book, at: last, alignment: a);
+        expect(
+          r.scroll.pixels,
+          closeTo(r.scroll.maxScrollExtent, 0.5),
+          reason: '$a',
+        );
+        expect(r.line(last).top, closeTo(top, 1), reason: '$a');
+        expect(r.state.resumePosition, last);
+        expect(r.state.resumeAlignment, a);
+        await r.close();
+      }
+    });
+
+    testWidgets('livro menor que a tela: nada rola', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: kRigCss,
+          body: (_) => '<p>${wordsForLines(3)}</p>',
+        ),
+      ))!;
+      const at = DocumentPosition(0, 8, 50);
+      final plain = await reopened(tester, book, at: at);
+      final top = plain.line(at).top;
+      await plain.close();
+      final r = await reopened(tester, book, at: at, alignment: 1);
+      expect(r.scroll.pixels, 0);
+      expect(r.line(at).top, closeTo(top, 0.5));
+      expect(r.state.resumePosition, at);
+      expect(r.state.resumeAlignment, 1);
+      await r.close();
+    });
+
+    testWidgets('livro sem conteúdo visível: 0', (tester) async {
+      final r = await reopened(
+        tester,
+        await _book(tester, body: (_) => '<p hidden="">x</p>'),
+        at: const DocumentPosition(1, 0, 0),
+        alignment: _third,
+      );
+      expect(r.state.page, isNull);
+      expect(r.state.resumeAlignment, 0);
+      await r.close();
+    });
+
+    testWidgets('arrastar antes do texto não muda o pouso', (tester) async {
+      final r = _Rig(tester);
+      await r.show();
+      unawaited(r.c.open(await _book(tester), at: _target, alignment: _third));
+      await r.started();
+      final g = await tester.startGesture(const Offset(200, 300));
+      await g.moveBy(const Offset(0, -20));
+      await g.moveBy(const Offset(0, -80));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(r.state.status, isA<ReaderOpening>(), reason: 'o cenário');
+      expect(r.state.resumeAlignment, _third);
+      await g.up();
+      await r.ready();
+      r.expectAt(_target, _third);
+      expect(r.state.resumeAlignment, _third);
+      await r.close();
+    });
+
+    testWidgets('dedo na tela quando o texto chega: o estado diz a verdade', (
+      tester,
+    ) async {
+      final r = _Rig(tester);
+      await r.show();
+      unawaited(r.c.open(await _book(tester), at: _target, alignment: _third));
+      await r.started();
+      final g = await tester.startGesture(const Offset(200, 300));
+      await g.moveBy(const Offset(0, -20));
+      for (var i = 0; i < 5000 && r.state.status is! ReaderReady; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+        await r.h.driver.pump();
+      }
+      await g.moveBy(const Offset(0, -60));
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.moveBy(Offset.zero);
+      await g.up();
+      await r.settle();
+      if (r.state.resumeAlignment == 0) {
+        r.expectAt(r.state.resumePosition!, 0);
+      } else {
+        r.expectAt(_target, _third);
+      }
+      await r.close();
+    });
+
+    testWidgets('goTo durante a abertura: vale o dele', (tester) async {
+      final r = _Rig(tester);
+      await r.show();
+      unawaited(r.c.open(await _book(tester), at: _target, alignment: _third));
+      await r.started();
+      const other = DocumentPosition(1, 8, 1800);
+      unawaited(r.c.goTo(other));
+      await r.ready();
+      expect(r.state.resumePosition, other);
+      expect(r.state.resumeAlignment, 0);
+      r.expectAt(other, 0);
+      await r.close();
+    });
+
+    testWidgets('abrir outro livro não herda a altura', (tester) async {
+      final r = await reopened(tester, await _book(tester), alignment: _third);
+      final other = await _book(tester);
+      r.h.states.clear();
+      unawaited(r.c.open(other, at: _target));
+      expect(r.state.resumeAlignment, 0);
+      await r.ready();
+      expect(r.h.states.map((s) => s.resumeAlignment), everyElement(0));
+      r.expectAt(_target, 0);
       await r.close();
     });
   });
