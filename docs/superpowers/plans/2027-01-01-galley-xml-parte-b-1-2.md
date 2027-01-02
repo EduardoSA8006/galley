@@ -40,9 +40,10 @@ Entradas que nenhum caso da coleção cobre; cada uma tem teste na tarefa indica
 
 | PR | Branch | Tarefas | Arquivos de `lib/` |
 |---|---|---|---|
-| 1 | `test/xml-colecao` | 1–2 | nenhum |
-| 2 | `perf/xml-capitulos` | 3–8 | `core/xml/{xml_tokenizer,linear_html5_entities}.dart`, `core/xml/html5_entity_table.dart` (novo), `core/licenses/third_party_notices.dart`, `document/data/{event_adapter,recovery,parse_document}.dart` |
+| 1 | `test/xml-capitulos` | 1–2 | nenhum |
+| 2 | `feat/xml-capitulos` | 3–8 | `core/xml/{xml_tokenizer,linear_html5_entities}.dart`, `core/xml/html5_entity_table.dart` (novo), `core/licenses/third_party_notices.dart`, `document/data/{event_adapter,recovery,parse_document}.dart` |
 
+- **O PR 2 só passa com o diferencial E os testes antigos verdes, sem mudar expectativa** (fora a de `internal_error_test.dart`, Task 6). Um não cobre o outro: o montador, a decodificação e o `head` são compartilhados pelas duas leituras, e defeito neles só aparece nos testes antigos.
 - O PR 2 começa sobre o 1. Cada um deixa a `main` verde e publicável.
 - Modelos: implementação `opus` nas Tasks 3, 5 e 6; `sonnet` nas demais. Revisão `opus`; na Task 7, `sonnet`. Revisão final de cada PR: `opus`.
 
@@ -327,10 +328,13 @@ const orderCases = [
 
 **Interfaces — Produces:** nenhuma pública; `@internal int get debugMarks` (posições guardadas), ao lado de `debugSteps`.
 
-**Desenho** (provado em sonda: 400 mil doctypes sorteados, mesmos tokens e erros):
-- Os dois viram `Map<int, int>` vazios, e só **uma posição a cada 64 unidades de trabalho** é guardada, não cada uma.
-- Continua linear: dois percursos que chegam à mesma posição andam juntos dali em diante. O segundo acha uma posição guardada em no máximo 64 unidades.
+**Desenho** (medido pelo revisor do PR 1: 0 diferenças em 200 mil doctypes sorteados):
+- **Falha:** um bit por posição que falhou, nas duas tabelas. O percurso que não acha o fim marca **todas** as posições por onde passou, andando de novo sobre elas: nenhuma é percorrida outra vez, e a marca custa 1/32 da lista de hoje.
+- **Sucesso:** `Map<int, int>` esparso, com uma posição a cada 64 unidades de trabalho. Só o sucesso precisa guardar o fim.
+- Continua linear: dois percursos que chegam à mesma posição andam juntos dali em diante. O segundo para na primeira posição que falhou ou, no sucesso, acha uma guardada em no máximo 64 unidades.
 - "Trabalho" é o que o passo examinou, não a distância: cada passo informa em `_cost` o nome lido, os espaços, a busca da aspa e o percurso da declaração de dentro. Sem isso, muitos doctypes antes de um `<?aaaa…` longo releriam o nome inteiro cada um.
+- A versão anterior deste plano guardava também a falha a cada 64 passos. Era linear, mas relia até 64 unidades por declaração: no pior caso medido, 12,4 s contra 2,8 s desta, que gasta até 4 MiB a mais.
+- Conferir os tetos de `debugSteps` e `debugMarks` do Step 1 com este desenho: a segunda passada da falha entra em `debugSteps`, e os bits não entram em `debugMarks`.
 
 - [ ] **Step 1: escrever o teste.** Mesmos tokens, posições e erros que a cópia congelada em 20.000 sequências das peças `<!DOCTYPE x [`, `<!DOCTYPE x SYSTEM "a" [`, `]>`, `]`, `>`, `<!ENTITY a "`, `<!ENTITY`, `<!ELEMENT`, `"`, `'`, `<!--`, `-->`, `<?a `, `<?`, `?>`, `x`, ` `, `<a>`, `<` e um `y` repetido 80 vezes; 1 em cada 20 com até 200 peças. E trabalho e memória, com n = 4.000 e 64.000:
 
@@ -351,15 +355,16 @@ final hostile = <String, String Function(int)>{
 // para cada um: debugSteps <= 12 * tamanho e debugMarks <= tamanho ~/ 10
 ```
 - [ ] **Step 2: rodar**; falha no `debugMarks`, que não existe. Com ele devolvendo o tamanho das listas de hoje, falha no teto.
-- [ ] **Step 3: implementar** `_memoized` com os mapas e o `_cost`. Rodar `test/core/xml` e `test/features/container/data/parsers`.
-- [ ] **Step 4: medir em AOT**, com um executável descartável, um processo por medida: 64 MB de `<!DOCTYPE html [xxx…` e de `<!DOCTYPE x [<!ENTITY<!ENTITY…`. Anotar no PR o RSS a mais e o tempo. Referência da sonda, só o tokenizador e com a máquina ocupada:
+- [ ] **Step 3: implementar** `_memoized` com os bits, o mapa e o `_cost`. Rodar `test/core/xml` e `test/features/container/data/parsers`.
+- [ ] **Step 4: medir em AOT**, com um executável descartável, um processo por medida: 64 MB de `<!DOCTYPE html [xxx…` e de `<!DOCTYPE x [<!ENTITY<!ENTITY…`. Anotar no PR o RSS a mais e o tempo. Referência da revisão do PR 1, só o tokenizador e com a máquina ocupada:
 
-| 64 MB | RSS hoje | RSS novo | tempo hoje | tempo novo |
-|---|---:|---:|---:|---:|
-| `xxx…` | +1.856 MiB | +34 MiB | 4,2 s | 1,6 s |
-| `<!ENTITY…` | +1.986 MiB | +139 MiB | 8,2 s | 32,5 s |
+| 64 MB | tokenizador de hoje | a cada 64 passos | bits e mapa |
+|---|---:|---:|---:|
+| `xxx…` | 1,5 s, +829 MiB | 0,8 s, +16 MiB | 0,8 s, +0 MiB |
+| `<!ENTITY…` | 3,0 s, +957 MiB | 12,4 s, +19 MiB | 2,8 s, +0 MiB |
+| doctypes e `<!ENTITY…` | 2,5 s, +1.094 MiB | 17,3 s, +16 MiB | 3,2 s, +4 MiB |
 
-  O segundo caso fica mais lento, mas linear. Medir os dois também no leitor de capítulos da `main` (o do `package:xml`): se o novo passar do dobro do tempo dele, trazer o número antes de seguir.
+  **O leitor de capítulos da `main` é quadrático em `<!ENTITY`**: 1,4 s com 20 KB, 6,4 s com 40 KB e 19,5 s com 80 KB (máquina ocupada). Comparar os dois leitores de capítulo em 20, 40 e 80 KB, não em 64 MB, onde o da `main` não termina. Com `xxx…` ele é linear (5,7 s em 64 MB), e ali o novo não pode passar do dobro. A Task 6 deixa um teste de regressão do caso quadrático, por trabalho contado e não por tempo.
 - [ ] **Step 5: commit.** `git commit -m "fix(xml): subconjunto do doctype sem lista por caractere"`
 
 ### Task 4: Testes que usam o mapeamento do pacote deixam de importá-lo de `lib/`
@@ -488,6 +493,7 @@ final class StartTag {
   - `parse_document.dart`: `_lineOf` some; usar `failure.line`.
   - Atualizar os comentários que citam o `package:xml` como leitor.
 - [ ] **Step 4: rodar** `test/features/document test/core/xml test/architecture test/features/container`. Inclui a coleção e o diferencial, que têm de passar **sem** mudar expectativa.
+- [ ] **Step 4b: regressão do caso quadrático.** Um capítulo com `<!DOCTYPE x [` e `<!ENTITY` repetido, em dois tamanhos: o trabalho contado cresce na proporção do tamanho. Apagar o item correspondente de `docs/PENDENCIAS.md` no mesmo commit.
 - [ ] **Step 5: diferencial grande e tempo**, na fila: `GALLEY_XML_FUZZ=2000` com `GALLEY_PUBLIC_CORPUS`, e `flutter test --tags timing test/features/document/data/recovery_linear_test.dart`. Referência da sonda: 0 diferenças em 7.814 documentos, 43.630 estragados e, com a regra de doctype corrigida, 600.000 sequências de marcações completas.
 - [ ] **Step 6: commit.** `git commit -m "perf(document): capítulos lidos pelo leitor de XML próprio"`
 

@@ -35,7 +35,7 @@ ImageSize? _frozenSvgSize(Uint8List bytes) {
 void _completeMarkup({required int seed, required int count}) {
   var strict = 0;
   for (final (i, xml) in completeMarkup(seed: seed, count: count).indexed) {
-    final bytes = utf8.encode(xml);
+    final bytes = markupBytes(xml);
     expectSameDocument(
       'completas $i',
       bytes,
@@ -84,6 +84,14 @@ void main() {
         path: 'x',
       ).diagnostics.where((e) => e.code == DiagnosticCodes.recovered);
       expect(recovered.map((e) => e.location), [?location]);
+    });
+  }
+
+  for (final (name, xml) in detailCases) {
+    test('detalhe: $name', () {
+      for (final t in [..._types, _svgType]) {
+        expectSameDocument(name, markupBytes(xml), mediaType: t);
+      }
     });
   }
 
