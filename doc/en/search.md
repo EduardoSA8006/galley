@@ -52,6 +52,8 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
+`hit.chapter` is the chapter of the start of the result, so two results in one file can have different ones. To group results by file, use `hit.spineIndex`.
+
 To show how far into the book a result is, use `controller.progressOf(hit.start)`: see [Chapter and progress of any position](reading-position.md#chapter-and-progress-of-any-position).
 
 If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker or of the reader reaches `onError`.

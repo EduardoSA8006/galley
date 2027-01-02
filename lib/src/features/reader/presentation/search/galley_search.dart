@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
@@ -142,8 +143,8 @@ final class SearchRun {
 GalleySearch failedSearch(Object error) => GalleySearch._(0).._failWith(error);
 
 /// Começa a busca de [query] com [options] em [source], cujo spine tem
-/// [chapterCount] itens; [chapterOf] dá o capítulo de cada resultado e
-/// [onHits] recebe os de cada capítulo (o destaque de `highlightAll`).
+/// [chapterCount] itens; [chapterOf] dá o capítulo do começo de cada resultado
+/// e [onHits] recebe os de cada capítulo (o destaque de `highlightAll`).
 ///
 /// Consulta vazia depois de [normalizeQuery] → [GalleySearch.done] com
 /// `total: 0`, sem ir ao worker.
@@ -153,7 +154,7 @@ SearchRun startSearch({
   required String query,
   required SearchOptions options,
   required int chapterCount,
-  required ReaderChapter Function(int spine) chapterOf,
+  required ReaderChapter Function(DocumentPosition position) chapterOf,
   void Function(List<SearchHit> hits)? onHits,
 }) {
   final search = GalleySearch._(chapterCount);
@@ -182,7 +183,7 @@ SearchRun startSearch({
         break;
       }
       search._found++;
-      final chapter = chapterOf(spine);
+      final chapter = chapterOf(m.start);
       final href = chapter.item.item.path;
       hits.add(
         SearchHit(

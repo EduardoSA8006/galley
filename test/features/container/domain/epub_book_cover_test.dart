@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/zip_archive.dart';
 
 import '../../../support/epub_builder.dart';
+import '../../../support/faulty_file.dart';
 import '../../../support/metadata_fixtures.dart';
 import '../../../support/recording_byte_source.dart';
 import '../../../support/zip_builder.dart';
@@ -194,6 +197,105 @@ void main() {
       final read = await entriesRead(epub, source);
       expect(read, containsAll(['OEBPS/Text/p1.xhtml', 'OEBPS/Text/p3.xhtml']));
       expect(read, isNot(contains('OEBPS/Text/p4.xhtml')));
+    });
+  });
+
+  group('arquivo que some ou disco que falha', () {
+    const failure = FileSystemException('disco removido');
+    late Directory dir;
+    late String path;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('galley_capa');
+      path = '${dir.path}/livro.epub';
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    Matcher unavailable() => throwsA(
+      isA<BookFileUnavailableException>()
+          .having((e) => e.path, 'path', path)
+          .having((e) => e.cause, 'cause', same(failure)),
+    );
+
+    /// Arquivo com [epub], em que só a leitura da entrada [name] falha.
+    Future<FaultyFile> failingEntry(Uint8List epub, String name) async {
+      File(path).writeAsBytesSync(epub);
+      final zip = await ZipArchive.open(MemoryByteSource(epub));
+      return FaultyFile(path)
+        ..readError = failure
+        ..failsAt = zip.entry(name)!.localHeaderOffset;
+    }
+
+    test('readCover: lança, e a capa vem quando o disco volta', () async {
+      File(path).writeAsBytesSync(shadowSlaveEpub());
+      final file = FaultyFile(path);
+      final book = await file.run(() => EpubBook.open(path));
+      addTearDown(book.close);
+      final before = book.diagnostics.length;
+      file.readError = failure;
+      for (var i = 0; i < 4; i++) {
+        await expectLater(book.readCover(), unavailable());
+      }
+      expect(book.diagnostics, hasLength(before));
+      file.readError = null;
+      expect((await book.readCover())?.mediaType, 'image/webp');
+    });
+
+    test('página da capa: open e readInfo lançam e fecham o arquivo', () async {
+      final file = await failingEntry(
+        coverPagesEpub(failing: 0),
+        'OEBPS/Text/p1.xhtml',
+      );
+      await expectLater(file.run(() => EpubBook.open(path)), unavailable());
+      for (final withCover in [false, true]) {
+        await expectLater(
+          file.run(() => EpubBook.readInfo(path, withCover: withCover)),
+          unavailable(),
+        );
+      }
+      expect(file.closes, 3);
+    });
+
+    test('imagem da capa: só quem lê a imagem lança', () async {
+      final file = await failingEntry(
+        coverPagesEpub(failing: 0),
+        'OEBPS/Images/c1.jpg',
+      );
+      await expectLater(
+        file.run(() => EpubBook.readInfo(path, withCover: true)),
+        unavailable(),
+      );
+      final info = await file.run(() => EpubBook.readInfo(path));
+      expect(info.cover?.path, 'OEBPS/Images/c1.jpg');
+      final book = await file.run(() => EpubBook.open(path));
+      addTearDown(book.close);
+      await expectLater(book.readCover(), unavailable());
+    });
+
+    test(
+      'arquivo cortado com o livro aberto segue como capa ilegível',
+      () async {
+        File(path).writeAsBytesSync(shadowSlaveEpub());
+        final book = await EpubBook.open(path);
+        addTearDown(book.close);
+        File(path).writeAsBytesSync(const []);
+        expect(await book.readCover(), isNull);
+        expect(_codes(book), contains(DiagnosticCodes.coverUnreadable));
+      },
+      skip: Platform.isWindows ? 'O Windows tranca o arquivo aberto' : null,
+    );
+
+    test('fechado durante a leitura que falha → BookClosedException', () async {
+      File(path).writeAsBytesSync(shadowSlaveEpub());
+      final file = FaultyFile(path);
+      final book = await file.run(() => EpubBook.open(path));
+      file.readError = failure;
+      final pending = expectLater(
+        book.readCover(),
+        throwsA(isA<BookClosedException>()),
+      );
+      await book.close();
+      await pending;
     });
   });
 

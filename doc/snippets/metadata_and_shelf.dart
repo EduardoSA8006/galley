@@ -20,15 +20,28 @@ String describe(EpubBook book) {
 
 // #docregion cover
 Future<Widget?> coverOf(EpubBook book) async {
-  final cover = await book.readCover();
-  if (cover == null || !cover.isRaster) return null;
-  return Image.memory(cover.bytes, fit: BoxFit.cover);
+  try {
+    final cover = await book.readCover();
+    if (cover == null || !cover.isRaster) return null;
+    return Image.memory(cover.bytes, fit: BoxFit.cover);
+  } on BookFileUnavailableException {
+    // The file could not be read now: do not save this as "no cover".
+    return null;
+  }
 }
 // #enddocregion cover
 
 // #docregion read-info
 Future<EpubInfo> scan(String path) {
-  return Isolate.run(() => EpubBook.readInfo(path, withCover: true));
+  return Isolate.run(() async {
+    try {
+      return await EpubBook.readInfo(path, withCover: true);
+    } on BookFileUnavailableException {
+      // The image could not be read: keep the metadata, look for it later.
+      // If the whole file cannot be read, this throws too.
+      return EpubBook.readInfo(path);
+    }
+  });
 }
 // #enddocregion read-info
 

@@ -697,6 +697,11 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    LayoutConfig targetConfig() {
+      final target = layoutConfigOf(_layout, _width, _height);
+      return hasUsableContentArea(target) ? target : paginator.config;
+    }
+
     if (source is SupervisedChapterSource) {
       b.lifecycle = _watchLifecycle(source);
     }
@@ -716,10 +721,7 @@ class GalleyController extends ChangeNotifier
       releaseEpoch: source is SupervisedChapterSource ? source.release : (_) {},
       colorGeneration: () => store.colorGeneration,
       config: () => _engine.shownLayoutConfig ?? paginator.config,
-      targetConfig: () {
-        final target = layoutConfigOf(_layout, _width, _height);
-        return hasUsableContentArea(target) ? target : paginator.config;
-      },
+      targetConfig: targetConfig,
       paginatorFor: (input, spine, fragmentConfig) => BookPaginator(
         chapterCount: 1,
         holdsWhole: true,
@@ -772,6 +774,7 @@ class GalleyController extends ChangeNotifier
         images: images,
         config: () => paginator.config,
         configOf: (g) => b.configs[g],
+        targetConfig: targetConfig,
         titleOf: (spine) => titles.putIfAbsent(
           spine,
           () => spineTitle(
@@ -980,8 +983,23 @@ class GalleyController extends ChangeNotifier
   double? progressOf(DocumentPosition position) =>
       _book?.session.progressOf(position);
 
-  /// The chapter of [position], with its table-of-contents entry (the same
-  /// form as [ReaderState.chapter]), without going there.
+  /// The chapter of the text at [position], without going there: its file, and
+  /// the last table-of-contents entry that starts at or before it.
+  ///
+  /// `chapterOf(value.position!)` can be the chapter before `value.chapter`,
+  /// which is the one that starts on the page on screen ([ReaderState.chapter]).
+  ///
+  /// [ReaderChapter.tocEntry] is `null` for a moment after opening in a file
+  /// whose entries have a fragment (`chapter.xhtml#part2`), until the worker has
+  /// read that file. This controller notifies its listeners when all files have
+  /// been read: ask again then. If the reader fails before that, it stays `null`
+  /// in the files not read.
+  ///
+  /// A file with no entry takes the last one of the closest earlier file that
+  /// has any. While that file has not been read, this is a guess, not `null`:
+  /// its last entry in the order of the table of contents, which is the wrong
+  /// one if that order is not the order of the text. It is corrected when the
+  /// file is read; if the reader fails before that, it stays.
   ///
   /// It does not depend on the layout: it answers as soon as the book is open.
   /// The `href` of the position wins over its index, as in [goTo]; without an
@@ -1558,7 +1576,7 @@ class GalleyController extends ChangeNotifier
       query: query,
       options: options,
       chapterCount: b.book.spine.items.length,
-      chapterOf: b.session.chapterOf,
+      chapterOf: b.session.chapterAtPosition,
       onHits: options.highlightAll
           ? (hits) => marks.addSearchHits([
               for (final h in hits) (start: h.start, end: h.end),
@@ -1657,7 +1675,11 @@ class GalleyController extends ChangeNotifier
 
   /// Goes to the table-of-contents [entry]: the item of its `path` and, if it
   /// has a `fragment`, the element with that `id` (when missing, the start
-  /// of the item).
+  /// of the item). Until the reader moves, [entry] is then the
+  /// [ReaderChapter.tocEntry] of [ReaderState.chapter], even when other entries
+  /// start on the same page. This is only for the entries of
+  /// `book.navigation.toc`: one from the page list or the landmarks, or made by
+  /// the app, navigates the same way, and the chapter is that of the place.
   ///
   /// An entry whose `path` is not in the spine does nothing. While the `id`
   /// is looked up in the worker, another navigation request supersedes this
@@ -1695,6 +1717,7 @@ class GalleyController extends ChangeNotifier
       await b.session.request(
         DocumentPosition(spine, node, 0),
         PageChangeOrigin.program,
+        tocEntry: entry,
       );
     });
   }

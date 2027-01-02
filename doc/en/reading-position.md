@@ -125,11 +125,14 @@ Widget bookmarkList(
 }
 ```
 
-Both return `null` instead of a guess:
+Both return `null` while there is no answer, except for the guess described in the third item:
 
 - `progressOf` is `null` until the page estimate of the whole book arrives, soon after opening. The controller notifies its listeners then, and again when the whole book is laid out (`layoutComplete`): ask again at both moments, as the snippet does. In between, `pageIsEstimate` is `true` and the value is an estimate, which can get more precise without a notification; a list on screen may be slightly behind until the layout completes.
-- `chapterOf` does not wait for the layout: it answers as soon as the book is open.
+- `chapterOf` does not wait for the layout: it answers as soon as the book is open. Its `tocEntry` can be `null` for a moment after that, in a file whose entries have a fragment (`chapter.xhtml#part2`) and that has not been read yet. The controller notifies its listeners when all files have been read. If the reader fails before that, it stays `null` in the files not read.
+- A file with no entry takes the last one of the closest earlier file that has any. While that file has not been read, `chapterOf` gives a guess, not `null`: its last entry in the order of the table of contents. If that order is not the order of the text, the name can be wrong until the file is read, or for good if the reader fails first. When the book opens in such a file, the same goes for `value.chapter`.
 - Both are `null` with no book open, while one is opening, and for a position that is not in the book. The `href` of the position wins over its index, as in `goTo`; an unknown `href` gives `null`, not the nearest chapter.
+
+`chapterOf` gives the chapter of the exact text at the position. For `value.position`, the top of the page, it can be the chapter before `value.chapter`, which is the one that starts on the page: see [The current chapter](reading.md#the-current-chapter).
 
 What to expect from the number:
 

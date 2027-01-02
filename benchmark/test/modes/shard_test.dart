@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:galley_benchmark/src/catalog.dart';
+import 'package:galley_benchmark/src/modes/ab.dart';
 import 'package:galley_benchmark/src/modes/orchestration.dart';
 import 'package:test/test.dart';
 
@@ -43,6 +45,71 @@ void main() {
     });
     test('fatia além da quantidade de ids fica vazia', () {
       expect(const Shard(3, 3).select(['a', 'b']), isEmpty);
+    });
+  });
+
+  group('Shard.select com custos', () {
+    test('o mais caro primeiro, sempre na fatia menos carregada', () {
+      const costs = ShardCosts({'e': 10, 'a': 4, 'b': 3}, fallback: 2);
+      const ids = ['e', 'a', 'd', 'b', 'c'];
+      // e=10 | a=4, b=3, c=2, d=2.
+      expect(const Shard(1, 2).select(ids, costs: costs), ['e']);
+      expect(const Shard(2, 2).select(ids, costs: costs), ['a', 'b', 'c', 'd']);
+    });
+
+    test('a ordem e a repetição dos ids não mudam a divisão', () {
+      const costs = ShardCosts({'b': 5}, fallback: 1);
+      for (var i = 1; i <= 3; i++) {
+        expect(
+          Shard(i, 3).select(['d', 'b', 'a', 'c', 'b'], costs: costs),
+          Shard(i, 3).select(['a', 'b', 'c', 'd'], costs: costs),
+        );
+      }
+    });
+  });
+
+  group('fatias do ab no catálogo de verdade', () {
+    final ids = [
+      for (final b in Catalog.all())
+        if (!b.id.startsWith('harness/')) b.id,
+    ];
+    int seconds(Iterable<String> ids) =>
+        ids.fold(0, (sum, id) => sum + abShardCosts.of(id));
+
+    // O catálogo, com casos novos (sem custo medido) e sem um dos medidos.
+    final catalogs = {
+      'de hoje': ids,
+      'com casos novos': [...ids, 'novo/a', 'layout/tables-many-2', 'zz/b'],
+      'sem um caso medido': [...ids]..remove('layout/tables-many'),
+    };
+    for (final MapEntry(key: name, value: catalog) in catalogs.entries) {
+      test('$name: cada caso roda exatamente uma vez, de 1 a 8 fatias', () {
+        for (var n = 1; n <= 8; n++) {
+          final all = [
+            for (var i = 1; i <= n; i++)
+              ...Shard(i, n).select(catalog, costs: abShardCosts),
+          ];
+          expect(all..sort(), [...catalog]..sort(), reason: '$n fatias');
+        }
+      });
+    }
+
+    test('com 4 fatias, a mais cara fica a menos de 10% da média', () {
+      final loads = [
+        for (var i = 1; i <= 4; i++)
+          seconds(Shard(i, 4).select(ids, costs: abShardCosts)),
+      ];
+      final mean = seconds(ids) / 4;
+      for (final load in loads) {
+        expect(load, lessThan(mean * 1.1), reason: '$loads');
+      }
+    });
+
+    test('todo custo medido é de um caso do catálogo', () {
+      expect(
+        abShardCosts.measured.keys.toSet().difference(ids.toSet()),
+        isEmpty,
+      );
     });
   });
 

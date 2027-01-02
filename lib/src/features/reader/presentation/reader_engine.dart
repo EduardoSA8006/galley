@@ -37,6 +37,7 @@ final class ReaderEngineParts {
     required this.paginator,
     this.scheduler,
     this.configOf,
+    this.targetConfig,
     this.titleOf,
     this.layoutChanges = const Stream.empty(),
   });
@@ -62,6 +63,9 @@ final class ReaderEngineParts {
   /// A configuração com que a geração de layout dada foi paginada (`null`
   /// se não é conhecida).
   final LayoutConfig? Function(int generation)? configOf;
+
+  /// Ver [ReaderEngine.targetLayoutConfig].
+  final LayoutConfig Function()? targetConfig;
 
   /// O título do item do spine dado pelo sumário (`null` sem entrada).
   final String? Function(int spine)? titleOf;
@@ -133,6 +137,13 @@ final class ReaderEngine extends ChangeNotifier {
 
   /// A configuração de layout atual do livro aberto.
   LayoutConfig? get layoutConfig => _parts?.config();
+
+  /// A configuração pedida pelo app e pelo tamanho da tela, que pode ainda não
+  /// ter chegado ao paginador ([layoutConfig]).
+  LayoutConfig? get targetLayoutConfig {
+    final parts = _parts;
+    return parts?.targetConfig?.call() ?? parts?.config();
+  }
 
   /// A configuração da vista **na tela**: a da geração da página mostrada.
   /// Numa troca de modo, tamanho ou margens, é a antiga até a página da

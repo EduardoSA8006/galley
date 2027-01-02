@@ -285,6 +285,46 @@ final class PageIndex {
   int localPageOf(int spine, DocumentPosition p) =>
       _localPageOf(spine, p.node, p.offset);
 
+  /// Entre alguns nós do capítulo [spine], o de menor página local depois de
+  /// [page] ([localPageOf] do começo dele); `null` sem nenhum. [firstIn] dá o
+  /// primeiro deles em `(after, upTo]`.
+  ///
+  /// Percorre as faixas, não os nós: no texto corrido há uma por página.
+  int? nodeAfterPage(
+    int spine,
+    int page,
+    int? Function(int after, int upTo) firstIn,
+  ) {
+    final runs = _runCounts[spine];
+    int? best;
+    int? node;
+    void look(int at, int after, int upTo) {
+      if (at <= page || best != null && at >= best! || upTo <= after) return;
+      final found = firstIn(after, upTo);
+      if (found == null) return;
+      best = at;
+      node = found;
+    }
+
+    // Antes do primeiro trecho mostrado: a página 0. Depois do último: a
+    // última. Uma faixa vale até o nó do fim dela.
+    var after = -1;
+    if (runs > 0) {
+      final head = _heads[2 * spine] - (_heads[2 * spine + 1] > 0 ? 0 : 1);
+      look(0, after, head);
+      after = math.max(after, head);
+      final nodes = _runNodes[spine]!;
+      final pages = _runPages[spine]!;
+      for (var k = 0; k < runs; k++) {
+        look(pages[k], after, nodes[k]);
+        after = math.max(after, nodes[k]);
+        if (best == page + 1) return node;
+      }
+    }
+    look(runs == 0 ? 0 : _counts[spine] - 1, after, 0x7fffffff);
+    return node;
+  }
+
   // ------------------------------------------------------------- escrita
 
   /// O capítulo [spine] começa (de novo) a paginar: as páginas dele somem.

@@ -37,13 +37,18 @@ O que o pacote pode repetir é lista, nunca `null`; o que é único pode ser `nu
 <!-- snippet: metadata_and_shelf.dart#cover -->
 ```dart
 Future<Widget?> coverOf(EpubBook book) async {
-  final cover = await book.readCover();
-  if (cover == null || !cover.isRaster) return null;
-  return Image.memory(cover.bytes, fit: BoxFit.cover);
+  try {
+    final cover = await book.readCover();
+    if (cover == null || !cover.isRaster) return null;
+    return Image.memory(cover.bytes, fit: BoxFit.cover);
+  } on BookFileUnavailableException {
+    // The file could not be read now: do not save this as "no cover".
+    return null;
+  }
 }
 ```
 
-Capa ausente ou quebrada dá `null` e um diagnóstico `cover.*`, nunca uma exceção (salvo `BookClosedException` depois do `close`). `mediaType` vem dos bytes, `width` e `height` do cabeçalho da imagem (`null` em SVG), e `isRaster` é `false` em SVG, que o `Image.memory` não desenha.
+Capa ausente ou quebrada dá `null` e um diagnóstico `cover.*`, nunca uma exceção. Só dois casos lançam: `BookClosedException` depois do `close` e `BookFileUnavailableException` quando o arquivo do livro não pode mais ser lido. O segundo não quer dizer que o livro não tem capa: não o grave como "sem capa" e tente de novo depois. Se continuar falhando com o livro aberto, abra o livro de novo: um arquivo num cartão de memória removido e recolocado costuma precisar disso. `mediaType` vem dos bytes, `width` e `height` do cabeçalho da imagem (`null` em SVG), e `isRaster` é `false` em SVG, que o `Image.memory` não desenha.
 
 ## Estante
 
@@ -52,13 +57,21 @@ Para listar muitos livros, `EpubBook.readInfo` lê só o que a estante precisa (
 <!-- snippet: metadata_and_shelf.dart#read-info -->
 ```dart
 Future<EpubInfo> scan(String path) {
-  return Isolate.run(() => EpubBook.readInfo(path, withCover: true));
+  return Isolate.run(() async {
+    try {
+      return await EpubBook.readInfo(path, withCover: true);
+    } on BookFileUnavailableException {
+      // The image could not be read: keep the metadata, look for it later.
+      // If the whole file cannot be read, this throws too.
+      return EpubBook.readInfo(path);
+    }
+  });
 }
 ```
 
 - Com `withCover: true`, `coverImage` traz os bytes da capa; sem ele, só a referência `cover`.
 - Um livro com DRM não lança: `drmProtected` é `true`, os metadados vêm e a capa não é lida.
-- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`. Uma `BookFileUnavailableException` quer dizer que o arquivo sumiu ou não pode ser lido, não que o livro é ruim (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
+- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`. Uma `BookFileUnavailableException` quer dizer que o arquivo sumiu ou não pode ser lido, não que o livro é ruim (veja [Diagnósticos e erros](diagnostics-and-errors.md)). Ela também é lançada quando os metadados foram lidos e só a capa não pôde ser. Para ficar com os metadados, capture-a e chame `readInfo(path)` sem `withCover`, como acima: o `coverImage` vem `null`, o que não quer dizer "sem capa". Isso não ajuda se o que falha é a página XHTML que leva à capa, porque o `readInfo(path)` também a lê.
 - `EpubBook.readInfoFromBytes` faz o mesmo para um livro já em memória.
 
 ## Salvar em JSON

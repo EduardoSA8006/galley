@@ -125,11 +125,14 @@ Widget bookmarkList(
 }
 ```
 
-Os dois devolvem `null` em vez de um palpite:
+Os dois devolvem `null` enquanto não há resposta, salvo no palpite descrito no terceiro item:
 
 - O `progressOf` é `null` até chegar a estimativa de páginas do livro todo, logo depois de abrir. O controller avisa os ouvintes nessa hora e de novo quando o livro todo está paginado (`layoutComplete`): refaça a consulta nos dois momentos, como no trecho. Entre um e outro, `pageIsEstimate` é `true` e o valor é uma estimativa, que pode ficar mais precisa sem aviso; uma lista na tela pode ficar um pouco atrasada até a paginação terminar.
-- O `chapterOf` não espera a paginação: responde assim que o livro abre.
+- O `chapterOf` não espera a paginação: responde assim que o livro abre. O `tocEntry` dele pode ser `null` por um momento depois disso, num arquivo cujas entradas têm fragmento (`capitulo.xhtml#parte2`) e que ainda não foi lido. O controller avisa os ouvintes quando todos os arquivos foram lidos. Se o leitor falhar antes disso, ele continua `null` nos arquivos não lidos.
+- Um arquivo sem entrada fica com a última do arquivo anterior mais próximo que tenha alguma. Enquanto esse arquivo não foi lido, o `chapterOf` dá um palpite, não `null`: a última entrada dele na ordem do sumário. Se essa ordem não for a do texto, o nome pode estar errado até o arquivo ser lido, ou de vez, se o leitor falhar antes. Quando o livro abre num arquivo desses, o mesmo vale para o `value.chapter`.
 - Os dois são `null` sem livro aberto, enquanto um livro abre e para uma posição que não é do livro. O `href` da posição vale mais que o índice, como no `goTo`; um `href` desconhecido dá `null`, não o capítulo mais próximo.
+
+O `chapterOf` dá o capítulo do texto exato da posição. Para `value.position`, o alto da página, ele pode ser o capítulo anterior ao `value.chapter`, que é o que começa na página: veja [O capítulo atual](reading.md#o-capítulo-atual).
 
 O que esperar do número:
 

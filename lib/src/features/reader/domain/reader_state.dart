@@ -150,8 +150,15 @@ final class ReaderChapter {
   /// The spine item.
   final SpineItem item;
 
-  /// The deepest table-of-contents entry with the item's `path`, or `null`
-  /// if there is none.
+  /// The table-of-contents entry the place belongs to: one of the instances in
+  /// `book.navigation.toc`. Or `null`: before the first entry of the book, in a
+  /// book without a table of contents, and while the place of the entries of
+  /// that file is not known yet: from `GalleyController.chapterOf`, and in
+  /// [ReaderState.chapter] while the book opens, before the first page.
+  ///
+  /// It changes inside a file with several entries, and a file with none keeps
+  /// the last entry of an earlier file, so its `path` can differ from that of
+  /// [item]. Compare [spineIndex] to know whether the file changed.
   final NavPoint? tocEntry;
 
   @override
@@ -188,8 +195,8 @@ final class ReaderChapter {
 ///   line of [resumePosition]. Save both together.
 /// - [page]: the page number to display, 1-based ("page X of Y");
 ///   [pageIsEstimate] is `!layoutComplete`.
-/// - [pagesLeftInChapter]: exact once the chapter is fully laid out;
-///   otherwise `null`.
+/// - [pagesLeftInChapter]: pages before the next table-of-contents entry;
+///   exact, or `null` while it is not known.
 /// - [progress]: from 0 to 1 across the book; an estimate while
 ///   [pageIsEstimate].
 @immutable
@@ -241,7 +248,16 @@ final class ReaderState {
   /// to `GalleyController.open` to get the line back at the same height.
   final double resumeAlignment;
 
-  /// The chapter of [position].
+  /// The chapter on screen.
+  ///
+  /// Its [ReaderChapter.tocEntry] is, in paged modes, the first entry that
+  /// starts on the page (or on either page of a spread) or, when none does, the
+  /// last one passed. In scroll mode it is the last one that reached the top of
+  /// the screen. After `GalleyController.goToTocEntry` it is the entry asked
+  /// for, until the reader moves.
+  ///
+  /// `GalleyController.chapterOf(position!)` is the chapter of the exact text at
+  /// the top: the previous one when a chapter starts further down the page.
   final ReaderChapter? chapter;
 
   /// The 1-based number of the page on screen, for display; `null` when
@@ -267,8 +283,23 @@ final class ReaderState {
   /// until the estimate is there, and this same value after it.
   final double progress;
 
-  /// Pages in the chapter after the current view; `null` until the chapter
-  /// is fully laid out.
+  /// Pages between the current view and the page where the next entry of the
+  /// table of contents starts, whatever its level: 0 means that an entry starts
+  /// on the next page, or that the book ends.
+  ///
+  /// It can go past the end of the file, when the next one has no entry, and
+  /// the last entry counts to the end of the book. In a book without a table
+  /// of contents, it counts to the end of the file. In spread mode it counts
+  /// pages, not views. In scroll mode it counts screens, from the last one in
+  /// view, and is 0 when the next entry is already on screen. Side by side, in
+  /// the cells of a table, the next entry there is the next one in the text,
+  /// even if one further on shows up first.
+  ///
+  /// It is never an estimate: it is `null` while any of those pages is not
+  /// known, which for the last entry means until the rest of the book is laid
+  /// out. While [isRepaginating], or if the reader fails, it stays the one of
+  /// the page on screen; in scroll mode it does not follow the reader during
+  /// that wait, and is `null` after scrolling into another chapter.
   final int? pagesLeftInChapter;
 
   /// Whether there is no previous view.

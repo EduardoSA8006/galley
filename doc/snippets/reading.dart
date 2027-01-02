@@ -37,6 +37,24 @@ Future<void> navigate(
   // #enddocregion navigation
 }
 
+Widget tocTile(GalleyController controller, NavPoint entry) {
+  // #docregion toc-current
+  return ValueListenableBuilder<ReaderState>(
+    valueListenable: controller,
+    builder: (context, state, _) {
+      final current = identical(entry, state.chapter?.tocEntry);
+      return Semantics(
+        selected: current,
+        child: Text(
+          entry.label,
+          style: current ? const TextStyle(fontWeight: FontWeight.bold) : null,
+        ),
+      );
+    },
+  );
+  // #enddocregion toc-current
+}
+
 Future<void> goToHighlight(
   GalleyController controller,
   DocumentPosition highlight,

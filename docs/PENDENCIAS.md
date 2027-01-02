@@ -64,6 +64,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Esteira de lançamento
 
+- **Guia de migração 0.3 → 0.4, antes de lançar a 0.4** (en e pt-BR, como o
+  `migrating-to-0-3.md`). Incluir o que o compilador não avisa: `readCover()`,
+  `readInfo`, com e sem `withCover`, e `EpubBook.open` lançam
+  `BookFileUnavailableException` quando o disco falha na busca da capa.
 - **Pré-lançamentos automatizados** (`-dev`, `-beta.N`): não são objetivo da
   esteira (o gatilho é só `vX.Y.Z`). Retomar se um pré-lançamento passar a ser
   necessário.
@@ -775,11 +779,11 @@ aqui se explica sozinho).
   matriz da página.
 - Na rolagem sem a vista, a posição publicada é a âncora pedida (ex.:
   `(6,0,0)` de um `goToSpine`), que pode vir antes do primeiro trecho da faixa.
-- Navegação: `ReaderChapter.tocEntry` é a entrada mais funda com o `path`
-  do item, sem olhar o fragmento da posição; `goToTocEntry` com `path` fora
-  do spine não faz nada nem diagnostica; `isRepaginating` do `goToTocEntry`
-  só conta depois do `nodeOfId`; `_withBook` não confere se o livro mudou
-  durante a espera.
+- Navegação: `goToTocEntry` com `path` fora do spine não faz nada nem
+  diagnostica; `isRepaginating` do `goToTocEntry` só conta depois do
+  `nodeOfId`; `_withBook` não confere se o livro mudou durante a espera;
+  `goToTocEntry` ainda vai ao worker com o lugar da entrada já conhecido; um
+  link do texto para um capítulo não vale como entrada tocada.
 - Conversor `DocumentPosition` ↔ EPUB CFI: a interoperabilidade já sai pelo
   TextQuote/Locator (#18); o conversor CFI continua **não agora**. Só se
   surgir leitor fora do Flutter que exija CFI (Kobo, Apple Books, KOReader).
@@ -2290,8 +2294,6 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
 - **Contato do código de conduta** (do mantenedor): o `CODE_OF_CONDUCT.md`
   aponta para o perfil do GitHub.
 - **API, só acrescenta:**
-  - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
-    corrente no sumário exige comparar `href` à mão);
   - não há API para achar a chamada de nota nem os links de uma página (o
     teste do exemplo varre `positionAt`/`rectsFor` por pixels; sugestão:
     `controller.linksIn(page)` ou um auxiliar de teste);
@@ -2577,8 +2579,6 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
   já era antes:
   - o `mimetype`, na abertura (`container.mimetypeInvalid`);
-  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
-    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
   - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
     `alt`, e a fonte fica inutilizável;
   - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
