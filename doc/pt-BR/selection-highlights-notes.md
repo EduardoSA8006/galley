@@ -248,7 +248,7 @@ final subscription = controller.events.listen((event) {
 
 - `HighlightTapped`: os `ids` de todos os destaques sob o toque, o de cima primeiro, e um `anchorRect` para um menu.
 - `NoteTapped`: a chamada de uma nota, com a `ReaderNote`.
-- `InternalLinkTapped`: um link para outro ponto do livro; chame `goTo` se quiser segui-lo.
+- `InternalLinkTapped`: um link para outro ponto do livro; chame `goTo` se quiser segui-lo. O número que abre uma nota e volta ao texto também chega por aqui, a não ser que não dê para saber qual dos dois é a nota: aí ele também é um `NoteTapped`.
 - `ExternalLinkTapped`: um link para fora do livro.
 
 Os eventos que vêm de dentro de uma nota aberta têm `fromNote: true`, e os de uma tabela ampliada (veja [Leitura](reading.md#tabelas)) têm `fromTable: true`. Um toque com uma seleção ativa só limpa a seleção.

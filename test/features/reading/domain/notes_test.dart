@@ -179,6 +179,26 @@ void main() {
     });
   });
 
+  test('callIdsOf: a âncora sem texto logo antes do link', () async {
+    for (final (before, ids) in [
+      ('<a id="a"/>', ['x', 'a']),
+      ('<a id="a"> </a> ', ['x', 'a']),
+      ('<a id="b"/><a id="a"/>', ['x', 'a']),
+      ('<a id="a"/>, ', ['x']),
+      ('<a id="a">texto</a>', ['x']),
+      ('<a/>', ['x']),
+      ('<span id="a"/>', ['x']),
+      ('', ['x']),
+    ]) {
+      final book = await notesBook({
+        'cap1.xhtml': '<p>O rio$before<a id="x" href="#n">1</a></p>',
+      });
+      final tree = book.tree('cap1.xhtml');
+      final call = book.byId('cap1.xhtml', 'x');
+      expect(callIdsOf(tree, call), ids, reason: before);
+    }
+  });
+
   group('callSignals / targetSignals', () {
     test('sinais da chamada', () async {
       final book = await notesSemanticAside();
@@ -243,6 +263,126 @@ void main() {
             }
           }
         }
+      }
+    });
+  });
+
+  group('chamada e nota que apontam uma para a outra', () {
+    test('opensBlock', () async {
+      for (final (body, opens) in [
+        ('<p>@ A nota.</p>', true),
+        ('<p>[@] A nota.</p>', true),
+        ('<p>— @ A nota.</p>', true),
+        ('<p>Nota @: a nota.</p>', true),
+        ('<p>Nota [@]: a nota.</p>', true),
+        ('<p>Fußnote @. A nota.</p>', true),
+        ('<p>@</p>', true),
+        ('<dl><dt>[@]</dt><dd>A nota.</dd></dl>', true),
+        ('<table><tr><td>7</td><td>@</td></tr></table>', true),
+        ('<p>Nota@: a nota.</p>', false),
+        ('<p>Assim [@] ele saiu.</p>', false),
+        ('<p>— Não! [@] — disse ele.</p>', false),
+        ('<p>Deus <sup>@</sup> disse: faça.</p>', false),
+        ('<p>Um verso.<br/>@ Outro verso.</p>', false),
+        ('<p>Ver nota @: a nota.</p>', false),
+        ('<p>10 @ a nota.</p>', false),
+        ('<p>O rio secou.@</p>', false),
+        ('<p>${'O rio. ' * 90}@ A nota.</p>', false),
+        ('<p>${'<i/>' * 5000}@ A nota.</p>', false),
+      ]) {
+        final b = await notesBook({
+          'cap1.xhtml': body.replaceFirst('@', '<a id="x" href="#y">1</a>'),
+        });
+        final tree = b.tree('cap1.xhtml');
+        final x = b.byId('cap1.xhtml', 'x');
+        expect(
+          opensBlock(tree, x, noteBlockOf(tree, x)),
+          opens,
+          reason: body.length > 800 ? 'muitos nós' : body,
+        );
+      }
+    });
+
+    NoteCallSignals signals(DocumentTree tree, int a) =>
+        callSignals(tree, a, path: 'n', superscript: false);
+
+    test('sozinho no bloco', () async {
+      for (final (body, alone) in [
+        ('<p>@</p>', true),
+        ('<p>[@] </p>', true),
+        ('<table><tr><td>7</td><td>@</td></tr></table>', true),
+        ('<p><img src="a.png" alt=""/><br/>@</p>', true),
+        ('<p>@ A nota.</p>', false),
+        ('<p>O rio.@</p>', false),
+        ('<p>@${'<i/>' * 50}A nota.</p>', false),
+        // Texto depois do teto de nós não é visto: dúvida, o popup fica.
+        ('<p>@${'<i/>' * 5000}A nota.</p>', true),
+      ]) {
+        final b = await notesBook({
+          'cap1.xhtml': body.replaceFirst('@', '<a id="x" href="#y">1</a>'),
+        });
+        expect(
+          signals(b.tree('cap1.xhtml'), b.byId('cap1.xhtml', 'x')).alone,
+          alone,
+          reason: body.length > 800 ? 'muitos nós' : body,
+        );
+      }
+    });
+
+    test('âncora com muitos nós antes do link não é a dele', () async {
+      final b = await notesBook({
+        'cap1.xhtml':
+            '<p>Um<a id="r1">${'<i/>' * 5000}</a><a id="x" href="#y">1</a></p>',
+      });
+      final x = b.byId('cap1.xhtml', 'x');
+      expect(callIdsOf(b.tree('cap1.xhtml'), x), ['x']);
+    });
+
+    test('muitos vazios no bloco não pesam em cada link', () async {
+      // Compara tamanhos: sem o teto, 100 mil vazios custam dezenas de vezes
+      // mais que nenhum.
+      const links = 300;
+      Future<int> cost(String before, String after) async {
+        final b = await notesBook({
+          'cap1.xhtml': '<p>$before${'<a href="#y">1</a>' * links}$after</p>',
+        });
+        final tree = b.tree('cap1.xhtml');
+        final as = b.named('cap1.xhtml', 'a');
+        var best = 1 << 62;
+        for (var i = 0; i < 7; i++) {
+          final watch = Stopwatch()..start();
+          for (final a in as) {
+            signals(tree, a);
+          }
+          if (watch.elapsedMicroseconds < best) {
+            best = watch.elapsedMicroseconds;
+          }
+        }
+        return best;
+      }
+
+      final empty = '<i/>' * 100000;
+      final none = await cost('', '');
+      expect(await cost(empty, ''), lessThan(none * 10));
+      expect(await cost('', empty), lessThan(none * 10));
+    }, tags: 'timing');
+
+    Future<NotesBook> book() => notesBook({
+      'cap1.xhtml':
+          '<h1>Um</h1><p>O rio<sup><a id="r1" href="#n1">1</a></sup> secou'
+          '<a id="r2" href="#n2">2</a>.</p>'
+          '<p><sup><a id="n1" href="#r1">1</a></sup> Nota um.</p>'
+          '<p>Nota dois. <a id="n2" href="#r2">↩</a></p>',
+    }, epub2: true);
+
+    test('o número que abre a nota não é chamada do texto', () async {
+      final b = await book();
+      for (final sup in [false, true]) {
+        NoteDetection? classify(String call, String target) =>
+            _classify(b, callId: call, targetId: target, superscript: sup);
+        expect(classify('r1', 'n1'), NoteDetection.heuristic);
+        expect(classify('n1', 'r1'), isNull);
+        expect(classify('r2', 'n2'), NoteDetection.heuristic);
       }
     });
   });
@@ -731,11 +871,11 @@ const Map<String, String> _regressionTable = {
   'a cap1.xhtml:0': 's1110110 s1111110 s1110100 s1111100',
   'a cap1.xhtml:1': 's1110110 s1111110 s1110100 s1111100',
   'a cap1.xhtml:2': '-0000010 -0001010 -0000000 -0001000',
-  'a cap1.xhtml:3': '-0010010 h0011010 -0010000 -0011000',
+  'a cap1.xhtml:3': '-0010000 -0011000 -0010000 -0011000',
   'b cap1.xhtml:0': 's0110110 s0111110 s0110100 s0111100',
   'b notas.xhtml:0': '-0000010 -0001010 -0000000 -0001000',
   'c cap1.xhtml:0': 'h0010110 h0011110 -0010100 -0011100',
-  'c cap1.xhtml:1': '-0010010 h0011010 -0010000 -0011000',
+  'c cap1.xhtml:1': '-0010000 -0011000 -0010000 -0011000',
   'c cap1.xhtml:2': '-0000010 -0001010 -0000000 -0001000',
   'd cap1.xhtml:0': 'h0010110 h0011110 -0010100 -0011100',
   'd cap1.xhtml:1': '-0010010 h0011010 -0010000 -0011000',
