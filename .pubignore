@@ -41,6 +41,8 @@ migrate_working_dir/
 /RELEASING.md
 # Os testes referenciam o que fica de fora (fontes, tool/): não rodariam.
 /test/
+# Configuração dos testes, que não vão no pacote.
+/dart_test.yaml
 /.worktrees/
 doc/logo/gen.py
 # Versões soltas da logo e a logo anterior: o README usa a do repositório.

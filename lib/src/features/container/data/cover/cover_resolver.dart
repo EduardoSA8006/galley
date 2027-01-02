@@ -80,7 +80,7 @@ final class CoverResolver {
   /// [kCoverOpenPageBudget] página.
   ///
   /// Se o primeiro candidato é uma página que não cabe no orçamento, devolve
-  /// `null`: a capa fica para o [readCover].
+  /// `null`: a capa fica para o [readCover]. As exceções são as dele.
   Future<EpubCover?> resolveAtOpen() async {
     final cover = await _walk<EpubCover>(
       kCoverOpenPageBudget,
@@ -98,8 +98,10 @@ final class CoverResolver {
   /// Bytes da capa, do primeiro candidato que passa na validação (§9.2), ou
   /// `null` com diagnóstico. Lê até [kCoverPageBudget] páginas no total.
   ///
-  /// Só [BookClosedException] atravessa; qualquer outra [GalleyException]
-  /// vira `cover.unreadable` e a cascata segue.
+  /// Só [BookClosedException] e [BookFileUnavailableException] atravessam;
+  /// qualquer outra [GalleyException] vira `cover.unreadable` e a cascata
+  /// segue. Uma falha do disco não diz nada da capa: a próxima chamada tenta
+  /// de novo.
   ///
   /// Chamadas simultâneas são serializadas: cada uma começa depois que a
   /// anterior termina, então o teto de páginas vale para todas juntas.
@@ -176,6 +178,10 @@ final class CoverResolver {
     try {
       bytes = await _read(page.path);
     } on BookClosedException {
+      rethrow;
+    } on BookFileUnavailableException {
+      // Nada se sabe da página: ela fica por ler e não gasta o teto.
+      _pagesRead--;
       rethrow;
     } on GalleyException catch (e) {
       _pageFailed(page, 'Failed to read the cover page: ${e.message}');
@@ -255,6 +261,8 @@ final class CoverResolver {
     try {
       bytes = await _read(cover.path);
     } on BookClosedException {
+      rethrow;
+    } on BookFileUnavailableException {
       rethrow;
     } on GalleyException catch (e) {
       fail('Failed to read the cover image: ${e.message}');
