@@ -55,7 +55,7 @@ Uint8List _epub({
 
 /// Resolvedor sobre o zip de [epub], como o `EpubBook` o monta.
 final class _Harness {
-  _Harness._(this.archive, this.resolver, this.sink, this.reads);
+  _Harness._(this.archive, this.resolver, this.sink, this.reads, this.failing);
 
   static Future<_Harness> open(
     Uint8List epub, {
@@ -65,6 +65,7 @@ final class _Harness {
     final archive = await ZipArchive.open(MemoryByteSource(epub));
     final sink = CollectingDiagnosticSink();
     final reads = <String>[];
+    final failing = <String, GalleyException>{};
     final opf = parseOpf(
       decodeText(await archive.read(archive.entry(_opfPath)!)),
       opfPath: _opfPath,
@@ -77,6 +78,7 @@ final class _Harness {
           (archive.entry(p) ?? archive.entryIgnoringCase(p))?.uncompressedSize,
       read: (p) async {
         reads.add(p);
+        if (failing[p] case final error?) throw error;
         final e = archive.entry(p) ?? archive.entryIgnoringCase(p);
         if (e == null) throw ResourceNotFoundException(p);
         return archive.read(e);
@@ -85,7 +87,7 @@ final class _Harness {
       sink: sink,
       skipDeclared: skipDeclared,
     );
-    return _Harness._(archive, resolver, sink, reads);
+    return _Harness._(archive, resolver, sink, reads, failing);
   }
 
   final ZipArchive archive;
@@ -94,6 +96,9 @@ final class _Harness {
 
   /// Caminhos lidos, na ordem.
   final List<String> reads;
+
+  /// Erro da leitura de cada caminho, enquanto estiver aqui.
+  final Map<String, GalleyException> failing;
 
   List<String> get codes => [for (final d in sink.diagnostics) d.code];
 }
@@ -770,6 +775,116 @@ void main() {
       expect(await h.resolver.readCover(), isNull);
       expect(h.sink.diagnostics, hasLength(count));
     });
+  });
+
+  group('disco que falha', () {
+    const failure = BookFileUnavailableException('/livro.epub', 'disco');
+    final unavailable = throwsA(same(failure));
+    final noFailure = isNot(
+      anyOf(
+        contains(DiagnosticCodes.coverUnreadable),
+        contains(DiagnosticCodes.coverNone),
+        contains(DiagnosticCodes.coverPageLimit),
+      ),
+    );
+
+    test('na página, ao abrir e no readCover; o disco volta e a capa vem, sem '
+        'diagnóstico', () async {
+      final h = await _open(coverPagesEpub(failing: 0));
+      h.failing['OEBPS/Text/p1.xhtml'] = failure;
+      await expectLater(h.resolver.resolveAtOpen(), unavailable);
+      await expectLater(h.resolver.readCover(), unavailable);
+      h.failing.clear();
+      expect((await h.resolver.readCover())!.cover.path, 'OEBPS/Images/c1.jpg');
+      expect(h.codes, noFailure);
+    });
+
+    test('na página heurística (capítulo do spine)', () async {
+      final h = await _open(_epub());
+      h.failing['OEBPS/Text/ch1.xhtml'] = failure;
+      await expectLater(h.resolver.resolveAtOpen(), unavailable);
+      await expectLater(h.resolver.readCover(), unavailable);
+      // Lida de verdade, é um livro sem capa.
+      h.failing.clear();
+      expect(await h.resolver.readCover(), isNull);
+      expect(h.codes, [DiagnosticCodes.coverNone]);
+    });
+
+    test('a leitura que falhou não gasta o teto de páginas', () async {
+      final h = await _open(coverPagesEpub(failing: 2));
+      h.failing['OEBPS/Text/p1.xhtml'] = failure;
+      for (var i = 0; i <= kCoverPageBudget; i++) {
+        await expectLater(h.resolver.readCover(), unavailable);
+      }
+      expect(h.resolver.pagesRead, 0);
+      h.failing.clear();
+      expect((await h.resolver.readCover())!.cover.path, 'OEBPS/Images/c3.jpg');
+      expect(h.resolver.pagesRead, kCoverPageBudget);
+    });
+
+    test('na imagem: lança sem tentar a seguinte; o disco volta e a capa é a '
+        'primeira', () async {
+      final h = await _open(
+        _epub(
+          manifest:
+              _item('a', 'a.jpg', 'image/jpeg', 'cover-image') +
+              _item('b', 'b.jpg', 'image/jpeg'),
+          meta: '<meta name="cover" content="b"/>',
+          files: {'OEBPS/a.jpg': jpeg, 'OEBPS/b.jpg': jpeg},
+        ),
+      );
+      h.failing['OEBPS/a.jpg'] = failure;
+      await expectLater(h.resolver.readCover(), unavailable);
+      expect(h.reads, ['OEBPS/a.jpg']);
+      h.failing.clear();
+      expect((await h.resolver.readCover())!.cover.path, 'OEBPS/a.jpg');
+      expect(h.codes, noFailure);
+    });
+
+    test('no meio: a página é lida e a imagem dela não', () async {
+      final h = await _open(coverPagesEpub(failing: 0));
+      h.failing['OEBPS/Images/c1.jpg'] = failure;
+      expect((await h.resolver.resolveAtOpen())!.path, 'OEBPS/Images/c1.jpg');
+      await expectLater(h.resolver.readCover(), unavailable);
+      expect(h.codes, noFailure);
+    });
+
+    test('readCover simultâneos: cada um recebe o erro', () async {
+      final h = await _open(coverPagesEpub(failing: 0));
+      h.failing['OEBPS/Images/c1.jpg'] = failure;
+      await Future.wait([
+        expectLater(h.resolver.readCover(), unavailable),
+        expectLater(h.resolver.readCover(), unavailable),
+      ]);
+    });
+  });
+
+  group('falha que é do conteúdo segue sem lançar', () {
+    for (final error in <GalleyException>[
+      const CorruptArchiveException('estragado'),
+      const ArchiveLimitExceededException('grande demais'),
+      DrmProtectedException(const ['x']),
+      const ResourceNotFoundException('x'),
+    ]) {
+      test('${error.runtimeType}: página e imagem → a seguinte', () async {
+        final h = await _open(coverPagesEpub(failing: 0));
+        h.failing['OEBPS/Text/p1.xhtml'] = error;
+        h.failing['OEBPS/Images/c2.jpg'] = error;
+        expect(await h.resolver.resolveAtOpen(), isNull);
+        expect(
+          (await h.resolver.readCover())!.cover.path,
+          'OEBPS/Images/c3.jpg',
+        );
+        expect(h.resolver.pagesRead, 3);
+        expect(
+          [
+            for (final d in h.sink.diagnostics)
+              if (d.code == DiagnosticCodes.coverUnreadable) d.location,
+          ],
+          ['OEBPS/Text/p1.xhtml', 'OEBPS/Images/c2.jpg'],
+        );
+      });
+    }
   });
 
   group('limite de páginas XHTML', () {

@@ -65,8 +65,8 @@ final class EpubBook {
   /// are those of [fromBytes]. If opening fails, the file is closed.
   ///
   /// The file must stay readable while the book is open: a later read that
-  /// fails, such as [resource], also throws [BookFileUnavailableException].
-  /// The cover is the exception: [readCover] returns `null` with a diagnostic.
+  /// fails, such as [resource] or [readCover], also throws
+  /// [BookFileUnavailableException].
   static Future<EpubBook> open(
     String path, {
     DiagnosticSink? diagnostics,
@@ -164,7 +164,8 @@ final class EpubBook {
   /// Tolerates DRM: instead of throwing [DrmProtectedException], it returns an
   /// [EpubInfo] with [EpubInfo.drmProtected] `true`, the OPF metadata and no
   /// cover (reported as a `cover.drm` diagnostic). Throws
-  /// [BookFileUnavailableException] (missing or unreadable file),
+  /// [BookFileUnavailableException] (missing or unreadable file, also when
+  /// only the cover could not be read),
   /// [NotAnEpubException] (not a zip),
   /// [MissingPackageDocumentException] (no readable OPF, including an
   /// encrypted one), [ArchiveLimitExceededException] and
@@ -394,8 +395,10 @@ final class EpubBook {
   /// is tried; at most three XHTML cover pages are read in total.
   ///
   /// A bad or missing cover yields `null` plus a `cover.*` diagnostic, never
-  /// an exception. Throws [BookClosedException] after [close], including when
-  /// the book is closed while the read is in progress.
+  /// an exception. Throws [BookFileUnavailableException] if the book's file
+  /// can no longer be read, which does not mean that the book has no cover: a
+  /// later call tries again. Throws [BookClosedException] after [close],
+  /// including when the book is closed while the read is in progress.
   Future<EpubCoverImage?> readCover() async {
     if (_closed) throw const BookClosedException();
     final image = await _coverResolver.readCover();

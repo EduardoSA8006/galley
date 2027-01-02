@@ -17,6 +17,9 @@ final class FaultyFile {
   /// Lançado por `read()`, se não nulo.
   FileSystemException? readError;
 
+  /// Se não nulo, só falha a leitura que começa neste deslocamento.
+  int? failsAt;
+
   /// Lançado por `close()` depois de fechar, se não nulo.
   FileSystemException? closeError;
 
@@ -53,6 +56,7 @@ final class _OpenFile implements RandomAccessFile {
 
   final RandomAccessFile _inner;
   final FaultyFile _faults;
+  int _position = 0;
 
   @override
   Future<int> length() async {
@@ -63,12 +67,16 @@ final class _OpenFile implements RandomAccessFile {
   @override
   Future<RandomAccessFile> setPosition(int position) async {
     await _inner.setPosition(position);
+    _position = position;
     return this;
   }
 
   @override
   Future<Uint8List> read(int count) async {
-    if (_faults.readError case final e?) throw e;
+    final at = _faults.failsAt;
+    if (_faults.readError case final e? when at == null || at == _position) {
+      throw e;
+    }
     return _inner.read(count);
   }
 
