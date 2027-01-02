@@ -1916,7 +1916,7 @@ Pendências da branch `chore/beta-0.1.0` (spec
 - **Guarda de jargão:** vale só para os dois READMEs da raiz; estender aos
   guias e ao `example/README.md`.
 - **`.pubignore`:** tem linhas redundantes (já cobertas por outras regras ou
-  pelo padrão do pub), e o `dart_test.yaml` é publicado sem necessidade.
+  pelo padrão do pub).
 - **`site.yml`:** declarar permissões por job (hoje no nível do workflow) e
   restringir o deploy à `main`.
 - **`listen` transitiva:** falta no `benchmark/pubspec.lock` (deriva do
@@ -2280,9 +2280,6 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
   bytes coincidem só por usarem o mesmo padrão; `if` sem chaves em
   `media.dart`; erro no 2º/3º item deixa o 1º em `media/` (coerente, só
   registro).
-- **`tool/showcase/export.sh`:** o `rm -rf "$out"` usa `SHOWCASE_OUT` do
-  ambiente sem trava; recusar caminho fora de `build/` ou que não termine em
-  `showcase`.
 - **Contraste citado no relatório da Task 9b:** `#b3261e` sobre `#f3f8fc` é
   ~6,1:1 (não 9,8:1); continua AA. Só corrigir onde houver registro.
 - **Primeira publicação:** conferir o primeiro deploy do `site.yml`, `/` e
@@ -2304,7 +2301,6 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
   - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
     estado e trata sobreposição e ids obsoletos;
   - `fontFamily` genérica (`'serif'`) não verificada visualmente.
-- **`documentation:`** no `pubspec` (`https://galley.dudualves.com/docs/en/`).
 - **Fechamento da 1.0** (decisão do usuário, 2026-12-01): validar a API no
   readlivra; comparação de render (FPS, abertura, memória) contra os
   concorrentes, de preferência em aparelho físico; decisão do tamanho do APK;
@@ -2850,10 +2846,11 @@ quebraria. Ficam de fora, por raros:
 
 - **CI e testes, depois da 0.3.0** (medido em 2026-12-28 nos PRs #179 e #180):
   33 jobs somam 240 min; o PR leva 37 a 51 min de relógio, e o job mais longo,
-  17 a 19. O gargalo é a fila de máquinas, não a divisão. Primeiro: `ci.yml`
-  sem `concurrency`; cancelar a corrida da `main` que um merge mais novo
-  tornou velha (a do commit da tag tem de rodar inteira). As fatias `heavy`
+  17 a 19. O gargalo é a fila de máquinas, não a divisão. As fatias `heavy`
   vão de 6 a 15 min; equilibrar é ganho pequeno.
+  - **Decisão de não fazer:** cancelar a corrida da `main` que um merge mais
+    novo tornou velha. A da `main` nunca é cancelada: a publicação por tag
+    (`release.yml`) exige a corrida completa daquele commit.
   - **Integração com uso real** (aprovado em 2026-12-28; a maior lacuna): o
     `example/integration_test/app_test.dart` só vira páginas e abre uma nota.
     Acrescentar rolagem, troca de letra, busca, giro da tela e ampliar uma
@@ -3048,12 +3045,6 @@ Pedido do usuário (2026-12-22): como nos outros flakes, tornar robustos, sem
 afrouxar a garantia. Passam no CI e falham com a máquina carregada (carga de 40
 a 60).
 
-- **`continuous_animation_widget_test.dart`, "guarda do livelock … três viradas
-  seguidas no paginado"** (`Expected: 3, Actual: 0`). Falhou 5 de 6 na 0.2.4 e
-  6 de 6 na main de 2026-12-22: não vem da 0.2.5. O limite é de 10 quadros, mas
-  cada quadro do teste espera 5 ms reais, então o worker tem só uns 50 ms de
-  relógio para responder. Ideia: contar os quadros a partir da resposta do
-  worker, ou usar a fonte de capítulos falsa com resposta controlada.
 - **`example/test/reader_page_test.dart`, "toque no centro alterna as barras":**
   relógio real (binding ao vivo). As barras somem sozinhas em 3 s, e abrir o
   livro sob carga pode passar disso. Em "mudar o tema não muda a página" foi
