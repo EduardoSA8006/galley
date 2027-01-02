@@ -1,6 +1,7 @@
 # Nome do capítulo atual e páginas que faltam nele
 
-Data: 2027-01-01. Estado: **proposta, à espera de aprovação**. **(minha)** marca escolha do autor da spec.
+Data: 2027-01-01. Estado: **aprovado pelo usuário em 2027-01-01**, com as correções da revisão.
+**(minha)** marca escolha do autor da spec.
 
 Nada aqui foi implementado nem testado em aparelho. Código lido em `origin/main` (`ba3fec11`).
 
@@ -31,12 +32,15 @@ Três conclusões. Herdar o nome do arquivo anterior é caso comum, não exceç�
 17% das entradas do Gutenberg vêm logo depois de outra. Já os sumários quebrados não aparecem no corpus: precisam de
 uma regra segura, não de uma regra elaborada.
 
-## Já decidido pelo usuário
+## Decisões do usuário
 
 1. O nome é o da entrada que começa na página. Se nenhuma começa nela, é o da última já passada.
 2. Depois de tocar numa entrada do sumário, vale a tocada.
 3. Arquivo sem entrada herda a anterior. Antes da primeira entrada, `null`.
 4. As páginas que faltam vão até o próximo item do sumário, de qualquer nível.
+5. Com duas entradas na mesma página, vale a primeira: "Parte I" nela, "Capítulo 1" na seguinte.
+6. Um marcador numa página em que o capítulo começa no meio pode mostrar o capítulo anterior, o do texto exato.
+7. No último capítulo, a contagem vai até o fim do livro, com o que vier depois dele sem entrada.
 
 A ideia vem do KOReader. O código dele é AGPL: foi lido para conferir o comportamento e não se copia.
 
@@ -71,35 +75,52 @@ o nome errado, ou ausente, onde os guias mandam usá-lo. C paga em toda repagina
 
 ### Achar as entradas (worker)
 
-O worker já tem o sumário do livro (usa-o para reconhecer notas) e todo arquivo passa por um ponto só ao ser lido. Ali
-ele calcula, para cada entrada do arquivo, dois números:
+O worker já tem o sumário do livro (usa-o para reconhecer notas) e todo arquivo passa por um ponto só ao ser lido,
+`_match`. Na primeira leitura de cada arquivo que tem entradas, ele monta a lista de **lugares** dele: pares de nó e
+número da entrada, na ordem do texto, um par por lugar.
 
-- **lugar**: o nó da âncora. Vale o começo do arquivo se a entrada não tem âncora ou se não há conteúdo antes dela;
-- **conteúdo**: o primeiro texto não vazio, ou imagem e afins, a partir da âncora. É o que aparece na tela, e é por ele
-  que se acha a página. Sem conteúdo depois, é a própria âncora.
+- O lugar é o nó da âncora. Vale o começo do arquivo se a entrada não tem âncora ou se não há conteúdo antes dela.
+- Entradas sem conteúdo entre elas estão no mesmo lugar e viram um par só. O nome é o da mais funda; em empate, o da
+  primeira. É a regra de hoje, agora por lugar em vez de por arquivo **(minha)**.
+- Conteúdo é texto que não seja só espaço (o `&nbsp;` conta como espaço), imagem e afins, dentro do `body`.
+- A procura só anda até o primeiro conteúdo depois de cada âncora: no pior caso, uma passada pelo arquivo. No corpus,
+  são no máximo 18 nós por âncora.
 
-A procura do conteúdo anda para a frente pelas âncoras em ordem e reaproveita o que já andou: no pior caso, uma passada
-pelo arquivo. No corpus, o conteúdo está a no máximo 18 nós da âncora.
+O sumário é agrupado por arquivo uma vez por livro. O agrupamento e a regra dos lugares são funções puras, usadas
+também pela sessão.
 
-O resultado vai em arranjos de inteiros, na ordem do sumário, junto de qualquer resposta, como já vão os diagnósticos,
-inclusive numa resposta de erro. Vai uma vez por arquivo; se o worker reinicia, vai de novo e a sessão ignora.
-Nenhum pedido novo ao worker.
+Os lugares vão com qualquer resposta, inclusive de erro, como já vão os diagnósticos. Cada lista leva o número do seu
+arquivo: uma nota lê o arquivo do alvo, e a estatística pode ler outros. Nenhum pedido novo ao worker. `_match` roda de
+novo ao trocar o estilo; um arquivo já enviado não é refeito. Um worker recriado envia de novo, com o mesmo resultado.
 
-Um arquivo que não pode ser lido conta como lido, com as entradas no começo dele.
+**Ordem de chegada.** A supervisão entrega os lugares de forma síncrona no começo de `_deliver`, antes de completar o
+pedido e antes de descartar a resposta de uma busca cancelada. Assim, o capítulo e os resultados da busca já acham a
+tabela pronta.
 
 ### Guardar e consultar (sessão)
 
-Uma classe nova em `reader/domain`, em Dart puro, guarda as entradas por arquivo em ordem do livro e responde:
+Uma classe nova em `reader/domain`, em Dart puro, substitui `_deepestTocEntries` e responde:
 
-- a entrada de uma posição: a última com lugar até ela, com busca binária;
-- a entrada de uma vista: a primeira cujo conteúdo cai nela ou, sem nenhuma, a da posição do topo;
+- a entrada de uma posição: a última com lugar até ela;
+- a entrada de uma vista: a primeira que começa nela ou, sem nenhuma, a da posição do topo;
 - a próxima entrada depois de uma vista.
 
-Ela substitui `_deepestTocEntries`. O último resultado é guardado e só se refaz se mudar a vista, a geração, o índice
-de páginas ou a tabela: a sessão publica estado muitas vezes sem que nada disso mude.
+**A página de uma entrada** é `BookPaginator.pageOf(lugar)`: a página do próximo conteúdo visível. Não serve
+`PageIndex.pageOf`, que num capítulo em andamento devolve a última página pronta; o do paginador devolve `null`
+enquanto não sabe. Com `null`, a entrada ainda não começou em vista nenhuma.
 
-**Entradas no mesmo lugar** (sem conteúdo entre elas) contam como uma só, e o nome é o da mais funda; em empate, o da
-primeira. É a regra de hoje, agora por lugar em vez de por arquivo **(minha)**.
+**Arquivo sem página** (vazio, ou todo escondido): `pageOf` devolve a primeira página do arquivo seguinte. Por isso a
+consulta exige que o arquivo da entrada tenha páginas. Uma entrada de arquivo sem página não começa em vista nenhuma,
+mas conta como já passada depois dele.
+
+**Sem andar entrada por entrada.** As três consultas são buscas binárias, a da página inclusive: um livro hostil pode
+ter 100 mil entradas numa página. O último resultado é guardado e só se refaz se mudar a vista, a geração, o índice de
+páginas ou a tabela.
+
+**Tabela completa.** É o fim de `stats()`, que já passa por todos os arquivos e termina também com arquivo ilegível,
+acima do teto ou que derruba o worker. Esperar a resposta de cada arquivo não serve: na segunda queda, `_onDeath` falha
+o pedido sem resposta nenhuma do worker. No fim, as entradas do que faltou vão para o começo do arquivo delas. Um lugar
+real que chegue depois substitui esse provisório. Uma coleta superada por outra não conta.
 
 ### O nome, caso a caso
 
@@ -107,6 +128,7 @@ primeira. É a regra de hoje, agora por lugar em vez de por arquivo **(minha)**.
 |---|---|
 | `state.chapter` em páginas | Entrada tocada, se ainda vale; senão, a primeira que começa na vista; senão, a última já passada |
 | `state.chapter` lado a lado | O mesmo, com as duas páginas como uma vista só: há um nome só no estado **(minha)** |
+| `state.chapter` durante uma repaginação | Em páginas e lado a lado, o de antes, até a página nova chegar. Na rolagem, segue a posição, como o progresso |
 | `state.chapter` na rolagem | Entrada tocada, se ainda vale; senão, a última que já chegou ao topo da tela **(minha)** |
 | `chapterOf(posição)` e busca | A última entrada até a posição, sem olhar a página **(minha)** |
 
@@ -115,7 +137,7 @@ daria o nome do próximo capítulo com a tela ainda cheia do atual.
 
 **`chapterOf` pode diferir de `state.chapter`.** Se o capítulo 5 começa no meio da página, a tela diz "Capítulo 5",
 mas um destaque no alto dela está no 4. Para um destaque ou resultado de busca, o certo é o 4. O preço: um marcador
-salvo no começo dessa página aparece na lista como capítulo 4. Os guias passam a dizer isso.
+salvo no começo dessa página aparece na lista como capítulo 4 (decisão 6). Os guias passam a dizer isso.
 
 ### Até quando vale a entrada tocada
 
@@ -143,7 +165,12 @@ já tem outro nome. Hoje zero é a última página do arquivo.
 - A próxima entrada é a primeira que começa depois da vista. As que já começaram nela não contam.
 - Se ela está noutro arquivo, somam-se o resto do atual, os arquivos sem entrada no meio e as páginas antes dela no
   arquivo dela. Se ela abre o arquivo, ele não precisa estar montado.
-- Sem próxima entrada, conta até o fim do livro.
+- Sem próxima entrada, conta até o fim do livro (decisão 7).
+- Se a próxima está num arquivo sem página, conta até o lugar dele: as páginas que vêm depois já têm o nome dela.
+- Lado a lado, contam-se páginas, não vistas. Se a próxima entrada começa na página da direita da vista seguinte, o
+  número é 1, e o nome já muda na próxima virada.
+- Durante uma repaginação, fica o de antes. Na rolagem, as faixas na tela são as antigas e não têm lugar no índice
+  novo: se o nome muda nessa espera, o número vira `null` até a página nova **(minha)**.
 - Na rolagem, a próxima é a primeira abaixo do topo, a precisão é de uma tela, como hoje, e o valor nunca é negativo.
 - Com qualquer parcela desconhecida, `null`. Nunca uma estimativa: o campo promete um número exato.
 
@@ -155,15 +182,15 @@ montar. Na última entrada do livro, só com todo o resto montado.
 
 | Situação | O que sai |
 |---|---|
-| Capítulo na tela | O nome certo: o lugar das entradas chega com ele, antes da primeira página |
+| Capítulo na tela | O nome certo: os lugares chegam com ele, antes da primeira página |
 | O nome é herdado de um arquivo ainda não lido | A última entrada dele na ordem do sumário **(minha)** |
 | `chapterOf` num arquivo não lido, com entradas sem âncora | O nome certo: elas estão no começo do arquivo |
 | `chapterOf` num arquivo não lido, com alguma âncora | `tocEntry` é `null`, sem palpite **(minha)**; o resto do capítulo responde |
 | Busca | O nome certo: o arquivo acabou de ser lido |
 | Contagem de páginas ainda estimada | O nome não depende dela; as páginas que faltam ficam `null` |
 
-Lidos todos os arquivos com âncora, logo depois de abrir, o controller avisa os ouvintes uma vez, como já faz quando
-`progressOf` passa a responder. Uma lista de marcadores se completa aí.
+Com a tabela completa, logo depois de abrir, o controller avisa os ouvintes, como já faz quando `progressOf` passa a
+responder. Uma lista de marcadores se completa aí. Livro sem âncoras no sumário não avisa a mais.
 
 **O nome muda sozinho diante do leitor?** Só no segundo caso, e só se a ordem do sumário não for a do texto: nenhum dos
 667 arquivos que herdam no corpus. Também muda ao trocar fonte ou girar, se outra entrada passa a começar na página;
@@ -185,6 +212,10 @@ a tela mudou junto.
 | Entrada sem texto | Não dá nome **(minha)** |
 | Entrada marcada `hidden` | Participa, como hoje |
 | Âncora no meio de um parágrafo, na rolagem | O nome troca uma linha depois. Aceito |
+| Arquivo com entrada e sem nenhuma página | O nome não aparece no arquivo seguinte se ele tem entrada na primeira página; se não tem, é herdado |
+| Arquivo que derruba o worker duas vezes | Aviso de capítulo indisponível, com o nome da entrada do começo dele |
+| Texto escondido (`display: none`) entre duas entradas | São dois lugares, na mesma página: vale a primeira. Aceito |
+| Float adiado para a página seguinte | A ordem das páginas pode não ser a do texto, e o nome ou a contagem podem errar por uma página. Aceito |
 | Âncora no fim do arquivo, sem nada depois | Começa na última página dele, onde o salto pousa |
 | Mesmo arquivo duas vezes no spine | As entradas são da primeira ocorrência; a segunda herda |
 | Arquivo `linear="no"` no fim do livro | Herda, se não tiver entrada, e conta nas páginas que faltam |
@@ -210,6 +241,8 @@ Tudo compila sem mexer. Muda o comportamento, e por isso vai numa versão menor 
 - `tocEntry.path` pode ser de um arquivo anterior. Antes era sempre o do item.
 - `tocEntry` pode deixar de ser `null` (arquivo que herda), ou passar a ser (texto antes da primeira entrada do livro;
   `chapterOf` logo depois de abrir).
+- `SearchHit.chapter` deixa de ser igual para todos os resultados do mesmo arquivo. Quem agrupa a lista por ele passa a
+  ter um grupo por capítulo; para agrupar por arquivo, usa `spineIndex`. Vai no CHANGELOG e no guia de busca.
 - `pagesLeftInChapter` conta até o próximo item do sumário e pode passar do fim do arquivo.
 - `chapterOf(state.position!)` pode diferir de `state.chapter`.
 - Tocar numa entrada que já está na página pode avisar os ouvintes, porque o nome muda.
@@ -222,11 +255,13 @@ mesmo texto, então comparar o nome não serve.
 Limite do projeto: nenhum caso acima de +0,5% de instruções.
 
 - **Worker:** uma consulta a um mapa que já existe e poucos nós por entrada, uma vez por arquivo. Sem entradas no
-  arquivo, nada. `reading/worker-stats-hm` cobre essa passagem.
-- **Sessão:** busca binária por vista nova. O gate não cobre a sessão; um teste conta os recálculos, que não podem
-  acontecer quando nada mudou.
+  arquivo, só a consulta que diz isso.
+- **Os casos atuais não medem isso.** Os livros `hm/*` têm uma entrada por arquivo, sem âncora. O PR 1 ganha um caso com
+  muitas âncoras por arquivo, commitado antes do código novo, para haver com que comparar.
+- **Sessão:** o gate não a cobre; testes contam as consultas de página e os recálculos.
 - **Paginação, pintura e estilo:** intocados.
-- **Memória:** poucos inteiros por entrada. O maior custo seria o de um sumário enorme, que já está na memória inteiro.
+- **Tamanho:** cada PR mede o `size`. Hoje a `main` está a 3 KiB do teto (3.683.376 de 3.686.400 bytes). A saída do
+  `package:xml` abre espaço, e por isso vem antes.
 
 O custo é uma previsão pela leitura do código, não uma medida. O PR 1 o mede antes de seguir.
 
@@ -236,8 +271,13 @@ Primeiro os que falham hoje: três capítulos num arquivo, com o nome em cada p�
 três; páginas que faltam até o próximo. Depois:
 
 - Cada linha das tabelas de casos difíceis, da entrada tocada e de "Antes de saber".
-- Páginas, lado a lado e rolagem. Nos dois primeiros, com a contagem conhecida: zero se, e só se, a próxima vista tem
-  outra entrada (fora o fim do livro, a entrada tocada e as entradas no mesmo lugar).
+- Páginas, lado a lado e rolagem. Em páginas, com a contagem conhecida: zero se, e só se, a próxima vista tem outra
+  entrada. Exceções: o fim do livro, a entrada tocada e um float adiado. Lado a lado, só "se zero, então outra entrada":
+  a próxima pode começar na página da direita.
+- Arquivo sem página; arquivo que derruba o worker; repaginação nos três modos.
+- 100 mil entradas numa página: o número de consultas de página cresce com o logaritmo, não com as entradas.
+- Entrada que aponta para o documento de fallback de um item do spine.
+- Busca antes do fim da estatística, e busca cancelada cujo arquivo ainda não tinha sido lido.
 - Nenhum pedido a mais ao worker ao abrir, virar, consultar e buscar, e nenhum capítulo aberto só para isso.
 - Worker que reinicia, capítulo ilegível e troca de fonte durante a leitura inicial.
 - Regressão da seleção: a alça na borda atravessa um título no meio do arquivo e para no fim dele.
@@ -247,13 +287,15 @@ três; páginas que faltam até o próximo. Depois:
 
 ## Divisão em PRs
 
-1. **Base, sem mudança visível.** O worker acha os lugares, a tabela nova os guarda e a seleção passa a usar o fim do
-   arquivo. Testes da tabela e da seleção; medida de instruções.
+1. **Base, sem mudança visível.** O caso novo de benchmark, o worker que acha os lugares, a tabela que os guarda e a
+   seleção que passa a usar o fim do arquivo. Medida de instruções e de tamanho.
 2. **O nome.** `state.chapter`, entrada tocada, `chapterOf`, busca, aviso quando a tabela se completa, exemplo, guias e
    CHANGELOG.
 3. **As páginas que faltam.** `pagesLeftInChapter`, guias e CHANGELOG.
 
-O 2 e o 3 saem na mesma versão: juntos, o nome e a contagem falam do mesmo capítulo. Ao fim, saem de
+Os três saem juntos na 0.4: o nome e a contagem têm de falar do mesmo capítulo. Podem entrar na `main` em sequência,
+porque uma correção urgente da 0.3 sai de uma branch a partir da tag `v0.3.0`, não da `main`. A implementação só começa
+depois que o `package:xml` sair da `main`. Ao fim, saem de
 `docs/PENDENCIAS.md` a parte do `tocEntry` da linha "Navegação" e o que esta spec resolve da entrada atual do sumário.
 
 ## Fora do escopo
@@ -265,11 +307,3 @@ O 2 e o 3 saem na mesma versão: juntos, o nome e a contagem falam do mesmo cap�
 - Sumário gerado pelos títulos e `page-list`.
 - `goToTocEntry` sem ida ao worker quando o lugar já é conhecido.
 - Diagnóstico para entrada com âncora inexistente ou fora do spine.
-
-## Para o usuário confirmar
-
-1. **Duas entradas na mesma página.** A spec usa a primeira que começa nela, como o KOReader: "Parte I" nessa página,
-   "Capítulo 1" na seguinte. A outra opção é o nome mais específico, "Capítulo 1" já na primeira.
-2. **Marcador numa página em que o capítulo começa no meio.** A spec dá o capítulo do texto exato, que pode ser o
-   anterior ao mostrado na tela.
-3. **Último capítulo do livro.** A spec conta até o fim do livro, com o que vier depois dele sem entrada no sumário.
