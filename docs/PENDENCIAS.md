@@ -64,6 +64,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Esteira de lançamento
 
+- **Guia de migração 0.3 → 0.4, antes de lançar a 0.4** (en e pt-BR, como o
+  `migrating-to-0-3.md`). Incluir o que o compilador não avisa: `readCover()`,
+  `readInfo`, com e sem `withCover`, e `EpubBook.open` lançam
+  `BookFileUnavailableException` quando o disco falha na busca da capa.
 - **Pré-lançamentos automatizados** (`-dev`, `-beta.N`): não são objetivo da
   esteira (o gatilho é só `vX.Y.Z`). Retomar se um pré-lançamento passar a ser
   necessário.

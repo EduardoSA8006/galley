@@ -37,13 +37,18 @@ Whatever the package can repeat is a list, never `null`; whatever is unique may 
 <!-- snippet: metadata_and_shelf.dart#cover -->
 ```dart
 Future<Widget?> coverOf(EpubBook book) async {
-  final cover = await book.readCover();
-  if (cover == null || !cover.isRaster) return null;
-  return Image.memory(cover.bytes, fit: BoxFit.cover);
+  try {
+    final cover = await book.readCover();
+    if (cover == null || !cover.isRaster) return null;
+    return Image.memory(cover.bytes, fit: BoxFit.cover);
+  } on BookFileUnavailableException {
+    // The file could not be read now: do not save this as "no cover".
+    return null;
+  }
 }
 ```
 
-A missing or broken cover gives `null` and a `cover.*` diagnostic, never an exception. Only two cases throw: `BookClosedException` after `close`, and `BookFileUnavailableException` when the book's file can no longer be read. The second one does not mean that the book has no cover: do not save it as "no cover", and try again later. `mediaType` comes from the bytes, `width` and `height` from the image header (`null` for SVG), and `isRaster` is `false` for SVG, which `Image.memory` cannot draw.
+A missing or broken cover gives `null` and a `cover.*` diagnostic, never an exception. Only two cases throw: `BookClosedException` after `close`, and `BookFileUnavailableException` when the book's file can no longer be read. The second one does not mean that the book has no cover: do not save it as "no cover", and try again later. If it keeps failing with the book open, open the book again: a file on a memory card that was removed and put back usually needs that. `mediaType` comes from the bytes, `width` and `height` from the image header (`null` for SVG), and `isRaster` is `false` for SVG, which `Image.memory` cannot draw.
 
 ## Shelf
 
@@ -52,13 +57,21 @@ To list many books, `EpubBook.readInfo` reads only what a shelf needs (metadata,
 <!-- snippet: metadata_and_shelf.dart#read-info -->
 ```dart
 Future<EpubInfo> scan(String path) {
-  return Isolate.run(() => EpubBook.readInfo(path, withCover: true));
+  return Isolate.run(() async {
+    try {
+      return await EpubBook.readInfo(path, withCover: true);
+    } on BookFileUnavailableException {
+      // The image could not be read: keep the metadata, look for it later.
+      // If the whole file cannot be read, this throws too.
+      return EpubBook.readInfo(path);
+    }
+  });
 }
 ```
 
 - With `withCover: true`, `coverImage` carries the cover bytes; without it, only the `cover` reference.
 - A DRM-protected book does not throw: `drmProtected` is `true`, the metadata is there and the cover is not read.
-- The other failures throw the same `GalleyException`s as `EpubBook.open`. A `BookFileUnavailableException` means the file is missing or cannot be read, not that the book is bad (see [Diagnostics and errors](diagnostics-and-errors.md)). It is also thrown when the metadata was read and only the cover could not be.
+- The other failures throw the same `GalleyException`s as `EpubBook.open`. A `BookFileUnavailableException` means the file is missing or cannot be read, not that the book is bad (see [Diagnostics and errors](diagnostics-and-errors.md)). It is also thrown when the metadata was read and only the cover could not be. To keep the metadata, catch it and call `readInfo(path)` without `withCover`, as above: `coverImage` is then `null`, which does not mean "no cover". This does not help when what fails is the XHTML page that leads to the cover, because `readInfo(path)` reads it too.
 - `EpubBook.readInfoFromBytes` does the same for a book already in memory.
 
 ## Save as JSON

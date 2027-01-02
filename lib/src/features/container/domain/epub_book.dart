@@ -171,6 +171,11 @@ final class EpubBook {
   /// encrypted one), [ArchiveLimitExceededException] and
   /// [CorruptArchiveException].
   ///
+  /// To keep the metadata when [withCover] throws
+  /// [BookFileUnavailableException], call this again without [withCover]. That
+  /// helps when the cover image could not be read, not when the XHTML cover
+  /// page could not: that page is read in both cases.
+  ///
   /// Pure Dart with a sendable result, so it can run off the root isolate,
   /// for example to scan a library:
   ///
@@ -396,9 +401,11 @@ final class EpubBook {
   ///
   /// A bad or missing cover yields `null` plus a `cover.*` diagnostic, never
   /// an exception. Throws [BookFileUnavailableException] if the book's file
-  /// can no longer be read, which does not mean that the book has no cover: a
-  /// later call tries again. Throws [BookClosedException] after [close],
-  /// including when the book is closed while the read is in progress.
+  /// can no longer be read, which does not mean that the book has no cover. A
+  /// later call tries again, but on the same open file: if it keeps failing,
+  /// as it can after a memory card was removed and put back, open the book
+  /// again. Throws [BookClosedException] after [close], including when the
+  /// book is closed while the read is in progress.
   Future<EpubCoverImage?> readCover() async {
     if (_closed) throw const BookClosedException();
     final image = await _coverResolver.readCover();
