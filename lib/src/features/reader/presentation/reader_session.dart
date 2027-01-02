@@ -254,8 +254,9 @@ final class ReaderSession {
   /// dos itens dele; [onStateChanged] é chamado quando o
   /// [state] muda e [onViewChanged] quando a geração de layout da página na
   /// tela muda (a vista troca de configuração: modo, tamanho, margens).
-  /// [onProgressKnown] é chamado quando [progressOf] passa a responder sem
-  /// que o [state] mude (senão, basta [onStateChanged]).
+  /// [onProgressKnown] é chamado quando [progressOf], ou a entrada do sumário
+  /// de [chapterAt], passa a responder sem que o [state] mude (senão, basta
+  /// [onStateChanged]).
   /// [chapters] responde aos toques em link interno (nota ou link comum) e
   /// [releaseEpoch] libera a época de um fragmento de nota que sai do
   /// cache.
@@ -284,7 +285,6 @@ final class ReaderSession {
        _hrefs = [for (final s in spine) s.item.path],
        _spineOfPath = spineIndexByPath(spine, manifest),
        _sink = sink ?? const NullDiagnosticSink() {
-    _toc = _deepestTocEntries(_spineOfPath, toc);
     tocTable = TocTable(TocEntries(toc, _spineOfPath));
     _subscriptions = [
       scheduler.changes.listen((_) => _evaluate()),
@@ -394,7 +394,6 @@ final class ReaderSession {
 
   /// The spine item of each path (with the fallback documents, #34).
   final Map<String, int> _spineOfPath;
-  late final Map<int, NavPoint> _toc;
 
   /// Onde começa cada entrada do sumário, como o worker as acha.
   @visibleForTesting
@@ -492,6 +491,10 @@ final class ReaderSession {
 
   /// [progressOf] respondia na última publicação.
   bool _progressKnown = false;
+
+  /// A tabela do sumário se completou desde a última publicação: [chapterAt]
+  /// responde o que não respondia.
+  bool _tocCompleted = false;
   bool _empty = false;
   bool _repaginating = false;
   Timer? _repaginatingTimer;
@@ -1361,7 +1364,7 @@ final class ReaderSession {
   ReaderChapter chapterOf(int spine) => ReaderChapter(
     spineIndex: spine,
     item: _spine[spine],
-    tocEntry: _toc[spine],
+    tocEntry: tocTable.entryAt(DocumentPosition(spine, 0, 0)),
   );
 
   /// O capítulo de [p] no spine, ou `null`: a posição não é do livro, ou o
@@ -1370,10 +1373,20 @@ final class ReaderSession {
   int? _spineOf(DocumentPosition p) =>
       _disposed || !_opened ? null : spineIndexOf(p, _hrefs);
 
+  /// O capítulo do texto em [p], uma posição do livro: o arquivo dela e a
+  /// última entrada do sumário que começa até ela.
+  ReaderChapter chapterAtPosition(DocumentPosition p) =>
+      _chapter(p.spineIndex, tocTable.entryAt(p));
+
+  ReaderChapter _chapter(int spine, NavPoint? entry) =>
+      ReaderChapter(spineIndex: spine, item: _spine[spine], tocEntry: entry);
+
   /// O capítulo de uma posição qualquer (`GalleyController.chapterOf`).
   ReaderChapter? chapterAt(DocumentPosition p) {
     final spine = _spineOf(p);
-    return spine == null ? null : chapterOf(spine);
+    return spine == null
+        ? null
+        : chapterAtPosition(DocumentPosition(spine, p.node, p.offset));
   }
 
   /// O progresso de uma posição qualquer (`GalleyController.progressOf`):
@@ -2860,7 +2873,11 @@ final class ReaderSession {
 
   /// A estatística do livro terminou: todo arquivo que se lê já mandou os
   /// lugares do sumário, e os que faltam ficam no começo do arquivo deles.
-  void tocStatsDone() => tocTable.finish();
+  ///
+  /// A estimativa que vem logo depois publica o estado, e é ela que avisa.
+  void tocStatsDone() {
+    if (tocTable.finish()) _tocCompleted = true;
+  }
 
   // ------------------------------------------------------------ resolução
 
@@ -3708,8 +3725,9 @@ final class ReaderSession {
       _onViewChanged?.call();
     }
     final known = _opened && _paginator.progressKnown;
-    final becameKnown = known && !_progressKnown;
+    final becameKnown = known && !_progressKnown || _tocCompleted;
     _progressKnown = known;
+    _tocCompleted = false;
     final next = _computeState();
     final landed = _landings != _publishedLandings;
     _publishedLandings = _landings;
@@ -3772,9 +3790,10 @@ final class ReaderSession {
       isRepaginating: _repaginating,
     );
     if (spine != null && spine < _spine.length) {
-      final chapter = state.chapter;
-      if (chapter == null || chapter.spineIndex != spine) {
-        state = state.copyWith(chapter: chapterOf(spine));
+      // Até a página nova chegar, o nome é o da página na tela, salvo se o
+      // leitor rola as faixas antigas: aí ele acompanha a posição.
+      if (!stale || _followed != null || _state.chapter?.spineIndex != spine) {
+        state = state.copyWith(chapter: _shownChapter(visible, spine));
       }
     }
     if (_empty && _status is ReaderReady) {
@@ -3806,25 +3825,39 @@ final class ReaderSession {
     );
   }
 
-  /// A entrada mais funda do sumário de cada item do spine (pelo `path`).
-  static Map<int, NavPoint> _deepestTocEntries(
-    Map<String, int> byPath,
-    List<NavPoint> toc,
-  ) {
-    final out = <int, NavPoint>{};
-    final depth = <int, int>{};
-    void visit(List<NavPoint> points, int level) {
-      for (final p in points) {
-        final i = p.path == null ? null : byPath[p.path];
-        if (i != null && (depth[i] ?? -1) < level) {
-          out[i] = p;
-          depth[i] = level;
-        }
-        visit(p.children, level + 1);
-      }
+  /// O capítulo da vista na tela, que começa em [visible], no arquivo
+  /// [spine]: em páginas, a primeira entrada que começa nela; sem nenhuma, e
+  /// na rolagem, a do texto em [visible].
+  ReaderChapter _shownChapter(DocumentPosition visible, int spine) {
+    final current = _current;
+    NavPoint? entry;
+    if (_paginator.config.mode != ReadingMode.scroll &&
+        current != null &&
+        current.generation == _generation &&
+        current.spine == spine) {
+      // Lado a lado, as duas páginas são do mesmo arquivo.
+      entry = tocTable.entryStartingIn(
+        spine,
+        current.local,
+        _view.isEmpty ? current.local : _view.last.local,
+        _localPageOf,
+      );
     }
+    return _chapter(
+      spine,
+      entry ??
+          tocTable.entryAt(
+            DocumentPosition(spine, visible.node, visible.offset),
+          ),
+    );
+  }
 
-    visit(toc, 0);
-    return out;
+  /// A página de [p] no arquivo dele, ou `null` enquanto ela pode mudar.
+  int? _localPageOf(DocumentPosition p) {
+    final index = _paginator.index;
+    final spine = p.spineIndex;
+    return index.isComplete(spine) || index.isDetermined(spine, p)
+        ? index.localPageOf(spine, p)
+        : null;
   }
 }
