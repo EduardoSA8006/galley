@@ -81,8 +81,9 @@ número da entrada, na ordem do texto, um par por lugar.
 
 - O lugar é o nó da âncora. Vale o começo do arquivo se a entrada não tem âncora ou se não há conteúdo antes dela.
 - Entradas sem conteúdo entre elas estão no mesmo lugar e viram um par só. O nome é o da mais funda; em empate, o da
-  primeira. É a regra de hoje, agora por lugar em vez de por arquivo **(minha)**.
-- Conteúdo é texto que não seja só espaço (o `&nbsp;` conta como espaço), imagem e afins, dentro do `body`.
+  primeira. É a regra de hoje, agora por lugar em vez de por arquivo **(minha)**. O nó é o da primeira âncora.
+- Conteúdo é texto que não seja só espaço (o `&nbsp;` conta como espaço), imagem e afins, dentro do `body`. Um `<hr>`
+  não conta: em 50 arquivos do corpus ele é tudo o que há antes da primeira âncora.
 - A procura só anda até o primeiro conteúdo depois de cada âncora: no pior caso, uma passada pelo arquivo. No corpus,
   são no máximo 18 nós por âncora.
 
@@ -105,17 +106,22 @@ Uma classe nova em `reader/domain`, em Dart puro, substitui `_deepestTocEntries`
 - a entrada de uma vista: a primeira que começa nela ou, sem nenhuma, a da posição do topo;
 - a próxima entrada depois de uma vista.
 
-**A página de uma entrada** é `BookPaginator.pageOf(lugar)`: a página do próximo conteúdo visível. Não serve
-`PageIndex.pageOf`, que num capítulo em andamento devolve a última página pronta; o do paginador devolve `null`
-enquanto não sabe. Com `null`, a entrada ainda não começou em vista nenhuma.
+**A página de uma entrada** é a página local, no arquivo dela, do próximo conteúdo visível. Só vale quando o índice já a
+sabe (`isComplete` ou `isDetermined`, a mesma condição de `BookPaginator.pageOf`): sem ela, um capítulo em andamento
+devolveria a última página pronta. Com `null`, a entrada ainda não começou em vista nenhuma.
 
-**Arquivo sem página** (vazio, ou todo escondido): `pageOf` devolve a primeira página do arquivo seguinte. Por isso a
-consulta exige que o arquivo da entrada tenha páginas. Uma entrada de arquivo sem página não começa em vista nenhuma,
-mas conta como já passada depois dele.
+**Arquivo sem página** (vazio, ou todo escondido): `pageOf` devolveria a primeira página do arquivo seguinte. Por isso a
+página é local, e o nome só procura entradas do arquivo que está na tela. Uma entrada de arquivo sem página não começa
+em vista nenhuma, mas conta como já passada depois dele.
 
-**Sem andar entrada por entrada.** As três consultas são buscas binárias, a da página inclusive: um livro hostil pode
-ter 100 mil entradas numa página. O último resultado é guardado e só se refaz se mudar a vista, a geração, o índice de
-páginas ou a tabela.
+**A página pode descer de uma entrada para a seguinte.** Numa linha de tabela com duas células que atravessam páginas,
+os títulos da segunda recomeçam na página dos da primeira; com floats, idem. A sonda provou os dois casos e achou um no
+corpus (1 par em 10.640). Uma busca binária por página erraria ali.
+
+**Até 64 entradas por arquivo, olham-se todas; acima disso, busca binária.** O arquivo com mais lugares no corpus tem 60.
+Um livro hostil, com 100 mil entradas numa página, não trava a virada; nele, com células ou floats assim, o nome e a
+contagem podem errar. Achar a entrada de uma posição é sempre busca binária. Sem cache: são poucas consultas por
+publicação, e o PR 2 mede.
 
 **Tabela completa.** É o fim de `stats()`, que já passa por todos os arquivos e termina também com arquivo ilegível,
 acima do teto ou que derruba o worker. Esperar a resposta de cada arquivo não serve: na segunda queda, `_onDeath` falha
@@ -159,8 +165,8 @@ posição assentada.
 
 ### As páginas que faltam
 
-São as páginas depois da vista e antes da página em que a próxima entrada começa. Zero quer dizer que a próxima página
-já tem outro nome. Hoje zero é a última página do arquivo.
+São as páginas depois da vista e antes da página em que a próxima entrada começa. Zero quer dizer que uma entrada começa
+na próxima página. Hoje zero é a última página do arquivo.
 
 - A próxima entrada é a primeira que começa depois da vista. As que já começaram nela não contam.
 - Se ela está noutro arquivo, somam-se o resto do atual, os arquivos sem entrada no meio e as páginas antes dela no
@@ -171,12 +177,14 @@ já tem outro nome. Hoje zero é a última página do arquivo.
   número é 1, e o nome já muda na próxima virada.
 - Durante uma repaginação, fica o de antes. Na rolagem, as faixas na tela são as antigas e não têm lugar no índice
   novo: se o nome muda nessa espera, o número vira `null` até a página nova **(minha)**.
-- Na rolagem, a próxima é a primeira abaixo do topo, a precisão é de uma tela, como hoje, e o valor nunca é negativo.
+- Na rolagem, conta-se a partir da última faixa na tela, que pode ser de outro arquivo; a próxima é a primeira abaixo do
+  topo, a precisão é de uma tela, como hoje, e o valor nunca é negativo.
 - Com qualquer parcela desconhecida, `null`. Nunca uma estimativa: o campo promete um número exato.
 
-Dentro de um arquivo longo, o número pode chegar antes de hoje: basta a página da próxima entrada, não o arquivo todo.
-No último capítulo de um arquivo, pode chegar depois: se o seguinte não foi lido, ou se há arquivos sem entrada por
-montar. Na última entrada do livro, só com todo o resto montado.
+O número só sai com o arquivo da próxima entrada todo paginado, como hoje. Antes disso ele poderia mudar: na linha de
+tabela com duas células, títulos dados na página 0 foram depois para as páginas 1 e 2. Se a próxima entrada está noutro
+arquivo, pode chegar depois de hoje: falta ler ou montar os do meio. Na última entrada do livro, só com todo o resto
+montado.
 
 ### Antes de saber
 
@@ -189,8 +197,8 @@ montar. Na última entrada do livro, só com todo o resto montado.
 | Busca | O nome certo: o arquivo acabou de ser lido |
 | Contagem de páginas ainda estimada | O nome não depende dela; as páginas que faltam ficam `null` |
 
-Com a tabela completa, logo depois de abrir, o controller avisa os ouvintes, como já faz quando `progressOf` passa a
-responder. Uma lista de marcadores se completa aí. Livro sem âncoras no sumário não avisa a mais.
+Com a tabela completa, logo depois de abrir, o controller avisa os ouvintes. É o mesmo aviso que já sai quando
+`progressOf` passa a responder, não um a mais. Uma lista de marcadores se completa aí.
 
 **O nome muda sozinho diante do leitor?** Só no segundo caso, e só se a ordem do sumário não for a do texto: nenhum dos
 667 arquivos que herdam no corpus. Também muda ao trocar fonte ou girar, se outra entrada passa a começar na página;
@@ -215,7 +223,7 @@ a tela mudou junto.
 | Arquivo com entrada e sem nenhuma página | O nome não aparece no arquivo seguinte se ele tem entrada na primeira página; se não tem, é herdado |
 | Arquivo que derruba o worker duas vezes | Aviso de capítulo indisponível, com o nome da entrada do começo dele |
 | Texto escondido (`display: none`) entre duas entradas | São dois lugares, na mesma página: vale a primeira. Aceito |
-| Float adiado para a página seguinte | A ordem das páginas pode não ser a do texto, e o nome ou a contagem podem errar por uma página. Aceito |
+| Células lado a lado que atravessam páginas; float adiado | A primeira, na ordem do texto, que começa na página. Com mais de 64 entradas no arquivo, pode errar. Com o arquivo ainda em paginação, o nome pode errar até ele terminar. Aceito |
 | Âncora no fim do arquivo, sem nada depois | Começa na última página dele, onde o salto pousa |
 | Mesmo arquivo duas vezes no spine | As entradas são da primeira ocorrência; a segunda herda |
 | Arquivo `linear="no"` no fim do livro | Herda, se não tiver entrada, e conta nas páginas que faltam |
@@ -258,7 +266,8 @@ Limite do projeto: nenhum caso acima de +0,5% de instruções.
   arquivo, só a consulta que diz isso.
 - **Os casos atuais não medem isso.** Os livros `hm/*` têm uma entrada por arquivo, sem âncora. O PR 1 ganha um caso com
   muitas âncoras por arquivo, commitado antes do código novo, para haver com que comparar.
-- **Sessão:** o gate não a cobre; testes contam as consultas de página e os recálculos.
+- **Sessão:** o gate não a cobre; testes contam as consultas de página, e o PR 2 mede a publicação num arquivo de 64
+  entradas.
 - **Paginação, pintura e estilo:** intocados.
 - **Tamanho:** cada PR mede o `size`. Hoje a `main` está a 176 bytes do teto (3.686.224 de 3.686.400 bytes). A saída do
   `package:xml` abre espaço, e por isso vem antes.
@@ -271,11 +280,11 @@ Primeiro os que falham hoje: três capítulos num arquivo, com o nome em cada p�
 três; páginas que faltam até o próximo. Depois:
 
 - Cada linha das tabelas de casos difíceis, da entrada tocada e de "Antes de saber".
-- Páginas, lado a lado e rolagem. Em páginas, com a contagem conhecida: zero se, e só se, a próxima vista tem outra
-  entrada. Exceções: o fim do livro, a entrada tocada e um float adiado. Lado a lado, só "se zero, então outra entrada":
-  a próxima pode começar na página da direita.
+- Páginas, lado a lado e rolagem. Nos dois primeiros, com a contagem conhecida: zero se, e só se, uma entrada começa na
+  página seguinte à última da vista, ou o livro acaba. Por página, vale também lado a lado, com floats e com tabelas.
+- Linha de tabela com duas células altas: o nome e a contagem em cada página, durante e depois da paginação.
 - Arquivo sem página; arquivo que derruba o worker; repaginação nos três modos.
-- 100 mil entradas numa página: o número de consultas de página cresce com o logaritmo, não com as entradas.
+- 100 mil entradas numa página: no máximo 40 consultas de página.
 - Entrada que aponta para o documento de fallback de um item do spine.
 - Busca antes do fim da estatística, e busca cancelada cujo arquivo ainda não tinha sido lido.
 - Nenhum pedido a mais ao worker ao abrir, virar, consultar e buscar, e nenhum capítulo aberto só para isso.
