@@ -516,7 +516,8 @@ final class ReaderSession {
 
   /// A vista publicada mostra a última página do arquivo (o item do spine),
   /// com ele todo paginado. Numa repaginação fica o de antes, como o resto do
-  /// [state], até a página nova chegar.
+  /// [state], até a página nova chegar. Só diz algo com uma página na tela
+  /// ([currentPage]).
   bool get atFileEnd => _atFileEnd;
   bool _atFileEnd = false;
 
@@ -3777,7 +3778,6 @@ final class ReaderSession {
       }
     }
     if (_empty && _status is ReaderReady) {
-      _atFileEnd = false;
       return state.copyWith(
         clearPage: true,
         clearPagesLeftInChapter: true,
