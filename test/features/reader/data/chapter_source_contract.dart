@@ -1082,6 +1082,51 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       expect(got, [0]);
     });
 
+    test('pedido que termina em erro: os lugares do arquivo que ele leu saem '
+        'antes de ele falhar', () async {
+      // A nota está no `ch9.xhtml`, que o spine tem e o zip não.
+      final b = await EpubBook.fromBytes(
+        buildEpub({
+          readerChapterPath(0): readerChapter(
+            '<p>Texto<sup><a id="r" href="ch9.xhtml#n">1</a></sup>.</p>',
+          ),
+          'OEBPS/nav.xhtml': readerChapter(
+            '<nav epub:type="toc"><ol>${tocItem('1', 'ch0.xhtml')}</ol></nav>',
+          ),
+          'OEBPS/content.opf': opf3(
+            manifest:
+                '<item id="nav" href="nav.xhtml" properties="nav" '
+                'media-type="application/xhtml+xml"/>'
+                '<item id="a" href="ch0.xhtml" '
+                'media-type="application/xhtml+xml"/>'
+                '<item id="b" href="ch9.xhtml" '
+                'media-type="application/xhtml+xml"/>',
+            spine: '<itemref idref="a"/><itemref idref="b"/>',
+          ),
+        }),
+      );
+      addTearDown(b.close);
+      final call = (await parseDocument(
+        b,
+        readerChapterPath(0),
+      )).tree.elementById('r')!;
+      await start(from: b);
+      final got = <int>[];
+      final s = source.tocPlaces.listen((p) => got.add(p.spine));
+      addTearDown(s.cancel);
+      Object? error;
+      await source
+          .noteFragment(0, call, callSuperscript: true)
+          .then<void>(
+            (_) {},
+            onError: (Object e) {
+              error = e;
+              expect(got, [0]);
+            },
+          );
+      expect(error, isA<ResourceNotFoundException>());
+    });
+
     test('worker recriado: saem de novo, iguais', () async {
       final b = await threeFiles();
       addTearDown(b.close);
