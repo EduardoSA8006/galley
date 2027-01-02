@@ -6,7 +6,7 @@ A `DocumentPosition` points to a place in the book. Store it as JSON and pass it
 
 Two values hold a position, for two different jobs. `controller.value.resumePosition` is the place to resume: the position requested on `open` or `goTo` until the reader moves, then the start of the page (in `scroll` mode, the top of the screen). It stays put when the page is repaginated, so a change of font or size never throws it back to a page start. In `scroll` mode, the text at the top of the screen also stays there; next to an image with text beside it, `resumePosition` can be the line of that text. Read on pause, it gives the current place; `PositionSettled` is the moment to save it. `controller.value.position` is what is on screen right now (the start of the page; in `scroll` mode, the top of the viewport), for display. Save `resumePosition` to resume reading; `position` is for display.
 
-After a `goTo` with an [`alignment`](reading.md#turning-pages), in `scroll` mode, the two differ until the reader moves: `resumePosition` is the requested position, and `position` is the top of the screen, above it. The same happens after any jump near the end of the book, where the scrolling stops before the line reaches the top. The height on the screen is not part of the position: opening the book at `resumePosition` puts the line at the top.
+After a `goTo` with an [`alignment`](reading.md#turning-pages), in `scroll` mode, the two differ until the reader moves: `resumePosition` is the requested position, and `position` is the top of the screen, above it. The same happens after any jump near the end of the book, where the scrolling stops before the line reaches the top. The height on the screen is not part of the position, and its JSON does not have it. `controller.value.resumeAlignment` is that height: the `alignment` of the jump until the reader moves, then 0. Save it next to the position, as the snippets below do, and pass it back to `open`. Without it, the book opens with the line at the top.
 
 ## Save
 
@@ -16,7 +16,11 @@ Save on the `PositionSettled` event. It is emitted when the reading position com
 ```dart
 final subscription = controller.events.listen((event) {
   if (event case PositionSettled(:final position)) {
-    store(book.contentFingerprint, jsonEncode(position.toJson()));
+    store(
+      book.contentFingerprint,
+      jsonEncode(position.toJson()),
+      controller.value.resumeAlignment,
+    );
   }
 });
 ```
@@ -39,7 +43,7 @@ final subscription = controller.events.listen((event) {
 
 It is the progress at the start of the page, so it does not reach 1 at the end of the book. To mark a book as finished, use `BookEndReached` (see [The end of the book](reading.md#the-end-of-the-book)), not `progress` or `isLastPage`.
 
-Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position. If the app writes to disk or to a server, debounce the writes in the app.
+Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position, even if only `resumeAlignment` changed; saving on pause, below, covers that case. If the app writes to disk or to a server, debounce the writes in the app.
 
 Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment; for the progress, call the `save` of the snippet above too. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
 
@@ -48,7 +52,11 @@ Also save when the app goes to the background, because the reader may be in the 
 void save() {
   final position = controller.value.resumePosition;
   if (position != null) {
-    store(book.contentFingerprint, jsonEncode(position.toJson()));
+    store(
+      book.contentFingerprint,
+      jsonEncode(position.toJson()),
+      controller.value.resumeAlignment,
+    );
   }
 }
 
@@ -79,10 +87,12 @@ if (saved != null && savedFingerprint == book.contentFingerprint) {
     position = null;
   }
 }
-await controller.open(book, at: position);
+await controller.open(book, at: position, alignment: savedAlignment);
 ```
 
 `DocumentPosition.fromJson` throws `InvalidPositionException` if the JSON is not a valid position; `jsonDecode` throws `FormatException` on broken text. In both cases the snippet opens at the start.
+
+`savedAlignment` is the `resumeAlignment` stored with the position; pass 0 for a position saved without one. It is a fraction of the screen, so on another screen size or with another font size the line opens at the same fraction, not at the same distance in pixels. It only has effect in `scroll` mode, and `open` ignores it without `at` or when the book no longer has the position.
 
 `open` checks the position against the book by the chapter's `href`. If the chapter is no longer in the spine (another edition of the book, for instance), the reader opens at the start of the nearest chapter and reports a `reader.positionMismatch` diagnostic (see [Diagnostics and errors](diagnostics-and-errors.md)).
 

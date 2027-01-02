@@ -389,11 +389,47 @@ void main() {
     expect(
       h.container
           .read(savedPositionProvider.notifier)
-          .load(BookRepository.sampleId),
+          .load(BookRepository.sampleId)
+          ?.position,
       h.state.resumePosition,
     );
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('sair e voltar põe o resultado da busca na mesma altura', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.start();
+    h.setMode(ReadingMode.scroll);
+    await h.openReader();
+    SearchHit? last;
+    var done = false;
+    final search = h.controller.search('livro');
+    final sub = search.results.listen(
+      (hit) => last = hit,
+      onDone: () => done = true,
+    );
+    await h.until(() => done);
+    await tester.runAsync(sub.cancel);
+    final hit = last!;
+    double? top() => h.controller.rectsFor(hit.start, hit.end).firstOrNull?.top;
+    unawaited(h.controller.showSearchHit(hit, alignment: 1 / 3));
+    await h.until(() => h.container.read(savedPositionProvider).isNotEmpty);
+    await h.until(() => top() != null);
+    final before = top()!;
+    expect(before, greaterThan(50), reason: 'o cenário: longe do topo');
+
+    await h.showBars();
+    await tester.tap(find.byKey(const Key('reader-back')));
+    await h.until(() => find.byType(GalleyReader).evaluate().isEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await h.openReader();
+    await h.until(() => top() != null);
+    expect(h.state.resumePosition, hit.start);
+    expect(top(), closeTo(before, 1));
   });
 
   testWidgets(

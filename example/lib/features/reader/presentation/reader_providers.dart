@@ -68,21 +68,32 @@ final savedPositionProvider =
       SavedPositionNotifier.new,
     );
 
-/// Guarda `DocumentPosition.toJson` serializado, por identificador de livro.
+/// Guarda a posição (`DocumentPosition.toJson`) e a altura da linha na tela
+/// (`ReaderState.resumeAlignment`) serializadas, por identificador de livro.
 class SavedPositionNotifier extends Notifier<Map<String, String>> {
   @override
   Map<String, String> build() => const {};
 
-  /// Salva a posição de leitura de [bookId].
-  void save(String bookId, DocumentPosition position) =>
-      state = {...state, bookId: jsonEncode(position.toJson())};
+  /// Salva a posição de leitura de [bookId], com a linha em [alignment].
+  void save(String bookId, DocumentPosition position, double alignment) =>
+      state = {
+        ...state,
+        bookId: jsonEncode({
+          'position': position.toJson(),
+          'alignment': alignment,
+        }),
+      };
 
-  /// A posição salva de [bookId], ou `null` se nunca foi lida.
-  DocumentPosition? load(String bookId) {
+  /// A posição e a altura salvas de [bookId], ou `null` se nunca foi lida.
+  ({DocumentPosition position, double alignment})? load(String bookId) {
     final json = state[bookId];
     if (json == null) return null;
     try {
-      return DocumentPosition.fromJson(jsonDecode(json));
+      final saved = jsonDecode(json) as Map<String, Object?>;
+      return (
+        position: DocumentPosition.fromJson(saved['position']),
+        alignment: (saved['alignment']! as num).toDouble(),
+      );
     } on Object {
       return null;
     }
@@ -136,7 +147,8 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
 /// Abre o livro na posição salva, repassa as configurações (preferências e
 /// layout novos a cada mudança) e salva a posição em cada `PositionSettled`
 /// (nunca no `PageChanged`, que também sai na abertura) e também quando o app
-/// vai para segundo plano (pausa ou ocultação), com o `resumePosition`.
+/// vai para segundo plano (pausa ou ocultação), com o `resumePosition`. Junto
+/// vai a altura da linha na tela (`resumeAlignment`).
 final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
 ) async {
@@ -153,7 +165,11 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     if (event is PositionSettled) {
       ref
           .read(savedPositionProvider.notifier)
-          .save(BookRepository.sampleId, event.position);
+          .save(
+            BookRepository.sampleId,
+            event.position,
+            controller.value.resumeAlignment,
+          );
     }
   });
   void saveResume() {
@@ -161,7 +177,11 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     if (position == null) return;
     ref
         .read(savedPositionProvider.notifier)
-        .save(BookRepository.sampleId, position);
+        .save(
+          BookRepository.sampleId,
+          position,
+          controller.value.resumeAlignment,
+        );
   }
 
   final lifecycle = AppLifecycleListener(
@@ -181,15 +201,13 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref.listen(highlightsProvider, (_, next) {
     controller.highlights = [for (final h in next) h.toHighlight()];
   }, fireImmediately: true);
+  final saved = ref
+      .read(savedPositionProvider.notifier)
+      .load(BookRepository.sampleId);
   // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
   unawaited(
     controller
-        .open(
-          book,
-          at: ref
-              .read(savedPositionProvider.notifier)
-              .load(BookRepository.sampleId),
-        )
+        .open(book, at: saved?.position, alignment: saved?.alignment ?? 0)
         .catchError(
           (Object e, StackTrace s) =>
               debugPrint('Falha inesperada ao abrir o livro: $e\n$s'),

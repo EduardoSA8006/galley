@@ -2088,6 +2088,12 @@ que ficou de fora:
     ele (já era assim);
   - se a barra do sistema some ou aparece sem gesto, a linha guardada conta do
     recuo antigo: a próxima troca anda a diferença entre os dois.
+- **Altura ao reabrir (#172), limites:**
+  - só volta a altura de um salto com `alignment`: quem rolou e parou com a linha
+    cortada reabre com ela inteira no topo (`resumeAlignment` é 0);
+  - mudar só a altura (um `goTo` para a mesma posição com outro `alignment`, ou
+    rolar até o próprio alvo) muda o estado, mas não emite `PositionSettled`,
+    que não se repete para a mesma posição. O guia manda salvar também na pausa.
 - **Paginado e lado a lado desenham sob a barra:** a 1ª
   linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
   48 px a cobre (confirmado no teste "paginado (documentado)" do
