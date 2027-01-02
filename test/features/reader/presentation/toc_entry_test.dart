@@ -2,13 +2,16 @@
 // tabela da sessão.
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
@@ -16,6 +19,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -612,6 +616,278 @@ void main() {
       await h.drain();
       expect(h.controller.chapterOf(lost)!.tocEntry!.label, '1.a');
       expect(notices, 1);
+    });
+  });
+
+  group('a entrada tocada', () {
+    /// `a` e `b` começam na primeira página; `a2` é outra entrada no lugar de
+    /// `a`, `sumiu` não existe, e `so` é a entrada do outro arquivo, sem
+    /// âncora, com outra no mesmo lugar.
+    Future<EpubBook> book() => _book(
+      ['<h2 id="a">A</h2>${_p(3)}<h2 id="b">B</h2>${_p(150)}', _p(40)],
+      [
+        tocItem('A', 'ch0.xhtml#a'),
+        tocItem('A2', 'ch0.xhtml#a'),
+        tocItem('B', 'ch0.xhtml#b'),
+        tocItem('Sumiu', 'ch0.xhtml#sumiu'),
+        tocItem('So', 'ch1.xhtml'),
+        tocItem('So2', 'ch1.xhtml'),
+      ].join(),
+    );
+
+    late EpubBook current;
+    NavPoint entry(String label) =>
+        current.navigation.toc.singleWhere((e) => e.label == label);
+
+    Future<void> tap(ControllerHarness h, String label) =>
+        h.run(() => h.controller.goToTocEntry(entry(label)));
+
+    Future<ControllerHarness> opened({
+      ReadingMode mode = ReadingMode.singlePage,
+      DocumentPosition? at,
+    }) async {
+      final h = _reader(mode: mode);
+      await h.openReady(current = await book(), at: at);
+      await h.drain();
+      return h;
+    }
+
+    void viewSettled(ControllerHarness h) => h.engine.session!.viewSettled();
+
+    test('dá o nome, também com a página já na tela: um aviso, sem '
+        'PageChanged', () async {
+      final h = await opened();
+      expect(_name(h), 'A');
+      final changes = h.pageChanges.length;
+      h.states.clear();
+      await tap(h, 'B');
+      expect(_name(h), 'B');
+      expect(h.states, hasLength(1));
+      expect(h.pageChanges, hasLength(changes));
+      await tap(h, 'A');
+      expect(_name(h), 'A');
+      // Vindo de outra página.
+      await h.run(h.controller.next);
+      await tap(h, 'B');
+      expect(_name(h), 'B');
+    });
+
+    test('duas entradas no mesmo lugar, e a de âncora que não existe: a '
+        'tocada', () async {
+      final h = await opened();
+      for (final label in ['A2', 'Sumiu', 'A', 'So2', 'So']) {
+        await tap(h, label);
+        expect(_name(h), label);
+      }
+      // Controle: pela regra, as duas últimas dão o mesmo nome.
+      await h.run(() => h.controller.goToSpine(0));
+      await h.run(() => h.controller.goToSpine(1));
+      final rule = _name(h);
+      await tap(h, rule == 'So' ? 'So2' : 'So');
+      expect(_name(h), isNot(rule));
+      // `goToSpine` para o mesmo destino apaga a tocada.
+      await h.run(() => h.controller.goToSpine(1));
+      expect(_name(h), rule);
+    });
+
+    test('letra, margem, modo e giro, ida e volta', () async {
+      final h = await opened();
+      await tap(h, 'B');
+      h.states.clear();
+      Future<void> change(void Function() change) async {
+        final g = h.currentPage!.generation;
+        change();
+        await h.until(() => h.currentPage!.generation != g);
+        await h.drain();
+        expect(h.states.map(_nameIn).toSet(), {'B'});
+      }
+
+      const plain = GalleyLayout();
+      final c = h.controller;
+      await change(
+        () => c.preferences = const ReaderPreferences(fontSize: Preference(2)),
+      );
+      await change(() => c.preferences = ReaderPreferences.none);
+      await change(
+        () => c.layout = plain.copyWith(margins: const PageInsets.all(60)),
+      );
+      await change(() => c.layout = plain);
+      await change(() => c.layout = plain.copyWith(mode: ReadingMode.scroll));
+      await change(() => c.layout = plain.copyWith(mode: ReadingMode.spread));
+      await change(() => c.layout = plain);
+      await change(() => c.engineAttach(624, 448));
+      await change(() => c.engineAttach(448, 624));
+    });
+
+    test('virada desfeita devolve a tocada; assentada, não', () async {
+      final h = await opened();
+      await tap(h, 'B');
+      viewSettled(h);
+      final target = h.state.resumePosition;
+      await h.run(h.controller.next);
+      await h.run(h.controller.previous);
+      expect(_name(h), 'B');
+      expect(h.state.resumePosition, target);
+
+      await h.run(h.controller.next);
+      viewSettled(h);
+      await h.run(h.controller.previous);
+      expect(_name(h), 'A');
+    });
+
+    test('virada desfeita na espera de uma repaginação: também', () async {
+      final h = await opened();
+      await tap(h, 'B');
+      viewSettled(h);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.1),
+      );
+      await h.until(() => h.engine.session!.hasPendingRequest);
+      await h.run(h.controller.next);
+      expect(_name(h), isNot('A'));
+      final there = h.globalPage;
+      await h.run(h.controller.previous);
+      expect(h.globalPage, lessThan(there!));
+      expect(_name(h), 'B');
+    });
+
+    test('next() antes de o salto pousar: o nome da página em que pousa; '
+        'enquanto espera, o de antes', () async {
+      final h = _reader();
+      await h.openReady(
+        current = await book(),
+        at: const DocumentPosition(1, 0, 0),
+      );
+      final before = _name(h);
+      h.states.clear();
+      unawaited(h.controller.goToTocEntry(entry('A2')));
+      // Sem fatias, a página do destino não fica pronta.
+      await h.settle();
+      await h.settle();
+      expect(h.engine.session!.hasPendingRequest, isTrue);
+      expect(_name(h), before);
+      unawaited(h.controller.next());
+      await h.drain();
+      expect(h.currentPage, PageKey(0, 1, h.currentPage!.generation));
+      expect(_name(h), 'B');
+      expect(h.states.map(_nameIn), everyElement(anyOf(before, 'B')));
+      // E a virada desfeita não traz a tocada.
+      await h.run(h.controller.previous);
+      expect(_name(h), 'A');
+    });
+
+    test('goTo para outro lugar, e de volta à página: a da regra', () async {
+      final h = await opened();
+      await tap(h, 'B');
+      await h.run(() => h.controller.goToSpine(1));
+      await h.run(() => h.controller.goToSpine(0));
+      expect(_name(h), 'A');
+      // O mesmo destino, por `goTo`.
+      await tap(h, 'B');
+      final b = h.state.resumePosition!;
+      await h.run(() => h.controller.goTo(b));
+      expect(h.state.resumePosition, b);
+      expect(_name(h), 'A');
+    });
+
+    test('rolagem: rolar uma linha dá o nome da regra', () async {
+      final h = await opened(mode: ReadingMode.scroll);
+      await tap(h, 'A2');
+      expect(_name(h), 'A2');
+      final session = h.engine.session!;
+      final strip = h.currentPage!;
+      final text = h.state.resumePosition!.node + 2;
+      session.focusScroll(
+        DocumentPosition(0, text, 60),
+        [strip],
+        origin: PageChangeOrigin.gesture,
+        moved: true,
+        scrolled: true,
+      );
+      // `A` e `A2` têm o mesmo lugar: pela regra, a primeira.
+      expect(_name(h), 'A');
+    });
+
+    for (final settled in [true, false]) {
+      test(
+        'rolagem: a âncora passa para o texto da linha (salto '
+        '${settled ? 'já' : 'ainda não'} assentado): continua a tocada',
+        () async {
+          final h = await opened(mode: ReadingMode.scroll);
+          await tap(h, 'A2');
+          final session = h.engine.session!;
+          final target = session.anchor;
+          void show(DocumentPosition top, {bool refine = false}) =>
+              session.focusScroll(
+                top,
+                [h.currentPage!],
+                origin: PageChangeOrigin.program,
+                moved: false,
+                refine: refine,
+              );
+          show(target);
+          if (settled) session.viewSettled();
+          final text = DocumentPosition(0, target.node + 1, 0);
+          show(text, refine: true);
+          // Controle: a âncora foi, e pela regra seria a outra.
+          expect(session.anchor, text);
+          expect(h.controller.chapterOf(text)!.tocEntry!.label, 'A');
+          expect(_name(h), 'A2');
+        },
+      );
+    }
+
+    testWidgets('virada por gesto desfeita: a tocada', (tester) async {
+      tester.view
+        ..physicalSize = const Size(448, 624)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final h = ControllerHarness()..settler = tester.pump;
+      current = (await tester.runAsync(book))!;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GalleyReader(controller: h.controller),
+        ),
+      );
+      Future<void> wait(Future<void> f) async {
+        var done = false;
+        unawaited(f.whenComplete(() => done = true));
+        for (var i = 0; i < 5000 && !done; i++) {
+          await tester.pump();
+          await h.driver.pump();
+        }
+        expect(done, isTrue);
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await h.driver.pump();
+        }
+      }
+
+      await wait(h.controller.open(current));
+      await wait(h.controller.goToTocEntry(entry('B')));
+      expect(_name(h), 'B');
+      final target = h.state.resumePosition;
+      final settles = h.settles.length;
+      final page = h.currentPage;
+      await tester.fling(
+        find.byType(GalleyReader),
+        const Offset(-200, 0),
+        1000,
+      );
+      expect(h.currentPage, isNot(page));
+      await tester.fling(find.byType(GalleyReader), const Offset(200, 0), 1000);
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await h.driver.pump();
+      }
+      expect(h.currentPage, page);
+      expect(h.settles, hasLength(settles));
+      expect(h.state.resumePosition, target);
+      expect(_name(h), 'B');
+      await tester.pumpWidget(const SizedBox());
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 

@@ -111,7 +111,18 @@ final class _Ping extends ChangeNotifier {
 /// fundem: `next`/`previous` somam ao [delta]; `goTo` troca a [base] e zera
 /// o [delta] (vale o último).
 final class _Request {
-  _Request(this.base, this.delta, this.origin, {this.place = LinePlace.top});
+  _Request(this.base, this.delta, this.origin, {this.place = LinePlace.top})
+    : jumps = false,
+      tocEntry = null;
+
+  /// Um salto para [base]; do sumário, com a [tocEntry] tocada.
+  _Request.jump(
+    DocumentPosition this.base,
+    PageChangeOrigin this.origin, {
+    required this.place,
+    this.tocEntry,
+  }) : delta = 0,
+       jumps = true;
 
   DocumentPosition? base;
 
@@ -122,6 +133,12 @@ final class _Request {
   /// Origem do `PageChanged` (`null`: manter a posição numa repaginação,
   /// sem evento).
   PageChangeOrigin? origin;
+
+  /// Nasceu de um salto, e não de uma virada nem de uma repaginação.
+  final bool jumps;
+
+  /// A entrada do sumário a que o salto leva.
+  final NavPoint? tocEntry;
 
   final List<Completer<bool>> waiters = [];
 
@@ -463,6 +480,11 @@ final class ReaderSession {
 
   _Request? _request;
 
+  /// A entrada do último salto do sumário e o destino em que ele pousou: dá o
+  /// nome do capítulo enquanto [_anchor] for esse destino. Uma virada não a
+  /// apaga: desfeita, a âncora volta.
+  ({NavPoint entry, DocumentPosition target})? _tocTarget;
+
   /// A última âncora assentada (emitida em `PositionSettled`, ou a da
   /// abertura): o dedup de [viewSettled] e o destino de uma virada desfeita.
   DocumentPosition? _lastSettled;
@@ -712,11 +734,14 @@ final class ReaderSession {
   }
 
   /// Vai para [position] (já resolvida contra o spine), na rolagem com
-  /// [alignment] ([normalizeAlignment]). Completa como [turn].
+  /// [alignment] ([normalizeAlignment]). Completa como [turn]. Com [tocEntry],
+  /// é o salto para essa entrada do sumário: ela dá o nome do capítulo até o
+  /// leitor se mexer.
   Future<bool> request(
     DocumentPosition position,
     PageChangeOrigin origin, {
     double alignment = 0,
+    NavPoint? tocEntry,
   }) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
     if (origin == PageChangeOrigin.program) stopMotion();
@@ -725,11 +750,11 @@ final class ReaderSession {
     _dropDemands();
     final completer = Completer<bool>();
     _request?.complete(false);
-    _request = _Request(
+    _request = _Request.jump(
       _withHref(position),
-      0,
       origin,
       place: LinePlace.aligned(normalizeAlignment(alignment)),
+      tocEntry: tocEntry,
     )..waiters.add(completer);
     _evaluate();
     return completer.future;
@@ -886,6 +911,11 @@ final class ReaderSession {
       _follow(place, shown, origin);
     } else if (refine && _anchor == _scrollTop) {
       if (_anchor == _lastSettled) _lastSettled = place;
+      // O destino do sumário é o mesmo lugar, agora com o texto.
+      if (_tocTarget case (:final entry, :final target)
+          when target == _anchor) {
+        _tocTarget = (entry: entry, target: place);
+      }
       _anchor = place;
       _linePlace = LinePlace.top;
       _targetStrip = shown;
@@ -2928,6 +2958,7 @@ final class ReaderSession {
         _view = _previousView = _nextView = _scrollAhead = const [];
         _scrollBehind = null;
         _anchor = _withHref(request.base ?? _anchor);
+        _landToc(request);
         _linePlace = LinePlace.top;
         _status = const ReaderReady();
         _opened = true;
@@ -2961,6 +2992,7 @@ final class ReaderSession {
         _linePlace = request.place;
         _targetStrip = key;
       }
+      _landToc(request);
       request.complete(false);
       _stopRepaginating();
       _mount();
@@ -3057,6 +3089,17 @@ final class ReaderSession {
         shown.every((k) => _pages.snapshotOf(k) != null);
   }
 
+  /// Um salto pousou em [_anchor]: a entrada tocada é a dele; nenhuma, se ele
+  /// não veio do sumário ou se uma virada se somou a ele. Uma virada e uma
+  /// repaginação não mexem nela.
+  void _landToc(_Request request) {
+    if (!request.jumps) return;
+    final entry = request.tocEntry;
+    _tocTarget = entry == null || request.delta != 0
+        ? null
+        : (entry: entry, target: _anchor);
+  }
+
   /// Um pedido leva a âncora a [anchor] sem trocar a página na tela.
   void _aimOnSamePage(DocumentPosition anchor, PageChangeOrigin origin) {
     if (anchor == _anchor) return;
@@ -3112,6 +3155,7 @@ final class ReaderSession {
     _current = shown;
     _view = view;
     _anchor = anchor;
+    _landToc(request);
     _linePlace = linePlace;
     _targetStrip = key;
     _scrollTop = place;
@@ -3826,9 +3870,13 @@ final class ReaderSession {
   }
 
   /// O capítulo da vista na tela, que começa em [visible], no arquivo
-  /// [spine]: em páginas, a primeira entrada que começa nela; sem nenhuma, e
-  /// na rolagem, a do texto em [visible].
+  /// [spine]: a entrada tocada no sumário, até o leitor se mexer; senão, em
+  /// páginas, a primeira entrada que começa nela; sem nenhuma, e na rolagem, a
+  /// do texto em [visible].
   ReaderChapter _shownChapter(DocumentPosition visible, int spine) {
+    if (_tocTarget case (:final entry, :final target) when target == _anchor) {
+      return _chapter(spine, entry);
+    }
     final current = _current;
     NavPoint? entry;
     if (_paginator.config.mode != ReadingMode.scroll &&

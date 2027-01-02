@@ -1674,6 +1674,7 @@ class GalleyController extends ChangeNotifier
       await b.session.request(
         DocumentPosition(spine, node, 0),
         PageChangeOrigin.program,
+        tocEntry: entry,
       );
     });
   }
