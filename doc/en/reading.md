@@ -127,7 +127,7 @@ return ValueListenableBuilder<ReaderState>(
 - It is never an estimate: it is `null` while any of those pages is not known, so show nothing then. For the last entry, that is until the rest of the book is laid out.
 - After a change of font or margins, it keeps the previous number until the new page is on screen. In scroll mode, it becomes `null` if the reader scrolls into another chapter during that wait.
 - In `spread`, it counts pages, not views.
-- In scroll mode, it counts screens from the last one in view, so it is accurate to one screen. It is 0 once the next entry is on screen.
+- In scroll mode, it counts screens from the last one in view, so it is accurate to one screen. It is 0 once the next entry is on screen. In table cells side by side, the next entry is the next one in the text, like `tocEntry`, even if one further on shows up first.
 - In a book without a table of contents, it counts to the end of the file.
 
 ## Transitions and edge taps

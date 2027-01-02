@@ -127,7 +127,7 @@ O `value.pagesLeftInChapter` é o número de páginas depois da que está na tel
 - Nunca é uma estimativa: fica `null` enquanto alguma dessas páginas não é conhecida; nesse caso, não mostre nada. Na última entrada, isso dura até o resto do livro ser paginado.
 - Depois de trocar a fonte ou as margens, fica o número de antes até a página nova aparecer. Na rolagem, ele vira `null` se o leitor rola até outro capítulo nessa espera.
 - Em `spread`, conta páginas, não telas.
-- Na rolagem, conta telas a partir da última visível; a precisão é de uma tela. É 0 quando a próxima entrada já está na tela.
+- Na rolagem, conta telas a partir da última visível; a precisão é de uma tela. É 0 quando a próxima entrada já está na tela. Em células de tabela lado a lado, a próxima é a seguinte no texto, como no `tocEntry`, mesmo que outra mais adiante apareça antes.
 - Num livro sem sumário, conta até o fim do arquivo.
 
 ## Transições e toques nas bordas

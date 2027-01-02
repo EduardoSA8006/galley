@@ -278,11 +278,15 @@ final class ReaderState {
   /// the last entry counts to the end of the book. In a book without a table
   /// of contents, it counts to the end of the file. In spread mode it counts
   /// pages, not views. In scroll mode it counts screens, from the last one in
-  /// view, and is 0 when the next entry is already on screen.
+  /// view, and is 0 when the next entry is already on screen. Side by side, in
+  /// the cells of a table, the next entry there is the next one in the text,
+  /// even if one further on shows up first.
   ///
   /// It is never an estimate: it is `null` while any of those pages is not
   /// known, which for the last entry means until the rest of the book is laid
-  /// out.
+  /// out. While [isRepaginating], or if the reader fails, it stays the one of
+  /// the page on screen; in scroll mode it does not follow the reader during
+  /// that wait, and is `null` after scrolling into another chapter.
   final int? pagesLeftInChapter;
 
   /// Whether there is no previous view.
