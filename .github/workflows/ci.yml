@@ -225,6 +225,8 @@ jobs:
   #   (`recovery_linear_test`, t(16n)/t(n) < 64): a guarda de tempo do que
   #   o teste de trabalho da execução padrão não vê (montador, política,
   #   entidades). Cerca de 2 min.
+  # - Linearidade da página de capa malformada (`cover_page_scanner_test`,
+  #   mesma razão): o custo está no motor de regex, que não dá para contar.
   timing:
     name: timing
     runs-on: ubuntu-latest

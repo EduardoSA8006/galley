@@ -416,56 +416,28 @@ void main() {
       'aspas duplas sem fechar': '<img a="b ',
       'aspas simples sem fechar': "<img a='b c=\"d ",
     };
-    for (final entry in malformed.entries) {
-      test('malformado (${entry.key}) em tempo linear, 128 KiB e 1 MiB', () {
-        final unit = entry.value;
-        final pages = {
-          for (final kib in const [128, 1024])
-            kib: '<html><body>${unit * (kib * 1024 ~/ unit.length)}',
-        };
-        expectScalesLinearly(
-          (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
-          small: 128,
-          big: 1024,
-          floor: _floor,
-        );
-      });
+    // Só no job `timing` do CI, fora da execução padrão: o custo está dentro
+    // do motor de regex, que não dá para contar, e o tempo depende da carga.
+    // As páginas passam do teto de leitura da capa (64 KiB) só para a medida.
+    final pages = <String, String Function(int n)>{
+      for (final MapEntry(key: name, value: unit) in malformed.entries)
+        'malformado ($name)': (n) => '<html><body>${unit * n}',
+      'malformado (body sem >)': (n) => '<html>${'<body a ' * n}',
+      'nome de atributo longo': (n) => '<body><img ${'a' * n}>',
+      'nome de tag longo, sem >': (n) => '<body><a${'a' * n} x',
+    };
+    for (final MapEntry(key: name, value: build) in pages.entries) {
+      test(
+        '$name: tempo linear, t(16n)/t(n) < 64',
+        () => expectSixteenfoldLinear(
+          build,
+          (page) => scanCoverPage(page, pagePath: _page),
+          // Baixo: um quadrático é acusado em segundos, não em minutos.
+          start: 64,
+        ),
+        timeout: const Timeout(Duration(minutes: 3)),
+        tags: ['timing'],
+      );
     }
-
-    test('malformado (body sem >) em tempo linear, 128 KiB e 1 MiB', () {
-      final pages = {
-        for (final kib in const [128, 1024])
-          kib: '<html>${'<body a ' * (kib * 1024 ~/ 8)}',
-      };
-      expectScalesLinearly(
-        (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
-        small: 128,
-        big: 1024,
-        floor: _floor,
-      );
-    });
-
-    test('nome de tag e de atributo de 128 KiB e 1 MiB em tempo linear', () {
-      final names = {128: 'a' * (128 * 1024), 1024: 'a' * (1024 * 1024)};
-      expectScalesLinearly(
-        (kib) => scanCoverPage('<body><img ${names[kib]}>', pagePath: _page),
-        small: 128,
-        big: 1024,
-        floor: _floor,
-      );
-      expectScalesLinearly(
-        (kib) => scanCoverPage('<body><a${names[kib]} x', pagePath: _page),
-        small: 128,
-        big: 1024,
-        floor: _floor,
-      );
-    });
   });
 }
-
-/// Piso das guardas de tempo deste arquivo. A razão é entre 128 KiB e
-/// 1 MiB, acima do teto de leitura da página de capa (64 KiB), só para a
-/// medida: assim t(128 KiB) fica na ordem do piso de 20 ms; com 8 e 64 KiB
-/// o piso padrão de 100 ms dominava o limite e um quadrático de ~100 ms
-/// passava.
-const Duration _floor = Duration(milliseconds: 20);
