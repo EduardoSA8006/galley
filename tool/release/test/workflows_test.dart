@@ -132,6 +132,39 @@ void main() {
     });
   });
 
+  group('ci.yml: concorrência', () {
+    final c = workflow('ci')['concurrency'] as Map?;
+
+    test('só corrida de PR é cancelada por outra mais nova', () {
+      expect(
+        c?['cancel-in-progress'],
+        r"${{ github.event_name == 'pull_request' }}",
+      );
+    });
+
+    // Na fila de um grupo, o GitHub guarda uma corrida só e cancela a que
+    // esperava, mesmo sem `cancel-in-progress`. Por isso a corrida da `main`
+    // (que o `release.yml` exige verde) tem um grupo só dela, o `run_id`.
+    test('grupo por PR; fora de PR, um grupo por corrida', () {
+      expect(
+        c?['group'],
+        r'ci-${{ github.event.pull_request.number || github.run_id }}',
+      );
+    });
+
+    test('grupo diferente do de todos os outros workflows', () {
+      final grupos = [
+        for (final f in _yamlFiles())
+          if (f.path.contains('/workflows/'))
+            if ((loadYaml(f.readAsStringSync()) as YamlMap)['concurrency']
+                case final YamlMap m)
+              '${m['group']}'.split(r'${{').first,
+      ];
+      expect(grupos, contains('ci-'));
+      expect(grupos.toSet(), hasLength(grupos.length));
+    });
+  });
+
   group('site.yml', () {
     final wf = workflow('site');
     final texto = _text('workflows/site.yml');

@@ -9,6 +9,15 @@ on:
 permissions:
   contents: read
 
+# Commit novo num PR cancela a corrida anterior dele. A da `main` nunca é
+# cancelada (o `release.yml` exige a do commit da tag completa): cada uma tem
+# um grupo só dela, porque num grupo comum a que espera na fila é cancelada
+# pela seguinte mesmo sem `cancel-in-progress`. Os gates `instructions` e `ab`
+# são do `bench-pr.yml`, com grupo próprio.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Última estável com número fixo: goldens, superfície da API e integração.
   # A mesma dos `bench-*.yml`; sobe num PR próprio a cada estável nova
