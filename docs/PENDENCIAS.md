@@ -2864,6 +2864,9 @@ quebraria. Ficam de fora, por raros:
   33 jobs somam 240 min; o PR leva 37 a 51 min de relógio, e o job mais longo,
   17 a 19. O gargalo é a fila de máquinas, não a divisão. As fatias `heavy`
   vão de 6 a 15 min; equilibrar é ganho pequeno.
+  - **Decisão de não fazer:** cancelar a corrida da `main` que um merge mais
+    novo tornou velha. A da `main` nunca é cancelada: a publicação por tag
+    (`release.yml`) exige a corrida completa daquele commit.
   - **Integração com uso real** (aprovado em 2026-12-28; a maior lacuna): o
     `example/integration_test/app_test.dart` só vira páginas e abre uma nota.
     Acrescentar rolagem, troca de letra, busca, giro da tela e ampliar uma

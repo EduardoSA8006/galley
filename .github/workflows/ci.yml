@@ -14,6 +14,8 @@ permissions:
 # um grupo só dela, porque num grupo comum a que espera na fila é cancelada
 # pela seguinte mesmo sem `cancel-in-progress`. Os gates `instructions` e `ab`
 # são do `bench-pr.yml`, com grupo próprio.
+# Cuidado: reexecutar uma corrida antiga de um PR entra no mesmo grupo e
+# cancela a corrida atual dele.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -514,16 +514,19 @@ void main() {
     await _close(tester, c);
   });
 
-  // Guarda do livelock: nas viradas seguidas, com a página pedida ainda por
-  // paginar, o foco novo não joga fora o que está em andamento, e a final
-  // chega à tela. O tempo é contado em trabalho (`work_clock.dart`): com o
-  // relógio real, a máquina carregada pagina menos texto por quadro e o teto
-  // de quadros estourava sem defeito nenhum. O texto é caro o bastante para
-  // as três viradas ficarem pendentes ao mesmo tempo; a final sai em 5
-  // quadros, e o teto dá o dobro. O descarte da página em voo, em si, é do
-  // `layout_scheduler_test.dart`.
-  testWidgets('guarda do livelock, animação contínua: três viradas seguidas no paginado, a página '
-      'final com snapshot em ≤ 10 quadros', (tester) async {
+  // Três viradas pedidas antes de a primeira página ficar pronta se somam, a
+  // paginação em andamento sobrevive a cada foco novo, e a página final chega
+  // à tela no prazo. Não acusa o livelock da rolagem (a página que volta do
+  // worker descartada pelo foco novo): esse é do `layout_scheduler_test.dart`.
+  // O tempo é contado em trabalho (`work_clock.dart`): com o relógio real, a
+  // máquina carregada pagina menos texto por quadro e o teto de quadros
+  // estourava sem defeito nenhum. O texto é caro o bastante para as três
+  // viradas ficarem pendentes ao mesmo tempo; a final sai em 5 quadros, e o
+  // teto dá o dobro.
+  testWidgets('animação contínua: três viradas seguidas ainda pendentes no '
+      'paginado se somam, e a página final aparece em ≤ 10 quadros', (
+    tester,
+  ) async {
     final c = await _open(
       tester,
       create: () => workClockController(measureFactor: 16, paintFactor: 16),
