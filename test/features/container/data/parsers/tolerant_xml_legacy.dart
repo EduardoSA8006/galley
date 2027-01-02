@@ -1,7 +1,6 @@
 // Cópia congelada do modo tolerante sobre os eventos do `package:xml`, anterior
 // a 2026-12-24, só para o teste diferencial: a versão de
 // lib/.../tolerant_xml.dart tem de dar a mesma árvore. Não usar fora dos testes.
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/core/xml/xml_grammar.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
@@ -38,7 +37,7 @@ XmlDocument? legacyParseTolerantXml(
   final builder = _Builder(leaves, siblings);
   final iterator = parseEvents(
     source,
-    entityMapping: linearHtml5Entities,
+    entityMapping: const XmlDefaultEntityMapping.html5(),
     withLocation: true,
   ).iterator;
   // Fim do último evento: num erro, o `package:xml` pula esse caractere.
