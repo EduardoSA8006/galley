@@ -35,7 +35,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
-import 'package:meta/meta.dart' show internal;
+import 'package:meta/meta.dart' show internal, visibleForTesting;
 
 /// Distância (px) da borda lateral em que a alça segura vira a página.
 const double kHandleEdgeBand = 24;
@@ -168,6 +168,10 @@ final class SelectionGestures extends ChangeNotifier {
 
   /// Uma alça está sendo arrastada.
   bool get dragging => _drag != null;
+
+  /// A alça na borda lateral espera para virar a página.
+  @visibleForTesting
+  bool get waitingAtEdge => _dwell != null;
 
   /// A sessão do arraste em curso; `null` se a seleção dele acabou (limpa, ou
   /// de outro livro) e a alça ainda não saiu da árvore.
@@ -416,6 +420,8 @@ final class SelectionGestures extends ChangeNotifier {
     final drag = _drag;
     if (_disposed || s == null || drag == null) return;
     if (_edgeAt(drag.finger, _area()) != direction) return;
+    // Parado no erro: a página pedida nunca chega.
+    if (s.state.status is ReaderFailed) return;
     final engine = _engine();
     if (engine.targetLayoutConfig != engine.shownLayoutConfig ||
         s.hasPendingRequest) {

@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
@@ -1822,6 +1823,24 @@ void main() {
         await r.close();
       });
     }
+  });
+
+  testWidgets('leitor falhou com a alça na borda: nada mais é tentado', (
+    tester,
+  ) async {
+    final r = await _Rig.open(tester);
+    await r.longPress(r.word(r.textNode(0), 10));
+    final g = await r.grab(
+      isStart: false,
+      to: Offset(_w - 10, r.handle(isStart: false).dy),
+    );
+    r.session.fail(WorkerFailedException('caiu'));
+    await r.frames(const Duration(seconds: 1));
+    expect(r.h.state.status, isA<ReaderFailed>());
+    expect(r.gestures.waitingAtEdge, isFalse);
+    await g.up();
+    await tester.pumpAndSettle();
+    await r.close();
   });
 
   group('a vista sai no meio da virada', () {
