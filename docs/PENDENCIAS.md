@@ -2574,8 +2574,6 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
   já era antes:
   - o `mimetype`, na abertura (`container.mimetypeInvalid`);
-  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
-    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
   - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
     `alt`, e a fonte fica inutilizável;
   - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,

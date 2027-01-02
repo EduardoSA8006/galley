@@ -43,7 +43,7 @@ Future<Widget?> coverOf(EpubBook book) async {
 }
 ```
 
-Capa ausente ou quebrada dá `null` e um diagnóstico `cover.*`, nunca uma exceção (salvo `BookClosedException` depois do `close`). `mediaType` vem dos bytes, `width` e `height` do cabeçalho da imagem (`null` em SVG), e `isRaster` é `false` em SVG, que o `Image.memory` não desenha.
+Capa ausente ou quebrada dá `null` e um diagnóstico `cover.*`, nunca uma exceção. Só dois casos lançam: `BookClosedException` depois do `close` e `BookFileUnavailableException` quando o arquivo do livro não pode mais ser lido. O segundo não quer dizer que o livro não tem capa: não o grave como "sem capa" e tente de novo depois. `mediaType` vem dos bytes, `width` e `height` do cabeçalho da imagem (`null` em SVG), e `isRaster` é `false` em SVG, que o `Image.memory` não desenha.
 
 ## Estante
 
@@ -58,7 +58,7 @@ Future<EpubInfo> scan(String path) {
 
 - Com `withCover: true`, `coverImage` traz os bytes da capa; sem ele, só a referência `cover`.
 - Um livro com DRM não lança: `drmProtected` é `true`, os metadados vêm e a capa não é lida.
-- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`. Uma `BookFileUnavailableException` quer dizer que o arquivo sumiu ou não pode ser lido, não que o livro é ruim (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
+- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`. Uma `BookFileUnavailableException` quer dizer que o arquivo sumiu ou não pode ser lido, não que o livro é ruim (veja [Diagnósticos e erros](diagnostics-and-errors.md)). Ela também é lançada quando os metadados foram lidos e só a capa não pôde ser.
 - `EpubBook.readInfoFromBytes` faz o mesmo para um livro já em memória.
 
 ## Salvar em JSON

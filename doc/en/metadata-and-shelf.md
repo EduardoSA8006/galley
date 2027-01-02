@@ -43,7 +43,7 @@ Future<Widget?> coverOf(EpubBook book) async {
 }
 ```
 
-A missing or broken cover gives `null` and a `cover.*` diagnostic, never an exception (except `BookClosedException` after `close`). `mediaType` comes from the bytes, `width` and `height` from the image header (`null` for SVG), and `isRaster` is `false` for SVG, which `Image.memory` cannot draw.
+A missing or broken cover gives `null` and a `cover.*` diagnostic, never an exception. Only two cases throw: `BookClosedException` after `close`, and `BookFileUnavailableException` when the book's file can no longer be read. The second one does not mean that the book has no cover: do not save it as "no cover", and try again later. `mediaType` comes from the bytes, `width` and `height` from the image header (`null` for SVG), and `isRaster` is `false` for SVG, which `Image.memory` cannot draw.
 
 ## Shelf
 
@@ -58,7 +58,7 @@ Future<EpubInfo> scan(String path) {
 
 - With `withCover: true`, `coverImage` carries the cover bytes; without it, only the `cover` reference.
 - A DRM-protected book does not throw: `drmProtected` is `true`, the metadata is there and the cover is not read.
-- The other failures throw the same `GalleyException`s as `EpubBook.open`. A `BookFileUnavailableException` means the file is missing or cannot be read, not that the book is bad (see [Diagnostics and errors](diagnostics-and-errors.md)).
+- The other failures throw the same `GalleyException`s as `EpubBook.open`. A `BookFileUnavailableException` means the file is missing or cannot be read, not that the book is bad (see [Diagnostics and errors](diagnostics-and-errors.md)). It is also thrown when the metadata was read and only the cover could not be.
 - `EpubBook.readInfoFromBytes` does the same for a book already in memory.
 
 ## Save as JSON
