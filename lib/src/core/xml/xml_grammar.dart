@@ -1,5 +1,6 @@
-/// Os caracteres de nome e de espaço como o `package:xml` e o `XmlTokenizer` os leem, para os
-/// passes de preparo dos modos tolerantes (container e capítulos).
+/// Os caracteres de nome e de espaço como o `package:xml` e o `XmlTokenizer`
+/// os leem, para os passes de preparo dos modos tolerantes (container e
+/// capítulos).
 ///
 /// O preparo decide o que a leitura do `XmlTokenizer` vai tratar como
 /// marcação; se os dois discordam do que é um nome ou um espaço, o preparo
