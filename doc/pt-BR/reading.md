@@ -70,7 +70,7 @@ Os modos paginados mostram a página da posição e ignoram o `alignment`. A lin
 
 ## Número da página e progresso
 
-O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O `progress` é o do começo da página e, antes de chegar a estimativa do livro inteiro, só conta o que já foi paginado (veja [Salvar](reading-position.md#salvar)). Na rolagem, `pagesLeftInChapter` fica `null` enquanto o capítulo é montado. O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
+O `GalleyController` é um `ValueListenable<ReaderState>`. O estado traz a página na tela (`page`, a partir de 1), `estimatedTotalPages`, `progress` (de 0 a 1), `chapter`, `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O `progress` é o do começo da página e, antes de chegar a estimativa do livro inteiro, só conta o que já foi paginado (veja [Salvar](reading-position.md#salvar)). Sobre o `pagesLeftInChapter`, veja [Páginas que faltam no capítulo](#páginas-que-faltam-no-capítulo). O total é uma estimativa até o livro inteiro ser paginado (`layoutComplete`); `pageIsEstimate` diz se ainda é:
 
 <!-- snippet: reading.dart#page-number -->
 ```dart
@@ -118,6 +118,17 @@ return ValueListenableBuilder<ReaderState>(
 - Depois do `goToTocEntry`, é a entrada pedida, até o leitor se mexer. Uma entrada de `book.navigation.pageList` ou `landmarks` navega do mesmo jeito, mas não vira o capítulo.
 - Um arquivo sem entrada fica com a anterior. O `tocEntry` é `null` antes da primeira entrada do livro e num livro sem sumário. Ele também pode ser `null` enquanto o livro abre, antes de a primeira página aparecer.
 - Vários capítulos podem estar num arquivo só; por isso, o `tocEntry` muda sem o `spineIndex` mudar. Para saber se o arquivo mudou, compare o `spineIndex`.
+
+### Páginas que faltam no capítulo
+
+O `value.pagesLeftInChapter` é o número de páginas depois da que está na tela e antes da página em que começa a próxima entrada do sumário, de qualquer nível: uma seção dentro do capítulo também conta. Com 0, uma entrada começa na próxima página, ou o livro acaba.
+
+- Ele pode passar do fim de um arquivo, se o seguinte não tem entrada. A última entrada conta até o fim do livro.
+- Nunca é uma estimativa: fica `null` enquanto alguma dessas páginas não é conhecida; nesse caso, não mostre nada. Na última entrada, isso dura até o resto do livro ser paginado.
+- Depois de trocar a fonte ou as margens, fica o número de antes até a página nova aparecer. Na rolagem, ele vira `null` se o leitor rola até outro capítulo nessa espera.
+- Em `spread`, conta páginas, não telas.
+- Na rolagem, conta telas a partir da última visível; a precisão é de uma tela. É 0 quando a próxima entrada já está na tela.
+- Num livro sem sumário, conta até o fim do arquivo.
 
 ## Transições e toques nas bordas
 
