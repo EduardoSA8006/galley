@@ -3738,6 +3738,7 @@ final class ReaderSession {
       // (pedido, virada, rolagem); as repaginações a preservam.
       resumePosition: _started ? _anchor : null,
       clearResumePosition: !_started,
+      resumeAlignment: alignment,
       estimatedTotalPages: stale
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,
