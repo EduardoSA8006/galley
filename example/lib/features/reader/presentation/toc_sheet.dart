@@ -18,6 +18,43 @@ Future<void> showTocSheet(
   builder: (_) => TocSheet(controller: controller),
 );
 
+/// Até quantas linhas um título ocupa; o resto vira reticências.
+const int _maxLines = 2;
+
+double _leftOf(int depth) => 16.0 + depth * 20;
+
+/// A altura da linha de cada entrada, com o título em [width].
+List<double> _extentsOf(
+  BuildContext context,
+  List<({NavPoint entry, int depth})> entries,
+  double width,
+) {
+  final painter = TextPainter(
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: _maxLines,
+    ellipsis: '\u2026',
+  );
+  // O estilo do título de um `ListTile`.
+  final style = Theme.of(context).textTheme.bodyLarge;
+  final extents = <double>[];
+  for (final (:entry, :depth) in entries) {
+    painter
+      ..text = TextSpan(text: entry.label, style: style)
+      ..layout(maxWidth: math.max(0, width - _leftOf(depth) - 16));
+    extents.add(painter.height + 32);
+  }
+  painter.dispose();
+  return extents;
+}
+
+/// Onde a lista abre: duas linhas acima da [current], sem passar do fim.
+double _offsetOf(int current, List<double> extents, double viewport) {
+  double sum(Iterable<double> heights) => heights.fold(0, (a, b) => a + b);
+  final last = math.max(0.0, sum(extents) - viewport);
+  return math.min(sum(extents.take(math.max(0, current - 2))), last);
+}
+
 /// Conteúdo do sumário, com recuo por nível: a entrada em que a leitura está
 /// fica marcada, e a lista abre nela.
 class TocSheet extends ConsumerStatefulWidget {
@@ -62,35 +99,40 @@ class _TocSheetState extends ConsumerState<TocSheet> {
     // A entrada do estado é a própria instância do sumário do livro.
     final reading = controller.value.chapter?.tocEntry;
     final current = entries.indexWhere((e) => identical(e.entry, reading));
-    // Linhas de altura fixa: dá para abrir a lista no meio sem montar o que
-    // vem antes.
-    final extent = 32 + MediaQuery.textScalerOf(context).scale(24);
     final maxHeight = MediaQuery.sizeOf(context).height * 0.7;
-    final last = math.max(0.0, entries.length * extent - maxHeight);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      child: ListView.builder(
-        key: const Key('toc-list'),
-        // Com duas linhas antes da atual, à vista.
-        controller: _scroll ??= ScrollController(
-          initialScrollOffset: ((current - 2) * extent).clamp(0, last),
-        ),
-        shrinkWrap: true,
-        itemExtent: extent,
-        itemCount: entries.length,
-        itemBuilder: (context, i) {
-          final (:entry, :depth) = entries[i];
-          return ListTile(
-            selected: i == current,
-            contentPadding: EdgeInsets.only(left: 16.0 + depth * 20, right: 16),
-            title: Text(
-              entry.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // A altura de cada linha é medida antes: dá para abrir a lista na
+          // entrada atual sem montar o que vem acima dela.
+          final extents = _extentsOf(context, entries, constraints.maxWidth);
+          return ListView.builder(
+            key: const Key('toc-list'),
+            controller: _scroll ??= ScrollController(
+              initialScrollOffset: _offsetOf(current, extents, maxHeight),
             ),
-            onTap: () {
-              controller.goToTocEntry(entry);
-              Navigator.of(context).pop();
+            shrinkWrap: true,
+            itemExtentBuilder: (i, _) => i < extents.length ? extents[i] : null,
+            itemCount: entries.length,
+            itemBuilder: (context, i) {
+              final (:entry, :depth) = entries[i];
+              return ListTile(
+                selected: i == current,
+                contentPadding: EdgeInsets.only(
+                  left: _leftOf(depth),
+                  right: 16,
+                ),
+                title: Text(
+                  entry.label,
+                  maxLines: _maxLines,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  controller.goToTocEntry(entry);
+                  Navigator.of(context).pop();
+                },
+              );
             },
           );
         },
