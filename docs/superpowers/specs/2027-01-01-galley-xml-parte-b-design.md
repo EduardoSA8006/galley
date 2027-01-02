@@ -376,8 +376,8 @@ O capítulo é entrada não confiável.
 - **Memória:** o `XmlTokenizer` guarda hoje 8 bytes por caractere, mais a lista
   do percurso, quando o doctype tem subconjunto. Um capítulo de 64 MB chegava a
   +1.856 MiB. O PR 2 guarda um bit por posição que falhou e, dos sucessos, uma
-  posição a cada 64 unidades de trabalho: +4 MiB no pior caso medido, com os
-  mesmos tokens em 200 mil doctypes sorteados.
+  posição a cada 64 unidades de trabalho: +64 MiB no pior caso medido (64 MB
+  de doctypes e `<!ENTITY` com fim, em AOT; antes, +761 MiB), com os mesmos tokens em 200 mil doctypes sorteados.
 - **Hoje o capítulo com muitos `<!ENTITY` é quadrático** (80 KB levaram 19,5 s
   com a máquina ocupada). O PR 2 conserta.
 - A reabertura cria nós: o teto de 8 limita o crescimento, e o teto de nós do
