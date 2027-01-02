@@ -17,11 +17,9 @@ Map<String, String> _sources(String dir) => {
     if (f.path.endsWith('.dart')) f.path: f.readAsStringSync(),
 };
 
-bool _isPackageXml(String uri) => uri.startsWith('package:xml/');
-
-/// O único arquivo de `core/xml` que importa o `package:xml`: a tabela de
-/// entidades HTML5, que não monta o parser dele.
-const _entities = 'lib/src/core/xml/linear_html5_entities.dart';
+/// O `package:xml` e o parser dele: só os testes usam, como oráculo.
+bool _isPackageXml(String uri) =>
+    uri.startsWith('package:xml/') || uri.startsWith('package:petitparser/');
 
 /// Tudo o que `core/xml` pode importar, além dos arquivos dele.
 const _permitidos = {
@@ -35,13 +33,12 @@ List<String> _offenders(String path, String source) => [
   for (final uri in _uris(source))
     if (!_permitidos.contains(uri) &&
         // Um vizinho: só o nome do arquivo.
-        !RegExp(r'^\w+\.dart$').hasMatch(uri) &&
-        !(path == _entities && _isPackageXml(uri)))
+        !RegExp(r'^\w+\.dart$').hasMatch(uri))
       '$path -> $uri',
 ];
 
 void main() {
-  test('core/xml só importa o permitido, e o package:xml só nas entidades', () {
+  test('core/xml só importa o permitido', () {
     final sources = _sources('lib/src/core/xml');
     expect(sources.keys, contains('lib/src/core/xml/xml_tokenizer.dart'));
     expect([
@@ -66,19 +63,28 @@ void main() {
     ]) {
       expect(_offenders(path, "import '$uri';"), hasLength(1), reason: uri);
     }
-    expect(_offenders(_entities, "import 'package:xml/xml.dart';"), isEmpty);
     for (final uri in [..._permitidos, 'xml_grammar.dart']) {
       expect(_offenders(path, "import '$uri';"), isEmpty, reason: uri);
     }
   });
 
-  test('nada no container importa o package:xml', () {
-    // É o que garante que a abertura do livro não monta o parser dele.
-    final sources = _sources('lib/src/features/container');
+  test('nada em lib/ importa o package:xml', () {
+    final sources = _sources('lib');
     expect(sources, isNotEmpty);
     expect([
       for (final MapEntry(key: path, value: source) in sources.entries)
         if (_uris(source).any(_isPackageXml)) path,
     ], isEmpty);
+  });
+
+  test('o xml e o petitparser são dependências só dos testes', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final dev = pubspec.indexOf('\ndev_dependencies:');
+    expect(dev, isPositive);
+    for (final name in ['xml', 'petitparser']) {
+      final uses = RegExp('^  $name:', multiLine: true).allMatches(pubspec);
+      expect(uses, hasLength(1), reason: name);
+      expect(uses.single.start, greaterThan(dev), reason: name);
+    }
   });
 }

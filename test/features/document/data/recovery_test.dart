@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
-import 'package:galley/src/features/document/data/event_adapter.dart';
+import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
@@ -666,7 +666,7 @@ void main() {
         '',
       ]) {
         expect(
-          EventAdapter.entities.decode(input),
+          linearHtml5Entities.decode(input),
           original.decode(input),
           reason: input,
         );

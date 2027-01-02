@@ -396,15 +396,14 @@ final class Html5Entities {
 String encodeXmlText(String text);
 String encodeXmlAttribute(String value, {required bool singleQuoted});
 // html5_entity_table.dart
-const String packedHtml5Entities;
+const Map<String, String> html5Entities;
 // tool
 String renderEntityTable(String entitiesJson);
 ```
 - `Html5Entities` mantém o nome da constante: `xml_tokenizer`, `description_text` e `cover_page_scanner` não mudam.
-- Formato compactado: entradas em ordem, separadas por `;`. Cada uma é uma letra com quantos caracteres do nome anterior aproveitar (`a` = 0), o resto do nome e os code units em hexadecimal, separados por espaço: `aAElig c6;bMP 26`. Nenhum nome aproveita mais de 25: o gerador limita a isso.
-- `amp lt gt quot apos nbsp` saem de um `switch`, sem montar a tabela.
+- **Mudou na execução:** a tabela é um `Map` const. A compactada, prevista aqui, levou 2,0 ms no primeiro uso em AOT (1,3 ms otimizada), contra 0,15 ms do `Map`, que custa 18.944 bytes a mais (3.548.064 contra 3.529.120). Passou do limite de 1 ms da Task 8, Step 5.
 - Fonte: `https://html.spec.whatwg.org/entities.json` (2.231 nomes; ficam os 2.125 com `;`). O JSON não entra no repositório; o cabeçalho gerado traz o SHA-1, como em `generate_fold_table.dart`.
-- **Licença:** o repositório `whatwg/html` é CC BY 4.0, e BSD 3-Clause nas partes incorporadas em código-fonte. A tabela é código: vai o aviso com o texto BSD copiado **literalmente** do `LICENSE` dele, mais a origem e o que mudamos (só os nomes com `;`, compactados). É o 8º aviso; já existe um da WHATWG, da folha de estilo, que fica como está.
+- **Licença:** o repositório `whatwg/html` é CC BY 4.0, e BSD 3-Clause nas partes incorporadas em código-fonte. A tabela é código: vai o aviso com o texto BSD copiado **literalmente** do `LICENSE` dele, mais a origem e o que mudamos (só os nomes com `;`, em `Map`). É o 8º aviso; já existe um da WHATWG, da folha de estilo, que fica como está.
 
 - [ ] **Step 1: escrever os testes.**
 
@@ -412,9 +411,9 @@ String renderEntityTable(String entitiesJson);
 const _package = XmlDefaultEntityMapping.html5();
 
 test('as 2.125 entidades, iguais às do package:xml', () {
-  final names = entityNames(); // da tabela compactada
-  expect(names, hasLength(2125));
-  for (final n in names) {
+  expect(html5Entities, hasLength(2125));
+  expect(html5Entities, _package.entities);
+  for (final n in html5Entities.keys) {
     final value = _package.decodeEntity(n);
     expect(value, isNotNull, reason: n);
     expect(linearHtml5Entities.decodeEntity(n), value, reason: n);
@@ -454,7 +453,7 @@ test('escape igual ao do XmlWriter, em todo code unit até U+00FF', () {
   }
 });
 ```
-  `entityNames()` é um ajudante do próprio teste que desfaz a compactação de `packedHtml5Entities`, para não expor a tabela em `lib/`. O teste do gerador segue `generate_fold_table_test.dart`: um trecho de JSON embutido, a formatação estável e, com `GALLEY_ENTITIES_JSON`, a regeneração idêntica.
+  O teste do gerador segue `generate_fold_table_test.dart`: um trecho de JSON embutido, a formatação estável e, com `GALLEY_ENTITIES_JSON`, a regeneração idêntica.
   Nos dois testes de licença, 7 passa a 8, e um `expect` confere que algum título contém `named character references`. O `NOTICE` da raiz é a saída de `renderNoticeFile()`, e o teste existente já compara os dois.
 - [ ] **Step 2: rodar**; falha por falta da tabela, dos tipos e do aviso.
 - [ ] **Step 3: implementar** gerador, tabela, classe e aviso, e regenerar o `NOTICE`. `decode` mantém o laço de hoje. `encodeXmlText` escapa `<`, `&`, o `>` de `]]>` e os controles que o pacote escapa. `encodeXmlAttribute` escapa `<`, `&`, a aspa em uso, TAB, LF, CR e os mesmos controles.
@@ -515,7 +514,7 @@ final class StartTag {
 - [ ] **Step 2:** `const int sizeBudgetBytes = 3670016;`, sem o parágrafo do aumento temporário. Atualizar README, `bench.dart` e o workflow.
 - [ ] **Step 3: medir o tamanho**, na fila: `dart run tool/bench.dart size` em `benchmark/`. Esperado: perto de 3.525.632 bytes. Acima de 3.560.000, procurar o que ainda puxa o pacote antes de seguir.
 - [ ] **Step 4: contar instruções**, na fila: `dart run tool/bench.dart instructions --counter perf --base origin/main --head HEAD --out instr.json --report instr.md` (os dois arquivos fora do repositório). Esperado: `document/build-*` de −20% a −38%; nada acima de +0,5%; checksums iguais. Vigiar `container/nav-parse-large` (+0,15% na sonda).
-- [ ] **Step 5: medir o primeiro uso da tabela em AOT:** um executável descartável que cronometra o primeiro `decodeEntity('eacute')` num processo novo, mediana de 50. Anotar no PR. Acima de 1 ms, parar e trazer o número: a alternativa é o `Map` const, 19 KB maior.
+- [ ] **Step 5: medir o primeiro uso da tabela em AOT:** um executável descartável que cronometra o primeiro `decodeEntity('eacute')` num processo novo, mediana de 50. Anotar no PR. Acima de 1 ms, parar e trazer o número: a alternativa é o `Map` const, 19 KB maior. (Deu 2,0 ms: ficou o `Map`, com 0,15 ms.)
 - [ ] **Step 6: CHANGELOG**, em `## Unreleased`, `### Changed`: "Chapters are now read by the small linear XML reader that already opened the book, and `package:xml` is no longer a dependency. Reading a chapter takes fewer instructions and apps get smaller (unless they use `package:xml` themselves). The result is the same: same positions, same recovery of malformed chapters. Only the wording of XML errors inside diagnostic messages changed." Com os números medidos no PR, não no CHANGELOG.
 - [ ] **Step 7: pendências.** Em `docs/PENDENCIAS.md`: tirar o que o PR resolve (teto temporário, limiar do pana, velocidade do `package:xml`) e deixar apontado que os consertos são os PRs 3 a 6 e P do spec.
 - [ ] **Step 8: commit e PR 2.** `git commit -m "docs: teto de tamanho volta a 3,5 MiB e capítulos sem package:xml"`. Na descrição: documentos comparados, tamanho antes e depois, instruções, primeiro uso da tabela e pontuação do pana.

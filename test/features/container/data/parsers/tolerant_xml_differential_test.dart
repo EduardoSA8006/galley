@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/core/xml/xml_exception.dart' as galley;
 import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/features/container/data/parsers/tolerant_xml.dart';
@@ -56,7 +55,10 @@ String? _ourDiagnostic(String xml) {
 /// O mesmo, pela posição do erro do `package:xml`.
 String? _theirDiagnostic(String xml) {
   try {
-    XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    XmlDocument.parse(
+      xml,
+      entityMapping: const XmlDefaultEntityMapping.html5(),
+    );
     return null;
   } on XmlException catch (e) {
     final line = switch (e) {

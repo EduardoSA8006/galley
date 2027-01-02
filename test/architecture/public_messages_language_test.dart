@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// Arquivos cujo português é dado ou não é mensagem, com o motivo.
 const Map<String, String> _allowedFiles = {
   'lib/src/core/licenses/third_party_notices.dart': 'nomes próprios',
+  'lib/src/core/xml/html5_entity_table.dart': 'tabela',
   'lib/src/features/container/data/zip/cp437.dart': 'tabela',
   'lib/src/features/container/domain/metadata/language_tables.dart': 'tabela',
   'lib/src/features/reading/data/fold_table_data.dart': 'tabela',

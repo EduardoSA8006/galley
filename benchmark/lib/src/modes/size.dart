@@ -7,14 +7,11 @@ import 'build.dart';
 import 'orchestration.dart';
 
 /// Teto do conteúdo que o Galley acrescenta ao `libapp.so`
-/// (`.rodata` + `.text`): 3.600 KiB, temporário.
-///
-/// Era 3,5 MiB (3.670.016). Subiu 16 KiB com o Flutter 3.50.4, que acrescenta
-/// 16.352 bytes ao mesmo código; volta quando o `package:xml` sair (0.4).
+/// (`.rodata` + `.text`): 3,5 MiB.
 ///
 /// Vale como alarme de crescimento: o custo é código de produto, sem
 /// gordura concentrada (ver `docs/PENDENCIAS.md`, "Tamanho (job `size`)").
-const int sizeBudgetBytes = 3686400;
+const int sizeBudgetBytes = 3670016;
 
 /// Chave do benchmark no BMF: conteúdo do `libapp.so` (`.rodata` + `.text`),
 /// a métrica do teto.

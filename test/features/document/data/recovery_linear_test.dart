@@ -3,7 +3,7 @@
 // Mesmos padrões do `tolerant_xml_test` do container (#91).
 //
 // O teste principal conta trabalho, não tempo: o `EventAdapter.debugWork`
-// soma o que o `package:xml` reexamina em cada tentativa que falha e o que
+// soma o que o `XmlTokenizer` reexamina em cada tentativa que falha e o que
 // as buscas do preparo varrem. É determinístico e não depende da carga da
 // máquina, mas só vê esse modelo: não conta o caminho de sucesso (montador,
 // política, decodificação de entidades) nem a alternativa que falha antes
@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/xml/xml_exception.dart';
 import 'package:galley/src/features/document/data/event_adapter.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/data/recovery.dart';
@@ -112,7 +113,59 @@ int _work(String text) {
   return adapter.debugWork;
 }
 
+/// Doctypes com muitas declarações, de tamanho n, bem formados ou não. Com o
+/// `package:xml`, 80 KB de `<!ENTITY` levaram 19,5 s (até a 0.3.0).
+final Map<String, String Function(int)> _declarations = {
+  'sem fim': (n) => '<!DOCTYPE x [${'<!ENTITY' * n}',
+  'com um ">" e sem "]"': (n) => '<!DOCTYPE x [${'<!ENTITY' * n}>',
+  'com fim': (n) => '<!DOCTYPE x [${'<!ENTITY' * n}>]><html><body/></html>',
+  'completas': (n) =>
+      '<!DOCTYPE x [${'<!ENTITY a "b">' * n}]><html><body/></html>',
+  'em muitos doctypes': (n) => '${'<!DOCTYPE x [' * n}${'<!ENTITY' * n}</html>',
+  'com aspas sem par': (n) => '<!DOCTYPE x [${'<!ENTITY a "' * n}',
+  'de outros tipos': (n) =>
+      '<!DOCTYPE x [${'<!ELEMENT<!ATTLIST<!NOTATION' * n}',
+};
+
+/// O que o leitor examina em [text], na leitura estrita e na tolerante.
+int _tokenSteps(String text) {
+  var steps = 0;
+  for (final policy in [const StrictRepairPolicy(), TolerantRepairPolicy()]) {
+    final adapter = EventAdapter(path: 'x', policy: policy);
+    try {
+      adapter.run(text);
+    } on XmlException {
+      // O custo é o que interessa.
+    }
+    steps += adapter.debugTokenSteps;
+  }
+  return steps;
+}
+
 void main() {
+  group('declarações no doctype: trabalho proporcional ao tamanho', () {
+    for (final MapEntry(key: name, value: build) in _declarations.entries) {
+      test(name, () {
+        final (small, large) = (build(500), build(8000));
+        final before = _tokenSteps(small) / small.length;
+        final after = _tokenSteps(large) / large.length;
+        // Quadrático, o custo por unidade cresceria 16 vezes.
+        expect(before, isPositive);
+        expect(after, lessThan(before * 1.5));
+        expect(after, lessThan(24)); // até 12 em cada leitura
+      });
+      test(
+        '$name, tempo',
+        () => expectSixteenfoldLinear(
+          build,
+          (text) => parseDocumentBytes(utf8.encode(text), path: 'x'),
+        ),
+        timeout: const Timeout(Duration(minutes: 3)),
+        tags: ['timing'],
+      );
+    }
+  });
+
   group('trabalho linear: debugWork ≤ 16 × tamanho', () {
     // Linear, o trabalho fica abaixo de 7 unidades por unidade do texto em
     // todos os casos (as buscas do preparo varrem o texto algumas vezes);

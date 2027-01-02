@@ -21,6 +21,17 @@ const int defaultLayoutVariants = 16;
 /// rodadas do gate de 4 deslocamentos.
 const Duration targetSampleTime = Duration(milliseconds: 100);
 
+/// Mínimo de iterações medidas por execução, mesmo que passem de
+/// [targetSampleTime].
+///
+/// Em qual iteração cai a primeira coleta da geração velha depende do lixo que
+/// o `setUp` deixou. Com 1 ou 2 medidas, um lado podia
+/// pagar uma coleta a mais em todas as execuções: no PR #193 o
+/// `layout/table-large` marcava a geração velha dentro da única iteração
+/// medida no head e logo depois dela na base. A diferença é de uma coleta por
+/// execução, então cai na proporção das medidas.
+const int minMeasuredIterations = 8;
+
 /// Máximo de iterações `k` por execução, para benchmarks minúsculos.
 const int maxAbIterations = 100000;
 
@@ -48,14 +59,16 @@ TimedRun parseTimedRun(String out) {
 /// Iterações `k` para uma execução durar cerca de [target] medida.
 ///
 /// A primeira iteração só aquece e não conta, então `k = 1 + medidas`, com
-/// `medidas = target / perIterationNs`, com `k` entre 2 e [maxAbIterations].
+/// `medidas = target / perIterationNs`, de [minMeasured] para cima, com `k`
+/// até [maxAbIterations].
 int calibrateIterations(
   double perIterationNs, {
   Duration target = targetSampleTime,
+  int minMeasured = minMeasuredIterations,
 }) {
   if (perIterationNs <= 0) return maxAbIterations;
   final measured = (target.inMicroseconds * 1000 / perIterationNs).round();
-  return (1 + measured).clamp(2, maxAbIterations);
+  return (1 + measured).clamp(1 + minMeasured, maxAbIterations);
 }
 
 /// Amostras de tempo de um benchmark numa versão.
@@ -337,7 +350,31 @@ Map<String, String> abEnvironment() => {
     if (e.key != 'DART_VM_OPTIONS') e.key: e.value,
 };
 
-Future<TimedRun> _timed(
+/// Flags da VM de um benchmark no modo `ab`, iguais nos dois lados, para os
+/// casos em que o `setUp` decidiria o tempo das iterações.
+///
+/// `layout/scroll-first-window` prepara o capítulo no `setUp` e mede só a
+/// primeira tela, com quase nada vivo por iteração. A geração nova cresce
+/// quando mais de ~10% sobrevive a uma coleta e não encolhe: o tamanho dela
+/// nas iterações (8 ou 32 MB) saía da última coleta do `setUp`. Ao crescer
+/// para 32 MB, o primeiro uso de cada página nova (~6 mil faltas de página,
+/// uma vez por processo) caía nos ~100 ms medidos. No PR #193, outro `setUp`
+/// passou de 8 para 32 MB, e o tempo subiu 13 a 21% sem mudança no layout.
+/// 8 MB é o tamanho que ele tinha até ali; as coletas das iterações
+/// continuam na medida.
+const Map<String, String> abVmOptions = {
+  'layout/scroll-first-window':
+      '--new_gen_semi_initial_size=8,--new_gen_semi_max_size=8',
+};
+
+/// [abEnvironment] com as flags de [id] em [abVmOptions], se houver.
+Map<String, String> abBenchEnvironment(String id) => {
+  ...abEnvironment(),
+  'DART_VM_OPTIONS': ?abVmOptions[id],
+};
+
+/// Uma execução medida de [id] em [exe], com as flags de [abBenchEnvironment].
+Future<TimedRun> timedRun(
   File exe,
   String id,
   int iterations,
@@ -347,7 +384,7 @@ Future<TimedRun> _timed(
   final r = await runWithTimeout(
     exe.path,
     ['--bench', id, '--iterations', '$iterations', '--timing'],
-    environment: abEnvironment(),
+    environment: abBenchEnvironment(id),
     includeParentEnvironment: false,
     workingDirectory: workDir.path,
     timeout: timeout,
@@ -488,7 +525,7 @@ Future<int> runAb({
     final head = <String, AbSamples>{};
     for (final id in v.headIds) {
       logSink.writeln('ab  $id');
-      final probe = await _timed(
+      final probe = await timedRun(
         v.headExe,
         id,
         _calibrationIterations,
@@ -505,9 +542,9 @@ Future<int> runAb({
       int? baseSum;
       int? headSum;
       // Aquecimento da base (simétrico à calibração do head), descartado.
-      if (onBase) await _timed(baseExes.first, id, k, v.baseWorkDir, timeout);
+      if (onBase) await timedRun(baseExes.first, id, k, v.baseWorkDir, timeout);
       Future<void> sampleBase(int variant) async {
-        final r = await _timed(
+        final r = await timedRun(
           baseExes![variant],
           id,
           k,
@@ -520,7 +557,7 @@ Future<int> runAb({
       }
 
       Future<void> sampleHead(int variant) async {
-        final r = await _timed(
+        final r = await timedRun(
           v.headExes[variant],
           id,
           k,

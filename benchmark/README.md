@@ -31,7 +31,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo; e os benchmarks de **render** (`render/*`: FPS/jank, abertura, recepção de capítulos, troca de tema, RSS) | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
-| `size` | CI noturno e local | bytes que o Galley acrescenta ao `libapp.so` (`.rodata` + `.text`) do APK release arm64; APK e download (brotli) como informativos | teto de **3.600 KiB** (3.686.400 bytes) no `libapp.so`; acima disso sai com 1 |
+| `size` | CI noturno e local | bytes que o Galley acrescenta ao `libapp.so` (`.rodata` + `.text`) do APK release arm64; APK e download (brotli) como informativos | teto de **3,5 MiB** (3.670.016 bytes) no `libapp.so`; acima disso sai com 1 |
 | `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia, estiliza e pagina todos os documentos do spine (com o verificador de conservação) e conta por classe | sai com 1 se houver `crashed` (exceção que não é `GalleyException` ou erro interno: bug do Galley) ou falha de conservação |
 | `docdiff` | CI noturno e local | diferencial: em cada documento do spine do corpus público, a árvore do Galley × o DOM do `package:xml` | sai com 1 se houver **divergência** ou **erro interno** (bug do Galley); 70 se nenhum documento foi comparado |
 
@@ -124,6 +124,25 @@ provocam continuam na medida.
   antes. Lá ele não isolava o `setUp` (100 mil listas vivas no `setUp` davam
   +10 a +16% com ele e ~+2% sem) e começar com 32 MB de geração nova pesa
   no cache (+4 a +6%).
+- Exceção no `ab`: `layout/scroll-first-window` roda com a geração nova fixa
+  em 8 MB nos dois lados (`abVmOptions`, em `lib/src/modes/ab.dart`). Ele
+  prepara o capítulo no `setUp` e quase nada sobrevive às iterações, então a
+  última coleta do `setUp` decidia entre 8 e 32 MB. Crescer para 32 MB custa
+  ~6 mil faltas de página, uma vez por processo, dentro dos ~100 ms medidos.
+  O PR #193 mudou o `setUp` (o leitor de XML), passou de 8 para 32 MB e
+  reprovou com +13 a +21%, sem mudança no layout.
+- Cada execução do `ab` mede ao menos 8 iterações (`minMeasuredIterations`),
+  mesmo que passem de ~100 ms. Em qual iteração cai a primeira coleta da
+  geração velha depende do lixo que o `setUp` deixou (depois, é cerca de uma
+  por iteração). Com 1
+  iteração medida, `layout/table-large` no PR #193 marcava a geração velha
+  dentro dela no head (10 de 10 execuções) e logo depois na base (0 de 10), e
+  deu +2,8 a +12,4% em 8 jobs, com as mesmas instruções e a mesma alocação.
+  Prova (i5-11400H, 2 núcleos, 150 rodadas): 3 MB de lixo antes da janela
+  trocam quem marca, e head/base vai de +5,2% [+3,4; +7,0] a −7,0% [−8,5;
+  −5,4]; com a mesma fase nos dois lados, −0,6% [−1,8; +0,6]. A diferença é
+  de cerca de uma marcação por execução e se dilui: a troca de fase muda o
+  tempo em +6,8% [+4,6; +9,0] com 1 medida e em +0,2% [−1,3; +1,8] com 8. O `k` também oscilava entre 1 e 2 medidas perto de 67 ms.
 - O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
   na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
   opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil
@@ -242,7 +261,7 @@ medianas:
   Dart e com o programa: `fillRange` no 3.13.4 na `main`; no 3.14.0
   (Flutter 3.50.1), `addAll` na `main`, `current` na base do #77 e `setAll`
   no head. Base e head escolhem cada um o seu, o que não importa: em cada
-  lado todo o código desloca `12 × v`. Compilar a variante 0 antes das
+  lado todo o código desloca `12 × v` (módulo 64). Compilar a variante 0 antes das
   outras custa uma compilação a mais de espera por lado. Com o 3.14.0, o
   `ab` do par do #77 registrou 7.029 de 7.029 funções deslocando na base e
   7.043 de 7.043 no head.
@@ -251,8 +270,31 @@ medianas:
   `12 × v mod 64` para v = 0…15 passa pelos 16 restos. Como o esqueleto do
   enchimento é o mesmo em todas as variantes, a ordem do código não muda, e
   o enchimento é a primeira função do código: **todas as outras** deslocam
-  exatamente `12 × v` bytes (só o cabeçalho `_kDartSnapshotText` e o próprio
-  método que cresce ficam parados).
+  `12 × v` bytes mais linhas de cache inteiras (o item seguinte); só o
+  cabeçalho `_kDartSnapshotText` e o próprio método que cresce ficam parados.
+- **Distância entre as funções.** Os métodos de enchimento da segunda classe
+  ficam espalhados pelo código e, com uma função estática, crescem, em cada
+  variante, de 0 a 21 blocos de 192 bytes sorteados com semente fixa
+  (`layoutScatterSteps`). Deslocar
+  tudo junto não muda quais funções quentes disputam o mesmo conjunto da L1
+  de instruções e da cache de micro-operações (endereço módulo 4 KB). No PR
+  #193, tirar o `package:xml` do programa juntou seis funções do laço do
+  `document/query-id-class` nos mesmos conjuntos: +2,5 a +10,0% em 8 jobs,
+  com as mesmas instruções e nenhuma função do laço mudada.
+- **Limite dos espaços.** Só muda a distância entre funções que tenham um
+  enchimento no meio. Eles dividem o código em 10 a 12 trechos (Dart 3.14.4; o
+  maior com 27% das funções), e as funções de um trecho andam juntas nas 16
+  variantes. No laço do `document/query-id-class`, `String.==`,
+  `TokenTable.lookup` e `DocumentTree.elementById` ficam num trecho só;
+  `allocateOneByteString` e `String.hashCode`, em outro. Por isso os espaços
+  diminuem o efeito, mas não o anulam: no head do #193, as micro-operações
+  decodificadas de novo continuaram ~80 a 100% acima da base. Sobrescrever
+  mais 18 métodos (`==`, `contains`, `sort`, `add`, `iterator`...) não
+  separou nenhum desses grupos: a ordem ali vem do que o `main` alcança, e o
+  enchimento não entra no meio sem mudar o código do pacote. O `ab` falha se
+  as funções quentes conhecidas ficarem todas num trecho, ou se um trecho
+  tiver mais de metade das funções (`checkLayoutShifts`), e o relatório lista
+  as quentes que nunca se separam.
 - **Por que `NativeFieldWrapperClass1`, `ListMixin` e vários métodos.** O
   AOT dispõe o código na ordem em que o serializador o encontra, a partir
   das entradas da tabela de despacho, da última para a primeira (pilha); o
@@ -286,7 +328,7 @@ medianas:
   14,2164 G). Acrescentar métodos também mudava a tabela de despacho e
   embaralhava a ordem do código, sem deslocamento uniforme. Com os 16
   restos nos dois lados, cada função quente passa pelos mesmos alinhamentos
-  na base e no head, e o efeito se cancela por construção na média aparada
+  na base e no head, e o efeito do alinhamento à linha se cancela na média aparada
   das medianas.
 - **Conferência.** Cada variante compila com `-S` (ELF de símbolos); o
   `ab` lê os símbolos com `nm` (`parseCodeSymbols`) e, em cada lado, exige
@@ -294,15 +336,16 @@ medianas:
   (`kLayoutHotSymbols`: `_pairIndexOf`, `deobfuscateIdpf`,
   `Uint8List.fromList`, `_Utf8Decoder.decode16`/`decode8`,
   `ListIterator.moveNext`, `StringBuffer.writeCharCode`,
-  `_StringBase.substring`, as que existirem) desloquem exatamente `12 × v`
-  em toda variante, e que no máximo 0,5% das outras não desloquem. Se não,
+  `_StringBase.substring`, `DocumentTree.elementById`,
+  `allocateOneByteString`, `String.hashCode`, as que existirem) desloquem `12 × v` módulo 64 em
+  toda variante, e que no máximo 0,5% das outras não desloquem. Se não,
   falha na preparação (código 70) com a função culpada; sem `nm` também
   falha. Nos dois casos a mensagem manda usar `--layout-variants 1` (sem
   deslocamentos), por exemplo em arm64 ou com outro Dart, onde o passo e a
   ordem podem ser outros. O relatório diz qual método cresceu e quantas
   funções deslocaram em cada lado; uma função quente que não existe no
-  executável (renomeada no SDK, por exemplo) vira um aviso em destaque. O teste lento de `test/modes/layout_variants_test.dart`
-  compila as 16 variantes e confere que só o cabeçalho e o enchimento ficam
+  executável (renomeada no SDK, por exemplo) vira um aviso em destaque. O
+  teste lento de `test/modes/layout_variants_test.dart` compila as 16 variantes e confere que só o cabeçalho e o enchimento ficam
   parados e que as funções quentes passam pelos 16 restos. No par do #77,
   com `nm`: `_pairIndexOf`, `fromList`, `decode16`, `decode8` e
   `moveNext` passam pelos 16 restos na base e no head. O teste lento passa
@@ -310,12 +353,13 @@ medianas:
 - **Medição.** A rodada `i` usa a variante `i mod 16` nos dois lados; a
   ordem base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro
   de cada variante). `k` é calibrado na variante 0 do head para ~100 ms
+  (e ao menos 8 iterações medidas)
   por amostra e vale para todas. O checksum precisa ser igual em todas as
   variantes de um lado.
 - **Decisão.** O valor de cada lado é a média aparada das medianas por
   deslocamento (`layoutCenter`: tira 12,5% de cada ponta, 2 de 16
   deslocamentos). Como base e head passam pelos mesmos 16 alinhamentos, a
-  média cancela o layout tanto quanto a mediana, e varia menos com o ruído;
+  média cancela o alinhamento tanto quanto a mediana, e varia menos com o ruído;
   o corte protege de um deslocamento estragado. O IC 95% vem de um bootstrap
   de resíduos (`bootstrapLayoutRatio`): em escala log, cada amostra é o
   centro do seu deslocamento mais um resíduo, e os resíduos dos 16
@@ -323,7 +367,8 @@ medianas:
   deslocamento, reamostrar dentro de cada um (o bootstrap estratificado
   comum) só vê 1 grau de liberdade por grupo e subestima o ruído. Simulação
   (`dart run tool/simulate_ab_ci.dart`, 600 tentativas, 16×2, dispersão de
-  8% entre layouts, os mesmos 16 nos dois lados); "corte 0,5" é a mediana
+  8% entre layouts, **igual nos dois lados**, o que só vale para o
+  alinhamento à linha de cache; ver "O que o IC não conta"); "corte 0,5" é a mediana
   das medianas:
 
   | ruído | método | cobertura do IC 95% | `regressed` com razão 1,05 | com 1,07 | com 1,10 |
@@ -345,9 +390,29 @@ medianas:
   ruído (contra ~24% da mediana das medianas) e perde pouco para a média
   pura, que não tem proteção contra um deslocamento estragado. O limite de
   5% não muda; uma regressão em todos os layouts reprova como antes.
+- **O que o IC não conta.** A distância entre funções é própria de cada lado,
+  e a variação que ela causa na razão fica fora do IC. Medido no
+  `document/query-id-class` (ciclos): a razão por variante desvia 4,7 a 6,9%.
+  Simulação com 1% de ruído e 5% de dispersão comum:
+
+  | variação própria de cada lado | cobertura do IC 95% | `regressed` com razão 1,00 | com 1,05 | com 1,07 | com 1,10 |
+  |---|---:|---:|---:|---:|---:|
+  | 0 | 93% | 0 | 3,1% | 100% | 100% |
+  | 3% | 34% | 0 | 34% | 87% | 100% |
+  | 6% | 18% | 1,5% | 43% | 73% | 97% |
+  | 10% | 10% | 8,5% | 46% | 65% | 86% |
+
+  Um IC com a razão por variante cobriria ~94%, mas pegaria +7% em só 37% das
+  vezes com 3% de variação própria (contra 87%); por isso o cálculo ficou
+  como está. A semente é fixa: vários jobs medem os mesmos 16 layouts, então
+  não são sorteios independentes. O IC também não conta o que muda de uma
+  máquina ou execução para outra: dois jobs no Xeon 6975P-C, com as mesmas
+  refs, deram +3,8% e +12,4% no `layout/table-large`.
 - **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
-  2 × `--layout-variants`), com amostras de ~100 ms: o tempo medido por
+  2 × `--layout-variants`), com amostras de ~100 ms (mais nos
+  benchmarks acima de ~13 ms, que medem 8 iterações: ~8 min a mais no catálogo,
+  até ~3,3 por fatia, estimado dos tempos do #193): o tempo medido por
   lado é o mesmo das 16 rodadas de 200 ms do gate de 4 deslocamentos, e o
   dobro de execuções do `bench_runner` custa só a partida e o `setUp`. As 16
   compilações por lado rodam uma por núcleo (até 8). Ver os números em
@@ -587,7 +652,7 @@ Galley.
 
 A métrica do teto é a diferença do **conteúdo do `libapp.so`** (`.rodata` +
 `.text`, lidos do cabeçalho de seções do ELF), gravada como `size-bytes` em
-`size/galley-libapp-arm64`. Teto: **3.600 KiB** (3.686.400 bytes), um alarme
+`size/galley-libapp-arm64`. Teto: **3,5 MiB** (3.670.016 bytes), um alarme
 de crescimento: cada subida pede justificativa no PR. Informativos, no mesmo
 BMF: a diferença dos arquivos APK (`size/galley-delta-arm64`) e, com o
 `brotli` instalado, a do `libapp.so` comprimido com `brotli -q 11`
@@ -827,8 +892,9 @@ Com os padrões de hifenização em deflate e sem os comentários dos `.tex`
 sob MIT (0.3.0), caiu para 3.005.344 bytes (2,87 MiB); o download (brotli)
 fica em ~1,04 MiB (1.088.076 bytes). No lançamento da 0.3.0 eram 3.660.896
 bytes; o mesmo código no Flutter 3.50.4 dá 3.677.248 (+16.352, do
-SDK). O teto, então de 3,5 MiB (3.670.016), subiu 16 KiB por isso, e volta
-quando o `package:xml` sair.
+SDK), e o teto de 3,5 MiB (3.670.016) subiu 16 KiB por isso, até o
+`package:xml` sair do pacote, na 0.4: de
+3.686.224 para 3.548.064 bytes (3,38 MiB).
 
 Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
 `with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar

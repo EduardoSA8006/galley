@@ -6,26 +6,14 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Sair do `package:xml` (parte B do leitor próprio), item principal da 0.4**
-  (versão confirmada em 2026-12-28): decidido em 2026-12-15; a parte A (abertura) está na 0.3.0. Com os capítulos no leitor de
-  `lib/src/core/xml`, o `xml` e o `petitparser` saem das dependências do
-  pacote. Falta levar para ele: os eventos dos capítulos (`EventAdapter`), a
-  recuperação tolerante e a tabela de entidades HTML5. O `docdiff` e os testes
-  diferenciais podem manter o `xml` como dependência de desenvolvimento. Some
-  junto o que só contorna o pacote: `LinearHtml5EntityMapping` e as
-  normalizações de CRLF e de espaço em atributos (manter os testes). Pede spec
-  próprio. A migração para o `xml` 7.x, planejada antes dessa decisão, foi
-  abandonada; até lá, `xml: ^6.5.0` custa 10 pontos no pub.dev.
-  - **Capítulo lento com muitas declarações `<!ENTITY>`** (2027-01-01): o
-    tempo do leitor atual cresce com o quadrado do número delas; 80 KB levaram
-    19,5 s, com a máquina ocupada. Vale também para a 0.3.0. Só aparece em
-    arquivo montado para isso, e o conserto é a própria troca do leitor: o
-    mantenedor decidiu que fica para a 0.4, sem correção na 0.3. A troca leva
-    um teste de regressão que compara tamanhos.
+- **Leitor de XML próprio (parte B), item principal da 0.4**: o `package:xml`
+  já saiu das dependências do pacote (PRs 1 e 2 do spec
+  `2027-01-01-galley-xml-parte-b-design.md`); fica só nos testes e no
+  `docdiff`. Faltam os consertos, PRs 3 a 6, e as posições salvas, PR P.
   - **Ler melhor XML quebrado** (pedido do mantenedor em 2026-12-28): objetivo
     da mesma parte B. Hoje a abertura e os capítulos já têm modo tolerante,
-    mas com dois preparos separados, e o dos capítulos ainda deixa o
-    `package:xml` falhar e reler. Unir os dois no leitor próprio, com reparo
+    mas com dois preparos separados, e o dos capítulos ainda deixa a
+    leitura falhar e reler. Unir os dois no leitor próprio, com reparo
     direto e tempo linear, e ampliar o que se recupera. O alcance se decide no
     spec, com um levantamento de defeitos reais; o corpus público quase não os
     tem (nenhum capítulo inválido em 5.314). Um parser HTML5 completo ficou de
@@ -37,13 +25,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
     e casos hostis, para o tempo linear. A referência dos feitos à mão é o que
     um navegador mostra. Para a frequência real, relatos públicos de outros
     leitores (só a descrição; o código deles é GPL/AGPL).
-- **Velocidade do `package:xml` (parte B, capítulos):** o leitor de documento,
-  a recuperação dos capítulos e o `docdiff` ainda usam os eventos e a árvore
-  do `xml`, ~43% do parse de cada documento (medido em 2026-12-14). A parte A
-  (abertura) está feita: os parsers do container usam o leitor de
-  `lib/src/core/xml`, e a abertura a frio caiu de 5,32 para 2,86 M de
-  instruções no `hm/epub2-ncx` e de 5,73 para 3,14 M no `hm/typography`
-  (`epub_plus`: 3,88 M). A parte B pede spec próprio.
+- **Modos tolerantes do XML:**
   - **Os dois modos tolerantes têm a mesma lógica e dois preparos:** o do
     container (`features/container/data/parsers/tolerant_xml.dart`) reescreve
     as tags na forma canônica e tira comentários e instruções; o dos capítulos
@@ -1604,12 +1586,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 
 - **Modo tolerante dos capítulos depois de fix/recovery-quadratico** (a
   pendência de segurança do `<?` com alvo inválido foi resolvida ali, com os
-  outros desencontros entre o `_Preparer` e o `package:xml`: nome fora da
+  outros desencontros entre o `_Preparer` e a leitura: nome fora da
   gramática, espaço Unicode nas tags e no `<!DOCTYPE`, o `>` depois do `]`
   de um doctype, que fazia o `_Finder` voltar, e a declaração `<?xml` com
   `?>` num valor entre aspas, que a leitura lia além do `?>` em que o
   preparo a encerrava). Sobrou:
-  - o preparo ainda deixa o `package:xml` falhar e reler: um `<` que não
+  - o preparo ainda deixa a leitura falhar e reler: um `<` que não
     abre unidade completa (tag que não fecha, `</` sem `>`, instrução com
     alvo inválido) só é pulado, e a leitura recomeça no caractere seguinte.
     Hoje é linear porque cada abertura que varre até o fim (comentário,
@@ -1619,11 +1601,11 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     quadrático. O `recovery_linear_test` conta o trabalho
     (`EventAdapter.debugWork`, só em debug) e pega esses casos sem medir
     tempo; o `_failedReach` dele modela até onde cada tentativa falha do
-    `package:xml` varre (a posição do erro não diz isso para comentário,
+    `XmlTokenizer` varre (a posição do erro não diz isso para comentário,
     CDATA, instrução e doctype) e precisa acompanhar a gramática se ela
     mudar;
   - o limite do teste de trabalho: ele só vê a releitura das falhas do
-    `package:xml` e as buscas do preparo. Não conta o caminho de sucesso
+    `XmlTokenizer` e as buscas do preparo. Não conta o caminho de sucesso
     (montador, política, decodificação de entidades) nem a alternativa que
     falha antes de outra dar certo (declaração → instrução). Um custo
     quadrático aí passa nele: a revisão mudou o `_innermost` para varrer a
@@ -1835,8 +1817,8 @@ Pendências da branch `chore/beta-0.1.0` (spec
   antes de tirar `test/` do pacote).
 - **pana 0.23.19:** 150/160 (cheio em convenções, documentação, plataformas
   e análise). Perda: 10 pontos em "Support up-to-date dependencies"
-  (`xml ^6.5.0` não aceita a 7.x), igual ao limiar do `publish-check`
-  (`--exit-code-threshold 10`).
+  (`xml ^6.5.0` não aceita a 7.x). Em 2027-01-01, sem o `xml` nas
+  dependências: 160/160, e o limiar do `publish-check` é 0.
 - **`dart doc --dry-run .`:** 0 avisos, 0 erros.
 - **`flutter pub downgrade` + `flutter analyze --fatal-infos`:** limpo
   (`xml` 6.5.0).
@@ -1849,8 +1831,6 @@ Pendências da branch `chore/beta-0.1.0` (spec
 
 - **pana fixado em 0.23.19:** ao atualizar, remedir e ajustar o limiar e o
   comentário no `ci.yml`.
-- **Limiar 10 = perda do `xml`:** baixar para 0 quando o `xml` sair das
-  dependências (parte B do leitor próprio, 0.4).
 - **A regra "dependências atualizadas" depende do tempo:** se uma dependência
   ganhar versão maior, ou se o Flutter estável (não fixado no
   `publish-check`) mudar o que o pana compara, o job fica vermelho sem
@@ -1920,9 +1900,8 @@ Pendências da branch `chore/beta-0.1.0` (spec
   item de `screenshots:` vira a miniatura do pub.dev (de um GIF, o primeiro
   quadro); manter cada arquivo abaixo de 4 MB.
 - **Seção "Por que o Galley?"** no README, com tabela contra as
-  alternativas e números: só depois do comparativo de leitores (Task 19) e
-  do tokenizador XML (ver "Velocidade do `package:xml`"), para publicar
-  números que se sustentem.
+  alternativas e números: só depois do comparativo de leitores (Task 19),
+  para publicar números que se sustentem.
 
 ### Revisão final da branch (Minor sem efeito hoje)
 
@@ -2880,14 +2859,6 @@ quebraria. Ficam de fora, por raros:
     `document/query-id-class`, +6,7%; #182 em `container/read-info-fonts-idpf`,
     +9,9%, com instruções em −0,07% e o `ab` local em −1,6%). Estudar repetir
     sozinho só o caso reprovado, noutra máquina, e reprovar se acusar de novo.
-  - **Tamanho do pacote no limite do teto:** em 2026-12-28 o `size` do
-    `bench-nightly` deu 3,490 MiB (`.rodata` + `.text`) para um teto de
-    3,5 MiB: folga de 10 KB, que uma correção da 0.3.x pode passar. No Flutter
-    3.50.4 o mesmo código dá 3.677.248 B, e o teto subiu 16 KiB (3.686.400) só até
-    o `package:xml` sair: aí volta a 3.670.016. Com os lotes 1 e 2 da 0.4
-    (#188 e #189) são 3.683.376 B: folga de 3 KB. Medir o que
-    cresceu desde a 0.2.5 antes de somar código; tirar o `package:xml` dos
-    capítulos, na 0.4, deve ajudar, a confirmar.
   - **Cobertura de linhas:** 96,5% (36.230 de 37.540), sem `heavy`, `golden`,
     `timing` e integração. Vale cobrir: falhas ao pintar a página
     (`page_painter`, `galley_page`), CSS malformado (`@import`, `@charset` e
