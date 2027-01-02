@@ -164,7 +164,7 @@ final class EventAdapter {
 
   /// Entidades HTML5 completas, nos dois caminhos. Instância `const` única:
   /// o `package:xml` guarda o parser compilado por mapeamento.
-  static const XmlEntityMapping entities = linearHtml5Entities;
+  static const XmlEntityMapping entities = _LinearEntityMapping();
 
   /// Caminho do documento no EPUB.
   final String path;
@@ -860,4 +860,12 @@ String normalizeLineEnds(String text) {
     }
   }
   return String.fromCharCodes(out, 0, n);
+}
+
+/// O `decode` linear do pacote, na forma que o `package:xml` pede.
+final class _LinearEntityMapping extends XmlDefaultEntityMapping {
+  const _LinearEntityMapping() : super.html5();
+
+  @override
+  String decode(String input) => linearHtml5Entities.decode(input);
 }
