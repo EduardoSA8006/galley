@@ -29,6 +29,7 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -209,6 +210,23 @@ final class _HeldReadings extends ProbeChapterSource {
     final r = await super.reading(spine, priority: priority);
     await release?.future;
     return r;
+  }
+}
+
+/// Fonte cujo `restyle` espera [hold]: a mudança pedida ainda não chegou ao
+/// paginador.
+final class _HeldRestyle extends ProbeChapterSource {
+  _HeldRestyle(super.inner);
+
+  Completer<void>? hold;
+
+  @override
+  Future<RestyleKind> restyle(
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) async {
+    await hold?.future;
+    return super.restyle(preferences, environment);
   }
 }
 
@@ -1256,6 +1274,240 @@ void main() {
             .position;
         expect(position.pixels, 0);
         expect(turns(r), 0);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      /// Alça de fim parada na borda por onde se avança.
+      Future<(_Rig, TestGesture)> held(
+        WidgetTester tester, {
+        bool rtl = false,
+        GalleyLayout layout = pages,
+        ProbeChapterSource Function(ChapterSource inner)? wrap,
+      }) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: rtl),
+          layout: layout,
+          wrap: wrap,
+        );
+        await r.longPress(r.word(r.textNode(0), 10));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(rtl ? 10 : _w - 10, r.handle(isStart: false).dy),
+        );
+        return (r, g);
+      }
+
+      /// Na rolagem, no começo do livro, e assim fica com a alça parada.
+      Future<void> expectStill(_Rig r) async {
+        final position = r.tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        final end = r.c.selection.value!.end;
+        expect(end.offset, lessThan(200));
+        for (var i = 0; i < 2; i++) {
+          expect(position.pixels, 0);
+          expect(turns(r), 0);
+          expect(r.c.selection.value!.end, end);
+          await r.frames(const Duration(seconds: 1));
+          await r.settle();
+        }
+      }
+
+      const bigger = ReaderPreferences(fontSize: Preference(1.25));
+      void rotate(_Rig r) => r.tester.view.physicalSize = const Size(_h, _w);
+
+      for (final rtl in [false, true]) {
+        final side = rtl
+            ? 'direita para a esquerda'
+            : 'esquerda para a direita';
+        for (final (name, from, change)
+            in <(String, GalleyLayout, void Function(_Rig))>[
+              ('lado a lado', _spread, (_) {}),
+              ('com a letra', pages, (r) => r.c.preferences = bigger),
+              ('com rotação', pages, rotate),
+            ]) {
+          testWidgets('$side, $name → rolagem: a espera acaba antes de a '
+              'mudança chegar ao paginador', (tester) async {
+            late _HeldRestyle source;
+            final (r, g) = await held(
+              tester,
+              rtl: rtl,
+              layout: from,
+              wrap: (inner) => source = _HeldRestyle(inner),
+            );
+            final hold = source.hold = Completer<void>();
+            change(r);
+            // A rotação só chega ao leitor no quadro seguinte.
+            if (name == 'com rotação') await tester.pump();
+            r.c.layout = _scroll;
+            await r.frames(const Duration(seconds: 1));
+            expect(r.h.engine.layoutConfig!.mode, from.mode);
+            expect(turns(r), 0);
+            source.hold = null;
+            hold.complete();
+            await r.settle();
+            await expectStill(r);
+            await g.up();
+            await tester.pumpAndSettle();
+            await r.close();
+          });
+        }
+
+        for (final (name, change) in <(String, void Function(_Rig))>[
+          ('letra', (r) => r.c.preferences = bigger),
+          ('rotação', rotate),
+        ]) {
+          testWidgets('$side: a espera acaba na troca de $name, e depois o app '
+              'pede a rolagem', (tester) async {
+            final (r, g) = await held(tester, rtl: rtl);
+            change(r);
+            await r.frames(const Duration(milliseconds: 800));
+            expect(r.session.layoutPending, isTrue);
+            r.c.layout = _scroll;
+            await r.settle();
+            await expectStill(r);
+            await g.up();
+            await tester.pumpAndSettle();
+            await r.close();
+          });
+        }
+
+        testWidgets('$side: troca só de letra; a borda vira quando a página '
+            'nova chega', (tester) async {
+          final (r, g) = await held(tester, rtl: rtl);
+          r.c.preferences = bigger;
+          await r.frames(const Duration(milliseconds: 800));
+          expect(turns(r), 0);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump();
+            await r.h.drain();
+          }
+          await r.frames(const Duration(milliseconds: 100));
+          expect(turns(r), 1);
+          expect(r.h.currentPage!.local, 1);
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        });
+      }
+
+      testWidgets(
+        'rotação em páginas: o dedo já não está na borda e nada vira',
+        (tester) async {
+          final (r, g) = await held(tester);
+          await r.frames(const Duration(milliseconds: 200));
+          rotate(r);
+          await r.settle();
+          await r.frames(const Duration(seconds: 1));
+          expect(turns(r), 0);
+          expect(r.h.currentPage!.local, 0);
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        },
+      );
+
+      testWidgets('na última página, com a letra por chegar, a ponta não vai '
+          'ao fim do capítulo', (tester) async {
+        final r = await _Rig.open(
+          tester,
+          book: await bookOf(tester, rtl: false),
+        );
+        while (!r.session.atFileEnd) {
+          await r.h.run(r.c.next);
+          await r.settle();
+        }
+        final top = r.h.state.position!.offset;
+        await r.longPress(r.word(r.textNode(0), top));
+        final g = await r.grab(
+          isStart: false,
+          to: Offset(_w - 10, r.handle(isStart: false).dy),
+        );
+        final end = r.c.selection.value!.end;
+        r.c.preferences = bigger;
+        await r.frames(const Duration(milliseconds: 800));
+        expect(r.session.layoutPending, isTrue);
+        expect(r.c.selection.value!.end, end);
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      test('turnNow: com a vizinha por montar não vira nem deixa pedido; '
+          'montada, vira na hora', () async {
+        final h = ControllerHarness(layout: pages);
+        addTearDown(h.controller.dispose);
+        await h.openReady(await readerBook(css: kRigCss));
+        final session = h.engine.session!;
+        bool ready() =>
+            h.engine.pages!.snapshotOf(
+              PageKey(0, 1, h.currentPage!.generation),
+            ) !=
+            null;
+        expect(h.currentPage!.local, 0);
+        expect(ready(), isFalse);
+        expect(session.turnNow(1, PageChangeOrigin.gesture), isFalse);
+        expect(session.hasPendingRequest, isFalse);
+        await h.drain();
+        expect(ready(), isTrue);
+        expect(h.currentPage!.local, 0);
+        expect(session.turnNow(1, PageChangeOrigin.gesture), isTrue);
+        expect(h.currentPage!.local, 1);
+        expect(session.turnNow(-1, PageChangeOrigin.gesture), isTrue);
+        expect(h.currentPage!.local, 0);
+        // No começo do livro não há para onde voltar.
+        await h.drain();
+        expect(session.turnNow(-1, PageChangeOrigin.gesture), isFalse);
+        expect(session.hasPendingRequest, isFalse);
+      });
+
+      testWidgets('a virada que o app pediu na espera não se perde', (
+        tester,
+      ) async {
+        final (r, g) = await held(tester);
+        // O `next()` fica na fila, com a letra nova por chegar.
+        r.c.preferences = bigger;
+        await r.frames(const Duration(milliseconds: 100));
+        unawaited(r.c.next());
+        await r.frames(const Duration(milliseconds: 800));
+        r.c.layout = _scroll;
+        await r.settle();
+        expect(turns(r), 0);
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.pixels, greaterThan(300));
+        expect(position.pixels, lessThan(_h * 1.5), reason: 'uma página só');
+        await g.up();
+        await tester.pumpAndSettle();
+        await r.close();
+      });
+
+      testWidgets('rolagem na tela com páginas já pedidas: a espera armada '
+          'antes acaba ali', (tester) async {
+        late _HeldRestyle source;
+        final (r, g) = await held(
+          tester,
+          wrap: (inner) => source = _HeldRestyle(inner),
+        );
+        await r.frames(const Duration(milliseconds: 200));
+        await switchTo(r, _scroll);
+        final hold = source.hold = Completer<void>();
+        r.c
+          ..preferences = bigger
+          ..layout = pages;
+        await r.frames(const Duration(milliseconds: 600));
+        expect(r.h.engine.shownLayoutConfig!.mode, ReadingMode.scroll);
+        source.hold = null;
+        hold.complete();
+        await r.settle();
+        await r.frames(const Duration(seconds: 1));
+        expect(r.h.engine.shownLayoutConfig!.mode, ReadingMode.singlePage);
+        expect(turns(r), 0);
+        expect(r.h.currentPage!.local, 0);
         await g.up();
         await tester.pumpAndSettle();
         await r.close();

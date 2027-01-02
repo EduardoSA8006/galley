@@ -678,6 +678,11 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    LayoutConfig targetConfig() {
+      final target = layoutConfigOf(_layout, _width, _height);
+      return hasUsableContentArea(target) ? target : paginator.config;
+    }
+
     if (source is SupervisedChapterSource) {
       b.lifecycle = _watchLifecycle(source);
     }
@@ -697,10 +702,7 @@ class GalleyController extends ChangeNotifier
       releaseEpoch: source is SupervisedChapterSource ? source.release : (_) {},
       colorGeneration: () => store.colorGeneration,
       config: () => _engine.shownLayoutConfig ?? paginator.config,
-      targetConfig: () {
-        final target = layoutConfigOf(_layout, _width, _height);
-        return hasUsableContentArea(target) ? target : paginator.config;
-      },
+      targetConfig: targetConfig,
       paginatorFor: (input, spine, fragmentConfig) => BookPaginator(
         chapterCount: 1,
         holdsWhole: true,
@@ -753,6 +755,7 @@ class GalleyController extends ChangeNotifier
         images: images,
         config: () => paginator.config,
         configOf: (g) => b.configs[g],
+        targetConfig: targetConfig,
         titleOf: (spine) => titles.putIfAbsent(
           spine,
           () => spineTitle(

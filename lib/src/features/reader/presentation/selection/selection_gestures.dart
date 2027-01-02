@@ -43,6 +43,10 @@ const double kHandleEdgeBand = 24;
 /// Quanto a alça fica na faixa da borda antes de a página virar.
 const Duration kHandleEdgeDwell = Duration(milliseconds: 500);
 
+/// De quanto em quanto tempo a alça na borda tenta de novo a virada que não
+/// pôde acontecer no fim de [kHandleEdgeDwell].
+const Duration kHandleEdgeRetry = Duration(milliseconds: 50);
+
 /// Distância (px) do topo ou do fim da área em que a alça faz rolar.
 const double kAutoScrollZone = 48;
 
@@ -354,13 +358,7 @@ final class SelectionGestures extends ChangeNotifier {
       return;
     }
     _stopScroll();
-    final rtl = _engine().direction == PageProgressionDirection.rtl;
-    var direction = 0;
-    if (p.dx > area.width - kHandleEdgeBand) {
-      direction = rtl ? -1 : 1;
-    } else if (p.dx < kHandleEdgeBand) {
-      direction = rtl ? 1 : -1;
-    }
+    final direction = _edgeAt(p, area);
     if (direction == 0 || direction != _pinned) _pinned = 0;
     if (direction == 0) {
       _cancelDwell();
@@ -374,6 +372,15 @@ final class SelectionGestures extends ChangeNotifier {
     _dwell = Timer(kHandleEdgeDwell, () => _dwellFired(direction));
   }
 
+  /// A borda lateral em que [p] está, em ordem de leitura (1: a de avançar);
+  /// 0 fora delas.
+  int _edgeAt(ui.Offset p, ui.Size area) {
+    final rtl = _engine().direction == PageProgressionDirection.rtl;
+    if (p.dx > area.width - kHandleEdgeBand) return rtl ? -1 : 1;
+    if (p.dx < kHandleEdgeBand) return rtl ? 1 : -1;
+    return 0;
+  }
+
   /// `1500 × (1 − d / 48)` px/s, com [d] a distância até a borda.
   static double _speed(double d) {
     final t = d.isFinite ? d.clamp(0.0, kAutoScrollZone) : kAutoScrollZone;
@@ -382,17 +389,24 @@ final class SelectionGestures extends ChangeNotifier {
 
   /// A alça ficou [kHandleEdgeDwell] na borda: vira a página no sentido
   /// [direction] (em ordem de leitura) ou, na borda do capítulo, prende a
-  /// ponta nela. Não vale se o app trocou para a rolagem com a alça parada,
-  /// mesmo com a página antiga ainda na tela: a virada pedida agora só
-  /// aconteceria já na rolagem.
+  /// ponta nela.
+  ///
+  /// Só na página que fica: com outra configuração pedida ou uma página a
+  /// caminho, a espera continua ([kHandleEdgeRetry]), e acaba sem virar se o que
+  /// chega é a rolagem ou se o dedo já não está na borda (rotação).
   void _dwellFired(int direction) {
     _dwell = null;
-    if (_scrollMode || _engine().layoutConfig?.mode == ReadingMode.scroll) {
-      return;
-    }
+    if (_scrollMode) return;
     final s = _session;
     final drag = _drag;
     if (_disposed || s == null || drag == null) return;
+    if (_edgeAt(drag.finger, _area()) != direction) return;
+    final engine = _engine();
+    if (engine.targetLayoutConfig != engine.shownLayoutConfig ||
+        s.hasPendingRequest) {
+      _retryDwell(direction);
+      return;
+    }
     final spine = drag.fixed.spineIndex;
     final current = s.currentPage;
     final state = s.state;
@@ -401,11 +415,18 @@ final class SelectionGestures extends ChangeNotifier {
         ? inChapter && !s.atFileEnd && !state.isLastPage
         : inChapter && current.local > 0;
     if (canTurn) {
-      unawaited(s.turn(direction, PageChangeOrigin.gesture));
+      if (!s.turnNow(direction, PageChangeOrigin.gesture)) {
+        _retryDwell(direction);
+      }
       return;
     }
     _pinned = direction;
     _follow();
+  }
+
+  void _retryDwell(int direction) {
+    _dwellDirection = direction;
+    _dwell = Timer(kHandleEdgeRetry, () => _dwellFired(direction));
   }
 
   void _cancelDwell() {
