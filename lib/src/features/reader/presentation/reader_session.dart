@@ -1389,14 +1389,6 @@ final class ReaderSession {
     return out;
   }
 
-  /// O capítulo [spine] do spine, com a entrada do sumário (a mesma forma
-  /// do `ReaderState.chapter`).
-  ReaderChapter chapterOf(int spine) => ReaderChapter(
-    spineIndex: spine,
-    item: _spine[spine],
-    tocEntry: tocTable.entryAt(DocumentPosition(spine, 0, 0)),
-  );
-
   /// O capítulo de [p] no spine, ou `null`: a posição não é do livro, ou o
   /// livro nunca ficou pronto (abrindo, ou falhou ao abrir). Numa falha
   /// depois de pronto, segue respondendo: o paginador continua vivo.

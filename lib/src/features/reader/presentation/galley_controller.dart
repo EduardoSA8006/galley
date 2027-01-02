@@ -1539,7 +1539,7 @@ class GalleyController extends ChangeNotifier
       query: query,
       options: options,
       chapterCount: b.book.spine.items.length,
-      chapterOf: b.session.chapterOf,
+      chapterOf: b.session.chapterAtPosition,
       onHits: options.highlightAll
           ? (hits) => marks.addSearchHits([
               for (final h in hits) (start: h.start, end: h.end),
