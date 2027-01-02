@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:xml/xml.dart';
 
 /// Resultado da leitura estrita de um documento.
@@ -20,7 +19,10 @@ typedef XmlOutcome = ({
 XmlOutcome packageOutcome(String xml) {
   final XmlDocument doc;
   try {
-    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    doc = XmlDocument.parse(
+      xml,
+      entityMapping: const XmlDefaultEntityMapping.html5(),
+    );
   } on XmlException catch (e) {
     final (offset, line, column) = switch (e) {
       XmlFormatException(

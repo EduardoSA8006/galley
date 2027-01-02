@@ -88,13 +88,21 @@ final class XmlTokenizer {
   late final _processingEnd = _Search(this, '?>');
 
   /// Ver [_memoized]. Criadas no primeiro subconjunto interno.
-  late final Int32List _subsetEnds = Int32List(source.length);
-  late final Int32List _declarationEnds = Int32List(source.length);
+  late final _subsetEnds = _Ends(source.length);
+  late final _declarationEnds = _Ends(source.length);
+
+  /// O que o último passo de [_memoized] examinou além de uma unidade.
+  int _cost = 0;
 
   /// Unidades de texto examinadas, para os testes de tempo linear; só conta
   /// com os `assert` ligados.
   @internal
   int debugSteps = 0;
+
+  /// Fins guardados por [_memoized], para os testes de memória.
+  @internal
+  int get debugMarks =>
+      _subsetEnds.marks.length + _declarationEnds.marks.length;
 
   bool _count(int steps) {
     debugSteps += steps;
@@ -324,7 +332,11 @@ final class XmlTokenizer {
 
   int _subsetStep(int i) {
     final c = source.codeUnitAt(i);
-    if (c == 0x5D) return ~_skipSpace(i + 1);
+    if (c == 0x5D) {
+      final end = _skipSpace(i + 1);
+      _cost = end - i;
+      return ~end;
+    }
     if (c != 0x3C || i + 1 >= source.length) return i + 1;
     // Declaração, comentário e instrução completos são saltados: um `]`
     // dentro deles não termina o subconjunto. Incompletos, são restos.
@@ -333,9 +345,11 @@ final class XmlTokenizer {
     if (next == 0x3F) {
       final nameEnd = _nameEnd(i + 2);
       if (nameEnd >= 0) {
+        final from = _skipSpace(nameEnd);
+        _cost = from - i;
         final close = _processingClose(
           nameEnd,
-          _skipSpace(nameEnd),
+          from,
           _processingEnd.nextIndexed,
         );
         if (close >= 0) end = close + 2;
@@ -368,38 +382,68 @@ final class XmlTokenizer {
     if (c == 0x3E) return ~(i + 1);
     if (c != 0x22 && c != 0x27) return i + 1;
     final close = (c == 0x22 ? _doubleQuote : _singleQuote).next(i + 1);
-    return close < 0 ? i + 1 : close + 1;
+    if (close < 0) return i + 1;
+    _cost = close - i;
+    return close + 1;
   }
 
   /// Anda por [step] a partir de [from] até o fim, que [step] indica com o
   /// complemento (`~fim`), ou devolve −1 se o texto acaba antes.
   ///
-  /// O resultado de uma posição só depende do texto dali em diante, então
-  /// [ends] o guarda para toda posição percorrida (0 é desconhecido, −1 é
-  /// falha), e nenhuma é percorrida duas vezes, nem entre um doctype que
-  /// falha e os que estão dentro dele.
-  int _memoized(Int32List ends, int from, int Function(int) step) {
-    final path = <int>[];
+  /// O resultado de uma posição só depende do texto dali em diante, e dois
+  /// percursos que chegam à mesma posição andam juntos até o fim. Por isso
+  /// [ends] guarda pouco e o tempo continua linear, inclusive entre um doctype
+  /// que falha e os que estão dentro dele:
+  ///
+  /// - do percurso que falha, um bit em toda posição: o seguinte para na
+  ///   primeira que encontra;
+  /// - do que acha o fim, uma posição a cada [_markEvery] unidades de trabalho:
+  ///   o seguinte refaz no máximo isso. Conta o que o passo examinou ([_cost]),
+  ///   não as posições: um passo pode ler um nome enorme.
+  int _memoized(_Ends ends, int from, int Function(int) step) {
+    final marks = <int>[];
     var result = -1;
+    var total = 0;
+    var unmarked = 0;
     for (var i = from; i < source.length;) {
       assert(_count(1));
-      final known = ends[i];
-      if (known != 0) {
+      if (ends.failed(i)) break;
+      final known = ends.marks[i];
+      if (known != null) {
         result = known;
         break;
       }
-      path.add(i);
-      i = step(i);
+      _cost = 0;
+      final next = step(i);
+      total += _cost + 1;
+      unmarked += _cost + 1;
+      if (unmarked >= _markEvery) {
+        marks.add(i);
+        unmarked = 0;
+      }
+      i = next;
       if (i < 0) {
         result = ~i;
         break;
       }
     }
-    for (final i in path) {
-      ends[i] = result;
+    if (result < 0) {
+      // De novo pelo mesmo caminho, em vez de guardá-lo: ele pode ter uma
+      // posição por caractere do texto.
+      for (var i = from; i < source.length && !ends.failed(i); i = step(i)) {
+        assert(_count(1));
+        ends.fail(i);
+      }
+    } else {
+      for (final i in marks) {
+        ends.marks[i] = result;
+      }
     }
+    _cost = total;
     return result;
   }
+
+  static const _markEvery = 64;
 
   int _fail(int at, String message) {
     if (at >= _errorAt) {
@@ -433,6 +477,27 @@ final class XmlTokenizer {
 
   String _decoded(int from, int to) =>
       linearHtml5Entities.decode(_slice(from, to));
+}
+
+/// O que [XmlTokenizer._memoized] lembra de um tipo de percurso.
+final class _Ends {
+  _Ends(this._length);
+
+  final int _length;
+
+  /// Posição de onde se acha o fim → o fim.
+  final Map<int, int> marks = {};
+
+  /// Um bit por posição de onde não se acha; criado na primeira.
+  Uint8List? _failed;
+
+  bool failed(int i) {
+    final failed = _failed;
+    return failed != null && failed[i >> 3] & (1 << (i & 7)) != 0;
+  }
+
+  void fail(int i) =>
+      (_failed ??= Uint8List((_length >> 3) + 1))[i >> 3] |= 1 << (i & 7);
 }
 
 /// Busca de [pattern] no texto de um [XmlTokenizer], sem reler o texto a cada

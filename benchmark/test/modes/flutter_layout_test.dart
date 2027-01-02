@@ -69,6 +69,12 @@ String _unit(String name) =>
     name.contains('jank') || name.contains('overruns') ? 'count' : 'us';
 
 void main() {
+  test('flutterLayoutIterations: uma medida basta num caso lento', () {
+    expect(flutterLayoutIterations(900e6), 2);
+    expect(flutterLayoutIterations(50e6), 11);
+    expect(flutterLayoutIterations(1e6), maxFlutterLayoutIterations);
+  });
+
   group('parseTimedRun / parseFlutterRun', () {
     const out =
         'flutter: algo do motor\n'

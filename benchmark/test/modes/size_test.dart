@@ -19,10 +19,10 @@ void main() {
       expect(sizeDelta(apk('a', 1500), apk('b', 1000)), 500);
     });
 
-    test('teto de 3.600 KiB: 3.686.400 passa e 3.686.401 reprova', () {
-      expect(sizeBudgetBytes, 3686400);
-      expect(sizeWithinBudget(3686400), isTrue);
-      expect(sizeWithinBudget(3686401), isFalse);
+    test('teto de 3,5 MiB: 3.670.016 passa e 3.670.017 reprova', () {
+      expect(sizeBudgetBytes, 3670016);
+      expect(sizeWithinBudget(3670016), isTrue);
+      expect(sizeWithinBudget(3670017), isFalse);
       expect(sizeWithinBudget(0), isTrue);
     });
 

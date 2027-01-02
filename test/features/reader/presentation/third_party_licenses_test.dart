@@ -26,12 +26,12 @@ void main() {
     expect(await _galleyEntries(tester), isEmpty);
   });
 
-  testWidgets('o primeiro controller registra os 7 avisos', (tester) async {
+  testWidgets('o primeiro controller registra os 8 avisos', (tester) async {
     final controller = GalleyController();
     addTearDown(controller.dispose);
 
     final entries = await _galleyEntries(tester);
-    expect(entries, hasLength(7));
+    expect(entries, hasLength(8));
     final text = _paragraphs(entries);
     expect(text, contains('Pedro J. de Rezende'));
     expect(text, contains('Unicode'));
@@ -42,6 +42,6 @@ void main() {
     GalleyController().dispose();
     GalleyController().dispose();
 
-    expect(await _galleyEntries(tester), hasLength(7));
+    expect(await _galleyEntries(tester), hasLength(8));
   });
 }

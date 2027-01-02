@@ -103,10 +103,10 @@ void main() {
       },
     );
 
-    test('publish-check: pana 0.23.19 com limiar 10, só na action', () {
+    test('publish-check: pana 0.23.19 com limiar 0, só na action', () {
       final texto = _text('actions/publish-check/action.yml');
       expect(texto, contains('pana 0.23.19'));
-      expect(texto, contains('--exit-code-threshold 10'));
+      expect(texto, contains('--exit-code-threshold 0'));
 
       final ci = workflow('ci');
       final fora = [

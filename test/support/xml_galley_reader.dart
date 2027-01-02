@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart' show fail;
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/core/xml/xml_dom.dart' as galley;
 import 'package:galley/src/core/xml/xml_exception.dart' as galley;
 import 'package:galley/src/core/xml/xml_parser.dart';
@@ -137,7 +136,7 @@ List<String> packageEvents(String xml) {
   final out = <String>[];
   final events = parseEvents(
     xml,
-    entityMapping: linearHtml5Entities,
+    entityMapping: const XmlDefaultEntityMapping.html5(),
     withLocation: true,
   ).iterator;
   List<(String, String, bool)> attributes(List<XmlEventAttribute> all) => [

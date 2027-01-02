@@ -1,9 +1,8 @@
-import 'package:xml/xml.dart';
-import 'package:xml/xml_events.dart';
-
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
+import '../../../core/xml/xml_exception.dart';
 import '../../../core/xml/xml_grammar.dart';
+import '../../../core/xml/xml_tokenizer.dart';
 import 'event_adapter.dart';
 
 /// Política do modo tolerante: lê XHTML com defeitos e os "vícios de HTML"
@@ -36,11 +35,11 @@ import 'event_adapter.dart';
 ///   não fecham nada (o que vier depois continua no `<body>`); tudo fecha
 ///   no fim do documento, e o que não teve fechamento gera
 ///   `document.unclosedElement` (nós virtuais não contam).
-/// - Sem nenhum conteúdo, [endOfInput] lança [XmlParserException], e quem
+/// - Sem nenhum conteúdo, [endOfInput] lança [XmlException], e quem
 ///   chama devolve o documento irrecuperável.
 ///
 /// Uma instância por documento (guarda estado da leitura). Toda operação
-/// é O(1) amortizado por evento, mesmo em entradas patológicas.
+/// é O(1) amortizado por token, mesmo em entradas patológicas.
 final class TolerantRepairPolicy extends RepairPolicy {
   /// Cria a política para ler um documento; [html] para `text/html`.
   TolerantRepairPolicy({this.html = false});
@@ -199,15 +198,15 @@ final class TolerantRepairPolicy extends RepairPolicy {
   }
 
   @override
-  void onStart(EventAdapter adapter, XmlStartElementEvent event) =>
-      _start(adapter, html ? _lowercased(event) : event);
+  void onStart(EventAdapter adapter, StartTag tag) =>
+      _start(adapter, html ? _lowercased(tag) : tag);
 
-  void _start(EventAdapter adapter, XmlStartElementEvent event) {
-    final key = _key(event.name);
+  void _start(EventAdapter adapter, StartTag tag) {
+    final key = _key(tag.name);
     if (adapter.openDepth == 0) {
       if (key == 'html' || _localPart(key) == 'svg') {
         _wrap = key == 'html';
-        _open(adapter, event, key);
+        _open(adapter, tag, key);
         return;
       }
       _wrap = true;
@@ -219,21 +218,21 @@ final class TolerantRepairPolicy extends RepairPolicy {
       if (key == 'html') {
         if (!_merged && _virtual[0]) {
           _merged = true;
-          adapter.mergeIntoRoot(event);
+          adapter.mergeIntoRoot(tag);
         }
         return;
       }
       if (key == 'body') {
         if (_body >= 0) return;
         _closeAbove(adapter, 0);
-        _open(adapter, event, key);
+        _open(adapter, tag, key);
         if (adapter.openDepth == 2) _body = 1;
         return;
       }
       if (key != 'head' && adapter.openDepth == 1) _openBody(adapter);
     }
     _implicitCloses(adapter, key);
-    _open(adapter, event, key);
+    _open(adapter, tag, key);
   }
 
   @override
@@ -274,7 +273,7 @@ final class TolerantRepairPolicy extends RepairPolicy {
   void textOutsideRoot(EventAdapter adapter, String text) {}
 
   @override
-  void extraRoot(EventAdapter adapter, XmlStartElementEvent event) {}
+  void extraRoot(EventAdapter adapter, StartTag tag) {}
 
   @override
   void endTagMismatch(EventAdapter adapter, String name) {}
@@ -282,7 +281,7 @@ final class TolerantRepairPolicy extends RepairPolicy {
   @override
   void endOfInput(EventAdapter adapter) {
     if (!adapter.rootSeen) {
-      throw XmlParserException('document without content');
+      throw XmlException('document without content');
     }
     while (adapter.openDepth > 0) {
       final index = adapter.openDepth - 1;
@@ -360,9 +359,9 @@ final class TolerantRepairPolicy extends RepairPolicy {
     'closed implicitly',
   );
 
-  void _open(EventAdapter adapter, XmlStartElementEvent event, String key) {
-    adapter.openElement(event);
-    if (event.isSelfClosing) return;
+  void _open(EventAdapter adapter, StartTag tag, String key) {
+    adapter.openElement(tag);
+    if (tag.isSelfClosing) return;
     if (voidElements.contains(key)) {
       adapter.closeElement();
       return;
@@ -399,16 +398,16 @@ final class TolerantRepairPolicy extends RepairPolicy {
 
   String _key(String name) => _keys[name] ??= name.toLowerCase();
 
-  /// [event] com os nomes sem prefixo em minúsculas (`text/html`). Dentro
+  /// [tag] com os nomes sem prefixo em minúsculas (`text/html`). Dentro
   /// de `<svg>`/`<math>` nada muda; no próprio `<svg>`/`<math>`, só o nome
   /// do elemento.
-  XmlStartElementEvent _lowercased(XmlStartElementEvent event) {
-    if (_foreign.isNotEmpty) return event;
-    final name = _lowerUnprefixed(event.name);
+  StartTag _lowercased(StartTag tag) {
+    if (_foreign.isNotEmpty) return tag;
+    final name = _lowerUnprefixed(tag.name);
     final foreignRoot = _isForeign(_key(name));
-    List<XmlEventAttribute>? attributes;
+    List<XmlTokenAttribute>? attributes;
     if (!foreignRoot) {
-      final original = event.attributes;
+      final original = tag.attributes;
       for (var i = 0; i < original.length; i++) {
         final attribute = original[i];
         final lower = _lowerUnprefixed(attribute.name);
@@ -417,19 +416,19 @@ final class TolerantRepairPolicy extends RepairPolicy {
         attributes.add(
           identical(lower, attribute.name)
               ? attribute
-              : XmlEventAttribute(
+              : XmlTokenAttribute(
                   lower,
                   attribute.value,
-                  attribute.attributeType,
+                  singleQuoted: attribute.singleQuoted,
                 ),
         );
       }
     }
-    if (identical(name, event.name) && attributes == null) return event;
-    return XmlStartElementEvent(
+    if (identical(name, tag.name) && attributes == null) return tag;
+    return StartTag(
       name,
-      attributes ?? event.attributes,
-      event.isSelfClosing,
+      attributes ?? tag.attributes,
+      isSelfClosing: tag.isSelfClosing,
     );
   }
 
@@ -461,21 +460,21 @@ final class TolerantRepairPolicy extends RepairPolicy {
 }
 
 /// Prepara [text] para a leitura tolerante, num único passe linear que
-/// acompanha as tags como o `package:xml` as lê (valores de atributo entre
+/// acompanha as tags como o [XmlTokenizer] as lê (valores de atributo entre
 /// aspas incluídos):
 ///
 /// - Conteúdo de `<script>`/`<style>` vira texto bruto: os `<` entre a
 ///   abertura e o fechamento correspondente (sem diferença de maiúsculas;
-///   sem fechamento, até o fim) viram `&lt;`, que o `package:xml`
+///   sem fechamento, até o fim) viram `&lt;`, que o leitor
 ///   decodifica de volta. Seções CDATA terminadas dentro deles ficam como
 ///   estão.
 /// - O `<` de um comentário, CDATA ou instrução de processamento sem
 ///   terminador à frente vira `&lt;` (texto), e também o de uma declaração
 ///   `<?xml` com um valor entre aspas que passa do primeiro `?>`. Sem isso,
-///   o `package:xml` varreria até o fim a cada tentativa, em tempo
+///   a leitura varreria até o fim a cada tentativa, em tempo
 ///   quadrático, ou leria como marcação um trecho que o preparo pulou. Uma
 ///   instrução com alvo inválido não é pulada: a leitura falha no nome.
-/// - Tags, nomes e espaços seguem a gramática do `package:xml`, caractere
+/// - Tags, nomes e espaços seguem a gramática do [XmlTokenizer], caractere
 ///   a caractere ([xmlNameEnd], [isXmlSpace]): o preparo só pula como tag
 ///   o que a leitura lê como tag.
 /// - Um `<!DOCTYPE …>` é trocado por espaços (mantendo as quebras de
@@ -629,7 +628,7 @@ final class _Preparer {
   }
 
   /// Se a declaração `<?xml` cujos atributos começam em [k], lida como a
-  /// gramática do `package:xml` a lê, tem um valor entre aspas aberto antes
+  /// gramática do [XmlTokenizer] a lê, tem um valor entre aspas aberto antes
   /// do `?>` em [end] e não fechado antes dele. Varre só até [end].
   bool _declarationCrosses(int k, int end) {
     while (k < end) {
@@ -723,7 +722,7 @@ final class _Preparer {
   }
 
   /// Fim (`>`) da tag de abertura cujo nome termina em [k], como a
-  /// gramática do `package:xml` a lê (atributos separados por espaço, com
+  /// gramática do [XmlTokenizer] a lê (atributos separados por espaço, com
   /// valor entre aspas, sem aspas ou sem valor); −1 se não é uma tag.
   int _startTagEnd(int k) {
     while (true) {
@@ -826,7 +825,7 @@ String? _rawTextName(String text, int i) {
 }
 
 /// Se [name] (minúsculo) está em [i], sem diferença de maiúsculas, seguido
-/// de espaço (o do `package:xml`), `>`, `/` ou do fim.
+/// de espaço (ver [isXmlSpace]), `>`, `/` ou do fim.
 bool _matchesName(String text, int i, String name) {
   final end = i + name.length;
   if (end > text.length) return false;

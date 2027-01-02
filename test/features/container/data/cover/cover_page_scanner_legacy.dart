@@ -3,7 +3,6 @@
 // lib/.../cover_page_scanner.dart tem de dar exatamente o mesmo resultado. Não
 // usar fora dos testes.
 import 'package:galley/src/core/path/epub_path.dart';
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart'
     show CoverPageImage;
 import 'package:xml/xml.dart';
@@ -30,7 +29,10 @@ CoverPageImage? legacyScanCoverPage(
   final scan = _Scan(pagePath);
   XmlDocument? doc;
   try {
-    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
+    doc = XmlDocument.parse(
+      xhtml,
+      entityMapping: const XmlDefaultEntityMapping.html5(),
+    );
   } on XmlException {
     doc = null;
   }
@@ -230,7 +232,7 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
 
 // --- Regex (XHTML malformado) ----------------------------------------------
 
-const XmlEntityMapping _entities = linearHtml5Entities;
+const XmlEntityMapping _entities = XmlDefaultEntityMapping.html5();
 
 // Todas lineares no tamanho da página, mesmo com marcação quebrada (antes,
 // um `<!--`, `<script>`, `<section`, `<body` ou aspas sem fechamento faziam

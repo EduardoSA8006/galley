@@ -376,8 +376,8 @@ O capítulo é entrada não confiável.
 - **Memória:** o `XmlTokenizer` guarda hoje 8 bytes por caractere, mais a lista
   do percurso, quando o doctype tem subconjunto. Um capítulo de 64 MB chegava a
   +1.856 MiB. O PR 2 guarda um bit por posição que falhou e, dos sucessos, uma
-  posição a cada 64 unidades de trabalho: +4 MiB no pior caso medido, com os
-  mesmos tokens em 200 mil doctypes sorteados.
+  posição a cada 64 unidades de trabalho: +64 MiB no pior caso medido (64 MB
+  de doctypes e `<!ENTITY` com fim, em AOT; antes, +761 MiB), com os mesmos tokens em 200 mil doctypes sorteados.
 - **Hoje o capítulo com muitos `<!ENTITY` é quadrático** (80 KB levaram 19,5 s
   com a máquina ocupada). O PR 2 conserta.
 - A reabertura cria nós: o teto de 8 limita o crescimento, e o teto de nós do
@@ -398,9 +398,18 @@ O capítulo é entrada não confiável.
 | compactada + consertos (sem o PR 6) | 3.533.728 | 136.288 |
 | compactada + consertos + posições (protótipo) | 3.553.664 | 116.352 |
 
-Usar a tabela compactada **(decisão minha)**: 19 KB a menos, montada no primeiro
-uso de uma entidade incomum (315 µs em JIT, uma corrida; falta medir em AOT). As
-comuns (`amp`, `lt`, `gt`, `quot`, `apos`, `nbsp`) não passam por ela. Num app
+Esses números são do protótipo. A tabela de entidades é um **`Map` const**. A
+compactada foi implementada e medida no PR 2, e o primeiro uso passou do limite
+de 1 ms (AOT, processo novo, mediana de 50, máquina carregada):
+
+| | primeiro uso | instruções a mais no processo | bytes do pacote |
+|---|---:|---:|---:|
+| `package:xml` (`Map` const) | 0,15 ms | 0,6 M | 3.686.224 (`main` em 0cbb4a10) |
+| compactada | 2,0 ms | 6,7 M | 3.529.120 |
+| compactada, montagem otimizada | 1,3 ms | 4,8 M | não medido |
+| **`Map` const** | 0,15 ms | 0,6 M | **3.548.064** (sobra 121.952) |
+
+São 19 KB a mais para não atrasar o primeiro capítulo com entidade. Num app
 que já usa `xml` por outro caminho o ganho é bem menor.
 
 ## Desempenho
@@ -454,4 +463,4 @@ entidades de DTD; traduzir posições entre edições diferentes do livro.
 1. O usuário escolher: as duas partes das posições (recomendado) ou só a `src`.
    E confirmar o prazo de 12 meses.
 2. Frequência de capítulos malformados em livros reais.
-3. Medir em aparelho o primeiro uso da tabela compactada e a releitura.
+3. Medir em aparelho a releitura.

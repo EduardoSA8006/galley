@@ -20,8 +20,12 @@ void main() {
     expect(File('NOTICE').readAsStringSync(), renderNoticeFile());
   });
 
-  test('7 avisos, nenhum vazio', () {
-    expect(kThirdPartyNotices, hasLength(7));
+  test('8 avisos, nenhum vazio', () {
+    expect(kThirdPartyNotices, hasLength(8));
+    expect(
+      kThirdPartyNotices.map((n) => n.title),
+      contains(contains('named character references')),
+    );
     for (final n in kThirdPartyNotices) {
       expect(n.title.trim(), isNotEmpty);
       expect(n.text.trim(), isNotEmpty, reason: n.title);

@@ -2,7 +2,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/src/core/xml/linear_html5_entities.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/data/zip/zip_archive.dart';
 import 'package:xml/xml.dart';
@@ -15,8 +14,10 @@ import '../../support/xml_samples.dart';
 // reproduzir, peculiaridades incluídas. Nada aqui testa o `lib/`: se um caso
 // mudar, foi o `package:xml` que mudou.
 
-XmlElement _root(String xml) =>
-    XmlDocument.parse(xml, entityMapping: linearHtml5Entities).rootElement;
+XmlElement _root(String xml) => XmlDocument.parse(
+  xml,
+  entityMapping: const XmlDefaultEntityMapping.html5(),
+).rootElement;
 
 String _case(String name) => xmlCases.singleWhere((c) => c.$1 == name).$2;
 

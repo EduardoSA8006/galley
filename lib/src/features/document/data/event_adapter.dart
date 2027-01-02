@@ -1,35 +1,50 @@
 import 'dart:typed_data';
 
-import 'package:xml/xml.dart';
-import 'package:xml/xml_events.dart';
+import 'package:meta/meta.dart';
 
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/limited_diagnostic_sink.dart';
-import '../../../core/xml/linear_html5_entities.dart';
+import '../../../core/xml/xml_exception.dart';
 import '../../../core/xml/xml_grammar.dart';
+import '../../../core/xml/xml_tokenizer.dart';
 import '../domain/document_tree.dart';
 import '../domain/names.dart';
 import '../domain/tree_builder.dart';
 
-/// O que o [EventAdapter] faz quando a sequência de eventos não forma uma
+/// Abertura de elemento entregue à [RepairPolicy].
+final class StartTag {
+  /// Cria a abertura.
+  const StartTag(this.name, this.attributes, {required this.isSelfClosing});
+
+  /// Nome qualificado, como escrito.
+  final String name;
+
+  /// Atributos e declarações de namespace, na ordem, repetidos incluídos.
+  final List<XmlTokenAttribute> attributes;
+
+  /// Se termina em `/>`.
+  final bool isSelfClosing;
+}
+
+/// O que o [EventAdapter] faz quando a sequência de tokens não forma uma
 /// árvore bem formada.
 ///
 /// A política estrita ([StrictRepairPolicy]) não repara nada: lança
-/// [XmlParserException], e quem chama decide o que fazer com o documento.
+/// [XmlException], e quem chama decide o que fazer com o documento.
 abstract base class RepairPolicy {
   /// Construtor para as subclasses.
   const RepairPolicy();
 
-  /// Se o `parseEvents` valida o aninhamento das tags e a estrutura do
-  /// documento (raiz única, declaração e doctype no lugar).
+  /// Se a leitura recusa o que não é bem formado: aninhamento das tags e
+  /// estrutura do documento (raiz única, declaração e doctype no lugar).
   bool get validating;
 
   /// Texto que não é só espaço em branco fora do elemento raiz.
   void textOutsideRoot(EventAdapter adapter, String text);
 
   /// Elemento depois do fechamento do elemento raiz.
-  void extraRoot(EventAdapter adapter, XmlStartElementEvent event);
+  void extraRoot(EventAdapter adapter, StartTag tag);
 
   /// Fechamento [name] sem elemento aberto ou diferente do aberto.
   void endTagMismatch(EventAdapter adapter, String name);
@@ -38,7 +53,7 @@ abstract base class RepairPolicy {
   /// não validante, chamado sempre no fim).
   void endOfInput(EventAdapter adapter);
 
-  /// Se os eventos trazem a posição na entrada, para os diagnósticos
+  /// Se a posição do token é guardada, para os diagnósticos
   /// levarem a linha (`caminho:linha`).
   bool get withLocation => false;
 
@@ -63,16 +78,15 @@ abstract base class RepairPolicy {
   void onText(EventAdapter adapter, String value) => adapter._text(value);
 
   /// Abertura de elemento no modo não validante.
-  void onStart(EventAdapter adapter, XmlStartElementEvent event) =>
-      adapter._start(event);
+  void onStart(EventAdapter adapter, StartTag tag) => adapter._start(tag);
 
   /// Fechamento [name] no modo não validante.
   void onEnd(EventAdapter adapter, String name) => adapter._endTag(name);
 
-  /// O `package:xml` não reconheceu marcação na posição [offset] da
-  /// entrada preparada ([EventAdapter.source]) e pulou esse caractere.
+  /// A posição [offset] da entrada preparada ([EventAdapter.source]) não
+  /// inicia marcação válida, e a leitura segue no caractere seguinte.
   void onMarkupError(EventAdapter adapter, int offset) =>
-      throw XmlParserException('invalid markup', position: offset);
+      throw adapter.errorHere('invalid markup');
 }
 
 /// Namespace implícito de uma raiz [rawName] sem `xmlns` padrão: SVG se o
@@ -87,7 +101,7 @@ int impliedRootNamespace(String rawName) {
 }
 
 /// Política do caminho estrito: qualquer defeito estrutural lança
-/// [XmlParserException].
+/// [XmlException].
 final class StrictRepairPolicy extends RepairPolicy {
   /// Cria a política estrita.
   const StrictRepairPolicy();
@@ -97,25 +111,27 @@ final class StrictRepairPolicy extends RepairPolicy {
 
   @override
   void textOutsideRoot(EventAdapter adapter, String text) =>
-      throw XmlParserException('text outside the root element');
+      throw XmlException('text outside the root element');
 
   @override
-  void extraRoot(EventAdapter adapter, XmlStartElementEvent event) =>
-      throw XmlParserException('second root element <${event.name}>');
+  void extraRoot(EventAdapter adapter, StartTag tag) =>
+      throw adapter.errorHere('second root element <${tag.name}>');
 
   @override
   void endTagMismatch(EventAdapter adapter, String name) =>
-      throw XmlParserException('unexpected end tag </$name>');
+      throw adapter.errorHere('unexpected end tag </$name>');
 
   @override
-  void endOfInput(EventAdapter adapter) => throw XmlParserException(
+  void endOfInput(EventAdapter adapter) => throw XmlException(
     adapter.rootSeen
         ? 'end of document with unclosed element(s)'
         : 'document without a root element',
+    source: adapter.source,
+    offset: adapter.source.length,
   );
 }
 
-/// Converte os eventos do `parseEvents` do `package:xml` numa
+/// Converte os tokens do [XmlTokenizer] numa
 /// [DocumentTree], com a própria pilha de namespaces.
 ///
 /// - Nomes viram (namespace, nome local); declarações `xmlns`/`xmlns:p`
@@ -133,7 +149,7 @@ final class StrictRepairPolicy extends RepairPolicy {
 ///   repetido, vale o primeiro (`document.duplicateAttribute`).
 /// - Valores de atributo: TAB, LF e CR viram espaço (XML §3.3.3, sem
 ///   distinguir referências de caractere, já decodificadas pelo
-///   `package:xml`). Caracteres proibidos no XML 1.0 (controles, surrogate
+///   [XmlTokenizer]). Caracteres proibidos no XML 1.0 (controles, surrogate
 ///   isolado, U+FFFE/U+FFFF) viram U+FFFD no texto e nos atributos, sem
 ///   mudar o comprimento.
 /// - Declarações ilegais (`xmlns:p=""`, `xmlns:="…"`) são ignoradas, com
@@ -142,7 +158,7 @@ final class StrictRepairPolicy extends RepairPolicy {
 ///   contados (`document.droppedNodes`), e o texto em volta deles é
 ///   fundido pelo montador. Espaço em branco fora da raiz é ignorado.
 ///
-/// Com uma [policy] não validante (o modo tolerante), os eventos de texto,
+/// Com uma [policy] não validante (o modo tolerante), os tokens de texto,
 /// abertura e fechamento vão todos para a política, que monta a árvore com
 /// as primitivas públicas ([openElement], [openVirtual], [closeElement],
 /// [appendText], [report]); o caminho estrito não passa por ela.
@@ -161,10 +177,6 @@ final class EventAdapter {
   /// Quantas ocorrências de cada código entram em [diagnostics]; as demais
   /// viram um único diagnóstico de resumo no fim, com o total.
   static const int reportLimit = kDiagnosticReportLimit;
-
-  /// Entidades HTML5 completas, nos dois caminhos. Instância `const` única:
-  /// o `package:xml` guarda o parser compilado por mapeamento.
-  static const XmlEntityMapping entities = linearHtml5Entities;
 
   /// Caminho do documento no EPUB.
   final String path;
@@ -191,7 +203,7 @@ final class EventAdapter {
   int? get firstReportLine => _firstReportLine;
   int? _firstReportLine;
 
-  // Início do evento em curso na entrada (−1 sem localização) e a
+  // Início do token em curso na entrada (−1 sem localização) e a
   // contagem incremental de linhas até ele.
   int _eventStart = -1;
   int _lineScan = 0;
@@ -234,7 +246,7 @@ final class EventAdapter {
   int _doctypes = 0;
 
   /// Trabalho da leitura tolerante além de uma passada pelo texto, em
-  /// unidades de código: o que o `package:xml` examinou numa tentativa que
+  /// unidades de código: o que o [XmlTokenizer] examinou numa tentativa que
   /// falhou ([_failedReach]) mais as varreduras de busca do preparo. Só é
   /// contado em debug (dentro de `assert`). Linear no tamanho do texto em
   /// qualquer entrada; os testes conferem isso sem medir tempo. Escrito
@@ -242,10 +254,21 @@ final class EventAdapter {
   /// ninguém lê.
   int debugWork = 0;
 
+  XmlTokenizer? _tokens;
+
+  /// Unidades que o [XmlTokenizer] examinou, para os testes de tempo linear;
+  /// só conta com os `assert` ligados.
+  @internal
+  int get debugTokenSteps => _tokens?.debugSteps ?? 0;
+
+  /// O erro [message] no início do token em curso.
+  XmlException errorHere(String message) =>
+      XmlException(message, source: _source, offset: _tokens?.start);
+
   /// Lê [text] inteiro e devolve a árvore.
   ///
   /// Defeitos estruturais vão para a [policy]; com a política estrita, a
-  /// [XmlException] do `package:xml` ou da política propaga.
+  /// [XmlException] do [XmlTokenizer] ou da política propaga.
   ///
   /// [lineEndsNormalized] diz que [text] já não tem CR (o [source] de uma
   /// leitura estrita que falhou): o tolerante dispensa a busca por CR.
@@ -293,91 +316,88 @@ final class EventAdapter {
     _source = cr ? normalizeLineEnds(text) : text;
   }
 
+  /// Leitura validante: além do que a [policy] recusa, a ordem de doctype e
+  /// declaração, que o [XmlTokenizer] não confere. Dentro de um elemento, os
+  /// dois são só descartados, e o documento continua bem formado.
   void _runStrict() {
-    final events = parseEvents(
-      _source,
-      entityMapping: entities,
-      validateNesting: true,
-      validateDocument: true,
-    );
-    for (final event in events) {
-      switch (event) {
-        case XmlTextEvent():
-          _text(event.value);
-        case XmlStartElementEvent():
-          _start(event);
-        case XmlEndElementEvent():
-          _endTag(event.name);
-        case XmlCDATAEvent():
-          _text(event.value);
-        case XmlCommentEvent():
+    final tokens = _tokens = XmlTokenizer(_source);
+    var declared = false;
+    while (tokens.moveNext()) {
+      switch (tokens.kind) {
+        case XmlTokenKind.text:
+        case XmlTokenKind.cdata:
+          _text(tokens.value);
+        case XmlTokenKind.startElement:
+          _start(_startTag(tokens));
+        case XmlTokenKind.endElement:
+          _endTag(tokens.name);
+        case XmlTokenKind.comment:
           _comments++;
-        case XmlProcessingEvent():
+        case XmlTokenKind.processing:
           _instructions++;
-        case XmlDoctypeEvent():
+        case XmlTokenKind.doctype:
+          if (_openNames.isEmpty && (_doctypes > 0 || _rootSeen)) {
+            throw errorHere('unexpected doctype');
+          }
           _doctypes++;
-        case XmlDeclarationEvent():
-          break;
+        case XmlTokenKind.declaration:
+          if (_openNames.isNotEmpty) break;
+          if (declared || _doctypes > 0 || _rootSeen) {
+            throw errorHere('unexpected XML declaration');
+          }
+          declared = true;
       }
     }
     if (!_rootSeen || _openNames.isNotEmpty) policy.endOfInput(this);
   }
 
-  /// Leitura não validante: todo evento passa pela [policy], e um erro do
-  /// `package:xml` no meio do fluxo (que já pula o caractere problemático)
-  /// vira [RepairPolicy.onMarkupError] antes de seguir.
+  /// Leitura não validante: todo token passa pela [policy], e um erro do
+  /// [XmlTokenizer], que na chamada seguinte retoma depois do caractere em que
+  /// o token começou, vira [RepairPolicy.onMarkupError] antes de seguir.
   void _runTolerant() {
     _source = policy.prepare(this, _source);
     final withLocation = policy.withLocation;
-    final iterator = parseEvents(
-      _source,
-      entityMapping: entities,
-      withLocation: withLocation,
-    ).iterator;
-    // Fim do último evento: é onde o `package:xml` tenta de novo, e o
-    // caractere que ele pula num erro.
-    var cursor = 0;
+    final tokens = _tokens = XmlTokenizer(_source);
     while (true) {
-      final XmlEvent event;
       try {
-        if (!iterator.moveNext()) break;
-        event = iterator.current;
+        if (!tokens.moveNext()) break;
       } on XmlException catch (e) {
         assert(() {
-          debugWork += _failedReach(cursor, e) - cursor;
+          debugWork += _failedReach(tokens.start, e) - tokens.start;
           return true;
         }());
-        if (withLocation) _eventStart = cursor;
-        policy.onMarkupError(this, cursor);
-        cursor++;
+        if (withLocation) _eventStart = tokens.start;
+        policy.onMarkupError(this, tokens.start);
         continue;
       }
-      if (withLocation) {
-        _eventStart = event.start!;
-        cursor = event.stop!;
-      }
-      switch (event) {
-        case XmlTextEvent():
-          policy.onText(this, event.value);
-        case XmlStartElementEvent():
-          policy.onStart(this, event);
-        case XmlEndElementEvent():
-          policy.onEnd(this, event.name);
-        case XmlCDATAEvent():
-          policy.onText(this, event.value);
-        case XmlCommentEvent():
+      if (withLocation) _eventStart = tokens.start;
+      switch (tokens.kind) {
+        case XmlTokenKind.text:
+        case XmlTokenKind.cdata:
+          policy.onText(this, tokens.value);
+        case XmlTokenKind.startElement:
+          policy.onStart(this, _startTag(tokens));
+        case XmlTokenKind.endElement:
+          policy.onEnd(this, tokens.name);
+        case XmlTokenKind.comment:
           _comments++;
-        case XmlProcessingEvent():
+        case XmlTokenKind.processing:
           _instructions++;
-        case XmlDoctypeEvent():
+        case XmlTokenKind.doctype:
           _doctypes++;
-        case XmlDeclarationEvent():
+        case XmlTokenKind.declaration:
           break;
       }
     }
     if (withLocation) _eventStart = _source.length;
     policy.endOfInput(this);
   }
+
+  static StartTag _startTag(XmlTokenizer tokens) => StartTag(
+    tokens.name,
+    tokens.attributes,
+    isSelfClosing: tokens.isSelfClosing,
+  );
 
   /// Quantidade de elementos abertos.
   int get openDepth => _openNames.length;
@@ -390,15 +410,15 @@ final class EventAdapter {
   void appendText(String value) =>
       builder.text(_sanitize(value, attribute: false));
 
-  /// Abre o elemento de [event] (namespaces, atributos), sem as checagens
+  /// Abre o elemento de [tag] (namespaces, atributos), sem as checagens
   /// de raiz; um elemento `<x/>` é fechado na hora.
-  void openElement(XmlStartElementEvent event) {
+  void openElement(StartTag tag) {
     _rootSeen = true;
-    final attributes = event.attributes;
+    final attributes = tag.attributes;
     _frames.add(_prefixes.length);
     final isRoot = _defaults.isEmpty;
     var defaultNamespace = isRoot
-        ? policy.rootNamespaceFor(event.name)
+        ? policy.rootNamespaceFor(tag.name)
         : _defaults.last;
     var declaresDefault = false;
     var declarations = 0;
@@ -428,18 +448,18 @@ final class EventAdapter {
       report(
         DiagnosticCodes.impliedNamespace,
         DiagnosticSeverity.info,
-        'root <${event.name}> without xmlns; unprefixed elements read in '
+        'root <${tag.name}> without xmlns; unprefixed elements read in '
         'the namespace ${Namespaces.uriOf(defaultNamespace)}',
       );
     }
     _defaults.add(defaultNamespace);
-    _openNames.add(event.name);
+    _openNames.add(tag.name);
 
-    builder.startElement(_resolve(event.name, defaultNamespace));
+    builder.startElement(_resolve(tag.name, defaultNamespace));
     if (attributes.length > declarations) {
-      _attributes(event.name, attributes);
+      _attributes(tag.name, attributes);
     }
-    if (event.isSelfClosing) _close();
+    if (tag.isSelfClosing) _close();
   }
 
   /// Abre um elemento XHTML [localName] virtual (criado pela recuperação).
@@ -454,17 +474,16 @@ final class EventAdapter {
     );
   }
 
-  /// Até onde o `package:xml` varreu o texto na tentativa que começou em
+  /// Até onde o [XmlTokenizer] varreu o texto na tentativa que começou em
   /// [at] e falhou com [failure] (só para o [debugWork]).
   ///
   /// A posição do erro é a mais distante das alternativas, mas as que
   /// procuram um terminador (comentário, CDATA, instrução, subconjunto do
   /// doctype) informam o início do conteúdo, não o fim da busca: para
-  /// essas, o alcance é o terminador ou o fim, como a gramática do
-  /// `package:xml` as lê.
+  /// essas, o alcance é o terminador ou o fim.
   int _failedReach(int at, XmlException failure) {
     final s = _source;
-    var reach = failure is XmlParserException ? (failure.position ?? at) : at;
+    var reach = failure.offset ?? at;
     int past(String terminator, int from) {
       final k = s.indexOf(terminator, from);
       return k < 0 ? s.length : k + terminator.length;
@@ -509,8 +528,8 @@ final class EventAdapter {
   ///
   /// Só é válido uma vez por documento e antes de qualquer atributo tardio
   /// em outro elemento.
-  void mergeIntoRoot(XmlStartElementEvent event) {
-    final attributes = event.attributes;
+  void mergeIntoRoot(StartTag tag) {
+    final attributes = tag.attributes;
     final insertAt = _frames.length > 1 ? _frames[1] : _prefixes.length;
     // Declarações do <html> tardio, agrupadas por prefixo (na ordem).
     final prefixes = <String>[];
@@ -562,7 +581,7 @@ final class EventAdapter {
     }
   }
 
-  /// Registra um diagnóstico no local do evento em curso (`caminho:linha`
+  /// Registra um diagnóstico no local do token em curso (`caminho:linha`
   /// quando há localização). Cada código entra no máximo [reportLimit]
   /// vezes; o excedente vira um resumo no fim.
   void report(String code, DiagnosticSeverity severity, String message) {
@@ -621,15 +640,15 @@ final class EventAdapter {
     }
   }
 
-  void _start(XmlStartElementEvent event) {
+  void _start(StartTag tag) {
     if (_openNames.isEmpty && _rootSeen) {
-      policy.extraRoot(this, event);
+      policy.extraRoot(this, tag);
       return;
     }
-    openElement(event);
+    openElement(tag);
   }
 
-  void _attributes(String element, List<XmlEventAttribute> attributes) {
+  void _attributes(String element, List<XmlTokenAttribute> attributes) {
     final stamp = _nextAttributeStamp();
     var duplicates = 0;
     for (var i = 0; i < attributes.length; i++) {
