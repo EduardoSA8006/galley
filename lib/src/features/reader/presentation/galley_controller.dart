@@ -973,6 +973,12 @@ class GalleyController extends ChangeNotifier
   /// been read: ask again then. If the reader fails before that, it stays `null`
   /// in the files not read.
   ///
+  /// A file with no entry takes the last one of the closest earlier file that
+  /// has any. While that file has not been read, this is a guess, not `null`:
+  /// its last entry in the order of the table of contents, which is the wrong
+  /// one if that order is not the order of the text. It is corrected when the
+  /// file is read; if the reader fails before that, it stays.
+  ///
   /// It does not depend on the layout: it answers as soon as the book is open.
   /// The `href` of the position wins over its index, as in [goTo]; without an
   /// `href`, the index is used. Unlike [goTo], an `href` that is not in the
@@ -1647,7 +1653,9 @@ class GalleyController extends ChangeNotifier
   /// has a `fragment`, the element with that `id` (when missing, the start
   /// of the item). Until the reader moves, [entry] is then the
   /// [ReaderChapter.tocEntry] of [ReaderState.chapter], even when other entries
-  /// start on the same page.
+  /// start on the same page. This is only for the entries of
+  /// `book.navigation.toc`: one from the page list or the landmarks, or made by
+  /// the app, navigates the same way, and the chapter is that of the place.
   ///
   /// An entry whose `path` is not in the spine does nothing. While the `id`
   /// is looked up in the worker, another navigation request supersedes this

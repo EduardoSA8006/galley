@@ -152,8 +152,9 @@ final class ReaderChapter {
 
   /// The table-of-contents entry the place belongs to: one of the instances in
   /// `book.navigation.toc`. Or `null`: before the first entry of the book, in a
-  /// book without a table of contents, and, from `GalleyController.chapterOf`,
-  /// while the place of the entries of that file is not known yet.
+  /// book without a table of contents, and while the place of the entries of
+  /// that file is not known yet: from `GalleyController.chapterOf`, and in
+  /// [ReaderState.chapter] while the book opens, before the first page.
   ///
   /// It changes inside a file with several entries, and a file with none keeps
   /// the last entry of an earlier file, so its `path` can differ from that of

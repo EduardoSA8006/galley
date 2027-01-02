@@ -719,6 +719,52 @@ void main() {
       await change(() => c.engineAttach(448, 624));
     });
 
+    test(
+      'da lista de páginas, de um marco ou criada pelo app: navega, e o nome '
+      'é o do lugar; aninhada no sumário, a tocada',
+      () async {
+        final h = _reader();
+        // `tocBook` fecha o último `nav`.
+        final b = await _book(
+          [
+            '<h2 id="a">A</h2>${_p(3)}<h2 id="b">B</h2>${_p(150)}',
+            _twoChapters(),
+          ],
+          '${tocItem('A', 'ch0.xhtml#a', tocItem('B', 'ch0.xhtml#b'))}'
+          '${tocItem('C', 'ch1.xhtml#a')}${tocItem('D', 'ch1.xhtml#b')}'
+          '</ol></nav><nav epub:type="landmarks"><ol>'
+          '<li><a epub:type="bodymatter" href="ch1.xhtml#b">Início</a></li>'
+          '</ol></nav><nav epub:type="page-list"><ol>'
+          '${tocItem('7', 'ch0.xhtml#b')}${tocItem('8', 'ch1.xhtml#b')}',
+        );
+        await h.openReady(b);
+        await h.drain();
+        final navigation = b.navigation;
+        Future<void> go(NavPoint entry) =>
+            h.run(() => h.controller.goToTocEntry(entry));
+        final nested = navigation.toc.first.children.single;
+        await go(nested);
+        expect(_name(h), 'B');
+        // O mesmo destino, pela lista de páginas: o nome da regra.
+        final target = h.state.resumePosition;
+        await go(navigation.pageList.first);
+        expect(h.state.resumePosition, target);
+        expect(_name(h), 'A');
+        for (final entry in [
+          navigation.pageList.last,
+          navigation.landmarks.single,
+          NavPoint(label: 'do app', path: readerChapterPath(1), fragment: 'b'),
+        ]) {
+          await h.run(() => h.controller.goToSpine(0));
+          await go(entry);
+          expect(h.state.resumePosition, await _placeOf(h, 1, 'b'));
+          expect(_name(h), 'D', reason: entry.label);
+        }
+        await go(nested);
+        expect(_name(h), 'B');
+      },
+    );
+
     test('virada desfeita devolve a tocada; assentada, não', () async {
       final h = await opened();
       await tap(h, 'B');
@@ -889,6 +935,64 @@ void main() {
       h.controller.dispose();
       await tester.pump(const Duration(seconds: 1));
     });
+  });
+
+  group('sumário fora da ordem do texto, com o arquivo anterior por ler', () {
+    // Comportamento aceito: o arquivo sem entrada herda um palpite, a última
+    // entrada do anterior que tem alguma, na ordem do sumário.
+    Future<ControllerHarness> opened(Completer<void> stats) async {
+      final h = _reader(stats: stats, unread: {0, 1, 2, 3});
+      await h.openReady(
+        await _book([
+          _twoChapters(),
+          for (var i = 0; i < 7; i++) _p(40),
+        ], tocItem('b', 'ch0.xhtml#b') + tocItem('a', 'ch0.xhtml#a')),
+        at: const DocumentPosition(7, 0, 0),
+      );
+      expect(_name(h), 'a');
+      return h;
+    }
+
+    String? asked(ControllerHarness h) => h.controller
+        .chapterOf(const DocumentPosition(7, 0, 0))!
+        .tocEntry
+        ?.label;
+
+    test('o nome na tela se corrige quando o arquivo é lido', () async {
+      final stats = Completer<void>();
+      final h = await opened(stats);
+      expect(asked(h), 'a');
+      stats.complete();
+      for (var i = 0; i < 200 && _name(h) != 'b'; i++) {
+        await h.settle();
+      }
+      expect(_name(h), 'b');
+      expect(asked(h), 'b');
+    });
+
+    test('o worker cai de vez antes: o palpite fica, e no arquivo não lido '
+        'não há nome', () async {
+      final h = await opened(Completer<void>());
+      for (var i = 0; i < 20 && h.state.status is! ReaderFailed; i++) {
+        h.inners.single.crashForTest();
+        await h.settle();
+      }
+      expect(h.state.status, isA<ReaderFailed>());
+      expect(_name(h), 'a');
+      expect(asked(h), 'a');
+      final unread = h.controller.chapterOf(const DocumentPosition(0, 0, 0))!;
+      expect(unread.tocEntry, isNull);
+    });
+  });
+
+  test('abrindo num arquivo com âncoras ainda não lido: o estado já tem o '
+      'arquivo, sem nome', () async {
+    final h = _reader();
+    await h.openReady(await _book([_twoChapters()], _toc(1)));
+    final before = h.states.where((s) => s.page == null && s.chapter != null);
+    expect(before, isNotEmpty);
+    expect(_nameIn(before.first), isNull);
+    expect(_name(h), '0.a');
   });
 
   test('o worker cai de vez antes do fim da estatística: fica o nome da tela; '

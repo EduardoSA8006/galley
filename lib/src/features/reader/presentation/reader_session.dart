@@ -137,7 +137,7 @@ final class _Request {
   /// Nasceu de um salto, e não de uma virada nem de uma repaginação.
   final bool jumps;
 
-  /// A entrada do sumário a que o salto leva.
+  /// A entrada pedida ao `goToTocEntry`: pode não ser do sumário.
   final NavPoint? tocEntry;
 
   final List<Completer<bool>> waiters = [];
@@ -735,8 +735,8 @@ final class ReaderSession {
 
   /// Vai para [position] (já resolvida contra o spine), na rolagem com
   /// [alignment] ([normalizeAlignment]). Completa como [turn]. Com [tocEntry],
-  /// é o salto para essa entrada do sumário: ela dá o nome do capítulo até o
-  /// leitor se mexer.
+  /// é o salto para essa entrada: se ela é do sumário, dá o nome do capítulo até
+  /// o leitor se mexer.
   Future<bool> request(
     DocumentPosition position,
     PageChangeOrigin origin, {
@@ -3082,12 +3082,15 @@ final class ReaderSession {
   }
 
   /// Um salto pousou em [_anchor]: a entrada tocada é a dele; nenhuma, se ele
-  /// não veio do sumário ou se uma virada se somou a ele. Uma virada e uma
-  /// repaginação não mexem nela.
+  /// não veio do sumário (uma página da lista de páginas não é capítulo) ou se
+  /// uma virada se somou a ele. Uma virada e uma repaginação não mexem nela.
   void _landToc(_Request request) {
     if (!request.jumps) return;
     final entry = request.tocEntry;
-    _tocTarget = entry == null || request.delta != 0
+    _tocTarget =
+        entry == null ||
+            request.delta != 0 ||
+            !tocTable.holds(entry, _anchor.spineIndex)
         ? null
         : (entry: entry, target: _anchor);
   }
