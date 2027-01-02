@@ -393,7 +393,7 @@ final class SelectionGestures extends ChangeNotifier {
     final state = s.state;
     final inChapter = current != null && current.spine == spine;
     final canTurn = direction > 0
-        ? inChapter && state.pagesLeftInChapter != 0 && !state.isLastPage
+        ? inChapter && !s.atFileEnd && !state.isLastPage
         : inChapter && current.local > 0;
     if (canTurn) {
       unawaited(s.turn(direction, PageChangeOrigin.gesture));

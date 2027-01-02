@@ -21,6 +21,7 @@ import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/toc_places.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
@@ -259,12 +260,17 @@ abstract class SupervisedChapterSource implements ChapterSource {
   final LinkedHashMap<int, _CachedReading> _readingCache = LinkedHashMap();
   final StreamController<ChapterReading> _readings =
       StreamController<ChapterReading>.broadcast(sync: true);
+  final StreamController<TocPlaces> _tocPlaces =
+      StreamController<TocPlaces>.broadcast(sync: true);
 
   @override
   Stream<Diagnostic> get diagnostics => _diagnostics.stream;
 
   @override
   Stream<ChapterReading> get readings => _readings.stream;
+
+  @override
+  Stream<TocPlaces> get tocPlaces => _tocPlaces.stream;
 
   /// Se a supervisão falhou de vez (`reader.workerFailed`).
   @visibleForTesting
@@ -821,6 +827,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       await _diagnostics.close();
       await _timings.close();
       await _readings.close();
+      await _tocPlaces.close();
     }
   }
 
@@ -1056,6 +1063,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
     for (final d in reply.diagnostics) {
       if (_seen.add(d)) _diagnostics.add(d);
     }
+    // Antes de olhar o erro e o pedido: o arquivo foi lido de qualquer jeito,
+    // e o worker não os manda outra vez.
+    reply.tocPlaces.forEach(_tocPlaces.add);
     final error = reply.error;
     if (error != null) {
       // Um pedido de citações que falhou pode ser o de um conjunto que o

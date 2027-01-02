@@ -110,9 +110,9 @@ Future<List<String>?> listBenches(File exe) async {
 /// Fatia `index/count` do catálogo, para repartir um modo entre jobs
 /// paralelos do CI (`--shard i/n`).
 ///
-/// Os ids são ordenados e repartidos em rodízio: a fatia `i` fica com as
-/// posições `i − 1`, `i − 1 + n`, … As `n` fatias cobrem o catálogo sem
-/// repetir ids.
+/// Sem custos, os ids são ordenados e repartidos em rodízio: a fatia `i` fica
+/// com as posições `i − 1`, `i − 1 + n`, … Com [ShardCosts], pelo custo de
+/// cada um. Nos dois casos, as `n` fatias cobrem o catálogo sem repetir ids.
 final class Shard {
   /// Cria a fatia [index] (de 1 a [count]) de [count].
   const Shard(this.index, this.count)
@@ -144,13 +144,47 @@ final class Shard {
   final int count;
 
   /// Ids de [ids] que pertencem a esta fatia, ordenados.
-  List<String> select(Iterable<String> ids) {
+  ///
+  /// Com [costs], cada id, do mais caro ao mais barato, vai para a fatia
+  /// menos carregada até ali. A divisão só depende de [ids] e de [costs]:
+  /// cada job a refaz igual.
+  List<String> select(Iterable<String> ids, {ShardCosts? costs}) {
     final sorted = ids.toSet().toList()..sort();
-    return [for (var i = index - 1; i < sorted.length; i += count) sorted[i]];
+    if (costs == null) {
+      return [for (var i = index - 1; i < sorted.length; i += count) sorted[i]];
+    }
+    final byCost = [...sorted]
+      ..sort((a, b) {
+        final order = costs.of(b).compareTo(costs.of(a));
+        return order != 0 ? order : a.compareTo(b);
+      });
+    final loads = List.filled(count, 0);
+    final mine = <String>[];
+    for (final id in byCost) {
+      final least = loads.indexOf(loads.reduce(min));
+      loads[least] += costs.of(id);
+      if (least == index - 1) mine.add(id);
+    }
+    return mine..sort();
   }
 
   @override
   String toString() => '$index/$count';
+}
+
+/// Custo de cada benchmark, para repartir o catálogo ([Shard.select]).
+final class ShardCosts {
+  /// Cria os custos [measured]; quem não está lá custa [fallback].
+  const ShardCosts(this.measured, {required this.fallback});
+
+  /// Custo por id.
+  final Map<String, int> measured;
+
+  /// Custo de um id fora de [measured] (um caso novo, por exemplo).
+  final int fallback;
+
+  /// Custo de [id].
+  int of(String id) => measured[id] ?? fallback;
 }
 
 /// Base e head prontos para medir: checkouts, `bench_runner` compilados e
@@ -277,7 +311,8 @@ final class Session {
   /// (variantes 0 a `layoutVariants − 1`; ver `layout_variants.dart`), em
   /// paralelo dentro do lado. Ids `harness/*` ficam fora; [only], se não
   /// vazio, restringe aos ids dados (que precisam existir no head) e [shard]
-  /// fica só com a sua fatia da união base ∪ head (ver [Shard]). Base sem
+  /// fica só com a sua fatia da união base ∪ head, repartida por [shardCosts]
+  /// se houver (ver [Shard]). Base sem
   /// `benchmark/` não é erro: vira uma nota e todos os ids do head entram
   /// como `added`. Lança [BuildFailure] se o head não tem `bench_runner` ou
   /// `--list`.
@@ -286,6 +321,7 @@ final class Session {
     required String headRef,
     List<String> only = const [],
     Shard shard = Shard.all,
+    ShardCosts? shardCosts,
     int layoutVariants = 1,
   }) async {
     if (layoutVariants < 1) {
@@ -358,15 +394,19 @@ final class Session {
       if (check.problem != null) {
         throw BuildFailure(
           'deslocamentos de código $label fora do esperado: ${check.problem}. '
-          'O enchimento não ficou no início do código ou o passo mudou (outro '
-          'Dart ou outra arquitetura); $_layoutFallback',
+          'O enchimento não ficou no início do código, não se espalhou ou o '
+          'passo mudou (outro Dart ou outra arquitetura); $_layoutFallback',
         );
       }
       notes.add(
         'Deslocamentos $label conferidos com `nm` (cresce `$grow`): '
         '${check.shifted} de ${check.total} funções deslocam '
-        '$layoutPadStepBytes bytes por variante, entre elas '
-        '${check.hot.map((h) => '`$h`').join(', ')}.',
+        '$layoutPadStepBytes bytes por variante mais linhas de '
+        '$layoutScatterBytes bytes, entre elas '
+        '${check.hot.map((h) => '`$h`').join(', ')}. '
+        '${check.segments} trechos mudam de distância entre si; quentes que '
+        'nunca se separam: '
+        '${check.together.isEmpty ? 'nenhuma' : check.together.map((g) => g.map((h) => '`$h`').join(' e ')).join('; ')}.',
       );
       if (check.missing.isNotEmpty) {
         notes.add(
@@ -407,7 +447,10 @@ final class Session {
         ? const <String>[]
         : (await listBenches(baseExe))?.where(selected).toList();
     if (shard.count > 1) {
-      final mine = shard.select({...headIds, ...?baseIds}).toSet();
+      final mine = shard.select({
+        ...headIds,
+        ...?baseIds,
+      }, costs: shardCosts).toSet();
       final total = {...headIds, ...?baseIds}.length;
       headIds = headIds.where(mine.contains).toList();
       baseIds = baseIds?.where(mine.contains).toList();

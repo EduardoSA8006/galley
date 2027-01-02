@@ -21,6 +21,7 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 
 import '../../../support/reader_fixture.dart';
 import '../../../support/spin_guard.dart';
+import '../../../support/work_clock.dart';
 
 String _body(int c) => [
   for (var i = 0; i < 120; i++)
@@ -64,6 +65,7 @@ Future<GalleyController> _open(
   ReadingMode mode = ReadingMode.singlePage,
   double width = 400,
   DocumentPosition? at,
+  GalleyController Function() create = GalleyController.new,
 }) async {
   tester.view
     ..physicalSize = Size(width, 700)
@@ -73,7 +75,7 @@ Future<GalleyController> _open(
     () => readerBook(chapters: 3, body: _body),
   ))!;
   addTearDown(() => tester.runAsync(book.close));
-  final controller = GalleyController()..layout = GalleyLayout(mode: mode);
+  final controller = create()..layout = GalleyLayout(mode: mode);
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
@@ -512,16 +514,33 @@ void main() {
     await _close(tester, c);
   });
 
-  // Guarda do livelock: a página pedida em voo não é descartada por foco
-  // novo; nas viradas seguidas, a final ainda chega à tela.
-  testWidgets('guarda do livelock, animação contínua: três viradas seguidas no paginado, a página '
-      'final com snapshot em ≤ 10 quadros', (tester) async {
-    final c = await _open(tester);
+  // Três viradas pedidas antes de a primeira página ficar pronta se somam, a
+  // paginação em andamento sobrevive a cada foco novo, e a página final chega
+  // à tela no prazo. Não acusa o livelock da rolagem (a página que volta do
+  // worker descartada pelo foco novo): esse é do `layout_scheduler_test.dart`.
+  // O tempo é contado em trabalho (`work_clock.dart`): com o relógio real, a
+  // máquina carregada pagina menos texto por quadro e o teto de quadros
+  // estourava sem defeito nenhum. O texto é caro o bastante para as três
+  // viradas ficarem pendentes ao mesmo tempo; a final sai em 5 quadros, e o
+  // teto dá o dobro.
+  testWidgets('animação contínua: três viradas seguidas ainda pendentes no '
+      'paginado se somam, e a página final aparece em ≤ 10 quadros', (
+    tester,
+  ) async {
+    final c = await _open(
+      tester,
+      create: () => workClockController(measureFactor: 16, paintFactor: 16),
+    );
     final engine = readerEngineOf(c);
     for (var i = 0; i < 3; i++) {
       unawaited(c.next());
       await _frames(tester, 1);
     }
+    expect(
+      engine.session!.currentPage!.local,
+      0,
+      reason: 'controle: as três viradas estão pendentes',
+    );
     // A página 0 já tem snapshot: espera a final (3), não só um snapshot.
     bool landed() {
       final current = engine.session!.currentPage!;

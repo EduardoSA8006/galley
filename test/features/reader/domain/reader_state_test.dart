@@ -27,4 +27,49 @@ void main() {
     const a = ReaderState(resumePosition: DocumentPosition(1, 2, 3));
     expect(a.toString(), contains('retomar'));
   });
+
+  group('resumeAlignment', () {
+    const p = DocumentPosition(1, 2, 3);
+    const a = ReaderState(resumePosition: p, resumeAlignment: 0.5);
+
+    test('o padrão é 0', () {
+      expect(ReaderState.initial.resumeAlignment, 0);
+      expect(const ReaderState(resumePosition: p).resumeAlignment, 0);
+    });
+
+    test('conta no == e no hashCode', () {
+      const top = ReaderState(resumePosition: p);
+      expect(a, isNot(top));
+      expect(a.hashCode, isNot(top.hashCode));
+      // ignore: prefer_const_constructors
+      final same = ReaderState(resumePosition: p, resumeAlignment: 0.5);
+      expect(same, a);
+      expect(same.hashCode, a.hashCode);
+    });
+
+    test('copyWith troca só ele, e o mantém sem menção', () {
+      expect(
+        const ReaderState(resumePosition: p).copyWith(resumeAlignment: 0.5),
+        a,
+      );
+      expect(a.copyWith(resumeAlignment: 0).resumeAlignment, 0);
+      expect(a.copyWith(progress: 0.5).resumeAlignment, 0.5);
+    });
+
+    test('sai junto com o resumePosition', () {
+      expect(a.copyWith(clearResumePosition: true), const ReaderState());
+      expect(
+        a.copyWith(clearResumePosition: true, resumeAlignment: 0.3),
+        const ReaderState(),
+      );
+    });
+
+    test('toString o mostra só fora do topo', () {
+      expect(a.toString(), contains('altura 0.5'));
+      expect(
+        const ReaderState(resumePosition: p).toString(),
+        isNot(contains('altura')),
+      );
+    });
+  });
 }

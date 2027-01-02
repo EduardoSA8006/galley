@@ -128,9 +128,13 @@ double layoutCenter(List<List<double>> groups, {double trim = kLayoutTrim}) {
 /// de liberdade por grupo e subestima a variância: numa simulação com 3% de
 /// ruído e 8% de dispersão entre layouts, o IC de 95% cobria ~85%. Juntar os
 /// resíduos dos 16 grupos estima o ruído com todos eles; o centro de cada
-/// grupo fica fixo, então a diferença de tempo entre layouts (a mesma nos
-/// dois lados, por construção) não vira ruído do IC. Ver
-/// `tool/simulate_ab_ci.dart`.
+/// grupo fica fixo, então a diferença de tempo entre layouts não vira ruído
+/// do IC. Ver `tool/simulate_ab_ci.dart`.
+///
+/// Limite: isso só cancela o que os dois lados têm em comum (os restos
+/// módulo 64). A distância entre funções é própria de cada lado, e a variação
+/// que ela causa na razão **não** entra no IC: nos casos sensíveis a ela, o IC
+/// de 95% cobre bem menos (ver "O que o IC não conta" no README).
 ///
 /// Determinístico para uma mesma [seed]. Lança [ArgumentError] se algum lado
 /// não tiver grupo, se algum grupo for vazio ou não positivo, se
